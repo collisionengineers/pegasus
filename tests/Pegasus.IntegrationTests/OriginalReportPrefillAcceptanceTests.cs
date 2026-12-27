@@ -232,7 +232,7 @@ public sealed class OriginalReportPrefillAcceptanceTests
 
     /// <summary>
     /// A standalone Audit's Inspection date is its original report's date and
-    /// never the Received date: with none read, nothing is put in its place.
+    /// never the Instruction date: with none read, nothing is put in its place.
     /// </summary>
     [Theory]
     [InlineData("2026-03-09")]

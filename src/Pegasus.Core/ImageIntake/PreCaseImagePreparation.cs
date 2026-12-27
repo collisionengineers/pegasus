@@ -54,6 +54,9 @@ public sealed record SavePreCaseImageCropRequest(
 {
     /// <inheritdoc cref="TagPreCaseImageRequest.NamedRecord"/>
     public IntakeRecord? NamedRecord { get; init; }
+
+    /// <inheritdoc cref="TagPreCaseImageRequest.EditLeaseToken"/>
+    public string? EditLeaseToken { get; init; }
 }
 
 /// <summary>Put a tag on (<paramref name="Applied"/>) or take it off one pre-Case image.</summary>
@@ -72,6 +75,12 @@ public sealed record TagPreCaseImageRequest(
     /// refused; an exact replay of a key answered before is still answered.
     /// </summary>
     public IntakeRecord? NamedRecord { get; init; }
+
+    /// <summary>
+    /// The token of the edit scope on the record that owns the photograph, which a member of
+    /// staff's page presents. The connector's one-off change may present none.
+    /// </summary>
+    public string? EditLeaseToken { get; init; }
 }
 
 public interface IPreCaseImagePreparationStore
@@ -125,9 +134,9 @@ public static class PreCaseImagePreparationPolicy
     public const int MaximumOperationKeyLength = 100;
 
     /// <summary>
-    /// A pre-Case record is not a Case edit session (an Unidentified item has
-    /// none), so the guard is the casework right, the image's own version and
-    /// the operation key — not a Case lease.
+    /// The request's own shape: the casework right, the image's version and the
+    /// operation key. The record that owns the photograph is found, and its edit
+    /// scope proven, inside the store's transaction.
     /// </summary>
     public static void Validate(SavePreCaseImageCropRequest request)
     {

@@ -1,5 +1,6 @@
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Support;
 
 namespace Pegasus.Core.Documents;
 
@@ -162,7 +163,7 @@ public sealed class PrepareDocumentThumbnails(
                 // included: its first view makes the thumbnail instead, and
                 // the sweep carries on.
                 failures++;
-                firstFailure ??= exception.GetType().Name;
+                firstFailure ??= ExceptionLogText.TypeOrSql(exception);
                 Defer(candidate.VersionId);
             }
         }
@@ -265,7 +266,7 @@ public sealed class PrepareWordPreviews(
             // This version's failure, a timed-out read included: its first
             // view makes the rendering instead.
             candidates.Defer(candidate.VersionId);
-            return new(1, 0, 0, 0, 1, exception.GetType().Name);
+            return new(1, 0, 0, 0, 1, ExceptionLogText.TypeOrSql(exception));
         }
     }
 }

@@ -180,8 +180,12 @@ public sealed partial class QdosTriageIntegrationTests
 
         // Complete is offered only once a finding is recorded.
         Assert.DoesNotContain("data-triage-complete", detailHtml, StringComparison.Ordinal);
-        Assert.Contains("data-dialog=\"triage-assign-dialog\"", detailHtml, StringComparison.Ordinal);
-        Assert.Contains("id=\"triage-assignee\"", detailHtml, StringComparison.Ordinal);
+        // The record opens read only; Edit draws its changes.
+        Assert.DoesNotContain("data-dialog=\"triage-assign-dialog\"", detailHtml, StringComparison.Ordinal);
+        var editingHtml = (await RecordEditTestDriver.PressEditAsync(client, $"/Cases/{triageId:D}")).Html;
+        Assert.Contains("data-dialog=\"triage-assign-dialog\"", editingHtml, StringComparison.Ordinal);
+        Assert.Contains("id=\"triage-assignee\"", editingHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-triage-complete", editingHtml, StringComparison.Ordinal);
 
         // This request was submitted directly, with no retained message, so
         // there is no message to open and no receipt page instead.
@@ -234,7 +238,11 @@ public sealed partial class QdosTriageIntegrationTests
         var completedHtml = await PostActionAsync(client, triageId, antiforgeryToken, 2, "complete", reason: null);
         Assert.Contains(Pegasus.Web.Presentation.OperatorLabels.Triage.Completed, completedHtml, StringComparison.Ordinal);
         Assert.DoesNotContain("Post-send correction", completedHtml, StringComparison.Ordinal);
-        Assert.Contains(Pegasus.Web.Presentation.OperatorLabels.Triage.RecordCorrection, completedHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-dialog=\"triage-correction-dialog\"", completedHtml, StringComparison.Ordinal);
+        Assert.Contains(
+            "data-dialog=\"triage-correction-dialog\"",
+            (await RecordEditTestDriver.PressEditAsync(client, $"/Cases/{triageId:D}")).Html,
+            StringComparison.Ordinal);
         triage = await GetTriageAsync(factory.Services, triageId);
         Assert.Equal(TriageState.Completed, triage.Record.State);
         Assert.Equal(3, triage.Record.Version);
@@ -267,6 +275,18 @@ public sealed partial class QdosTriageIntegrationTests
         Assert.Equal(TriageState.Cancelled, triage.Record.State);
         Assert.Equal(5, triage.Record.Version);
 
+        // A Cancelled record takes no Edit; Reopen stands without it.
+        _ = await PostActionAsync(
+            client,
+            triageId,
+            antiforgeryToken,
+            5,
+            "reopen",
+            "The Provider asked again");
+        triage = await GetTriageAsync(factory.Services, triageId);
+        Assert.Equal(TriageState.Open, triage.Record.State);
+        Assert.Equal(6, triage.Record.Version);
+
         var caseId = await SeedCaseAsync(factory.Services, receiptId);
         var otherHolder = ActionActor.Staff(
             Guid.NewGuid(),
@@ -289,7 +309,7 @@ public sealed partial class QdosTriageIntegrationTests
             client,
             triageId,
             antiforgeryToken,
-            5,
+            6,
             "link_case",
             "Must not bypass another holder",
             KeyValuePair.Create("caseReference", SeededCaseReference));
@@ -301,7 +321,7 @@ public sealed partial class QdosTriageIntegrationTests
         Assert.DoesNotContain(otherHolder.SubjectId, unavailableCaseHtml, StringComparison.OrdinalIgnoreCase);
         triage = await GetTriageAsync(factory.Services, triageId);
         Assert.Null(triage.Record.LinkedInstructionCaseId);
-        Assert.Equal(5, triage.Record.Version);
+        Assert.Equal(6, triage.Record.Version);
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             await scope.ServiceProvider.GetRequiredService<ILeaseCaseForEdit>().ReleaseAsync(
@@ -317,14 +337,16 @@ public sealed partial class QdosTriageIntegrationTests
             client,
             triageId,
             antiforgeryToken,
-            5,
+            6,
             "link_case",
             "Associated later instruction",
             KeyValuePair.Create("caseReference", SeededCaseReference));
         Assert.Contains(Pegasus.Web.Presentation.OperatorLabels.Triage.CaseLinked, linkedHtml, StringComparison.Ordinal);
         triage = await GetTriageAsync(factory.Services, triageId);
         Assert.Equal(caseId, triage.Record.LinkedInstructionCaseId);
-        Assert.Equal(6, triage.Record.Version);
+        // The link closed the open Triage, which has a finding.
+        Assert.Equal(TriageState.Completed, triage.Record.State);
+        Assert.Equal(8, triage.Record.Version);
         // The staff link fills the Case's empty findings from the current finding.
         await using (var scope = factory.Services.CreateAsyncScope())
         {
@@ -338,25 +360,25 @@ public sealed partial class QdosTriageIntegrationTests
             client,
             triageId,
             antiforgeryToken,
-            6,
+            8,
             "unlink_case",
             "Association corrected",
             KeyValuePair.Create("caseId", caseId.ToString("D")));
         triage = await GetTriageAsync(factory.Services, triageId);
         Assert.Null(triage.Record.LinkedInstructionCaseId);
-        Assert.Equal(7, triage.Record.Version);
-        Assert.Equal(TriageState.Cancelled, triage.Record.State);
+        Assert.Equal(9, triage.Record.Version);
+        Assert.Equal(TriageState.Completed, triage.Record.State);
 
         _ = await PostActionAsync(
             client,
             triageId,
             antiforgeryToken,
-            7,
+            9,
             "reopen",
             "Further review required");
         triage = await GetTriageAsync(factory.Services, triageId);
         Assert.Equal(TriageState.Open, triage.Record.State);
-        Assert.Equal(8, triage.Record.Version);
+        Assert.Equal(10, triage.Record.Version);
         Assert.Collection(
             triage.History,
             item => Assert.Equal("triage_created", item.EventType),
@@ -365,7 +387,9 @@ public sealed partial class QdosTriageIntegrationTests
             item => Assert.Equal("triage_state_completed", item.EventType),
             item => Assert.Equal("triage_finding_superseded", item.EventType),
             item => Assert.Equal("triage_state_cancelled", item.EventType),
+            item => Assert.Equal("triage_state_open", item.EventType),
             item => Assert.Equal("triage_case_linked", item.EventType),
+            item => Assert.Equal("triage_state_completed", item.EventType),
             item => Assert.Equal("triage_case_unlinked", item.EventType),
             item => Assert.Equal("triage_state_open", item.EventType));
         Assert.All(
@@ -379,7 +403,7 @@ public sealed partial class QdosTriageIntegrationTests
             nameof(Pegasus.Core.Identity.ActorKind.SystemWorker),
             triage.History[0].ActorKind);
 
-        // Every save ended its own hold: nothing is left holding the record.
+        // Reopen held the record for its own command only.
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             Assert.Null(await scope.ServiceProvider.GetRequiredService<IEditScopeLeases>().GetActiveAsync(
@@ -453,8 +477,9 @@ public sealed partial class QdosTriageIntegrationTests
     }
 
     /// <summary>
-    /// One Triage action, posted once as the page posts it: no Edit step and
-    /// no edit token. Link and Unlink case redirect back to the record.
+    /// One Triage action, posted once as the page posts it: under the edit the
+    /// page holds, except Reopen, which needs none. Link and Unlink case
+    /// redirect back to the record.
     /// </summary>
     private static async Task<string> PostActionAsync(
         HttpClient client,
@@ -475,6 +500,11 @@ public sealed partial class QdosTriageIntegrationTests
         if (reason is not null)
         {
             fields.Add(KeyValuePair.Create("reason", reason));
+        }
+        if (actionName != "reopen")
+        {
+            var edit = await RecordEditTestDriver.PressEditAsync(client, $"/Cases/{triageId:D}");
+            fields.Add(KeyValuePair.Create("editLeaseToken", edit.Token));
         }
         fields.AddRange(additionalFields);
 

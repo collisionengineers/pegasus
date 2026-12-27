@@ -34,7 +34,7 @@ public static partial class OperatorLabels
         public const string Title = "Upload";
         public const string ChooseHeading = "Choose the files for this upload";
         public const string DropHeading = "Drop files here";
-        public const string AcceptedKinds = "Images, documents, emails and video";
+        public const string AcceptedKinds = "Images, documents, e-mails and video";
         public const string AcceptedExtensions = "JPG, JPEG, PNG, PDF, DOC, DOCX, ODT, EML, MSG, MP4 or MOV";
         public const string Choose = "Choose files";
         public const string Clear = "Clear";
@@ -208,7 +208,7 @@ public static partial class OperatorLabels
             var image when image.StartsWith("image/", StringComparison.Ordinal) => "Image",
             "application/pdf" => "PDF document",
             "application/msword" or "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => "Word document",
-            "message/rfc822" or "application/vnd.ms-outlook" => "Email",
+            "message/rfc822" or "application/vnd.ms-outlook" => "E-mail",
             "video/mp4" or "video/quicktime" => "Video",
             _ => Path.GetExtension(fileName).TrimStart('.').ToUpperInvariant() is { Length: > 0 } extension ? extension + " file" : "File"
         };
@@ -430,10 +430,11 @@ public static partial class OperatorLabels
         public const string DismissedNotice = "Dismissed";
         public const string RestoredNotice = "Restored";
 
-        /// <summary>A received message's response tag, and the name of the x that removes it.</summary>
+        /// <summary>A received message's response tag, the control that adds it and the x that removes it.</summary>
         public const string ResponseNeeded = "Response Needed";
         public const string Replied = "Replied";
         public const string RemoveResponseNeeded = "Remove Response Needed";
+        public const string AddResponseNeeded = "Add Response Needed";
 
         /// <summary>The message dialog's head buttons (v41 I6), as drawn.</summary>
         public const string PreviousMessage = "Previous message";
@@ -557,5 +558,13 @@ public static partial class OperatorLabels
         public const string Cancel = "Cancel";
 
         public static string Registered(string reference) => $"Registered as vehicle images {reference}.";
+    }
+
+    /// <summary>Split images: chosen pictures leave their record for one of their own.</summary>
+    public static class SplitImages
+    {
+        public const string Action = "Split images";
+
+        public static string Select(string fileName) => $"Select {fileName}";
     }
 }

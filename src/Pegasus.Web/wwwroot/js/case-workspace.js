@@ -551,6 +551,7 @@
         links().forEach(function (link) {
             link.setAttribute('aria-current', link.getAttribute('data-section-link') === current ? 'true' : 'false');
         });
+        nameSectionMenu();
         updateSectionFields();
     }
     function updateSectionFields() {
@@ -559,12 +560,58 @@
         record.querySelectorAll('[data-case-section-field], [data-refresh-field="section"]').forEach(function (field) { field.value = activeKey; });
     }
 
+    // ---- a phone's section button -------------------------------------------
+    // Under 600px one button names the section in view and opens the links as a
+    // list under it. A link, a press elsewhere, Escape or leaving the list
+    // closes it.
+    var sectionMenu = record.querySelector('[data-section-menu]');
+    function openSectionMenu(open) {
+        sectionMenu.setAttribute('aria-expanded', open ? 'true' : 'false');
+    }
+    function sectionMenuIsOpen() {
+        return sectionMenu.getAttribute('aria-expanded') === 'true';
+    }
+    function inSectionMenu(element) {
+        return sectionMenu.contains(element) || nav.contains(element);
+    }
+    function nameSectionMenu() {
+        var link = nav.querySelector('[data-section-link][aria-current="true"] span');
+        var name = sectionMenu.querySelector('[data-section-menu-name]');
+        if (link && name.textContent !== link.textContent) { name.textContent = link.textContent; }
+    }
+    sectionMenu.hidden = false;
+    sectionMenu.addEventListener('click', function () { openSectionMenu(!sectionMenuIsOpen()); });
+    nav.parentNode.addEventListener('focusout', function (event) {
+        if (event.relatedTarget && !inSectionMenu(event.relatedTarget)) { openSectionMenu(false); }
+    });
+    // Focus moving back into a ribbon scrolled away brings the ribbon back: the
+    // stylesheet lets the block go while the ribbon holds focus, and only then
+    // is its place in the page the one to scroll to.
+    block.addEventListener('focusin', function (event) {
+        var target = event.target;
+        window.requestAnimationFrame(function () {
+            if (target.closest('.ribbon') && target.getBoundingClientRect().top < 0) {
+                target.scrollIntoView({ block: 'center', behavior: 'instant' });
+            }
+        });
+    });
+    document.addEventListener('pointerdown', function (event) {
+        if (sectionMenuIsOpen() && !inSectionMenu(event.target)) { openSectionMenu(false); }
+    });
+    document.addEventListener('keydown', function (event) {
+        if (event.key !== 'Escape' || !sectionMenuIsOpen()) { return; }
+        var within = inSectionMenu(document.activeElement);
+        openSectionMenu(false);
+        if (within) { sectionMenu.focus(); }
+    });
+
     nav.addEventListener('click', function (event) {
         var link = event.target.closest('[data-section-link]');
         if (!link) {
             return;
         }
         event.preventDefault();
+        openSectionMenu(false);
         jumpTo(link.getAttribute('data-section-link'), true);
     });
     document.addEventListener('click', function (event) {
@@ -793,6 +840,24 @@
         registrationDialog().pegasusClose();
         commitNow(true);
     });
+    // A mouse press on the lookup leaves the registration's box, so the question
+    // opens before the button is let go and the browser gives the button no
+    // click. Let go over the button, the press still counts: it waits for the
+    // answer as any action waits for the change before it.
+    var lookupPressed = null;
+    document.addEventListener('mousedown', function (event) {
+        lookupPressed = event.button === 0 && event.target.closest
+            ? event.target.closest('[data-vehicle-lookup] button[type="submit"]') : null;
+    }, true);
+    document.addEventListener('mouseup', function (event) {
+        var button = lookupPressed;
+        lookupPressed = null;
+        if (!button || !registrationAsked || event.button !== 0) { return; }
+        var at = button.getBoundingClientRect();
+        if (event.clientX >= at.left && event.clientX < at.right && event.clientY >= at.top && event.clientY < at.bottom) {
+            button.form.requestSubmit(button);
+        }
+    }, true);
     // Cancel, Escape and the close cross: the box holds the saved registration
     // again, nothing of the change is sent and what waited for it does not run.
     document.addEventListener('pegasus:dialog-close', function (event) {
@@ -2744,6 +2809,7 @@
         var action = (submitter && submitter.getAttribute('formaction')) || form.getAttribute('action') || window.location.href;
         var method = ((submitter && submitter.getAttribute('formmethod')) || form.getAttribute('method') || 'get').toUpperCase();
         var pin = pinAct(form, body);
+        if (form.hasAttribute('data-create-audit-form')) { startOnTheAudit(); }
         var request = { method: method, credentials: 'same-origin', redirect: 'follow', headers: { 'X-Requested-With': 'fetch', 'Accept': isCommit ? 'application/json' : 'text/html' } };
         if (method === 'GET') {
             var url = new URL(action, window.location.href);
@@ -3269,6 +3335,19 @@
         }
         pinByKeyboard = event.detail === 0;
     }, true);
+    // Create audit starts on the Audit. A page that was on the first report's
+    // view when its Audit was undone still names that view in its address, its
+    // section links and Refresh, none of which a redraw replaces.
+    function startOnTheAudit() {
+        function started(address) {
+            var url = new URL(address);
+            url.searchParams.delete('view');
+            return url.toString();
+        }
+        window.history.replaceState(window.history.state, '', started(window.location.href));
+        record.querySelectorAll('[data-section-link]').forEach(function (link) { link.href = started(link.href); });
+        record.querySelectorAll('[data-refresh-field="view"]').forEach(function (field) { field.remove(); });
+    }
     function pinAct(form, body) {
         var from = form.getAttribute('data-pin-form');
         if (!from) { return null; }
@@ -7543,8 +7622,10 @@
             // Fit: Zoom is twice what Fit would show at this orientation.
             var style = window.getComputedStyle(stage);
             return {
-                width: stage.offsetWidth - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth) - 28,
-                height: stage.offsetHeight - parseFloat(style.borderTopWidth) - parseFloat(style.borderBottomWidth) - 28
+                width: stage.offsetWidth - parseFloat(style.borderLeftWidth) - parseFloat(style.borderRightWidth)
+                    - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
+                height: stage.offsetHeight - parseFloat(style.borderTopWidth) - parseFloat(style.borderBottomWidth)
+                    - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
             };
         }
         function fit() {

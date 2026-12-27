@@ -315,7 +315,7 @@ public sealed class AutomationImageIntakeIngressTests
         var read = await IntakeWebDriver.GetHtmlAsync(staff, address);
         Assert.Contains("Before the outcome.", read, StringComparison.Ordinal);
         Assert.DoesNotContain("data-record-note-form", read, StringComparison.Ordinal);
-        Assert.DoesNotContain("data-image-edit-enter", read, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-record-edit-form", read, StringComparison.Ordinal);
         var antiforgery = await IntakeWebDriver.GetAntiforgeryTokenAsync(staff);
         foreach (var (handler, status) in OutcomeWrites)
         {
@@ -477,7 +477,8 @@ public sealed class AutomationImageIntakeIngressTests
         var held = await ClaimAsStaffAsync(mcpFactory, imageIntakeId, version, staff);
 
         var call = PostMcpAsync(client, token, AskPayload(20, imageIntakeId, version, "mcp:image-ask-accept"));
-        var request = await WaitForPendingRequestAsync(mcpFactory, imageIntakeId, staff, call);
+        var request = await RecordEditTestDriver.WaitForPendingRequestAsync(
+            mcpFactory, EditScopeKind.ImageIntake, imageIntakeId, staff, call);
         await using (var scope = mcpFactory.Services.CreateAsyncScope())
         {
             await scope.ServiceProvider.GetRequiredService<IEditScopeRequests>().AnswerRequestAsync(
@@ -514,7 +515,8 @@ public sealed class AutomationImageIntakeIngressTests
         var held = await ClaimAsStaffAsync(mcpFactory, imageIntakeId, version, staff);
 
         var call = PostMcpAsync(client, token, AskPayload(21, imageIntakeId, version, "mcp:image-ask-decline"));
-        var request = await WaitForPendingRequestAsync(mcpFactory, imageIntakeId, staff, call);
+        var request = await RecordEditTestDriver.WaitForPendingRequestAsync(
+            mcpFactory, EditScopeKind.ImageIntake, imageIntakeId, staff, call);
         await using (var scope = mcpFactory.Services.CreateAsyncScope())
         {
             await scope.ServiceProvider.GetRequiredService<IEditScopeRequests>().AnswerRequestAsync(
@@ -742,38 +744,6 @@ public sealed class AutomationImageIntakeIngressTests
         return await scope.ServiceProvider.GetRequiredService<IEditScopeLeases>().ClaimAsync(
             new(EditScopeKind.ImageIntake, imageIntakeId, version, staff, $"staff-held:{Guid.NewGuid():N}"),
             CancellationToken.None);
-    }
-
-    /// <summary>
-    /// Polls the record, as the holder reads it, until a request is pending; the begin call must
-    /// still be waiting.
-    /// </summary>
-    private static async Task<CaseEditRequestSnapshot> WaitForPendingRequestAsync(
-        WebApplicationFactory<Program> factory,
-        Guid imageIntakeId,
-        ActionActor holder,
-        Task<HttpResponseMessage> call)
-    {
-        var giveUpAtUtc = DateTime.UtcNow + TimeSpan.FromSeconds(30);
-        while (true)
-        {
-            if (call.IsCompleted)
-            {
-                using var early = await call;
-                Assert.Fail("The begin call answered before it raised a request: " + await early.Content.ReadAsStringAsync());
-            }
-            await using (var scope = factory.Services.CreateAsyncScope())
-            {
-                var view = await scope.ServiceProvider.GetRequiredService<IEditScopeRequests>().ReadRequestAsync(
-                    EditScopeKind.ImageIntake, imageIntakeId, holder, CancellationToken.None);
-                if (view.Request is { Answer: null } request && view.RequestIsPending)
-                {
-                    return request;
-                }
-            }
-            Assert.True(DateTime.UtcNow < giveUpAtUtc, "No request to edit was raised.");
-            await Task.Delay(50);
-        }
     }
 
     [Fact]

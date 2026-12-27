@@ -45,6 +45,7 @@ Search and the command palette are how staff get back to a record.
 | --- | --- | --- |
 | Work Centre | `/` | always |
 | Inbox | `/Inbox` | where mail intake is composed (production, or a local run with local intake on) |
+| WhatsApp | `/WhatsApp/Overview` | where a [WhatsApp](whatsapp.md) reader is configured |
 | Upload | `/Upload` | as Inbox |
 | Cases | `/Cases` | always |
 | Photo capture | `/PhotoCapture` | while the `Features:PhotoCapture` switch is on |
@@ -52,21 +53,29 @@ Search and the command palette are how staff get back to a record.
 | Tools | `/Tools` | always; [Tools page](vehicle-checks-and-valuations.md#tools-page) |
 | Administration | `/Administration` | Administrators only, under its own Manage heading |
 
-- The first seven sit under a Work heading, in the order above.
+- The first eight sit under a Work heading, in the order above.
 - No rail item carries a count, Photo capture included.
 - The current route is marked by more than colour. The Unidentified and
   Vehicle images record pages mark Cases; the Send a photo link page marks
-  Photo capture; `/WhatsApp` marks Administration.
+  Photo capture; the WhatsApp chat view marks WhatsApp.
 - A capability a deployment does not compose is absent, never drawn
   disabled.
 - The rail foot holds **Collapse** (folds the rail to icons; remembered per
   browser and painted by the server on the next page), the freshness line
   ("Current · HH:MM", the shell's one clock) and the signed-in person's
   name and role, which open the account dialog.
+- On a phone (under 600px wide) the rail is a bar at the foot of the screen:
+  Work Centre, Inbox, Upload, Cases and **More**. More opens the other places
+  above the bar, in the order above, and ends with the signed-in person's
+  name, which opens the account dialog. It shows a place on the same terms as
+  the table, so the bar has fewer places where one is absent. More opens
+  without script; Escape or a press elsewhere closes it. Collapse and the
+  freshness line are not shown there.
 
 ### Utility bar, account dialog and pages outside the rail
 
-- The utility bar holds the global search box, **New case** and the bell.
+- The utility bar holds the global search box, **New case** and the bell. On
+  a phone New case shows as a plus.
   Typing two to 300 characters (after trimming) in the global search box
   suggests up to eight matches shared across record types: matching Cases
   first (including Triage, Closed and Audit entries in Search order), then
@@ -136,10 +145,10 @@ shows on that Case page ([case-workspace](case-workspace.md)).
 ### Command palette and keys
 
 The command palette (Ctrl K) lists the pages the person may reach, Work
-Centre, Inbox and Upload where composed, Cases, Photo capture where
-composed, Search, Tools and, for Administrators, Administration, filtered as
-they type, and always offers "Search Cases for {text}", which opens Search with
-the typed text. Arrow keys move the selection and Enter follows it.
+Centre, Inbox where composed, WhatsApp where a reader is configured, Upload
+where composed, Cases, Photo capture where composed, Search, Tools and, for
+Administrators, Administration, filtered as they type, and always offers
+"Search Cases for {text}", which opens Search with the typed text. Arrow keys move the selection and Enter follows it.
 
 | Key | Action |
 | --- | --- |
@@ -212,7 +221,11 @@ Europe/London, both to the instant of the read. All are office-wide.
 | New cases | Cases created in the window, Triage Cases excluded, as the New cases tab counts them; links to that tab when it is shown |
 | Sent to Engineer | Cases whose first entry into With Engineer falls in the window; a later return is not counted |
 | Reports sent | Reports whose earliest send falls in the window, each once. E-mail uses Outlook Sent time, falling back to when Pegasus first observed it if that time is absent; a report-sent mark uses the time it was marked. An Inspection + Audit Case's two reports count two even when one e-mail carried both. A re-send is not counted and there is no Re-send figure, and an initial report's send is not counted. Management Reports counts the same sends ([administration](administration.md)) |
-| E-mails received | Mailbox receipts; uploads and other channels are not counted |
+| E-mails received | Mailbox receipts; uploads, other channels and pictures [split off](image-intake.md#image-intake-records) an e-mail are not counted |
+
+On a phone (under 600px wide) the five counts take two short rows and Activity
+is drawn under the panel of tabs; read aloud and by keyboard it still follows
+Office queues.
 
 Each card reads on its own. A failed read shows the card's unavailable
 notice ("Activity is unavailable." for Activity) and no figure. A dismissal
@@ -221,15 +234,15 @@ changes no figure.
 ### The tabs
 
 Five tabs, in order: **New cases** (the default; `?tab=` omitted), **System
-Actions**, **AI Actions**, **Scheduled emails** and **Needs attention**, each with its count.
+Actions**, **AI Actions**, **Scheduled e-mails** and **Needs attention**, each with its count.
 
-**Scheduled emails** lists every outstanding booking for all casework staff,
+**Scheduled e-mails** lists every outstanding booking for all casework staff,
 including old bookings, independently of Mine. Its searchable, paged ledger
 shows Case, Subject, Owner (the person who booked it), Due, Status and Reason.
 Statuses are **Scheduled**, **Review required**, **Send outcome unknown** and
 **Sending**. The Owner is responsible and other casework staff can help. A
 booking stays until sent, cancelled or resolved; there is no Dismiss. If the
-list cannot be read it says **Scheduled emails are unavailable.**
+list cannot be read it says **Scheduled e-mails are unavailable.**
 
 - A tab is omitted when its section is empty: Needs attention when Office
   has no work and no filter is on (on Mine it stays, so Office is one click
@@ -242,6 +255,8 @@ list cannot be read it says **Scheduled emails are unavailable.**
 - The chosen tab travels in the address, so Refresh, F5 and the background
   refresh keep it. One search box in the panel head applies `q` to the
   active tab, on the server.
+- On a phone the tabs are one strip that scrolls sideways to the tab in view,
+  and every row is a card.
 
 ### Needs attention
 
@@ -288,7 +303,9 @@ any filter. **Find** narrows the scoped list by a case-insensitive match on
 the row's reference, title, detail (Principal, sender or instruction) and
 owner, before paging, and travels with every address on the page. **Clear
 filters** appears when a chip or term is on. A filter that matches nothing
-keeps the toolbar and says "No work matches these filters."
+keeps the toolbar and says "No work matches these filters." On a phone the
+chips fold behind a **Kinds** button, open while a chip is on; a refresh leaves
+them as they were.
 
 **The ledger** has the columns Next action (with the kind beneath),
 Record / detail (the reference links to the Case or the Unidentified item;
@@ -306,7 +323,9 @@ next action as a button, and an icon-only **Dismiss** named "Dismiss
   empty group is not drawn. Order is due instant (earliest first, undated
   last), then received, then reference.
 - Due reads in words ("2 days overdue", "Due today", "Due tomorrow", "Due
-  Fri", "Due 24 Sep"); Received is the age ("3 d ago"). An urgent Case shows
+  Fri", "Due 24 Sep"); Received is the age ("3 d ago"). On
+  Held, Review, Unassigned and With Engineer rows it runs from the Case's
+  Instruction date; every other row has its own time. An urgent Case shows
   **Urgent** on its Work Centre rows. The marker does not reorder rows, so due
   dates still decide the order.
 - The list is paged at 50: "Page {n} of {N} · earliest due first", with
@@ -442,10 +461,10 @@ whose choices are Search's and Unassigned. A filter in use is highlighted, and
 **Clear** removes all of them. Results update in place and keep the Find field
 mounted, preserving its current text and selection while staff type.
 
-**Order.** Every list starts newest received first. In the Case queues each
+**Order.** Every list starts newest received first, a Case queue by Instruction date. In the Case queues each
 heading sorts its column (`sort=`, `dir=`), both ways; only the sorted heading
 shows a direction. A first press sorts text A to Z and Due soonest first;
-Received starts newest first. Engineer sorts by the words the row shows, so an
+Instruction date, Created date and Last Update start newest first. Engineer sorts by the words the row shows, so an
 account that no longer resolves sorts as "Former staff". A Case without a value
 for the sorted column comes last either way. Held sorts State by review date; Queries puts the Held
 Cases with a review date before those reading Query, and the other way round.
@@ -453,6 +472,14 @@ Missing orders the 100 Not ready Cases the queue read, which under that sort
 are the newest. Under any other sort Not ready reads the first 100 in that
 order. Triage and Unassigned Images keep their order and have plain headings.
 An unknown `sort`, `dir` or `engineer` value answers Not found.
+
+**On a phone** the open queue is one line with its count, which opens the
+others. A row is a card with its headings as captions, so a list beside the
+filters, spoken as "Sort", offers the same columns: choosing one gives that
+column's first direction, and the arrow turns it round. The arrow is spoken with
+the column and the order the list is in ("Sort Instruction date, descending"). Both keep
+the queue and its filters and, like a heading, start at page 1. A press on a card
+opens the row and its reference opens the Case, as in the table.
 
 The rail keeps Principal and, where the next queue has that column, the sort.
 Find and Engineer stay with their queue. Sorting, filtering and paging close
@@ -490,7 +517,8 @@ the open row.
 
 **Rows.** Each queue keeps its own row shape:
 
-- a Case row: Case/PO, registration, claimant, Principal, received, due,
+- a Case row: Case/PO, registration, claimant, Principal, Instruction date,
+  Created date, due,
   Last Update, the latest stage move, assignment or staff note ([cases](cases.md#last-update)), then Missing (Not ready), the Engineer (With Engineer, "Unassigned" when
   none) or the state (Queries and Held; Review has no State column).
   "Editing · name" stands under the Case/PO while a staff edit lease is
@@ -538,7 +566,7 @@ full Case**.
 
 `/Search` is the advanced search. Its filters are Case or reference,
 Registration, Claimant, Claim reference, Principal (a select), Case stage,
-Engineer (a select), Received from and to, and Origin, with Search and
+Engineer (a select), Instruction date from and to, and Origin, with Search and
 Clear.
 
 - **Case or reference**, which also takes the utility bar search box's and
@@ -565,7 +593,8 @@ Clear.
 - A matching Case that has its Audit, Inspection + Audit or standalone
   Audit, is listed as two entries: `{Case/PO}`, opening its
   [primary view](case-workspace.md#inspection-and-audit-views), and its
-  [Audit reference](cases.md#create-audit), opening its Audit view. Paging counts Cases, so a page may hold more
+  [Audit reference](cases.md#create-audit), opening its Audit view. An undone
+  Audit leaves the Case/PO entry alone. Paging counts Cases, so a page may hold more
   entries than its size.
 - A Triage Case is found by its `t.` Case/PO or registration; its row shows
   the Triage state and opens the Triage Case page.

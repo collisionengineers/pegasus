@@ -91,13 +91,13 @@
                 <span asp-validation-for="EngineerId" class="field-validation-error"></span>
             </div>
             <div class="field">
-                <label for="search-from-date">Received from</label>
+                <label for="search-from-date">@OperatorLabels.Search.InstructionDateFrom</label>
                 <input id="search-from-date" name="fromDate" type="date"
                        value="@Model.FromDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)" />
                 <span asp-validation-for="FromDate" class="field-validation-error"></span>
             </div>
             <div class="field">
-                <label for="search-to-date">Received to</label>
+                <label for="search-to-date">@OperatorLabels.Search.InstructionDateTo</label>
                 <input id="search-to-date" name="toDate" type="date"
                        value="@Model.ToDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)" />
                 <span asp-validation-for="ToDate" class="field-validation-error"></span>

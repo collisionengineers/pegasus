@@ -1080,7 +1080,7 @@ const R = {
       <h1>Thanks, that’s everything</h1>
       <p class="lede">${regShown()?'The photos of '+esc(regShown()):'Your photos'} are with our engineering team.</p>
       <p class="m6-10"><strong>What happens next</strong></p>
-      <ol class="nextsteps"><li><b>An engineer reviews the photos</b><span>We check everything you’ve sent.</span></li><li><b>We’ll be in touch if we need anything else</b><span>Usually by text or email.</span></li>${who?`<li><b>${who}</b></li>`:''}</ol>
+      <ol class="nextsteps"><li><b>An engineer reviews the photos</b><span>We check everything you’ve sent.</span></li><li><b>We’ll be in touch if we need anything else</b><span>Usually by text or e-mail.</span></li>${who?`<li><b>${who}</b></li>`:''}</ol>
       <div class="later">${ICON.camera}<span><b>Forgot something?</b> ${startedHere?'Open the link again and enter the same registration to send more photos for this vehicle.':'Open the same link again to send more photos for this vehicle.'}</span></div>
       <p class="hint mt14">${nPhotos(photosSent())} · ${new Date().toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short'})}. You can close this page now.</p>
     </div>`;

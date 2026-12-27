@@ -124,7 +124,7 @@ public sealed record UnidentifiedQueueRow(
     UnidentifiedReasonCode ReasonCode,
     string? ResolutionReason)
 {
-    /// <summary>When the item last became Open: registered, or reopened after it was resolved.</summary>
+    /// <summary>When the item was last reopened after it was resolved; null when it is still in its first opening.</summary>
     public DateTimeOffset? OpenedAtUtc { get; init; }
 
     /// <summary>The source channel of the item's receipt or submission group; absent only when its origin is unavailable.</summary>
@@ -291,7 +291,14 @@ public sealed record ResolveUnidentifiedRequest(
     UnidentifiedResolutionTargetKind TargetKind,
     string TargetId,
     string? TargetReference,
-    DateTimeOffset ResolvedAtUtc);
+    DateTimeOffset ResolvedAtUtc)
+{
+    /// <summary>
+    /// The token of the item's edit scope, which a member of staff or the Automation Actor holds
+    /// for the change. Null when the system itself records where the material went, which takes none.
+    /// </summary>
+    public string? EditLeaseToken { get; init; }
+}
 
 public sealed record ReopenUnidentifiedRequest(
     Guid UnidentifiedItemId,
@@ -299,7 +306,11 @@ public sealed record ReopenUnidentifiedRequest(
     ActionActor Actor,
     string OperationKey,
     string Reason,
-    DateTimeOffset ReopenedAtUtc);
+    DateTimeOffset ReopenedAtUtc)
+{
+    /// <inheritdoc cref="ResolveUnidentifiedRequest.EditLeaseToken" />
+    public string? EditLeaseToken { get; init; }
+}
 
 public sealed record UnidentifiedRegisterResult(UnidentifiedItem Item, bool IsReplay);
 
@@ -810,7 +821,11 @@ public sealed record CloseUnidentifiedRequest(
     ActionActor Actor,
     string OperationKey,
     string Reason,
-    DateTimeOffset ClosedAtUtc);
+    DateTimeOffset ClosedAtUtc)
+{
+    /// <summary>The token of the item's edit scope the closure is made under.</summary>
+    public string? EditLeaseToken { get; init; }
+}
 
 public interface ICloseUnidentified
 {
@@ -844,7 +859,10 @@ public sealed class CloseUnidentified(IResolveUnidentified resolve) : ICloseUnid
                 UnidentifiedResolutionTargetKind.Closed,
                 ClosedTargetId,
                 TargetReference: null,
-                request.ClosedAtUtc),
+                request.ClosedAtUtc)
+            {
+                EditLeaseToken = request.EditLeaseToken
+            },
             cancellationToken);
     }
 }

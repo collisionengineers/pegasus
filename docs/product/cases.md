@@ -91,8 +91,10 @@ type holds Original engineer report.
   name too). Missing detail or images do not stop allocation; they keep the
   Case Not ready. A manual-upload proposal reserves nothing until accepted.
   Material that cannot become a Case is [intake](intake.md)'s.
-- **Fixed.** Pegasus never changes or reuses a Case/PO or an Audit
-  reference. A Created in error Case keeps its reference.
+- **Fixed.** Pegasus never changes or reuses a Case/PO. A Created in
+  error Case keeps its reference. An Audit reference belongs only to its
+  Case and is used again only there: an Audit undone before its report is
+  sent and then created again has the same reference ([Undo audit](#undo-audit)).
 - **Principal code replaced** ([principals](principals.md)): the new code
   continues the same sequence for the rest of that year; later years start
   at `001`. The old code is deactivated for good; both stay on record.
@@ -133,7 +135,7 @@ keep what they recorded.
 - Identity (Principal, Case/PO, type, Audit reference), fixed at
   allocation.
 - Source links, origin and, per work, typed Case data (Principal, claimant,
-  claim, vehicle, accident, instruction with received date and VAT status,
+  claim, vehicle, accident, instruction with Instruction date and VAT status,
   inspection) with provenance ([intake](intake.md)).
 - Its own copy of its accepted parties and inspection address, never
   rewritten by directory edits ([contacts-and-access](contacts-and-access.md)).
@@ -144,7 +146,7 @@ A Case is never deleted; its identity and history survive every outcome.
 Pegasus imports no predecessor Cases or application data (reference register
 data may be loaded) and invents no historical Cases from old mail.
 
-### Received date
+### Instruction date
 
 The day the Case was received, Europe/London: its instruction's receipt, or its
 creation when staff create it directly.
@@ -152,13 +154,11 @@ creation when staff create it directly.
 - Staff may change it on the Case
   ([case-workspace](case-workspace.md#case-details)), and History records the
   change as for other Case data.
-- Everything that gives a Case's Received date takes the changed one: the Case
-  record, the lists with their received filters and order, Work Centre, a
-  Contact's latest Case, the Case list report's Instructed date, the Case export's
+- Everything that gives a Case's Instruction date takes the changed one: the Case
+  record, the lists with their Instruction date filters and order, Work Centre, a
+  Contact's latest Case, the Case list spreadsheet, the Case export's
   `Instruction Date`, the date the report says instructions were received, and
   the Automation tools' Case search and reads.
-- The Case list spreadsheet shows Received as Instructed date beside a Created
-  date no edit changes, and filters by Created date.
 - The Case's WhatsApp tab still starts a contact's messages from when the Case
   was in fact received: a changed date is for display and the report only.
 - A change marks stale every generated report of the Case that prints it, the
@@ -167,14 +167,24 @@ creation when staff create it directly.
   ([administration](administration.md)).
 - Changing it moves neither the Inspection date nor Due by.
 
+### Created date
+
+The day the Case's instruction arrived, Europe/London, or the Case's creation day
+when staff create it directly.
+
+- No edit changes it: it is the Instruction date until staff set another, and
+  stays when they do.
+- The Case page shows it read-only, the Case queues in a column that sorts, and
+  the Case list spreadsheet beside the Instruction date and as its date filter.
+
 ### Inspection date
 
 The date the report says the damage was assessed, held per work.
 
 - A new Inspection or Inspection + Audit Case's Inspection date is the date it
-  was received (its Received date, Europe/London), for every Principal and by
+  was received (its Instruction date, Europe/London), for every Principal and by
   every route, in place of any date its instruction gives.
-- A standalone Audit's is the date of its original report, never the Received
+- A standalone Audit's is the date of its original report, never the Instruction
   date. Where that report is read
   ([Original report](case-workspace.md#original-report)) its date replaces the
   instruction's; until then it is the date the instruction states, or blank
@@ -254,7 +264,12 @@ received item; creation from a received item is [intake](intake.md)'s.
 **Cleared once.** Supplying the last required field completes the
 instruction, including when it comes from a photo link, a vehicle capture
 or a registration supplied by linking images. Clearing a field later does
-not reopen it. Complete images stay complete.
+not reopen it. Complete images stay complete, with one exception: removing
+the last image file from a Case in Review with no Engineer marks its images
+incomplete, and readiness applies as for any Case without images: where
+images are required it returns to Not ready with Images missing and a chase
+scheduled, shown by the removal's own History line. Any other Case stays
+where it is.
 
 **The vehicle gate.** A Case entering Review needs its registration, make,
 model and mileage whatever the switches say, even if it has already met
@@ -378,7 +393,7 @@ unlink and garage authorisation undo do not count.
 
 The date is the office day and month, with the year when it differs from the
 current office year. Hovering shows the full office date and time. The column
-appears on every Case queue, is not sortable, and is absent from Triage and
+appears on every Case queue, sorts by that date and time in both directions, and is absent from Triage and
 Unassigned Images.
 
 On **With Engineer**, an open scheduled report is shown above the Last Update
@@ -596,6 +611,41 @@ In one operation, under the lease and current version, it:
 A replay creates no second Audit; an edit prepared before it is refused as
 stale. Each Audit work bills its own fee.
 
+### Undo audit
+
+Anyone who may change Case data can undo the Audit that Create audit added,
+before its report is sent. Undo needs a reason, the id of that Audit's work,
+the current Case version and its edit lease. It is unavailable while Held,
+Report sent, closed or archived. A standing send, mark or operation that can
+still send that report, even as the second attachment, prevents Undo. A
+failed or cancelled send leaves the choice open.
+
+Undo records "Audit {reference} undone by {name}" and the reason. The
+primary work resumes its previous stage and, if Not ready, its chase
+standing and reason; in any other stage nothing is chased. The history of an
+Audit created before that standing was kept does not hold it: such a Case is
+chased again at the usual interval from the Undo. The primary work's own Sent
+evidence or current mark, including one added since Create audit, puts it at
+Report sent. If its earlier mark or evidence no longer stands it returns
+from Report sent to With Engineer.
+
+If an unsent primary report left out parts because the Audit followed it,
+Undo stales it. If it was deliverable Undo also presses Generate report for
+the primary work, so the report carries every part again; a failed press
+leaves the Audit undone and the old report stale. A primary report that has
+been sent or may have left is kept as issued. If a send that was Sending at
+Undo later definitively fails and no other send evidence counts, that report
+goes stale. A second Create audit reads the report afresh.
+
+The undone work, with whatever was saved on it, leaves the views, queues,
+reports and sends, and bills no fee. History, the inactive work and filed
+bytes remain. Retrying one of its reports finishes filing bytes already
+recorded for it, and is refused where there are none. A Glass's session made
+on it is not resumed ([estimates](estimates.md#audits)). Creating again
+starts a new work from the primary with the same reference and
+[folder](documents.md#folders). A replay of any create or undo returns that
+operation's original result. An old dialog cannot undo a later Audit.
+
 ## Garage authorisation & invoice Audits
 
 1. **The garage's estimate.** Entering Review also needs a confirmed
@@ -659,7 +709,7 @@ mileage to the [mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-
 | Principal cancelled | Close case | Yes |
 | Collision Engineers rejected | Close case | Yes |
 | Created in error | Correct principal | Never |
-| Source email unlinked | Unlinking the e-mail whose acceptance created the Case ([intake](intake.md)) | Yes |
+| Source e-mail unlinked | Unlinking the e-mail whose acceptance created the Case ([intake](intake.md)) | Yes |
 
 Each reads **Closed**. The disposition and reason are in the history, whose
 line is the event's expansion, for example "Case closed collision engineers
@@ -810,8 +860,9 @@ the Case, each file the reader passed over gets its own line, in the words
 | With Engineer | Report sent | Report Sent evidence linked or report marked sent |
 | Report sent | With Engineer | Return to Engineer |
 | With Engineer, Report sent | Review | Return to Review |
-| Not ready, Review, With Engineer, Report sent | With Engineer | Create audit (Inspection + Audit, or Original engineer report standalone Audit, once) |
+| Not ready, Review, With Engineer, Report sent | With Engineer | Create audit (Inspection + Audit, or Original engineer report standalone Audit; one Audit at a time) |
+| Not ready, Review, With Engineer | Primary work's standing | Undo audit (reason), before the Audit's report is sent |
 | Not ready, Review, With Engineer, Held | Principal cancelled, Collision Engineers rejected | Close case |
-| Any open state | Created in error; Source email unlinked | Correct principal; unlinking the e-mail that created the Case |
+| Any open state | Created in error; Source e-mail unlinked | Correct principal; unlinking the e-mail that created the Case |
 | Closed (not Created in error), not archived | Chosen stage | Return to work |
 | Closed | Archived | Archive |

@@ -538,6 +538,24 @@ public sealed class CaseWorkspaceScriptContractTests
     }
 
     /// <summary>
+    /// The registration question opens as the mouse goes down on Look up DVLA
+    /// &amp; MOT, so the browser gives the button no click: let go over the
+    /// button, the lookup is submitted and waits for the answer. The browser
+    /// check in scripts/Test-CasePageBrowser.mjs shows the behaviour.
+    /// </summary>
+    [Fact]
+    public void ALookupPressedFromAChangedRegistrationWaitsForTheQuestion()
+    {
+        var script = WorkspaceScript().ReplaceLineEndings("\n");
+
+        Assert.Contains(
+            "event.target.closest('[data-vehicle-lookup] button[type=\"submit\"]')", script, StringComparison.Ordinal);
+        Assert.Contains(
+            "if (!button || !registrationAsked || event.button !== 0) { return; }", script, StringComparison.Ordinal);
+        Assert.Contains("button.form.requestSubmit(button);", script, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// A section showing another's value follows a save (operator, 7 October 2026):
     /// a landed commit asks for a catch up, which runs once nothing waits on the
     /// queue, so Done or a link away reads nothing extra first. Files and Notes stay
@@ -890,6 +908,28 @@ public sealed class CaseWorkspaceScriptContractTests
             "if (next.querySelector('[data-lands-on-first-report]')) { next.submit(); return; }", StringComparison.Ordinal);
         var posted = proceed.IndexOf("submitInPlace(next, button);", StringComparison.Ordinal);
         Assert.True(queued >= 0 && loaded > queued && posted > loaded);
+    }
+
+    /// <summary>
+    /// Create audit opens the Audit. A page left on the first report's view by
+    /// an Undo still names that view in its address, its section links and
+    /// Refresh, which a redraw keeps.
+    /// </summary>
+    [Fact]
+    public void CreateAuditDropsTheFirstReportsViewFromThePage()
+    {
+        var root = RepositoryRoot.Find();
+        var script = File.ReadAllText(Path.Combine(root, "src", "Pegasus.Web", "wwwroot", "js", "case-workspace.js"));
+        Assert.Contains("if (form.hasAttribute('data-create-audit-form')) { startOnTheAudit(); }", script, StringComparison.Ordinal);
+        var start = FunctionBody(script, "    function startOnTheAudit() {", "    ");
+        Assert.Contains("url.searchParams.delete('view');", start, StringComparison.Ordinal);
+        Assert.Contains("[data-section-link]", start, StringComparison.Ordinal);
+        Assert.Contains("[data-refresh-field=\"view\"]", start, StringComparison.Ordinal);
+        Assert.Contains(
+            "asp-page-handler=\"CreateAudit\" data-create-audit-form",
+            File.ReadAllText(Path.Combine(
+                root, "src", "Pegasus.Web", "Pages", "Cases", "Shared", "_CaseDialogs.cshtml")),
+            StringComparison.Ordinal);
     }
 
     /// <summary>

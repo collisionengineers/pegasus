@@ -472,8 +472,12 @@ Where a change belongs:
   role; each request re-checks the security stamp, lifetime and enabled
   state from a cached read that account writers evict. Sign-in is rate
   limited per client address, with no limit shared across clients and no
-  lockout. **Why.** The business needs its own accounts, a changed account
-  loses access at once, and no attacker can lock staff out.
+  lockout. In Production the client address is the last `X-Forwarded-For`
+  entry, the one the App Service front end appends: forwarded headers are
+  applied once per request, whether or not the host image turns them on, so
+  an address the caller sends is never used. **Why.** The business needs its
+  own accounts, a changed account loses access at once, and no attacker can
+  lock staff out.
 - **Decision.** The Automation MCP is one server at `/mcp` (the MCP C# SDK)
   with an OpenIddict server and nine scopes; `tools/list` shows only what
   the token allows, every call re-checks its scope, and any enabled member of

@@ -206,7 +206,7 @@ internal sealed class EfPrincipalCaseReadStore(
                         VehicleRegistration: CaseDataFieldValues.Accepted(list, CaseDataFieldNames.VehicleRegistration));
                 });
 
-        var workKinds = await db.CaseWorks.AsNoTracking()
+        var workKinds = await db.ActiveCaseWorks.AsNoTracking()
             .Where(work => EF.Parameter(requestedIds).Contains(work.CaseId))
             .Select(work => new { work.Id, work.Kind })
             .ToDictionaryAsync(work => work.Id, work => CaseWorkKinds.Parse(work.Kind), cancellationToken);

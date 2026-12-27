@@ -57,8 +57,20 @@ settings ([administration](administration.md)).
 - The Inbox copy of a mailbox's own e-mail (staff put desk@ in To or Cc of
   desk@'s own reply, say) is dropped only when the mailbox is also Outgoing,
   because its Sent copy is the record, and each drop writes one log line. On an
-  Incoming-only mailbox that copy goes to intake like any other e-mail.
+  Incoming-only mailbox that copy goes to intake like any other e-mail. A
+  staff forward from one approved mailbox into another is unaffected.
 - desk@, info@ and engineers@ are the ordinary intake mailboxes.
+  instructions@ takes staff forwards of Principal mail from them, a temporary
+  route until those three are fully switched on; copies of replies staff send
+  also arrive there. Its forwards are
+  recognised per message from the message's own recipients: a message from a
+  Collision Engineers address is a staff forward only when the mailbox it
+  arrived in is in its own To. A staff message that names the mailbox only in
+  Cc or Bcc, To holding someone else (a reply sent in Outlook and copied to
+  instructions@ to log it), is our own message: it shows as sent by its staff
+  sender with its whole text, and nothing calls it forwarded. Forwards are
+  answered from the mailbox that forwarded them
+  ([reports-and-sending](reports-and-sending.md)).
 - The Brego valuation account's mailbox is read only for Brego's sign-in
   mail and is not an approved mailbox
   ([vehicle-checks-and-valuations](vehicle-checks-and-valuations.md)).
@@ -224,6 +236,9 @@ recipients, attachments and times are evidence, not identity.
 - A thread is evidence only: the conversation id, `In-Reply-To` and
   `References` help classify and correlate, but a thread never reaches into
   another mailbox or fetches an unretained item.
+- Until a message has yielded its original effective sender, the Inbox shows
+  it as Processing. It never shows the forwarding desk as the sender and then
+  swaps it.
 
 ## Mail categories
 
@@ -333,6 +348,10 @@ backfilled. Sent Items and Deleted Items are not Inbox scopes.
   stored value and the Automation code stay `correspondence`. Once the Vehicle
   images record merges into (or stands linked to) a Case, the row follows that
   Case.
+- On a phone (under 600px wide) a row is a card: sender and Principal with the
+  date and time, the subject on up to two lines, the Response Needed or Replied
+  tag, the first words, Type, then the Case beside Reply and Dismiss. The list
+  scrolls with the page.
 - Rows show the retained read or unread state; the workspace never changes
   it.
 - Lists are paged, never infinite. Filters, page and open message survive
@@ -363,7 +382,7 @@ A received message may carry one tag, on its row after the attachment count
 and in the message's context bar. It is separate from the category and from
 read state.
 
-**Response Needed** shows while the message waits for an answer. Either of
+**Response Needed** shows while the message waits for an answer. Any of
 these sets it:
 
 - A template that asks for an answer: QDOS's Triage request, its
@@ -371,21 +390,25 @@ these sets it:
   ([QDOS](../principal-profiles/qdos.md)). Pegasus marks these as it reads
   the message; an automatic reply is never marked.
 - The classifier agent, or the Automation Actor, judging that the sender is
-  waiting for an answer from us ([automation](automation.md)). Staff have no
-  control that adds it.
+  waiting for an answer from us ([automation](automation.md)).
+- A member of staff who works Cases, with **Add Response Needed** on the Inbox
+  row or in the message's context bar. No reason is asked. It is offered on a
+  received message that shows no tag and has not been answered.
 
-Its x removes it. Any member of staff who works Cases may use it, it goes for
-everyone, and it never returns on that message. A later e-mail in the same
-thread has its own tag.
+Its x removes it. Any member of staff who works Cases may use it, and it goes
+for everyone. The templates, the classifier agent and the Automation Actor
+never set it on that message again; a member of staff may add it again while
+the message is unanswered. A later e-mail in the same thread has its own tag.
 
 **Replied** takes its place once the message is answered. It shows only where
 Response Needed was: a message that never had it, or whose tag was removed with
-the x, shows neither. Replied has no x. A message is answered when either of
-these is true:
+the x and not added again, shows neither. Replied has no x. A message is
+answered when either of these is true:
 
 - A Sent item Pegasus retains from an approved mailbox names it in
   `In-Reply-To` or `References` and is addressed, To or Cc, to the person who
-  wrote it: its From or Reply-To.
+  wrote it: its From or Reply-To, or the original sender of a staff forward.
+  A reply to the original of a staff forward answers the forward too.
 - A Pegasus Reply or Reply all on it has been observed Sent. A report send
   counts whoever it is addressed to; any other send must go to the person who
   wrote.
@@ -403,7 +426,8 @@ classification, association, read state, Case state or custody.
 
 - **Head.** The subject, a context bar with Case, Type and Query, and the
   message's outcome said once beside its Case. Previous and Next move
-  through the list and are disabled at its ends.
+  through the list and are disabled at its ends. On a phone the buttons are
+  one line above the subject, which is shown whole.
 - **No Case Found.** In the dialog and on the full page, the opened message
   shows one stored reason beside Case and Type. The first that applies wins,
   in order of failed Case creation, sender refusal, unsuccessful search for
@@ -415,6 +439,8 @@ classification, association, read state, Case state or custody.
   Sent. The opened message is unfolded with its files under it; every other
   message is one line that unfolds in place without a request. A reply sent
   from another mailbox is not joined.
+- A staff forward names its original sender; the member of staff who
+  forwarded it sits with the recipients.
 - **Quoted messages.** A message quoted inside an e-mail is taken out of its
   text. One Pegasus also retains is not repeated; one it does not retain is a
   folded row of its own, marked Quoted, which opens as text and keeps its
@@ -426,7 +452,8 @@ classification, association, read state, Case state or custody.
   wherever it has formatting. A small icon button switches it to plain text
   (exactly what intake read) and back. The formatted view is made on each
   view and not stored. It shows the sender's own words, cut at the first
-  quoted message, or the whole e-mail where no cut is found. It runs in a frame that runs no script,
+  quoted message (for a staff forward, the forwarded message), or the whole
+  e-mail where no cut is found. It runs in a frame that runs no script,
   submits no form and loads nothing but pictures; scripts, forms, frames,
   embedded objects and refreshes are removed first. Links open a new tab,
   and pictures on the sender's servers load.
@@ -480,8 +507,10 @@ Case allows the act) and a Decided line. The menu holds no Case / PO field.
 Case, with everything it offers ([case-workspace](case-workspace.md) owns the
 Case page). An act taken there leaves the operator on the Case; Previous and
 Next walk that section's messages; Reply, Reply all and Forward open the
-composer in place with that Case chosen. While the Case is being edited on
-that page, the dialog offers no Link, Change or Unlink for it.
+composer in place with that Case chosen and the conversation beside it, and
+an accepted send closes the dialog
+([reports-and-sending](reports-and-sending.md#after-a-send)). While the Case is
+being edited on that page, the dialog offers no Link, Change or Unlink for it.
 
 **On Vehicle images or Unidentified.** The subject under
 [Correspondence](image-intake.md#the-two-record-pages) opens this dialog
@@ -490,8 +519,9 @@ the record still opens the Inbox. That shortcut and Unidentified's
 Request again or Reply apply to mailbox mail only.
 
 A write from the dialog returns to the record's tab and reopens the
-message with its result, including a failed send. Dismiss returns to the
-tab with the message shut. Request again and Reply from Files return to
+message with its result, including a failed send. An accepted send
+([reports-and-sending](reports-and-sending.md#after-a-send)) and Dismiss return
+to the tab with the message shut. Request again and Reply from Files return to
 Files. Pegasus checks that the staff member can read the record and the
 message is its original before returning there. An unchecked destination
 falls back to the Inbox.
@@ -561,6 +591,17 @@ instruction tidy.
   request e-mail a Triage Case was opened from) that Pegasus held when the
   send was prepared and that sit in a mailbox a move may run in. A
   dismissed message is among them. Mail arriving after the send stays.
+- A staff forward held in instructions@, or in the hosted test instance's
+  own mailbox, takes its original with it, linked to the Case or not: the one
+  message it was made from (its `In-Reply-To`, else the last of its
+  `References`). Earlier messages of that thread go only when themselves
+  linked to the Case.
+- Where Pegasus holds no copy of the original, the Worker finds it in the
+  forwarding mailbox by that Message-ID, in whatever folder, and moves it,
+  provided a move may run in that mailbox. Its Sent Items copy is left.
+- An original that stands linked to another Case is left as that Case's open
+  work; it goes with a ticked send on that Case.
+- A forward sent as an attachment names no original, so it is moved alone.
 - A retained message whose stored identity no longer resolves is looked up in
   its mailbox by the Message-ID Pegasus retained, in whatever folder. Found
   in Deleted Items it counts as already moved; found elsewhere it is moved; it

@@ -87,6 +87,20 @@
             <span class="mail-context-sep" aria-hidden="true">·</span>
             <span class="status status--green" data-response-tag>@OperatorLabels.Inbox.Replied</span>
         }
+        else if (summary.OffersResponseNeeded)
+        {
+            <span class="mail-context-sep" aria-hidden="true">·</span>
+            <form method="post" asp-page-handler="AddResponseNeeded" asp-route-id="@summary.Id" class="response-tag"
+                  asp-route-mailbox="@Model.MailboxFilter" asp-route-folder="@Model.FolderFilter"
+                  asp-route-pageNumber="@Model.PageRouteValue" asp-route-search="@Model.SearchTerm"
+                  asp-route-queue="@Model.QueueFilter" asp-route-sort="@Model.SortRouteValue" asp-route-dir="@Model.SortDirectionRouteValue"
+                  asp-route-dialog="@(Model.InDialog ? "true" : null)"
+                  asp-route-returnImages="@(Model.ReturnRecord?.ImageIntakeId)" asp-route-returnItem="@(Model.ReturnRecord?.UnidentifiedItemId)"
+                  asp-route-returnCase="@Model.ReturnCase" asp-route-returnSection="@Model.ReturnSectionRouteValue">
+                <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+                <button type="submit" class="btn btn--small" data-busy-label="@OperatorLabels.Busy.Adding">@OperatorLabels.Inbox.AddResponseNeeded</button>
+            </form>
+        }
     </div>
 }
 

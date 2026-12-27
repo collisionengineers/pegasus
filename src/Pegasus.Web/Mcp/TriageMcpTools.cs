@@ -7,6 +7,7 @@ using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Triage;
+using Pegasus.Core.Workflow;
 
 namespace Pegasus.Web.Mcp;
 
@@ -248,7 +249,7 @@ internal sealed class TriageMcpTools(
         [Description("The instruction Case identifier.")] Guid instructionCaseId,
         [Description("Link or Unlink.")] string action,
         [Description(VersionDescription)] long expectedTriageVersion,
-        [Description("The instruction Case version the caller observed; a stale value fails closed.")] long expectedCaseVersion,
+        [Description("The instruction Case version the caller observed; a stale value fails closed unless the write runs under an edit lease already held.")] long expectedCaseVersion,
         [Description(ReasonDescription)] string reason,
         [Description(AutomationToolText.OperationKey)] string operationKey,
         [Description(HeldLeaseDescription)] string? editLeaseToken = null,
@@ -340,18 +341,18 @@ internal sealed class TriageMcpTools(
     }
 
     [McpServerTool(Name = "pegasus_triage_note_add", Title = "Add Triage note", ReadOnly = false, Destructive = false, Idempotent = true, OpenWorld = false, UseStructuredContent = true)]
-    [Description("Adds a note to the Triage's permanent history, as a member of staff adds one: append-only, recorded under whom this connection acts as, never edited or replaced; a correction is another note. At most 500 characters.")]
+    [Description("Adds a note to the Triage's permanent history, as a member of staff adds one: append-only, recorded under whom this connection acts as, never edited or replaced; a correction is another note. It needs no edit lease and leaves the Triage's version as it is, so it is taken while somebody edits the Triage. At most 500 characters.")]
     public Task<TriageDetailToolResult> AddNoteAsync(
         [Description(TriageIdDescription)] Guid caseId,
         [Description(VersionDescription)] long expectedVersion,
         [Description("The note text, at most 500 characters.")] string note,
         [Description(AutomationToolText.OperationKey)] string operationKey,
-        [Description(LeaseDescription)] string? editLeaseToken = null,
+        [Description("Not needed: a note takes no edit lease.")] string? editLeaseToken = null,
         CancellationToken cancellationToken = default) =>
         MutateAsync("pegasus_triage_note_add", caseId, expectedVersion, operationKey, editLeaseToken,
-            (actor, key, token) => addNote.ExecuteAsync(new(caseId, expectedVersion, actor, key, note) { EditLeaseToken = token }, cancellationToken),
+            (actor, key, _) => addNote.ExecuteAsync(new(caseId, expectedVersion, actor, key, note), cancellationToken),
             cancellationToken,
-            async (actor, key) => await addNote.FindReplayAsync(new(caseId, expectedVersion, actor, key, note), cancellationToken) is not null);
+            leased: false);
 
     private async Task<TriageDetailToolResult> MutateAsync(
         string tool,
@@ -362,7 +363,8 @@ internal sealed class TriageMcpTools(
         Func<ActionActor, string, string, Task> action,
         CancellationToken cancellationToken,
         Func<ActionActor, string, Task<bool>>? hasReplay = null,
-        Func<ActionActor, string, Task>? validate = null)
+        Func<ActionActor, string, Task>? validate = null,
+        bool leased = true)
     {
         return await auditor.CallAsync(tool, AutomationMcpAuditor.Resource(caseId), operationKey,
             async (context, key) =>
@@ -375,11 +377,16 @@ internal sealed class TriageMcpTools(
                     await validate(context.Actor, key);
                 }
 
-                if (!string.IsNullOrWhiteSpace(editLeaseToken)
+                if (!leased)
+                {
+                    await action(context.Actor, key, string.Empty);
+                }
+                else if (!string.IsNullOrWhiteSpace(editLeaseToken)
                     || hasReplay is null
                     || !await hasReplay(context.Actor, key))
                 {
-                    await leases.RunTriageAsync(
+                    await leases.RunScopeAsync(
+                        EditScopeKind.Triage,
                         caseId,
                         expectedVersion,
                         editLeaseToken,

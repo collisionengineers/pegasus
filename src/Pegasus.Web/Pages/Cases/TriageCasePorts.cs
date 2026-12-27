@@ -29,7 +29,7 @@ public sealed record TriageCasePorts(
     ISearchCases SearchCases,
     ILinkTriageCase LinkCase,
     IUnlinkTriageCase UnlinkCase,
-    IEditScopeLeases EditScopes,
+    Pegasus.Web.Presentation.RecordEditSession Editing,
     Pegasus.Web.Presentation.OneCommandEdit OneCommandEdit,
     IGetIntake GetIntake,
     IDescribeCaseEditAuthorityHolder DescribeEditAuthorityHolder,
@@ -40,4 +40,5 @@ public sealed record TriageCasePorts(
     IStaffMailSend? StaffMailSend = null,
     IApprovedMailboxStore? ApprovedMailboxes = null,
     IStaffMailAttachmentResolver? AttachmentResolver = null,
-    ICaseInstructionEmailQueries? CaseInstructions = null);
+    ICaseInstructionEmailQueries? CaseInstructions = null,
+    IRenderMailAsSent? AsSentRenderer = null);

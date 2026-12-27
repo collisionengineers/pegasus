@@ -374,7 +374,7 @@ public sealed class TriageQueuesWebTests
         Assert.True(start >= 0, $"{reference} is not listed With Engineer.");
         var row = html[start..html.IndexOf("</tr>", start, StringComparison.Ordinal)];
         Assert.Contains(
-            $"<td><span class=\"cases-quiet\">{Pegasus.Web.Presentation.OperatorLabels.CaseWorkspace.Unassigned}</span></td>",
+            $"<td data-label=\"Engineer\"><span class=\"cases-quiet\">{Pegasus.Web.Presentation.OperatorLabels.CaseWorkspace.Unassigned}</span></td>",
             row,
             StringComparison.Ordinal);
     }
@@ -461,15 +461,23 @@ public sealed class TriageQueuesWebTests
                 $"closed-unidentified:{Guid.NewGuid():N}",
                 now),
             CancellationToken.None);
-        await services.GetRequiredService<ICloseUnidentified>().ExecuteAsync(
-            new(
-                closed.Item.Id,
-                closed.Item.Version,
-                StaffActor(),
-                $"close-unidentified:{Guid.NewGuid():N}",
-                "No further action is required.",
-                now),
-            CancellationToken.None);
+        await RecordEditTestDriver.EditOnceAsync(
+            services,
+            EditScopeKind.Unidentified,
+            closed.Item.Id,
+            StaffActor(),
+            token => services.GetRequiredService<ICloseUnidentified>().ExecuteAsync(
+                new(
+                    closed.Item.Id,
+                    closed.Item.Version,
+                    StaffActor(),
+                    $"close-unidentified:{Guid.NewGuid():N}",
+                    "No further action is required.",
+                    now)
+                {
+                    EditLeaseToken = token
+                },
+                CancellationToken.None));
 
         var unidentified = services.GetRequiredService<IUnidentifiedStore>();
         Assert.Equal(1, await services.GetRequiredService<IListTriage>().CountAsync(
@@ -621,8 +629,8 @@ public sealed class TriageQueuesWebTests
         Assert.Contains(registration, html, StringComparison.Ordinal);
         Assert.Contains(provider, html, StringComparison.Ordinal);
         // The table gives Provider and Assignee their own cells.
-        Assert.Contains($"<td>{provider}</td>", html, StringComparison.Ordinal);
-        Assert.Contains($"<td>{DevelopmentOfflineIdentity.UserName}</td>", WebUtility.HtmlDecode(html), StringComparison.Ordinal);
+        Assert.Contains($"<td data-label=\"Principal\">{provider}</td>", html, StringComparison.Ordinal);
+        Assert.Contains($"<td data-label=\"Assignee\">{DevelopmentOfflineIdentity.UserName}</td>", WebUtility.HtmlDecode(html), StringComparison.Ordinal);
         // The claim number is retained on the summary as its own member, and
         // is no longer what the row calls the reference.
         var summary = Assert.Single(
@@ -757,14 +765,22 @@ public sealed class TriageQueuesWebTests
                 ActionActor.SystemWorker("test-intake"),
                 Guid.NewGuid().ToString("N"),
                 receivedAt));
-        var closed = await services.GetRequiredService<ICloseUnidentified>().ExecuteAsync(
-            new CloseUnidentifiedRequest(
-                registered.Item.Id,
-                registered.Item.Version,
-                StaffActor(),
-                Guid.NewGuid().ToString("N"),
-                "The material is not an instruction for this office.",
-                receivedAt));
+        var closed = await RecordEditTestDriver.EditOnceAsync(
+            services,
+            EditScopeKind.Unidentified,
+            registered.Item.Id,
+            StaffActor(),
+            token => services.GetRequiredService<ICloseUnidentified>().ExecuteAsync(
+                new CloseUnidentifiedRequest(
+                    registered.Item.Id,
+                    registered.Item.Version,
+                    StaffActor(),
+                    Guid.NewGuid().ToString("N"),
+                    "The material is not an instruction for this office.",
+                    receivedAt)
+                {
+                    EditLeaseToken = token
+                }));
         Assert.True(closed.Item.IsClosed);
         Assert.Equal(registered.Item.Reference, closed.Item.Reference);
 

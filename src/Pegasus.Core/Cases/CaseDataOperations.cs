@@ -88,22 +88,31 @@ public static class CaseDataPolicy
         ArgumentNullException.ThrowIfNull(completeness);
 
     /// <summary>
-    /// The Case's Received date, as its Received cell shows it: the London
-    /// calendar date of its origin receipt's received time, or of its creation
-    /// for a manual Case, which has no receipt; a date staff set stands in
-    /// place of either (<see cref="CorrectedReceivedAt"/>). It is the Case's one instruction
+    /// The Case's Instruction date, as its cell on the Case shows it: its
+    /// <see cref="CreatedDate"/>, unless staff set another day
+    /// (<see cref="CorrectedReceivedAt"/>), which the caller passes in the
+    /// receipt's place. It is the Case's one instruction
     /// date (operator, 24 September 2026): the report prints it as the date
     /// instructions were received and the case export writes it as Instruction Date.
     /// </summary>
     public static DateOnly ReceivedDate(DateTimeOffset? originReceivedAtUtc, DateTimeOffset caseCreatedAtUtc) =>
+        CreatedDate(originReceivedAtUtc, caseCreatedAtUtc);
+
+    /// <summary>
+    /// The Case's Created date, which no edit changes (operator, 14 December
+    /// 2026): the London day its instruction arrived, or its creation day for
+    /// a Case made by hand, which has no receipt. The Case page, the Cases
+    /// list and the Case list spreadsheet all show this one.
+    /// </summary>
+    public static DateOnly CreatedDate(DateTimeOffset? originReceivedAtUtc, DateTimeOffset caseCreatedAtUtc) =>
         LondonCalendar.DateAt(originReceivedAtUtc ?? caseCreatedAtUtc);
 
-    /// <summary>The policy identity of an Inspection date taken from the Received date.</summary>
+    /// <summary>The policy identity of an Inspection date taken from the Instruction date.</summary>
     public const string ReceivedInspectionDatePolicyKey = "case-received-inspection-date";
     public const int ReceivedInspectionDatePolicyVersion = 1;
 
     /// <summary>
-    /// Whether a new Case of this type takes the Received date as its
+    /// Whether a new Case of this type takes the Instruction date as its
     /// Inspection date. A standalone Audit does not: it reviews a third party's
     /// report, whose date is its Inspection date
     /// (<see cref="Assessment.OriginalReportPrefillPolicy.InspectionDate"/>).
@@ -155,15 +164,15 @@ public static class CaseDataPolicy
     }
 
     /// <summary>
-    /// What is stored when staff set the Received date: the London start of
-    /// that day, or nothing when it is the day the Case was in fact received,
-    /// so that day keeps its real time.
+    /// What is stored when staff set the Instruction date: the London start of
+    /// that day, or nothing when it is the Case's Created date, so that day
+    /// keeps its real time.
     /// </summary>
     public static DateTimeOffset? CorrectedReceivedAt(
         DateOnly received,
         DateTimeOffset? originReceivedAtUtc,
         DateTimeOffset caseCreatedAtUtc) =>
-        received == ReceivedDate(originReceivedAtUtc, caseCreatedAtUtc)
+        received == CreatedDate(originReceivedAtUtc, caseCreatedAtUtc)
             ? null
             : LondonCalendar.StartOfDay(received);
 

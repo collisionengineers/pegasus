@@ -7,6 +7,7 @@ using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Reports;
+using Pegasus.Core.Support;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -165,7 +166,7 @@ internal sealed partial class EfGlassVinFill(
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
-            LogNotFilled(logger, caseId, exception.GetType().Name);
+            LogNotFilled(logger, caseId, ExceptionLogText.TypeOrSql(exception));
             return true;
         }
     }

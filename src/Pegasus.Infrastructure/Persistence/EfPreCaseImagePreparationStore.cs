@@ -67,7 +67,12 @@ internal sealed class EfPreCaseImagePreparationStore(
         }
 
         RequireNamedOwner(request.NamedRecord, owner);
-        owner?.RequireOpen();
+        if (owner is not null)
+        {
+            owner.RequireOpen();
+            await EfEditScopeStore.RequireUnversionedAsync(
+                context, owner.Record, request.Actor, request.EditLeaseToken, occurredAtUtc, cancellationToken);
+        }
         var row = await context.Set<IntakeAssetPreparationEntity>()
             .SingleOrDefaultAsync(item => item.IntakeAssetId == request.IntakeAssetId, cancellationToken);
         if ((row?.Version ?? 0) != request.ExpectedVersion)
@@ -128,7 +133,12 @@ internal sealed class EfPreCaseImagePreparationStore(
         }
 
         RequireNamedOwner(request.NamedRecord, owner);
-        owner?.RequireOpen();
+        if (owner is not null)
+        {
+            owner.RequireOpen();
+            await EfEditScopeStore.RequireUnversionedAsync(
+                context, owner.Record, request.Actor, request.EditLeaseToken, occurredAtUtc, cancellationToken);
+        }
         var assignment = await context.Set<IntakeAssetTagEntity>()
             .SingleOrDefaultAsync(item => item.IntakeAssetId == request.IntakeAssetId && item.TagId == tag.Id, cancellationToken);
         if (request.Applied)

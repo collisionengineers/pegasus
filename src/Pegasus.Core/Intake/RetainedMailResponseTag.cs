@@ -20,16 +20,28 @@ public sealed record RetainedMailReplyTarget(
     IReadOnlyList<string> WriterAddresses)
 {
     /// <summary>
-    /// An e-mail was written by its From, who may ask for the answer at its
-    /// Reply-To, and is named by its own Message-ID.
+    /// A staff forward with a proven original sender was written by that sender,
+    /// and an answer to it names the message that was forwarded, the first one
+    /// the forward names. Any other e-mail was written by its From, who may ask
+    /// for the answer at its Reply-To, and is named by its own Message-ID.
     /// </summary>
     public static RetainedMailReplyTarget For(
         string? messageIdentity,
+        IReadOnlyList<string> namedIdentities,
         string? senderAddress,
+        string? effectiveSenderAddress,
         IReadOnlyList<string> replyToAddresses)
     {
+        ArgumentNullException.ThrowIfNull(namedIdentities);
         ArgumentNullException.ThrowIfNull(replyToAddresses);
-        return new(Present([messageIdentity]), Present([senderAddress, .. replyToAddresses]));
+        var forwardedFrom = PrincipalMailRoutePolicy.StaffForwardOriginalSender(senderAddress, effectiveSenderAddress);
+        IEnumerable<string?> identities = forwardedFrom is null
+            ? [messageIdentity]
+            : [messageIdentity, namedIdentities.Count > 0 ? namedIdentities[0] : null];
+        IEnumerable<string?> writers = forwardedFrom is null
+            ? [senderAddress, .. replyToAddresses]
+            : [forwardedFrom];
+        return new(Present(identities), Present(writers));
     }
 
     private static string[] Present(IEnumerable<string?> values) =>
@@ -85,7 +97,7 @@ public static class RetainedMailResponseTagPolicy
     /// <summary>
     /// Replied takes the place of Response Needed, and only there: an e-mail
     /// that never had that tag shows neither, however it was answered. A removed
-    /// tag never returns on the same e-mail, as either of the two.
+    /// tag shows as neither until a member of staff adds it again.
     /// </summary>
     public static RetainedMailResponseTag Resolve(bool isReplied, RetainedMailResponseMarks marks)
     {
@@ -98,8 +110,15 @@ public static class RetainedMailResponseTagPolicy
         return isReplied ? RetainedMailResponseTag.Replied : RetainedMailResponseTag.ResponseNeeded;
     }
 
-    /// <summary>Only a received e-mail can be marked; one already answered still can.</summary>
+    /// <summary>Only a received e-mail can be marked; the Automation Actor may mark one already answered.</summary>
     public static bool CanMark(MailFolderScope folder) => folder == MailFolderScope.Inbox;
+
+    /// <summary>
+    /// Staff are offered the tag on a received e-mail that shows none and has
+    /// had no answer, one whose tag was removed included.
+    /// </summary>
+    public static bool CanAdd(MailFolderScope folder, bool isReplied, RetainedMailResponseTag shown) =>
+        CanMark(folder) && !isReplied && shown == RetainedMailResponseTag.None;
 
     /// <summary>The x is offered on Response Needed and on nothing else.</summary>
     public static bool CanRemove(RetainedMailResponseTag shown) => shown == RetainedMailResponseTag.ResponseNeeded;
@@ -108,10 +127,11 @@ public static class RetainedMailResponseTagPolicy
         recipients.Any(recipient => target.WriterAddresses.Contains(recipient.Trim(), StringComparer.OrdinalIgnoreCase));
 }
 
+/// <param name="Reason">The Automation Actor's reason; staff give none.</param>
 public sealed record MarkResponseNeededRequest(
     Guid MessageId,
     ActionActor Actor,
-    string Reason,
+    string? Reason,
     string OperationKey);
 
 public sealed record RemoveResponseNeededRequest(
@@ -119,7 +139,11 @@ public sealed record RemoveResponseNeededRequest(
     ActionActor Actor,
     string OperationKey);
 
-/// <summary>The message's Response Needed state after the act, or as replayed.</summary>
+/// <summary>
+/// The message's Response Needed state after the act, or as replayed. A member
+/// of staff's mark on a message already showing the tag answers marked,
+/// whatever set it.
+/// </summary>
 public sealed record RetainedMailResponseState(
     Guid MessageId,
     bool IsMarked,
@@ -132,10 +156,11 @@ public sealed class RetainedMailResponseTagRefusedException(string message) : In
 public interface IRetainedMailResponseTagStore
 {
     /// <summary>
-    /// Null when the message is not retained. A message already marked, or
-    /// whose tag was removed, is left as it is. A new act the tag does not
-    /// offer throws <see cref="RetainedMailResponseTagRefusedException"/> and
-    /// writes nothing.
+    /// Null when the message is not retained. For the Automation Actor a message
+    /// already marked, or whose tag was removed, is left as it is. A member of
+    /// staff's mark puts a removed tag back and leaves a message already showing
+    /// it as it is, answering marked. A new act the tag does not offer throws
+    /// <see cref="RetainedMailResponseTagRefusedException"/> and writes nothing.
     /// </summary>
     Task<RetainedMailResponseState?> MarkAsync(
         MarkResponseNeededRequest request,
@@ -152,8 +177,8 @@ public interface IRetainedMailResponseTagStore
 }
 
 /// <summary>
-/// The Automation Actor's judgement that an e-mail needs a response. Staff have
-/// no control that adds the tag.
+/// The judgement that an e-mail needs a response: a member of staff's, or the
+/// Automation Actor's with its reason.
 /// </summary>
 public sealed class MarkResponseNeeded(IRetainedMailResponseTagStore store)
 {
@@ -167,15 +192,14 @@ public sealed class MarkResponseNeeded(IRetainedMailResponseTagStore store)
     {
         ArgumentNullException.ThrowIfNull(request);
         var key = RetainedMailDismissalPolicy.RequireCasework(request.Actor, request.MessageId, request.OperationKey);
-        if (request.Actor.Kind != ActorKind.Automation)
+        string? reason = null;
+        if (request.Actor.Kind == ActorKind.Automation)
         {
-            throw new StaffAuthorizationException(StaffAccessRight.PerformCasework);
-        }
-
-        var reason = request.Reason?.Trim();
-        if (string.IsNullOrEmpty(reason) || reason.Length > MaximumReasonLength)
-        {
-            throw new ArgumentException($"A reason of 1 to {MaximumReasonLength} characters is required.", nameof(request));
+            reason = request.Reason?.Trim();
+            if (string.IsNullOrEmpty(reason) || reason.Length > MaximumReasonLength)
+            {
+                throw new ArgumentException($"A reason of 1 to {MaximumReasonLength} characters is required.", nameof(request));
+            }
         }
 
         return _store.MarkAsync(request with { Reason = reason, OperationKey = key }, cancellationToken);

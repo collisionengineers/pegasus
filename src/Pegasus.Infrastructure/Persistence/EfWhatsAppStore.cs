@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using Pegasus.Core.WhatsApp;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -36,6 +37,15 @@ internal sealed class EfWhatsAppStore(
         ArgumentException.ThrowIfNullOrWhiteSpace(readerId);
         ArgumentNullException.ThrowIfNull(batch);
         ArgumentNullException.ThrowIfNull(ownNumbers);
+        await using var strategyContext = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var strategy = strategyContext.Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(() => ApplyBatchOnceAsync(readerId, batch, ownNumbers, nowUtc, cancellationToken));
+    }
+
+    private async Task<WhatsAppApplyResult> ApplyBatchOnceAsync(
+        string readerId, WhatsAppIngestBatch batch, WhatsAppOwnNumbers ownNumbers,
+        DateTimeOffset nowUtc, CancellationToken cancellationToken)
+    {
         for (var attempt = 0; ; attempt++)
         {
             await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);

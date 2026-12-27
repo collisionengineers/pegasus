@@ -36,7 +36,7 @@
   --blue:#285f88;--blue-bg:#eaf3f8;--danger:#98272c;--danger-bg:#fff0f1;
   --purple:#5b3f8f;--purple-bg:#f1ecf9;
   --focus:#d3232a;--rail:220px;--content-max:1580px;--gap:12px;--page-pad:18px;
-  --row:40px;--control:36px;--utility-h:48px;--env-banner-h:0px;--radius:3px;--radius-lg:4px;--shadow:0 8px 24px rgba(25,39,45,.09);
+  --row:40px;--control:36px;--utility-h:48px;--tab-bar-h:0px;--env-banner-h:0px;--radius:3px;--radius-lg:4px;--shadow:0 8px 24px rgba(25,39,45,.09);
   --font:"Inter Variable",Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
   --mono:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;
 }
@@ -95,6 +95,7 @@ main [id]{scroll-margin-top:calc(92px + var(--env-banner-h))}
 .nav-link[aria-current="page"]{background:var(--surface);color:var(--ink);border-left-color:var(--red)}
 .nav-link .icon{width:17px;height:17px;opacity:.85}
 .nav-link[aria-current="page"] .icon{color:var(--red);opacity:1}
+.nav-more{display:none}
 .rail-spacer{flex:1}
 .rail-health{padding:10px 14px;border-top:1px solid rgba(255,255,255,.08);font-size:11.5px;color:var(--nav-muted);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .rail-health-line{display:flex;align-items:center;gap:8px}
@@ -603,6 +604,21 @@ textarea[data-notes-fit]{resize:vertical;overflow:hidden;line-height:1.5}
 /* ---- The one send-e-mail dialogue: the Send report composer (v48), 880px, ----
    drawn by Pages/Shared/_MailComposer for every staff send, on any page. */
 .dialog.mail-compose-dialog.dialog--send{width:min(880px,calc(100vw - 32px));height:min(760px,calc(100vh - 40px))}
+/* A composer that answers a message (v72): the form at the left, the conversation beside it, the footer under both. The rows are inbox.css's. */
+.dialog.mail-compose-dialog.dialog--send.mail-compose-dialog--conversation{width:min(1320px,calc(100vw - 32px))}
+.mail-compose-dialog--conversation .mail-compose-form{grid-template:"fields conversation" minmax(0,1fr) "footer footer" auto/minmax(0,1fr) minmax(0,1fr);column-gap:16px}
+.mail-compose-dialog--conversation .mail-compose-form-fields{grid-area:fields;padding-bottom:15px}
+.mail-compose-dialog--conversation .mail-compose-footer{grid-area:footer;margin-top:0}
+.mail-compose-conversation{grid-area:conversation;min-width:0;min-height:0;margin:0 -16px 0 0;overflow:auto;overscroll-behavior:contain;border:solid var(--line);border-width:1px 0 0 1px;background:var(--surface)}
+.mail-compose-conversation:focus-visible{outline:2px solid var(--navy);outline-offset:-2px}
+/* With nothing above the form (a send's status, a notice, a refusal's reasons) it meets the head. */
+@media(min-width:1101px){.mail-compose-body:not(:has(>:not(.validation-summary-valid,.mail-compose-form))) .mail-compose-conversation{margin-top:-12px;border-top-width:0}}
+@media(max-width:1100px){
+.dialog.mail-compose-dialog.dialog--send.mail-compose-dialog--conversation{width:min(880px,calc(100vw - 32px));height:calc(100vh - 40px)}
+.mail-compose-dialog--conversation .mail-compose-form{grid-template:"fields" minmax(0,3fr) "conversation" minmax(160px,2fr) "footer" auto/minmax(0,1fr)}
+.mail-compose-conversation{margin:0 -16px;border-width:1px 0 0}
+}
+@media(max-width:540px){.mail-compose-conversation{margin:0 -12px}}
 .dialog--send .lg,.dialog--send .lbl{font-size:10.5px;color:var(--quiet);font-weight:650;text-transform:uppercase;letter-spacing:.06em}
 .dialog--send .stack{display:grid;gap:4px}
 .dialog--send .mail-compose-form-fields>.cluster{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:12.5px}
@@ -709,7 +725,7 @@ html[data-send-timing-enhanced] .dialog--send .mail-compose-timing:not(:has(inpu
    --------------------------------------------------------------------------- */
 
 /* Above the Case viewer (1200), so a toast raised while it is open is seen (v36 item V). */
-.toast-region{position:fixed;right:16px;bottom:38px;z-index:1300;display:flex;flex-direction:column;gap:7px;pointer-events:none}
+.toast-region{position:fixed;right:calc(16px + env(safe-area-inset-right,0px));bottom:calc(38px + env(safe-area-inset-bottom,0px));z-index:1300;display:flex;flex-direction:column;gap:7px;pointer-events:none}
 .toast{position:relative;width:min(370px,calc(100vw - 32px));padding:11px 38px 11px 13px;background:var(--nav);color:#fff;border-left:4px solid #71ad7a;box-shadow:var(--shadow);font-size:11px;animation:toast-in .18s ease-out}
 .toast strong{display:block;margin-bottom:3px}
 .toast--warning{border-left-color:#e0a144}
@@ -1286,6 +1302,129 @@ html[data-send-timing-enhanced] .dialog--send .mail-compose-timing:not(:has(inpu
   .table-wrap{border-left:0;border-right:0}
   .case-search-layout .table-wrap table{min-width:640px}
 }
+/* A phone zooms the page when a box under 16px takes the focus. This outranks
+   every page's own box size. */
+@media(max-width:599px){
+  input:not([type="checkbox"],[type="radio"],[type="range"],[type="file"]),select,textarea{font-size:16px!important}
+}
+/* The shell on a phone: one bar at the top, and the rail's nav as the bar at
+   the foot of the screen, with More above it. --tab-bar-h is that bar and the
+   phone's own inset below it; whatever reaches the foot of the screen leaves
+   that much room. */
+@media screen and (max-width:599px){
+  :root{--utility-h:56px;--tab-bar-h:calc(56px + env(safe-area-inset-bottom,0px))}
+  html{scroll-padding-bottom:calc(var(--tab-bar-h) + 12px)}
+  .app-shell{display:block}
+  .app-rail{height:0;border:0;overflow:visible}
+  .app-rail .brand{position:fixed;top:var(--env-banner-h);left:0;z-index:31;display:grid;place-items:center;width:52px;height:var(--utility-h);min-height:0;padding:3px 0 0;border:0}
+  .app-rail .brand img{width:36px;height:36px}
+  .app-rail .brand-copy{display:none}
+  .app-rail .primary-nav{position:fixed;inset:auto 0 0;z-index:60;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:0;height:var(--tab-bar-h);padding:0 0 env(safe-area-inset-bottom,0px);overflow:visible;background:var(--nav);border-top:1px solid rgba(255,255,255,.14)}
+  .app-rail .primary-nav>.nav-link:not([data-nav-bar]){display:none}
+  .app-rail .nav-link{flex-direction:column;justify-content:center;gap:3px;height:100%;min-height:0;padding:0 2px;border:0;border-top:3px solid transparent;border-radius:0;font-size:11px;font-weight:600;line-height:1.1;white-space:normal;text-align:center;list-style:none;cursor:pointer}
+  .app-rail .nav-link::-webkit-details-marker{display:none}
+  .app-rail .nav-link>span{display:block}
+  .app-rail .nav-link .icon{width:21px;height:21px;opacity:1}
+  .app-rail .nav-link:focus-visible{outline-offset:-3px}
+  .app-rail .nav-link[aria-current="page"],.nav-more:has([aria-current="page"])>.nav-link{border-top-color:var(--red);background:rgba(255,255,255,.1);color:#fff}
+  .app-rail .nav-link[aria-current="page"] .icon{color:inherit}
+  .nav-more{display:block;min-width:0}
+  .nav-more[open]>.nav-link{background:rgba(255,255,255,.1)}
+  .nav-more-places{position:absolute;inset:auto 0 100%;max-height:calc(100vh - var(--env-banner-h) - var(--utility-h) - var(--tab-bar-h));overflow:auto;background:var(--nav);box-shadow:0 -18px 50px rgba(0,0,0,.45)}
+  .app-rail .nav-link--more{flex-direction:row;justify-content:flex-start;gap:14px;width:100%;height:auto;min-height:52px;padding:0 18px;border:0;border-bottom:1px solid rgba(255,255,255,.1);background:none;color:var(--nav-text);font:inherit;font-size:15px;font-weight:500;text-align:left}
+  .app-rail .nav-link--more[aria-current="page"]{box-shadow:inset 3px 0 0 var(--red)}
+  .utility-bar{flex-wrap:nowrap;gap:2px;padding:0 4px 0 54px}
+  .utility-search{order:0;flex:1 1 0;min-width:0;margin-right:6px}
+  .utility-search input{height:44px;padding:7px 8px 7px 34px;text-overflow:ellipsis}
+  .utility-search .shortcut-hint,.utility-account{display:none}
+  .utility-search .case-picker-options{position:fixed;top:calc(var(--env-banner-h) + var(--utility-h));left:var(--page-pad);right:var(--page-pad)}
+  .utility-search .case-picker-options .command-results{max-height:calc(100vh - var(--env-banner-h) - var(--utility-h) - var(--tab-bar-h) - 16px)}
+  .utility-actions{gap:0}
+  .utility-actions .btn{width:44px;padding:0}
+  .utility-actions .btn>span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .utility-actions .btn .icon{width:20px;height:20px}
+  .app-main{padding-bottom:calc(var(--tab-bar-h) + 16px)}
+  /* A menu or a list of matches open at the foot of a page scrolls clear of the bar. */
+  .app-main :is(.menu-body,.case-picker-options)::after{content:"";position:absolute;top:100%;width:1px;height:calc(var(--tab-bar-h) + 8px)}
+  .toast-region{bottom:calc(var(--tab-bar-h) + 10px)}
+}
+/* What a thumb presses is 44px. A link in a sentence or a table cell keeps its
+   line. A text area and a Work Centre tab are already taller. */
+@media(max-width:599px){
+  button:not(.nav-link),summary:not(.nav-link),.btn,.icon-button,.tab:not(.wc-tabs .tab),.chip,.section-link,.link-button,.estimate-tab,.pc-pill,.wa-scope-tab,.admin-nav a,.command-result,select,input:not([type="checkbox"],[type="radio"],[type="file"]),label:has(>input:is([type="checkbox"],[type="radio"])){min-height:44px!important}
+  .btn--icon,.icon-button,.dialog-close,.dismiss,.pin-toggle,.mail-format,.pc-icon-btn,.wa-chip-unlink,.grid .del{min-width:44px!important}
+  ::file-selector-button{min-height:44px}
+  summary,label:has(>input:is([type="checkbox"],[type="radio"])){align-content:center}
+  .link-button{display:inline-flex;align-items:center}
+  .notice:has(>.dismiss){min-height:46px;padding-right:50px}
+  .notice .dismiss{right:0}
+  .password-reveal{top:0}
+  /* Taller buttons that no longer fit a panel's head go to a second line, and
+     a table with no box of its own scrolls inside its panel. */
+  .panel-actions{flex:0 1 auto}
+  .panel:has(>.table){overflow-x:auto}
+}
+/* The page reaches a phone's edges (viewport-fit=cover, for the bar's inset):
+   everything keeps clear of the notch, held sideways, and of the strip at the
+   foot of the screen. Each inset is 0 on a desktop. */
+body{padding-inline:env(safe-area-inset-left,0px) env(safe-area-inset-right,0px)}
+body :is(.dialog-backdrop,.case-viewer,.panel.is-expanded){left:env(safe-area-inset-left,0px);right:env(safe-area-inset-right,0px)}
+body :is(.case-viewer,.panel.is-expanded){padding-bottom:env(safe-area-inset-bottom,0px)}
+/* A dialog fills a phone's screen, whatever size its own class gives it: the
+   body scrolls between the head and the foot. */
+@media screen and (max-width:599px){
+  .dialog-backdrop{padding:0;grid-template:minmax(0,1fr)/minmax(0,1fr);place-items:stretch}
+  .dialog-backdrop>.dialog{width:100%!important;max-width:none!important;height:100%!important;max-height:none!important;padding-bottom:env(safe-area-inset-bottom,0px);border:0;box-shadow:none}
+  .dialog-backdrop>.dialog,.dialog-backdrop>.dialog>form:has(>.dialog-body){display:flex;flex-direction:column}
+  .dialog-backdrop>.dialog>form:has(>.dialog-body),.dialog-backdrop>.dialog .dialog-body,.dialog-backdrop>.dialog>.command-results{flex:1 1 auto;min-height:0}
+  .dialog-backdrop>.dialog .dialog-head,.dialog-backdrop>.dialog .dialog-foot{flex:none}
+  .dialog-backdrop>.dialog .dialog-body:not(:has(.viewer-stage)){align-content:start}
+  .dialog-backdrop>.dialog>.command-results,.dialog-backdrop>.dialog .dialog-body--list .row-list{max-height:none}
+  /* Two bodies: the dialog itself scrolls. */
+  .dialog-backdrop>.account-settings-dialog>form:has(>.dialog-body),.dialog-backdrop>:is(.account-settings-dialog,.dialog--compare) .dialog-body{flex:none}
+  /* The foot's buttons share its width, under the thumb. */
+  :is(.dialog-backdrop>.dialog,.record) .dialog-foot{padding:8px}
+  :is(.dialog-backdrop>.dialog,.record) .dialog-foot :is(.left,.btn),:is(.dialog-backdrop>.dialog,.record) .dialog-foot>:is(form,.gated){flex:1 1 0}
+  :is(.dialog-backdrop>.dialog,.record) .dialog-foot>form{display:flex}
+  :is(.dialog-backdrop>.dialog,.record) .dialog-foot>.left{margin:0}
+  :is(.dialog-backdrop>.dialog,.record) .dialog-foot>.left:has(>:nth-child(2)){flex-basis:100%}
+  :is(.dialog-backdrop>.dialog,.record) .dialog-foot .btn{min-height:48px!important;padding-inline:6px}
+}
+/* The one send-e-mail dialogue on a phone: an address and its label share a
+   line, and the fields, then the conversation, scroll as one page above
+   Cancel and Send. site.js places only a conversation that scrolls by itself. */
+@media(max-width:599px){
+  .dialog.mail-compose-dialog .dialog-head{padding:6px 4px 6px 14px}
+  .dialog.mail-compose-dialog .dialog-head :is(h1,h2){font-size:16px;line-height:1.3}
+  .mail-compose-dialog .dialog-body.mail-compose-body{display:flex;gap:0;padding:0;overflow:auto;scroll-padding-bottom:76px}
+  .mail-compose-body>:not(.mail-compose-form,.validation-summary-valid){margin:10px 12px}
+  .dialog.mail-compose-dialog .mail-compose-form{display:flex;flex-direction:column;flex:1 0 auto;min-width:0}
+  .dialog.mail-compose-dialog .mail-compose-form-fields{gap:0;margin:0;padding:0 12px 8px;overflow:visible}
+  .mail-compose-form-fields>:not(.mail-compose-addresses,.mail-compose-subject){margin-top:9px}
+  .mail-compose-addresses{display:block}
+  .mail-compose-addresses>.field,.mail-compose-form-fields>.mail-compose-subject{display:grid;grid-template-columns:minmax(74px,auto) minmax(0,1fr);align-items:center;gap:0 6px;padding:3px 0;border-bottom:1px solid var(--line)}
+  .mail-compose-addresses>:is(.mail-compose-to,.mail-compose-cc):has(>.btn){grid-template-columns:minmax(74px,auto) minmax(0,1fr) 44px}
+  .mail-compose-addresses>.field>:is(label,.lbl),.mail-compose-subject>label{margin:0;font-size:13px;font-weight:600;letter-spacing:0;text-transform:none;color:var(--muted)}
+  .dialog--send :is(.mail-compose-addresses>.field,.mail-compose-subject) :is(input,select):not([type=checkbox],[type=radio],:focus){border-color:transparent;background-color:transparent}
+  .dialog--send :is(.mail-compose-addresses>.field,.mail-compose-subject) :is(input,select){padding-inline:4px}
+  .mail-compose-addresses>.field>:is(.field-hint,.field-validation-error),.mail-compose-subject>.field-validation-error{grid-column:1/-1;padding:2px 0 6px}
+  .mail-compose-addresses>.field:not(:focus-within)>.field-hint{display:none}
+  /* Add To and Add Cc: a plus, their words still read aloud. */
+  .dialog--send .mail-compose-addresses>.field>.btn[data-add-mail-recipient]{grid-area:1/3;align-self:end;width:44px;min-width:0;margin:0;padding:0;border-color:transparent;background:none;box-shadow:none;font-size:0}
+  .dialog--send .mail-compose-addresses>.field>.btn[data-add-mail-recipient]::before{content:"+";content:"+" / "";font-size:24px;font-weight:400;line-height:1}
+  .dialog--send .recip-box .btn--icon{height:44px;border-color:transparent;background:none;box-shadow:none}
+  .mail-compose-message>label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .mail-compose-message textarea{min-height:210px}
+  .dialog--send .mail-compose-attachments{padding:0;border:0}
+  .dialog--send .send-file{min-height:48px;padding-block:0}
+  .dialog--send .send-file .choice{min-width:44px}
+  .mail-compose-dialog--conversation .mail-compose-conversation{margin:0;border-width:6px 0 0;border-color:var(--surface-3);overflow:visible}
+  .dialog.mail-compose-dialog .mail-compose-footer{position:sticky;bottom:0;z-index:2;margin:auto 0 0;padding:8px}
+  .mail-compose-footer>.btn{flex:1 1 0;min-height:48px!important}
+  /* The composer as a page of its own scrolls with the page. */
+  .mail-compose-standalone>.dialog.mail-compose-dialog,.mail-compose-standalone>.mail-compose-dialog .dialog-body.mail-compose-body{height:auto;max-height:none;overflow:visible}
+  .mail-compose-standalone>.dialog.mail-compose-dialog .mail-compose-footer{bottom:var(--tab-bar-h)}
+}
 @media(prefers-reduced-motion:reduce){
   *{scroll-behavior:auto!important;animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
   .nav-link,.btn,.metric,.row-button,.scope-button,.admin-nav a{transform:none!important}
@@ -1694,3 +1833,21 @@ th a:hover { text-decoration: underline; }
 .query-assignee-control .btn{max-width:100%}
 .queries-cell-actions .cluster{flex-wrap:wrap;justify-content:flex-end}
 @media(max-width:980px){.queries-table{table-layout:auto}}
+/* On a phone an e-mail and a query are cards: the subject or the message
+   first, and a query's column headings beside what they name. */
+@media(max-width:599px){
+  :is(.correspondence,.table-wrap:has(>.queries-table)),.correspondence .table-wrap{overflow:visible}
+  :is(.correspondence,.queries-table) thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  .correspondence :is(.table,tbody),.queries-table,.queries-table tbody{display:block;min-width:0}
+  :is(.correspondence,.queries-table) tbody tr{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding:12px;border-bottom:1px solid var(--line)}
+  :is(.correspondence,.queries-table) tbody tr:last-child{border-bottom:0}
+  :is(.correspondence,.queries-table) tbody tr>td{display:block;width:auto;min-width:0;height:auto;padding:0;border:0;font-size:13.5px;white-space:normal;overflow-wrap:anywhere}
+  .correspondence tbody td:nth-child(3){flex:1 0 100%;order:-1}
+  .correspondence tbody td:last-child{margin-left:auto}
+  .correspondence-subject-link,.query-source>a:not(.btn){display:flex;align-items:center;min-height:44px;font-size:15px;font-weight:600}
+  .queries-table tbody tr>:is(.queries-cell-message,.queries-cell-actions){flex:1 0 100%}
+  .queries-table td[data-label]::before{content:attr(data-label);display:block;color:var(--muted);font-size:12px}
+  .queries-table :is(.query-source-line,.query-meta){font-size:12.5px}
+  .queries-table :is(.query-excerpt,.query-details){font-size:14px}
+  .queries-table .queries-cell-actions .cluster>*,.queries-table .queries-cell-actions .btn{flex:1 1 0;width:100%}
+}

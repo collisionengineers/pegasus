@@ -38,7 +38,7 @@ public static class EditModeDisplay
     }
 
     /// <summary>
-    /// The same disclosure for a Triage or Image Intake record that carries an edit scope. The holder is
+    /// The same disclosure for a Triage, Image Intake or Unidentified record, which carries an edit scope. The holder is
     /// never named as the blocker of themselves: their own live scope belongs to another window of
     /// their own session, the sentence says so, and Edit replaces it without a take-over.
     /// </summary>

@@ -1043,6 +1043,9 @@ builder.Services.AddScoped<Pegasus.Web.Presentation.IUploadCaseDecision,
 // The one helper a command that holds a Case's edit authority for itself
 // claims, runs and releases through, staff page or Automation tool.
 builder.Services.AddScoped<Pegasus.Web.Presentation.OneCommandEdit>();
+// The edit session a Triage Case, a Vehicle images record and an Unidentified
+// item share: Edit, Cancel, the heartbeat and Ask to edit over the record's scope.
+builder.Services.AddScoped<Pegasus.Web.Presentation.RecordEditSession>();
 // A Triage Case's record on /Cases/{id}: its ports, taken by the Case record's
 // Triage handlers, and the filter that keeps the Case workflow sub-routes from
 // answering for it.
@@ -1223,7 +1226,16 @@ if (initializeDevelopment)
 
 
 
-if (productionProfile)
+// ASP.NET Core adds this same middleware itself, ahead of the whole pipeline,
+// when the host sets ASPNETCORE_FORWARDEDHEADERS_ENABLED to true, as the App
+// Service image does. Each pass takes one X-Forwarded-For entry from the right:
+// the first is the caller the front end appended, a second would be whatever
+// the caller sent. So exactly one runs, and this is the framework's own test.
+var hostForwardsHeaders = string.Equals(
+    "true",
+    app.Configuration["ForwardedHeaders_Enabled"],
+    StringComparison.OrdinalIgnoreCase);
+if (productionProfile && !hostForwardsHeaders)
 {
     // The App Service front end terminates TLS and forwards the original scheme
     // in X-Forwarded-Proto (and the caller in X-Forwarded-For). Without this,
@@ -1289,6 +1301,8 @@ if (!app.Environment.IsDevelopment())
     });
 }
 
+// Outside the fault handler below, so a fault is recorded with the status given.
+app.UsePrincipalApiCallRecord();
 // A fault under /api/principal is a 500 problem document, never the HTML error
 // page: this handler sits inside /Error and the developer exception page, so it
 // catches first in every environment.

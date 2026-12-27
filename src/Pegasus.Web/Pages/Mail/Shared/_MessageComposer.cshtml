@@ -146,6 +146,8 @@
         Status = Model.InDialog ? status : null,
         Action = Url.Page("/Mail/Message", handler, new { id = summary.Id, dialog = Model.InDialog ? "true" : null })!,
         FormId = "mailComposerForm",
+        // The /Inbox/{id} page draws the conversation under its composer.
+        Conversation = Model.InDialog ? Model.ConversationRows : [],
         Hidden = hidden,
         FromName = nameof(Model.CorrespondenceFromMailboxId),
         // Reply and Reply all: staff choose From, starting on the default;

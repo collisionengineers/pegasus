@@ -210,11 +210,18 @@ internal sealed class LocalCaseCustody(
             await ValidateRootAsync(imageRoot, cancellationToken);
         }
         await ValidateRootAsync(caseRoot, cancellationToken);
+        // A file moved here from another record keeps the identity it was stored
+        // under, as a Box file does; its name carries its asset and is unique.
+        var recorded = files is null
+            ? new Dictionary<string, string>(StringComparer.Ordinal)
+            : files.Move.Concat(files.Keep).ToDictionary(id => Path.GetFileName(id), StringComparer.Ordinal);
+        string IdentityOf(string entry) =>
+            recorded.GetValueOrDefault(Path.GetFileName(entry)) ?? $"{imageRoot.RemoteId}/images/{Path.GetFileName(entry)}";
         if (files is not null)
         {
             var present = Directory.Exists(imagesDirectory)
                 ? Directory.EnumerateDirectories(imagesDirectory)
-                    .Select(entry => $"{imageRoot.RemoteId}/images/{Path.GetFileName(entry)}").ToHashSet(StringComparer.Ordinal)
+                    .Select(IdentityOf).ToHashSet(StringComparer.Ordinal)
                 : new HashSet<string>(StringComparer.Ordinal);
             files.Observe(present, files.Move.Concat(files.Keep).Where(id => !present.Contains(id)
                 && (Directory.Exists(Path.Combine(destination, Path.GetFileName(id)))
@@ -230,7 +237,7 @@ internal sealed class LocalCaseCustody(
             foreach (var entry in Directory.EnumerateDirectories(imagesDirectory))
             {
                 var name = Path.GetFileName(entry);
-                var id = $"{imageRoot.RemoteId}/images/{name}";
+                var id = IdentityOf(entry);
                 if (files?.Keep.Contains(id) == true)
                 {
                     continue;

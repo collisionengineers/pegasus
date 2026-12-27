@@ -3,13 +3,15 @@ using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Core.Triage;
+using Pegasus.Core.Workflow;
 
 namespace Pegasus.Web.Intake;
 
 /// <summary>
-/// The two staff acts a receipt offers besides Create case, run the same way
+/// The staff acts a receipt or an item offers besides Create case, run the same way
 /// from the Unidentified record and the Inbox message page: the offer is
-/// re-checked, the Core command runs, a reading the registration used is
+/// re-checked, a colleague editing the record the material stands on refuses it
+/// (<see cref="IEditScopeLeases.RequireMaterialFreeAsync"/>), the Core command runs, a reading the registration used is
 /// confirmed, and the Unidentified item is settled against the destination the
 /// material now has. The last two are advisory bookkeeping over a committed
 /// act: a recoverable failure there is logged and the act stands, with the
@@ -19,10 +21,12 @@ public sealed partial class StaffIntakeActions(
     GetIntakeOfferedActions offers,
     IImageIntakeOriginResolver originResolver,
     IRegisterImageIntake registerImageIntake,
+    SplitImageIntake splitImages,
     ICreateTriageFromIntake createTriage,
     IVrmSuggestionStore vrmSuggestions,
     IIntakeReceiptQueries receipts,
     ReconcileUnidentifiedDestinations reconcile,
+    IEditScopeLeases editScopes,
     ILogger<StaffIntakeActions> logger)
 {
     /// <summary>Register images: the receipt's material becomes an Image-initiated Case under the registration given.</summary>
@@ -43,6 +47,7 @@ public sealed partial class StaffIntakeActions(
         var normalized = ImageIntakeLifecycleRules.NormalizeRegistrationInput(vehicleRegistration);
         var origin = await originResolver.ResolveOriginAsync(receipt.Id, cancellationToken)
             ?? throw new InvalidOperationException("The material has no completed evaluation to register from.");
+        await editScopes.RequireMaterialFreeAsync([receipt.Id], actor, cancellationToken);
         var record = await registerImageIntake.ExecuteAsync(
             new(origin, normalized, actor, operationKey, reason),
             cancellationToken);
@@ -75,6 +80,7 @@ public sealed partial class StaffIntakeActions(
         var normalized = ImageIntakeLifecycleRules.NormalizeRegistrationInput(vehicleRegistration);
         var origin = await originResolver.ResolveOriginAsync(primary.Id, cancellationToken)
             ?? throw new InvalidOperationException("The material has no completed evaluation to register from.");
+        await editScopes.RequireMaterialFreeAsync([primary.Id], actor, cancellationToken);
         var record = await registerImageIntake.ExecuteAsync(
             new(origin, normalized, actor, operationKey, reason, SubmissionGroupId: group.Id),
             cancellationToken);
@@ -120,6 +126,46 @@ public sealed partial class StaffIntakeActions(
             actor, receipt, vehicleRegistration, reason, operationKey, cancellationToken);
     }
 
+    /// <summary>
+    /// Split images on an Unidentified item: the chosen pictures
+    /// become a Vehicle images record under the registration given and the item
+    /// keeps the rest, under the item's edit scope the caller holds. The same key repeated answers
+    /// with the record it made.
+    /// </summary>
+    public async Task<SplitImageIntakeOutcome> SplitItemImagesAsync(
+        ActionActor actor,
+        UnidentifiedItemContext context,
+        IReadOnlyList<Guid> assetIds,
+        string? vehicleRegistration,
+        string reason,
+        string operationKey,
+        string editLeaseToken,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        var request = new SplitImageIntakeRequest(
+            IntakeRecord.Unidentified(context.Item.Id), assetIds,
+            ImageIntakeLifecycleRules.NormalizeRegistrationInput(vehicleRegistration), actor, operationKey, reason)
+        {
+            EditLeaseToken = editLeaseToken
+        };
+        if (await splitImages.FindReplayAsync(request, cancellationToken) is { } replayed)
+        {
+            return new(replayed, IsReplay: true);
+        }
+        if (!ImageIntakeSplitRules.SplittableImages(context).IsSupersetOf(assetIds))
+        {
+            throw new InvalidOperationException(ImageIntakeSplitRules.NotOffered);
+        }
+
+        var split = await splitImages.ExecuteAsync(request, cancellationToken);
+        await ConfirmMatchingReadingsAsync(
+            [.. (context.Receipt is null ? context.MemberReadings.Values.SelectMany(readings => readings) : context.RegistrationReadings)
+                .Where(reading => assetIds.Contains(reading.IntakeAssetId))],
+            split.Record, actor, cancellationToken);
+        return split;
+    }
+
     /// <summary>The Triage creation's operation key for the caller's own key.</summary>
     public static string OpenTriageOperationKey(string operationKey) => $"triage-from-staff:{operationKey}";
 
@@ -146,6 +192,7 @@ public sealed partial class StaffIntakeActions(
             evidence => evidence.Finding == IntakeEvidenceFinding.AcceptedTriageMatch);
         var origin = await originResolver.ResolveOriginAsync(receipt.Id, cancellationToken)
             ?? throw new InvalidOperationException("The material has no completed evaluation to open a Triage from.");
+        await editScopes.RequireMaterialFreeAsync([receipt.Id], actor, cancellationToken);
         var triage = await createTriage.ExecuteAsync(
             new(
                 new TriageOrigin(origin.ReceiptId, origin.SourceIdentity, origin.SourceHash, origin.EvaluationRevisionId),

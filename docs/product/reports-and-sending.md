@@ -29,7 +29,7 @@ names and sending rules.
   and chasers remain immediate-only. Due chaser drafts never send themselves.
   With script, the date and time box appears for **At a specific time**;
   without script it remains visible and optional, so staff can clear it when
-  choosing **Immediately**. The dialogue and **Scheduled emails** show no
+  choosing **Immediately**. The dialogue and **Scheduled e-mails** show no
   timezone suffix. Times are entered and displayed as UK local minutes and
   stored in UTC. Invalid or past times are refused with **Choose a future time.**
 - Choose any future UK minute. A missing spring minute is refused and a
@@ -37,11 +37,11 @@ names and sending rules.
   during that minute in the original staff member's name. A missed minute
   requires review. Provider acceptance and Sent evidence can arrive later.
   A missed minute is shown as **The scheduled time has passed.** A booking
-  that cannot be read is shown as **The scheduled email could not be read.**
-  A definite failure is shown as **The email was not sent.**
-  A definite provider refusal is shown as **The email was refused.**
-- **Files → Correspondence → Scheduled emails** renders as an expandable
-  **Scheduled emails (n)** panel above the correspondence table: each row
+  that cannot be read is shown as **The scheduled e-mail could not be read.**
+  A definite failure is shown as **The e-mail was not sent.**
+  A definite provider refusal is shown as **The e-mail was refused.**
+- **Files → Correspondence → Scheduled e-mails** renders as an expandable
+  **Scheduled e-mails (n)** panel above the correspondence table: each row
   summarises the UK time, subject, recipient preview, attachment count and
   status chip (amber with a left rule when needing review or unknown), and
   expands to show any hold/failure warning notice (with inline **Check Sent
@@ -50,8 +50,8 @@ names and sending rules.
   dispatch using the **Send at** input and **Reschedule** when the original
   booking can still be sent; otherwise **Cancel and compose again.** is shown
   beside danger **Cancel**. To change content, cancel and compose again.
-- A Case with outstanding bookings has a **Scheduled emails** link and count
-  to Correspondence. The Work Centre's **Scheduled emails** tab shows all
+- A Case with outstanding bookings has a **Scheduled e-mails** link and count
+  to Correspondence. The Work Centre's **Scheduled e-mails** tab shows all
   outstanding bookings to casework staff, including the owner, due time,
   status and reason; the list has search and paging and is independent of Mine.
   A submitted send stays visible until matching Sent evidence arrives.
@@ -68,7 +68,7 @@ names and sending rules.
   is found, it stays **Send outcome unknown** with **The send result is not yet
   known.** and the report remains blocked. A send that stops before it is sent
   (while the draft or an attachment is being prepared) is not unknown: it is
-  **Review required** with **The email was not sent.**
+  **Review required** with **The e-mail was not sent.**
   Nothing is sent again automatically.
 - Booking freezes the reviewed send, including attachment versions and
   mailbox generation. A report uses the edit lease at booking. Dispatch
@@ -105,12 +105,12 @@ names and sending rules.
 - A second booking or immediate send of either exact generated report is
   refused while that report has an outstanding booking. A fresh generation is
   a different report. The refusals are **This report is already scheduled.
-  Cancel the scheduled email first.**, **This report is already being sent.**,
+  Cancel the scheduled e-mail first.**, **This report is already being sent.**,
   or **Send outcome unknown. Check Sent Items first.**, according to its state.
   A booking is also refused while an immediate send of that report is underway
   or accepted but not yet matched in Sent Items, with **This report is already
   being sent.** An unreadable booking blocks report sends on that Case with
-  **The scheduled email could not be read. Check Scheduled emails first.**
+  **The scheduled e-mail could not be read. Check Scheduled e-mails first.**
   Other Cases and ordinary correspondence are unaffected.
 - The send and the Case's Notes record whether staff or Automation sent it.
 
@@ -176,7 +176,7 @@ names and sending rules.
   [contacts-and-access](contacts-and-access.md).
 - The report date is the Case's Report date (for MP, filled at intake from
   the instruction), else the generation day, never written back. Instructions
-  received is the Received date. Dates are London.
+  received is the Instruction date. Dates are London.
 
 ## Report wording
 
@@ -308,8 +308,9 @@ report's success; the Automation call fails.
   prints bank details, source documents and each
   image's order, rotation and crop.
 - **Staleness.** A generation goes stale when an accepted report fact,
-  its source evidence or its signatory changes, or when Create audit changes
-  the court parts of an unsent primary report ([cases](cases.md#create-audit));
+  its source evidence or its signatory changes, or when Create audit or Undo
+  audit changes the court parts of an unsent primary report
+  ([cases](cases.md#create-audit)), and an undone Audit's own generation does;
   notes, no-op saves and recipient edits do not. A signatory change that lands while the press or
   the Worker is confirming the report waits for that confirmation to
   commit and then stales the generation; a confirmation never writes over a
@@ -466,7 +467,7 @@ The primary report of a Case with its Audit follows the Principal's
 - Each report belongs to one work and is generated, staled and sent on its
   own, with its own fee note (both embedded and separate, named from its
   reference such as `AP_PCH26012_P_fee_note.pdf`) and fee; image choices are
-  shared. Both print the Case's [Received date](cases.md#received-date), so
+  shared. Both print the Case's [Instruction date](cases.md#instruction-date), so
   changing it stales both.
 - Once a created Audit work exists, the primary work's report (the
   Inspection report on an Inspection + Audit Case, or the first Audit on a
@@ -563,8 +564,8 @@ Subject, the covering message, Files and the Delete case correspondence tick.
   become `_`; over 120 characters is refused with "A file name cannot exceed
   120 characters." Clashing names (case ignored) gain " (2)", " (3)" and so
   on within 120, never on a file keeping its filed name.
-- **Subject** starts as "Re:" the instruction's subject, or "{REG} Report"
-  for a new message. Sent as derived or
+- **Subject** starts as "Re:" the instruction's subject (a staff forward's
+  "FW:" dropped), or "{REG} Report" for a new message. Sent as derived or
   blank, it keeps the derived subject; a changed one over 500 is refused
   with "A subject cannot exceed 500 characters."; line breaks become spaces.
 - **Message** starts as the Case report delivery template
@@ -584,9 +585,11 @@ The dialogue opens on the rules' plan; the sender may change To and Cc, and
 what is submitted is sent, less removals.
 
 1. To is the applying Send to addresses (a later one replaces an earlier),
-   else the instruction's original sender; never a later reply's.
-2. Cc is the instruction's own Cc when Reply all applies, then On every
-   Case's, then each applying rule's.
+   else the instruction's original sender: for a staff forward in any
+   mailbox, the external sender it forwarded; never a later reply's.
+2. Cc is the instruction's own Cc when Reply all applies (for a staff forward
+   in instructions@, the original's Cc from the forwarded header, less the
+   forwarding mailbox), then On every Case's, then each applying rule's.
 3. Send to only leaves no Cc.
 4. Never cc addresses are removed wherever they came from, typed ones
    included, and the dialogue says why.
@@ -667,6 +670,9 @@ decides From:
 - The default is the mailbox holding the message replied to; for a Case's
   report, chaser, rejection or photo link e-mail, the mailbox its instruction
   e-mail arrived in.
+- A Collision Engineers staff forward held in instructions@ counts as having
+  arrived in the forwarding mailbox, which is the default. A staff forward
+  held anywhere else is answered from that mailbox like any message.
 - With none of these able to send, or no instruction e-mail, the default is
   the Principal's Send from ([principals](principals.md)); else staff must
   choose ("A From mailbox is required.").
@@ -684,9 +690,22 @@ rules. There is no Compose: nothing
 starts that is not a reply, forward, chaser, report, photo link e-mail or
 rejection e-mail.
 
+A send that answers an e-mail shows its whole conversation beside the form, so
+staff can read it while they write: Reply, Reply all, Forward, the rejection
+reply, and the Triage's Send chaser and Reply with finding. It holds the rows
+the [e-mail dialogue](mailbox.md#the-message-dialog) lists, with their files.
+Only the e-mail being answered starts open; the others unfold in place, and
+nothing typed is lost by opening a message or a file. In a window of 1100px or
+less it is under the form. On a phone (under 600px) each address shares a line
+with its label, and the fields, then the conversation, scroll as one page above
+Cancel and Send; every send's dialogue has that form there. The full page at `/Inbox/{id}` keeps it under the
+composer, and a send that answers no e-mail shows none.
+
 - **Reply** starts on the Reply-To addresses, else From (an unusable
   Reply-To refuses it); **Reply all** adds the original's To and Cc less the
-  sending mailbox.
+  sending mailbox. A staff forward in instructions@ is answered to its
+  external original sender, Reply all adding the forwarded header's To and
+  Cc less both our mailboxes, the subject without "FW:".
 - **Mark query done**, on a Reply or Reply all to a message holding an open
   query, marks that query done when the Sent item is seen
   ([cases](cases.md)). AI-drafted replies: [automation](automation.md).
@@ -695,8 +714,9 @@ rejection e-mail.
   senders and the repairer's directory e-mail; Subject "Re:" the
   instruction's, or registration and claimant; Message the Case chaser
   template. Sent, it records the chase on a Not ready Case.
-- **Triage reply** answers the e-mail the Triage came from: the chaser until
-  a finding is recorded, then Reply with finding on the Triage outcome template. Its
+- **Triage reply** answers the e-mail the Triage came from (a staff forward
+  anywhere to its original sender, without "FW:"): the chaser until a finding
+  is recorded, then Reply with finding on the Triage outcome template. Its
   Sent item is the Triage's response evidence, never a completion condition.
 - **Rejection e-mail.** Close case as Collision Engineers rejected offers a
   tick that starts ticked; unticking it closes without opening the e-mail.
@@ -708,12 +728,26 @@ rejection e-mail.
   the close's. Principal cancelled sends nothing ([cases](cases.md)).
 - **Photo link e-mail**: see [photo-capture](photo-capture.md).
 
+## After a send
+
+An accepted send of Send chaser, Reply, Reply all, Forward or the rejection
+e-mail leaves the dialogue closed: staff are back where it was opened from, on
+the Case, the Inbox, the message's page or the record, and that page says
+"E-mail sent." once. A send is accepted as soon as the mailbox takes it
+(Submitted); it need not yet be seen in Sent Items (Sent). Any other outcome, and any
+refusal, keeps the composer or reopens it with the send's status. A reply on
+an AI draft whose send left the job as it was reopens too, to say so
+([automation](automation.md)). A Triage Case's reply has its own lines:
+"Chaser sent.", "Reply sent." or the send's status.
+
 ## Send operations
 
 The transition into Sending takes the Case workflow lock and rechecks each
-carried report generation is current and deliverable. Create audit takes the
-same lock: it either sees the send in progress and leaves the first report
-alone, or stales the report first and the send is refused before transport.
+carried report generation is current and deliverable. Create audit and
+Undo audit take the same lock: each either sees the send in progress and
+leaves the first report alone, or stales the report first and the send is
+refused before transport. A pending send that carries the Audit's report, as
+either attachment, prevents [Undo audit](cases.md#undo-audit).
 
 Each send is one durable operation keyed by sender, mailbox and operation
 key with a server payload hash; a reused key with another payload fails.
@@ -769,7 +803,7 @@ Progress survives a restart without a second send.
     Pegasus guessing.
 - Unknown stays Unknown until the Sent Items check finds it. It is never
   resent automatically; its key replays it. An outstanding scheduled send
-  remains visible in Scheduled emails.
+  remains visible in Scheduled e-mails.
 - Staff stay on the page they sent from and see "The send result is not yet
   known." with the send's status; Automation tools return the operation.
 - An immediate Unknown send does not block a new key. An Unknown scheduled
@@ -795,9 +829,10 @@ draft or staff note never does.
   Case after sending by E-mail or WhatsApp; without a matching retained
   e-mail this is a report-sent mark, not Sent evidence. A Pegasus report send
   whose Sent item cannot auto-link waits unlinked for staff.
-- Staff link, unlink and relink with a reason; history keeps every link, and
-  a confirmed link survives Outlook moving the item. The Sent Items poll is
-  [mailbox](mailbox.md)'s.
+- Staff link, unlink and relink with a reason. A link by hand is refused
+  unless the e-mail carried a report of that Case and the selected work.
+  History keeps every link, and a confirmed link survives Outlook moving the
+  item. The Sent Items poll is [mailbox](mailbox.md)'s.
 - Each report send observed Sent writes one `management_event` on the Case
   (sender, report kinds, distinct recipients), read only in Action logs.
   A staff report-sent mark has no observed message identity, reply identity,
@@ -825,10 +860,16 @@ sets it).
   prepared (and a Triage's request e-mail), dismissed ones included, in a
   mailbox still activated with at least one use ticked; our Sent items,
   uploaded `.eml` files and later mail stay.
-  For a scheduled send, Pegasus freezes the eligible correspondence when
-  staff book it. Messages that arrive or are linked
+  For a scheduled send, Pegasus freezes the eligible correspondence and
+  forwarding originals when staff book it. Messages that arrive or are linked
   after booking stay where they are; before moving a frozen item, Pegasus
   checks that it is still eligible. Rescheduling does not change the selection.
+- A staff forward in instructions@ (or the test instance's mailbox) takes its
+  original (named by its In-Reply-To, else its last References entry), found
+  in the forwarding mailbox by Message-ID wherever filed, if a move may run in
+  that mailbox; its Sent copy stays. Earlier thread messages go
+  only if linked; an original linked to another Case stays; a forward sent
+  as an attachment goes alone.
 - If the query was resolved before Send, an ordinary Inbox query reply goes
   without either tick and the Automation tool refuses the query-only request.
   A verified rejection reply still takes its correspondence tick.

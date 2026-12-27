@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Pegasus.Core.Intake;
 using Pegasus.Core.PhotoCapture;
 
 namespace Pegasus.Infrastructure.Persistence;
@@ -84,7 +85,7 @@ internal static class AdministrationPolicyModelConfiguration
             entity.HasData(new ApprovedMailboxEntity
             {
                 Id = InitialInstructionsMailboxId,
-                Address = "instructions@collisionengineers.co.uk",
+                Address = PrincipalMailRoutePolicy.StaffForwardMailboxAddress,
                 AllowIncoming = true,
                 MailboxGeneration = 1,
                 Version = 1

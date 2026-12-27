@@ -613,8 +613,8 @@ public sealed class MailboxIntakeIntegrationTests
         var artifactRoot = Path.Combine(workingRoot, "artifacts");
         Directory.CreateDirectory(inboxFolder);
         await File.WriteAllBytesAsync(
-            Path.Combine(inboxFolder, "0001-instruction.eml"),
-            CreateProtocolInstructionMessage());
+            Path.Combine(inboxFolder, "0001-forwarded.eml"),
+            CreateInlineForwardedProtocolMessage());
 
         try
         {
@@ -665,7 +665,7 @@ public sealed class MailboxIntakeIntegrationTests
                 var summary = Assert.Single((await queries.ListByCursorAsync(null, null, 100, CancellationToken.None)).Items);
                 // The retained message is named by its subject, as the Graph
                 // source names it, not by the file's name on the local disk.
-                Assert.Equal("Protocol container.eml", summary.SourceFileName);
+                Assert.Equal("Forwarded protocol container.eml", summary.SourceFileName);
                 var receipt = Assert.IsType<IntakeReceipt>(
                     await queries.GetAsync(summary.Id, CancellationToken.None));
                 Assert.Equal(IntakeSourceChannel.Mailbox, receipt.SourceIdentity.Channel);
@@ -673,8 +673,9 @@ public sealed class MailboxIntakeIntegrationTests
                 var route = Assert.IsType<MailRouteEvaluationResult>(receipt.MailRouteDecision);
                 Assert.Equal(MailRouteDisposition.Accepted, route.Disposition);
                 Assert.Equal(
-                    "instructions@qdosassist.co.uk",
+                    "desk@collisionengineers.co.uk",
                     Assert.Single(route.TransportIdentities).Address);
+                Assert.Equal("instructions@qdosassist.co.uk", Assert.Single(route.OriginalIdentities).Address);
                 Assert.Equal("instructions@qdosassist.co.uk", route.EffectiveSender?.Address);
             }
 
@@ -2207,19 +2208,23 @@ public sealed class MailboxIntakeIntegrationTests
         Assert.All(reads, read => Assert.True(read.Rows <= 1, $"{read.Rows} rows: {read.CommandText}"));
     }
 
-    private static byte[] CreateProtocolInstructionMessage()
+    private static byte[] CreateInlineForwardedProtocolMessage()
     {
-        var outer = new MimeMessage { Subject = "Protocol container" };
+        var outer = new MimeMessage { Subject = "Forwarded protocol container" };
         var body = new BodyBuilder
         {
-            TextBody = "Protocol-only outer content."
+            TextBody = "From: QDOS Instructions <instructions@qdosassist.co.uk>\r\n"
+                + "Sent: 11 August 2031 09:00\r\n"
+                + "To: Instructions <instructions@collisionengineers.co.uk>\r\n"
+                + "Subject: Protocol instruction\r\n\r\n"
+                + "Protocol-only outer content."
         };
         body.Attachments.Add(
             "instruction.pdf",
             IntakeTestEvidence.CreateDefinitiveQdosInstructionDocument(),
             ContentType.Parse("application/pdf"));
         outer.Body = body.ToMessageBody();
-        outer.From.Add(new MailboxAddress("QDOS Instructions", "instructions@qdosassist.co.uk"));
+        outer.From.Add(new MailboxAddress("Desk", "desk@collisionengineers.co.uk"));
         outer.To.Add(new MailboxAddress("Approved Inbox", "instructions@collisionengineers.co.uk"));
 
         using var stream = new MemoryStream();

@@ -2,6 +2,7 @@ using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.ThirdPartyReports;
 using Pegasus.Core.Custody;
+using Pegasus.Core.Support;
 
 namespace Pegasus.Core.ImageIntake;
 
@@ -425,7 +426,7 @@ public sealed class ImageIntakeCasePairing(
         }
         catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
         {
-            var failure = exception.GetType().Name;
+            var failure = ExceptionLogText.TypeOrSql(exception);
             return new(1, 0, 1, failure);
         }
     }

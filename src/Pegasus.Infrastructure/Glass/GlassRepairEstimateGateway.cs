@@ -1286,6 +1286,7 @@ public sealed partial class GlassRepairEstimateGateway(
 
         var facts = await caseAuthority.RequireEditAuthorityAsync(
             request.Actor, session.CaseId, request.ExpectedCaseVersion, request.LeaseToken, cancellationToken);
+        await caseAuthority.RequireStandingWorkAsync(session.CaseId, session.CreatedAtUtc, cancellationToken);
         (provider.Registration, provider.MileageMiles) = GlassRepairEstimateSessionPolicy.RequireUnchangedVehicle(
             provider.Registration, provider.MileageMiles, provider.Placeholder,
             vehicleRecorded: provider.MvaVehicleId is not null, facts.Registration, facts.MileageMiles);
@@ -1798,6 +1799,16 @@ public sealed partial class GlassRepairEstimateGateway(
         }
         GlassRepairEstimateSessionPolicy.RequireSessionActor(actor);
         GlassRepairEstimateSessionPolicy.RequireActor(actor, session);
+        try
+        {
+            await caseAuthority.RequireStandingWorkAsync(session.CaseId, session.CreatedAtUtc, cancellationToken);
+        }
+        catch (GlassRepairEstimateRefusalException)
+        {
+            // Its Audit was undone: nothing is fetched or filed for it, and
+            // the wait ends at its own limit. No one is there to be told.
+            return new(session, GlassRepairEstimateContinuation.None);
+        }
         await AccountForAsync(actor, session, cancellationToken);
         session = await WriteAsync(session, GlassRepairEstimateSessionState.Importing,
             session.FailureCode, provider, material.CallbackDigest, results, cancellationToken);
@@ -1844,6 +1855,7 @@ public sealed partial class GlassRepairEstimateGateway(
         }
         var facts = await caseAuthority.RequireEditAuthorityAsync(
             request.Actor, session.CaseId, request.ExpectedCaseVersion, request.LeaseToken, cancellationToken);
+        await caseAuthority.RequireStandingWorkAsync(session.CaseId, session.CreatedAtUtc, cancellationToken);
         (provider.Registration, provider.MileageMiles) = GlassRepairEstimateSessionPolicy.RequireUnchangedVehicle(
             provider.Registration, provider.MileageMiles, provider.Placeholder,
             vehicleRecorded: provider.MvaVehicleId is not null, facts.Registration, facts.MileageMiles);

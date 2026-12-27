@@ -1,5 +1,6 @@
 using Pegasus.Core.Cases;
 using Pegasus.Core.Workflow;
+using Pegasus.Core.Vehicle;
 
 namespace Pegasus.Web.Pages.Cases;
 
@@ -18,5 +19,6 @@ internal static class DesignedCaseRefusal
             or CaseVersionConflictException
             or CaseOperationConflictException
             or CaseTerminalMutationException
-            or RegistrationChangeNotConfirmedException;
+            or RegistrationChangeNotConfirmedException
+            or StaleVehicleAnswerException;
 }

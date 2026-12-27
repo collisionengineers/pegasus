@@ -163,7 +163,7 @@ internal sealed class EfDashboardQueries(IDbContextFactory<PegasusDbContext> con
                             SELECT [auditWork].[Id]
                             FROM [CaseWorks] AS [auditWork]
                             WHERE [auditWork].[CaseId] = [workflow].[CaseId]
-                                AND [auditWork].[Kind] = @auditWork
+                                AND [auditWork].[Kind] = @auditWork AND [auditWork].[UndoneAtUtc] IS NULL
                         ), [workflow].[CaseId])
                 )
                 AND [workflow].[ArchivedAtUtc] IS NULL

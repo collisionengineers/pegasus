@@ -131,7 +131,10 @@ public sealed class EfGlassRepairEstimateSessionStore(
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var rows = await context.Set<GlassRepairEstimateSessionEntity>()
             .AsNoTracking()
-            .Where(item => item.CaseId == caseId)
+            // A return made on an Audit that was undone is never reopened.
+            .Where(item => item.CaseId == caseId && !context.CaseWorks.Any(work =>
+                work.CaseId == caseId && work.UndoneAtUtc != null
+                && work.CreatedAtUtc <= item.CreatedAtUtc && work.UndoneAtUtc > item.CreatedAtUtc))
             .ToListAsync(cancellationToken);
         return rows.Select(ToReturnFact).ToArray();
     }

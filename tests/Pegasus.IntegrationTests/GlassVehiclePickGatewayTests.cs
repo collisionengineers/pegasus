@@ -384,6 +384,23 @@ public sealed partial class GlassRepairEstimateGatewayTests
     }
 
     [Fact]
+    public async Task APickForAnUndoneAuditsSessionIsRefusedBeforeAVehicleIsMade()
+    {
+        var harness = PickerHarness();
+        var waiting = await harness.LaunchAsync(answerPickerBlank: false);
+        Assert.True(GlassVehiclePick.AwaitsVehiclePick(waiting));
+        harness.CaseAuthority.WorkUndone =
+            new GlassRepairEstimateRefusalException(GlassRepairEstimateSessionPolicy.ResumeRefused);
+
+        var refused = await Assert.ThrowsAsync<GlassRepairEstimateRefusalException>(
+            () => harness.PickAsync(waiting, natCode: null));
+
+        Assert.Equal(GlassRepairEstimateSessionPolicy.ResumeRefused, refused.Message);
+        Assert.Equal(0, harness.Mva.Count("GET /index/create-new-vehicle"));
+        Assert.Empty(harness.Store.Choices);
+    }
+
+    [Fact]
     public async Task MismatchPickerRereadsTheCaseTypeAndRefusesAnOldScooterRow()
     {
         var harness = Harness.Create();

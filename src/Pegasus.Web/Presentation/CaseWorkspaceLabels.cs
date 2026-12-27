@@ -88,7 +88,8 @@ public static class CaseWorkspaceLabels
         public const string ReviewOn = "Review on";
         public const string CorrectPrincipal = "Correct principal";
         public const string CreateAudit = "Create audit";
-        public const string CreateAuditReplacesReport = "This replaces the unsent first report.";
+        public const string UndoAudit = "Undo audit";
+        public const string ReplacesUnsentReport = "This replaces the unsent first report.";
         public const string MarkReportSent = "Mark report sent";
         public const string ExportCase = "Export case";
         public const string LogQuery = "Log query";
@@ -146,7 +147,10 @@ public static class CaseWorkspaceLabels
         public const string CaseType = "Case type";
         public const string ClaimReference = "Claim reference";
         public const string IncidentDate = "Incident date";
-        public const string Received = "Received";
+        /// <summary>The Case's one editable instruction date (operator, 24 December 2026); it was labelled Received.</summary>
+        public const string InstructionDate = "Instruction date";
+        /// <summary>The day the Case arrived, which no edit changes (operator, 14 and 24 December 2026).</summary>
+        public const string CreatedDate = "Created date";
         public const string Due = "Due";
         public const string ClaimSource = "Claim source";
         public const string ClaimSourceContactName = "Claim source contact name";
@@ -1691,8 +1695,7 @@ public static class CaseWorkspaceLabels
         public const string LaunchRefused =
             "The Glass's estimate was not started. Retry the operation.";
 
-        public const string ResumeRefused =
-            "The Glass's session was not resumed. Retry the operation.";
+        public const string ResumeRefused = Pegasus.Core.Assessment.GlassRepairEstimateSessionPolicy.ResumeRefused;
 
         /// <summary>
         /// This Pegasus does not reach Glass's: a command that still arrives is

@@ -49,12 +49,20 @@ public static partial class LocalEmailDisplayReader
     /// </summary>
     public static LocalEmailDisplay Read(
         MimeMessage message,
-        IReadOnlyDictionary<MimeEntity, long>? decodedLengths = null)
+        IReadOnlyDictionary<MimeEntity, long>? decodedLengths = null,
+        string? arrivedInMailbox = null)
     {
         ArgumentNullException.ThrowIfNull(message);
         var body = BodyText(message);
         var textSource = message;
-        var (shown, isAttachedOriginal) = ShownMessage(message);
+        // A staff message only copied to the mailbox it arrived in is our own
+        // message: its own text is shown, never an e-mail it attaches.
+        var (shown, isAttachedOriginal) = PrincipalMailRoutePolicy.IsStaffCopy(
+            message.From.Mailboxes.FirstOrDefault()?.Address,
+            arrivedInMailbox,
+            message.To.Mailboxes.Select(mailbox => mailbox.Address).ToArray())
+                ? (message, false)
+                : ShownMessage(message);
         if (isAttachedOriginal)
         {
             var originalBody = BodyText(shown);
@@ -65,7 +73,7 @@ public static partial class LocalEmailDisplayReader
             }
         }
 
-        body = MailBodyText.Clean(body ?? string.Empty);
+        body = StaffForwardBodyCleaner.Clean(body ?? string.Empty, isAttachedOriginal);
 
         var sender = message.From.Mailboxes.FirstOrDefault();
         var hasReplyToHeader = message.Headers.Contains(HeaderId.ReplyTo);
@@ -89,10 +97,10 @@ public static partial class LocalEmailDisplayReader
     }
 
     /// <summary>
-    /// The message a reader is shown. A forward that carries the original as
-    /// an attached message/rfc822 part shows that original rather than the
-    /// forwarder's wrapper, which is often only a blank line and a signature.
-    /// Only a subject that
+    /// The message a reader is shown. A staff forward that carries the
+    /// provider's original as an attached message/rfc822 part shows that
+    /// original rather than the forwarder's wrapper, which is often only a
+    /// blank line and the Collision Engineers signature. Only a subject that
     /// marks the message as a forward makes the attached message the one
     /// shown, so an e-mail that merely attaches a prior .eml as evidence keeps
     /// its own top-level message.
@@ -171,8 +179,8 @@ public static partial class LocalEmailDisplayReader
 
     /// <summary>
     /// The first attached original message (a <c>message/rfc822</c> part) in the
-    /// body tree, if any: the original of an e-mail forwarded as an attachment
-    /// rather than inline.
+    /// body tree, if any. This is the provider's original when a staff member
+    /// forwards it as an attachment rather than inline.
     /// </summary>
     private static MimeMessage? FindAttachedOriginal(MimeMessage message)
     {

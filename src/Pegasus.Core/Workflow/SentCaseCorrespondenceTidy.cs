@@ -19,10 +19,12 @@ public sealed record SentCaseCorrespondenceCandidate(
     ScheduledTidyEligibility? BookingEligibility = null);
 
 public sealed record ScheduledTidyEligibility(
-    IReadOnlyList<CaseCorrespondenceMessage> Messages);
+    IReadOnlyList<CaseCorrespondenceMessage> Messages,
+    IReadOnlyList<UnretainedForwardOriginal> UnretainedOriginals);
 
 /// <summary>
-/// One received e-mail of the Case, in the approved mailbox it sits in.
+/// One received e-mail of the Case, or the original a staff forward among them
+/// was made from, in the approved mailbox it sits in.
 /// <paramref name="InternetMessageId"/> is its Message-ID as retained (null for a
 /// message retained without one) and <paramref name="SentFolderIdentity"/> the
 /// mailbox's Sent Items folder: when the stored identity no longer resolves, the
@@ -35,6 +37,21 @@ public sealed record CaseCorrespondenceMessage(
     string ImmutableMessageId,
     string? InternetMessageId = null,
     string? SentFolderIdentity = null);
+
+/// <summary>
+/// The original of a staff forward among the Case's received e-mails that
+/// Pegasus never retained, because the mailbox that forwarded it is not read
+/// for Incoming mail or the original arrived before it was. It is named by
+/// the forwarding mailbox and the Message-ID the forward answers, and is
+/// found in that mailbox itself, so the original goes with its forward
+/// whether or not the mailbox's Inbox is read.
+/// <paramref name="SentFolderIdentity"/> is the mailbox's Sent Items folder,
+/// whose copy is never touched.
+/// </summary>
+public sealed record UnretainedForwardOriginal(
+    string MailboxIdentity,
+    string? SentFolderIdentity,
+    string InternetMessageId);
 
 /// <summary>One message of a mailbox and the folder it sits in now.</summary>
 public sealed record MailboxMessageLocation(
@@ -71,9 +88,25 @@ public interface ISentCaseCorrespondenceTidyStore
     /// The Case's received e-mails as they stand linked now: Inbox-scope
     /// retained mail in an Approved, activated mailbox, retained at or
     /// before <paramref name="retainedAtOrBeforeUtc"/>. Pegasus's own Sent
-    /// items and uploaded files are never among them.
+    /// items and uploaded files are never among them. With a
+    /// Collision Engineers staff forward held in instructions@ comes the
+    /// original its reply headers name in the mailbox that forwarded it,
+    /// linked to the Case or not, unless it holds another Case.
     /// </summary>
     Task<IReadOnlyList<CaseCorrespondenceMessage>> ListMessagesAsync(
+        Guid caseId,
+        DateTimeOffset retainedAtOrBeforeUtc,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The originals of the staff forwards among those e-mails that Pegasus
+    /// holds no Inbox copy of in the mailbox that forwarded them: one
+    /// for each forward, the first message its reply headers name, in
+    /// an Approved, activated mailbox. An original Pegasus retained is
+    /// never among them: it is <see cref="ListMessagesAsync"/>'s, which
+    /// leaves one that holds another Case.
+    /// </summary>
+    Task<IReadOnlyList<UnretainedForwardOriginal>> ListUnretainedForwardOriginalsAsync(
         Guid caseId,
         DateTimeOffset retainedAtOrBeforeUtc,
         CancellationToken cancellationToken);
@@ -226,9 +259,12 @@ public sealed class TidySentCaseCorrespondence(
     {
         var messages = await store.ListMessagesAsync(
             candidate.CaseId, candidate.PreparedAtUtc, cancellationToken);
+        var originals = await store.ListUnretainedForwardOriginalsAsync(
+            candidate.CaseId, candidate.PreparedAtUtc, cancellationToken);
         if (candidate.BookingEligibility is { } eligibility)
         {
             messages = messages.Where(message => eligibility.Messages.Contains(message)).ToArray();
+            originals = originals.Where(original => eligibility.UnretainedOriginals.Contains(original)).ToArray();
         }
         var moved = 0;
         var alreadyMoved = 0;
@@ -272,10 +308,9 @@ public sealed class TidySentCaseCorrespondence(
                 // answered-instruction tidy moved the message in the same run: find
                 // the message by its Message-ID wherever it now is, Deleted Items
                 // included. Missing only if it is nowhere.
-                foreach (var found in await MoveByMessageIdAsync(
-                    message.MailboxIdentity,
-                    message.SentFolderIdentity,
-                    internetMessageId,
+                foreach (var found in await MoveOriginalAsync(
+                    new UnretainedForwardOriginal(
+                        message.MailboxIdentity, message.SentFolderIdentity, internetMessageId),
                     deletedItemsByMailbox,
                     unavailable,
                     cancellationToken))
@@ -287,6 +322,16 @@ public sealed class TidySentCaseCorrespondence(
             }
 
             Tally(outcome);
+        }
+
+        // Then each forward's original Pegasus never retained, found in the
+        // mailbox that forwarded it.
+        foreach (var original in originals)
+        {
+            foreach (var outcome in await MoveOriginalAsync(original, deletedItemsByMailbox, unavailable, cancellationToken))
+            {
+                Tally(outcome);
+            }
         }
 
         if (deferred)
@@ -301,21 +346,19 @@ public sealed class TidySentCaseCorrespondence(
     }
 
     /// <summary>
-    /// Moves every message of a mailbox that carries one Message-ID (a retained
-    /// message whose stored identity no longer resolves), wherever it is filed,
-    /// except the mailbox's own Sent Items copy. One already in Deleted Items
-    /// counts as already moved; none found counts as one message no longer in
-    /// the mailbox.
+    /// Moves every message of a mailbox that carries one Message-ID (a forward's
+    /// unretained original, or a retained message whose stored identity no
+    /// longer resolves), wherever it is filed, except the mailbox's own Sent
+    /// Items copy. One already in Deleted Items counts as already moved; none
+    /// found counts as one message no longer in the mailbox.
     /// </summary>
-    private async Task<IReadOnlyList<MoveOutcome>> MoveByMessageIdAsync(
-        string mailboxIdentity,
-        string? sentFolderIdentity,
-        string internetMessageId,
+    private async Task<IReadOnlyList<MoveOutcome>> MoveOriginalAsync(
+        UnretainedForwardOriginal original,
         ConcurrentDictionary<string, Lazy<Task<string>>> deletedItemsByMailbox,
         ConcurrentDictionary<string, byte> unavailable,
         CancellationToken cancellationToken)
     {
-        if (unavailable.ContainsKey(mailboxIdentity))
+        if (unavailable.ContainsKey(original.MailboxIdentity))
         {
             return [MoveOutcome.Deferred];
         }
@@ -324,18 +367,18 @@ public sealed class TidySentCaseCorrespondence(
         try
         {
             var found = await mover.FindMessagesAsync(
-                mailboxIdentity,
-                internetMessageId,
+                original.MailboxIdentity,
+                original.InternetMessageId,
                 cancellationToken);
             var received = found
-                .Where(message => !string.Equals(message.ParentFolderId, sentFolderIdentity, StringComparison.Ordinal))
+                .Where(message => !string.Equals(message.ParentFolderId, original.SentFolderIdentity, StringComparison.Ordinal))
                 .ToArray();
             if (received.Length == 0)
             {
                 return [MoveOutcome.Missing];
             }
 
-            var deleted = await DeletedItemsAsync(mailboxIdentity, deletedItemsByMailbox, cancellationToken);
+            var deleted = await DeletedItemsAsync(original.MailboxIdentity, deletedItemsByMailbox, cancellationToken);
             foreach (var message in received)
             {
                 if (string.Equals(message.ParentFolderId, deleted, StringComparison.Ordinal))
@@ -346,7 +389,7 @@ public sealed class TidySentCaseCorrespondence(
 
                 await mover.MoveAsync(
                     new RetainedMessageMove(
-                        mailboxIdentity,
+                        original.MailboxIdentity,
                         message.ParentFolderId,
                         message.ImmutableMessageId,
                         deleted),
@@ -356,7 +399,7 @@ public sealed class TidySentCaseCorrespondence(
         }
         catch (Exception exception) when (TidySentReportInstructions.IsGraphServerFault(exception))
         {
-            unavailable.TryAdd(mailboxIdentity, 0);
+            unavailable.TryAdd(original.MailboxIdentity, 0);
             outcomes.Add(MoveOutcome.Deferred);
         }
         catch (Exception exception) when (exception is not OperationCanceledException

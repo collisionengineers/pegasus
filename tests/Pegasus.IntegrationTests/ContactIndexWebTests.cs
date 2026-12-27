@@ -372,14 +372,14 @@ public sealed partial class ContactIndexWebTests
         var repairers = html.IndexOf(">Repairers</h2>", StringComparison.Ordinal);
         Assert.True(principals > 0 && principals < claimSources && claimSources < repairers, "The panels follow the type order.");
         Assert.Contains(
-            "<th>Principal code</th><th>Name</th><th>Email</th><th>Phone</th><th>Last case</th><th>Status</th>",
+            "<th>Principal code</th><th>Name</th><th>E-mail</th><th>Phone</th><th>Last case</th><th>Status</th>",
             html, StringComparison.Ordinal);
         Assert.Contains(
-            "<th>Name</th><th>Email</th><th>Phone</th><th>Linked principals</th><th>Last case</th><th>Status</th>",
+            "<th>Name</th><th>E-mail</th><th>Phone</th><th>Linked principals</th><th>Last case</th><th>Status</th>",
             html[claimSources..repairers], StringComparison.Ordinal);
         var repairerPanel = html[repairers..];
         Assert.Contains(
-            "<th>Name</th><th>Email</th><th>Phone</th><th>Postcode</th><th>Linked principals</th><th>Last case</th><th>Status</th>",
+            "<th>Name</th><th>E-mail</th><th>Phone</th><th>Postcode</th><th>Linked principals</th><th>Last case</th><th>Status</th>",
             repairerPanel, StringComparison.Ordinal);
         Assert.Contains("<td class=\"mono\">GFP1</td><td>Grouped Fixture Principal</td>", html, StringComparison.Ordinal);
         Assert.Contains("<td>S9 2RQ</td><td class=\"mono\">GFP1</td>", repairerPanel, StringComparison.Ordinal);

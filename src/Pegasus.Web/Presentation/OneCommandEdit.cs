@@ -10,13 +10,14 @@ namespace Pegasus.Web.Presentation;
 /// command under its token and always gives it back afterwards, whatever the command answered.
 /// A failed release never changes the command's outcome: it is logged as a Warning with its
 /// type and message and no exception object, and an unreleased authority lapses by itself.
-/// A staff write ends the authority it was made under, so the
-/// release after it finding nothing to give back is not a failure and logs nothing.
+/// A write that ends the authority it was made under (a staff write on a Case, one that closes
+/// any other record) leaves the release nothing to give back: that is not a failure and logs nothing.
 /// </summary>
 public sealed partial class OneCommandEdit(
     OneCommandEditAuthority authority,
     CaseEditLeases caseLeases,
     IEditScopeLeases editScopes,
+    IEditScopeRequests editScopeRequests,
     ILogger<OneCommandEdit> logger)
 {
     /// <summary>
@@ -88,51 +89,6 @@ public sealed partial class OneCommandEdit(
             cancellationToken);
     }
 
-    /// <summary>
-    /// One staff Triage save: claims the Triage edit scope, refuses a record that moved past the
-    /// posted version as changed before the save runs
-    /// (<see cref="OneCommandEditAuthority.RequireTriageSaveAtPostedVersion"/>), runs the save
-    /// with the scope's token and releases the scope.
-    /// </summary>
-    public async Task<T> RunTriageSaveAsync<T>(
-        Guid triageCaseId,
-        long postedVersion,
-        ActionActor actor,
-        string operationKey,
-        Func<string, Task<T>> save,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(save);
-        var claim = await ClaimAsync(triageCaseId, true, postedVersion, actor, operationKey, cancellationToken);
-        return await RunClaimedAsync(claim, actor, () =>
-        {
-            OneCommandEditAuthority.RequireTriageSaveAtPostedVersion(claim, postedVersion);
-            return save(claim.Token);
-        });
-    }
-
-    public Task RunTriageSaveAsync(
-        Guid triageCaseId,
-        long postedVersion,
-        ActionActor actor,
-        string operationKey,
-        Func<string, Task> save,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(save);
-        return RunTriageSaveAsync(
-            triageCaseId,
-            postedVersion,
-            actor,
-            operationKey,
-            async token =>
-            {
-                await save(token);
-                return true;
-            },
-            cancellationToken);
-    }
-
     /// <summary>Runs <paramref name="action"/> under an authority already claimed, then releases it.</summary>
     public async Task<T> RunClaimedAsync<T>(
         OneCommandEditClaim claim,
@@ -159,7 +115,9 @@ public sealed partial class OneCommandEdit(
     /// <c>pegasus_edit_begin</c> presents its token and the command runs under it unchanged; the
     /// Automation Actor's lease stands until the caller ends it (operator, 8 October 2026). A
     /// caller that presents none gets the lease for that one command, claimed with a key derived
-    /// from the command's so a replay replays the claim (operator, 1 October 2026). A member of
+    /// from the command's so a replay replays the claim (operator, 1 October 2026), and a Case
+    /// that moved past <paramref name="expectedVersion"/> refuses the command as changed before it
+    /// runs (<see cref="OneCommandEditAuthority.RequireCaseWriteAtExpectedVersion"/>). A member of
     /// staff who already holds the Case's lease runs the command under that lease
     /// (<see cref="ResumeOwnCaseLeaseAsync"/>): a write from Pegasus Desktop or through their
     /// connector leaves it standing (<see cref="CaseEditAuthority.WriteEndsLease"/>), and
@@ -187,7 +145,7 @@ public sealed partial class OneCommandEdit(
 
     /// <summary>
     /// A command on a link destination under the authority that destination takes: a Triage
-    /// Case's Triage edit scope, a Case's edit lease (<see cref="RunTriageAsync{T}"/>,
+    /// Case's Triage edit scope, a Case's edit lease (<see cref="RunScopeAsync{T}"/>,
     /// <see cref="RunCaseAsync{T}"/>). A presented token runs the command unchanged; with none,
     /// the authority is held for this one command.
     /// </summary>
@@ -202,29 +160,22 @@ public sealed partial class OneCommandEdit(
     {
         ArgumentNullException.ThrowIfNull(destination);
         return destination.IsTriageCase
-            ? RunTriageAsync(destination.CaseId, expectedVersion, heldToken, actor, operationKey, action, cancellationToken)
+            ? RunScopeAsync(EditScopeKind.Triage, destination.CaseId, expectedVersion, heldToken, actor, operationKey, action, cancellationToken)
             : RunCaseAsync(destination.CaseId, expectedVersion, heldToken, actor, operationKey, action, cancellationToken);
     }
 
-    /// <summary>The same, for an Automation write to a Triage Case under its Triage edit scope.</summary>
-    public Task<T> RunTriageAsync<T>(
-        Guid triageCaseId,
-        long expectedVersion,
-        string? heldToken,
-        ActionActor actor,
-        string operationKey,
-        Func<string, Task<T>> action,
-        CancellationToken cancellationToken) =>
-        RunUnlessHeldAsync(triageCaseId, true, expectedVersion, heldToken, actor, operationKey, action, cancellationToken);
-
     /// <summary>
-    /// The same, for an Automation write to an Image Intake record under its record edit scope:
-    /// a presented token runs the command unchanged; with none, the scope is claimed for that
-    /// one command with a key derived from the command's, and given back afterwards by the same
-    /// release rule as a Case's authority.
+    /// One command on a record other than a Case (a Triage Case, a Vehicle images record, an
+    /// Unidentified item), under that record's edit scope: a presented token runs the command
+    /// unchanged. With none, a member of staff who is already editing the record, reached through
+    /// their connector, from Pegasus Desktop or by the record's own page, runs it under the scope
+    /// they hold, which stands afterwards; anybody else gets the scope for that one command,
+    /// claimed with a key derived from the command's and always given back. A colleague's live
+    /// scope refuses it.
     /// </summary>
-    public async Task<T> RunImageIntakeAsync<T>(
-        Guid imageIntakeId,
+    public async Task<T> RunScopeAsync<T>(
+        EditScopeKind kind,
+        Guid recordId,
         long expectedVersion,
         string? heldToken,
         ActionActor actor,
@@ -233,14 +184,20 @@ public sealed partial class OneCommandEdit(
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(action);
+        ArgumentNullException.ThrowIfNull(actor);
         if (!string.IsNullOrWhiteSpace(heldToken))
         {
             return await action(heldToken);
         }
+        if (actor.Kind == ActorKind.Staff
+            && (await editScopeRequests.ReadRequestAsync(kind, recordId, actor, cancellationToken)).OwnLease is { } own)
+        {
+            return await action(own.Token);
+        }
 
         var leaseKey = OneCommandEditAuthority.DeriveOperationKey(operationKey, ":lease");
         var scope = await editScopes.ClaimAsync(
-            new ClaimEditScopeRequest(EditScopeKind.ImageIntake, imageIntakeId, expectedVersion, actor, leaseKey),
+            new ClaimEditScopeRequest(kind, recordId, expectedVersion, actor, leaseKey),
             cancellationToken);
         var completed = false;
         try
@@ -255,8 +212,8 @@ public sealed partial class OneCommandEdit(
             {
                 await editScopes.ReleaseAsync(
                     new ReleaseEditScopeRequest(
-                        EditScopeKind.ImageIntake,
-                        imageIntakeId,
+                        kind,
+                        recordId,
                         actor,
                         OneCommandEditAuthority.DeriveOperationKey(leaseKey, ":release"),
                         scope.Token),
@@ -268,7 +225,7 @@ public sealed partial class OneCommandEdit(
             }
             catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
             {
-                LogReleaseFailed(logger, imageIntakeId, exception.GetType().Name, exception.Message);
+                LogReleaseFailed(logger, recordId, exception.GetType().Name, exception.Message);
             }
         }
     }
@@ -292,7 +249,11 @@ public sealed partial class OneCommandEdit(
                 expectedVersion,
                 actor,
                 OneCommandEditAuthority.DeriveOperationKey(operationKey, ":lease"),
-                claim => action(claim.Token),
+                claim =>
+                {
+                    OneCommandEditAuthority.RequireCaseWriteAtExpectedVersion(claim, expectedVersion);
+                    return action(claim.Token);
+                },
                 cancellationToken);
     }
 
@@ -324,10 +285,10 @@ public sealed partial class OneCommandEdit(
 
     [LoggerMessage(
         Level = LogLevel.Warning,
-        Message = "The edit authority claimed for one command on case {CaseId} was not released: {RefusalType}: {RefusalMessage}")]
+        Message = "The edit authority claimed for one command on record {RecordId} was not released: {RefusalType}: {RefusalMessage}")]
     private static partial void LogReleaseFailed(
         ILogger logger,
-        Guid caseId,
+        Guid recordId,
         string refusalType,
         string refusalMessage);
 }

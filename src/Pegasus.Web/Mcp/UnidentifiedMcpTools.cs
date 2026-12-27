@@ -9,6 +9,7 @@ using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake.Unidentified;
+using Pegasus.Core.Workflow;
 using Pegasus.Web.Intake;
 using Pegasus.Web.Presentation;
 
@@ -55,7 +56,8 @@ internal sealed record UnidentifiedToolDetail(
     bool CanLinkCase = false,
     long? ReceiptVersion = null,
     IReadOnlyList<UnidentifiedLinkDestinationToolItem>? LinkDestinations = null,
-    Guid? SourceMessageId = null);
+    Guid? SourceMessageId = null,
+    [property: Description("The images the record shows.")] IReadOnlyList<UnidentifiedImageToolItem>? Images = null);
 
 /// <summary>
 /// A Case or Triage Case the item's received file may be linked to, with the
@@ -154,6 +156,14 @@ internal sealed record UnidentifiedSourceToolItem(
     string Sha256,
     string SourceChannel,
     string SourceIdentity);
+
+/// <summary>One image of the item as its record shows it, with the file it came in.</summary>
+internal sealed record UnidentifiedImageToolItem(
+    Guid ReceiptId,
+    Guid AssetId,
+    string FileName,
+    string MediaType,
+    [property: Description("Whether split_images of pegasus_unidentified_action takes this image's assetId.")] bool CanSplit);
 
 [McpServerToolType]
 internal sealed class UnidentifiedMcpTools(
@@ -296,6 +306,7 @@ internal sealed class UnidentifiedMcpTools(
                 var offers = canLinkCase && itemContext.Receipt is { } offeredReceipt
                     ? await LinkOffersAsync(offeredReceipt, context.Actor, caseQuery, cancellationToken)
                     : [];
+                var splittable = ImageIntakeSplitRules.SplittableImages(itemContext);
                 return new UnidentifiedToolDetail(
                     Map(item),
                     await GetSourcesAsync(item, context.Actor, cancellationToken),
@@ -314,7 +325,11 @@ internal sealed class UnidentifiedMcpTools(
                     canLinkCase,
                     itemContext.Receipt?.Version,
                     offers,
-                    await SourceMessageIdAsync(context.Actor, item.Id, itemContext, cancellationToken));
+                    await SourceMessageIdAsync(context.Actor, item.Id, itemContext, cancellationToken),
+                    [.. (itemContext.Receipt is { } own ? [own] : itemContext.MemberReceipts)
+                        .SelectMany(member => InstructionEvidenceImages.Select(member.AssetRecords)
+                            .Select(image => new UnidentifiedImageToolItem(
+                                member.Id, image.Id, image.FileName, image.MediaType, splittable.Contains(image.Id))))]);
             },
             cancellationToken);
     }
@@ -428,7 +443,7 @@ internal sealed class UnidentifiedMcpTools(
                         ?? throw new McpException("An exact member receipt identifier is required for a grouped U-reference.");
                     var group = await groupStore.GetAsync(item.Origin.Id, cancellationToken)
                         ?? throw new McpException("The retained Unidentified submission group was not found.");
-                    if (!group.Members.Any(member => member.StagedReceiptId == receiptId))
+                    if (!group.Members.Any(member => MemberReceiptId(member) == receiptId))
                     {
                         throw new McpException("The receipt is not a member of this Unidentified submission group.");
                     }
@@ -448,6 +463,13 @@ internal sealed class UnidentifiedMcpTools(
             cancellationToken);
     }
 
+    /// <summary>
+    /// A member's retained receipt is the one its processing produced, as the
+    /// record page reads it; once processed, the staged id names no receipt row.
+    /// </summary>
+    private static Guid MemberReceiptId(IntakeSubmissionGroupMember member) =>
+        member.ProcessedReceiptId ?? member.StagedReceiptId;
+
     private async Task<IReadOnlyList<UnidentifiedSourceToolItem>> GetSourcesAsync(
         UnidentifiedItem item,
         Pegasus.Core.Identity.ActionActor actor,
@@ -463,9 +485,7 @@ internal sealed class UnidentifiedMcpTools(
         var group = await groupStore.GetAsync(item.Origin.Id, cancellationToken)
             ?? throw new McpException("The retained Unidentified submission group was not found.");
         var members = group.Members.OrderBy(member => member.Ordinal).ToList();
-        // A member's retained receipt is the one its processing produced, as
-        // the record page reads it; the staged id names no receipt row.
-        var memberReceiptIds = members.Select(member => member.ProcessedReceiptId ?? member.StagedReceiptId).ToArray();
+        var memberReceiptIds = members.Select(MemberReceiptId).ToArray();
         var receipts = (await getIntake.ExecuteManyAsync(memberReceiptIds, actor, cancellationToken))
             .ToDictionary(receipt => receipt.Id);
         var result = new List<UnidentifiedSourceToolItem>(members.Count);
@@ -507,7 +527,7 @@ internal sealed class UnidentifiedMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Records the resolution of one open Unidentified item as Close with reason, the item's one refusal, which names no destination and keeps the U-reference reachable under Closed. Requires a mcp:-prefixed operation key, reason and expected version. pegasus_unidentified_reopen withdraws it.")]
+    [Description("Records the resolution of one open Unidentified item as Close with reason, the item's one refusal, which names no destination and keeps the U-reference reachable under Closed. Refused while somebody else is editing the item. Requires a mcp:-prefixed operation key, reason and expected version. pegasus_unidentified_reopen withdraws it.")]
     public async Task<UnidentifiedToolItem> ResolveAsync(
         [Description(ReferenceDescription)] string reference,
         [Description("The item version the caller observed; a stale value fails closed.")] long expectedVersion,
@@ -532,8 +552,14 @@ internal sealed class UnidentifiedMcpTools(
                 var normalizedReference = RequireReference(reference);
                 var item = await store.GetByReferenceAsync(normalizedReference, cancellationToken)
                     ?? throw new McpException("The Unidentified reference was not found.");
-                var closed = await close.ExecuteAsync(
-                    new(item.Id, expectedVersion, context.Actor, key, reason, timeProvider.GetUtcNow()),
+                var closed = await leases.RunScopeAsync(
+                    EditScopeKind.Unidentified, item.Id, expectedVersion, heldToken: null, context.Actor, key,
+                    token => close.ExecuteAsync(
+                        new(item.Id, expectedVersion, context.Actor, key, reason, timeProvider.GetUtcNow())
+                        {
+                            EditLeaseToken = token
+                        },
+                        cancellationToken),
                     cancellationToken);
                 return Map(closed.Item);
             },
@@ -548,13 +574,14 @@ internal sealed class UnidentifiedMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("One staff act on an open Unidentified item's material, as on the Unidentified record. register_images is Register images: the item's images become an Image Intake record (staff label Vehicle images) under vehicleRegistration, with a reason; an upload group item registers its whole group as one record. It is refused where the record does not offer Register images (pegasus_unidentified_get canRegisterImages). dismiss_reading is Dismiss on a registration reading: readingId, from pegasus_unidentified_get readings, with a reason; a reading already decided is refused. link_case is Link to Case: the item's received file is linked to the Case or Triage Case caseId, which resolves the item; filing continues in the Worker. It is refused where the record does not offer Link to Case (pegasus_unidentified_get canLinkCase), and takes caseId and expectedCaseVersion from linkDestinations, expectedReceiptVersion from receiptVersion, and the edit authority of the destination: a Case's edit lease token or a Triage Case's edit scope token from pegasus_edit_begin, or, when none is given, the tool runs under the Case lease the member of staff you act as already holds (a colleague's lease refuses the call), or else holds that authority for this one command. A repeat of the same operation key and request returns the recorded link with isReplay true, without a token. Requires a mcp:-prefixed operation key; replaying it returns what it recorded.")]
+    [Description("One staff act on an open Unidentified item's material, as on the Unidentified record, refused while somebody else is editing the item. register_images is Register images: the item's images become an Image Intake record (staff label Vehicle images) under vehicleRegistration, with a reason; an upload group item registers its whole group as one record. It is refused where the record does not offer Register images (pegasus_unidentified_get canRegisterImages). split_images registers only the images named by assetIds, under vehicleRegistration with a reason, for an item whose images show two vehicles: they become an Image Intake record of their own and the item stays open with the rest. It takes the images pegasus_unidentified_get images marks canSplit (never one inside a PDF or a Word file), and at least one image must stay. dismiss_reading is Dismiss on a registration reading: readingId, from pegasus_unidentified_get readings, with a reason; a reading already decided is refused. link_case is Link to Case: the item's received file is linked to the Case or Triage Case caseId, which resolves the item; filing continues in the Worker. It is refused where the record does not offer Link to Case (pegasus_unidentified_get canLinkCase), and takes caseId and expectedCaseVersion from linkDestinations, expectedReceiptVersion from receiptVersion, and the edit authority of the destination: a Case's edit lease token or a Triage Case's edit scope token from pegasus_edit_begin, or, when none is given, the tool runs under the Case lease the member of staff you act as already holds (a colleague's lease refuses the call), or else holds that authority for this one command. A repeat of the same operation key and request returns the recorded link with isReplay true, without a token. Requires a mcp:-prefixed operation key; replaying it returns what it recorded.")]
     public async Task<UnidentifiedActionToolResult> ActAsync(
         [Description(ReferenceDescription)] string reference,
-        [Description("register_images, dismiss_reading or link_case.")] string action,
+        [Description("register_images, split_images, dismiss_reading or link_case.")] string action,
         [Description(AutomationToolText.OperationKey)] string operationKey,
-        [Description("register_images and dismiss_reading: why, for the record's history, at most 500 characters. link_case takes none: the link records \"Linked from\" and the item's reference, as the record does.")] string? reason = null,
-        [Description("register_images only: the vehicle registration the images are registered under.")] string? vehicleRegistration = null,
+        [Description("register_images, split_images and dismiss_reading: why, for the record's history, at most 500 characters (440 for split_images). link_case takes none: the link records \"Linked from\" and the item's reference, as the record does.")] string? reason = null,
+        [Description("register_images and split_images: the vehicle registration the images are registered under.")] string? vehicleRegistration = null,
+        [Description("split_images only: assetId of each image to split off, from pegasus_unidentified_get images.")] IReadOnlyList<Guid>? assetIds = null,
         [Description("dismiss_reading only: the reading identifier from pegasus_unidentified_get readings.")] Guid? readingId = null,
         [Description("link_case only: the Case or Triage Case identifier from pegasus_unidentified_get linkDestinations.")] Guid? caseId = null,
         [Description("link_case only: the item's received file version, from pegasus_unidentified_get receiptVersion.")] long? expectedReceiptVersion = null,
@@ -573,8 +600,34 @@ internal sealed class UnidentifiedMcpTools(
                     ?? throw new McpException("The Unidentified reference was not found.");
                 var itemContext = await getContext.ExecuteAsync(context.Actor, item.Id, cancellationToken)
                     ?? throw new McpException("The Unidentified reference was not found.");
+                if (assetIds is not null && action?.Trim() is not "split_images")
+                {
+                    throw new McpException("Only split_images takes assetIds.");
+                }
+
                 switch (action?.Trim())
                 {
+                    case "split_images":
+                    {
+                        if (readingId is not null || HasLinkCaseArguments(caseId, expectedReceiptVersion, expectedCaseVersion, editLeaseToken))
+                        {
+                            throw new McpException("split_images takes assetIds, vehicleRegistration and reason.");
+                        }
+
+                        var split = await intakeActions.SplitItemImagesAsync(
+                            context.Actor, itemContext, assetIds ?? [], vehicleRegistration,
+                            reason ?? throw new McpException("split_images needs reason."),
+                            AutomationMcpErrors.DeriveOperationGuid("split-images", context.Actor, key).ToString("N"),
+                            editLeaseToken: string.Empty, cancellationToken);
+                        return new UnidentifiedActionToolResult(
+                            await ReloadAsync(item, cancellationToken),
+                            "split_images",
+                            split.Record.Id,
+                            split.Record.ImageIntakeReference,
+                            Reading: null,
+                            split.IsReplay,
+                            key);
+                    }
                     case "register_images":
                     {
                         if (readingId is not null || HasLinkCaseArguments(caseId, expectedReceiptVersion, expectedCaseVersion, editLeaseToken))
@@ -614,9 +667,12 @@ internal sealed class UnidentifiedMcpTools(
                                 "dismiss_reading is not offered on this reading; pegasus_unidentified_get lists the readings that offer it.");
                         }
 
-                        var dismissed = await dismissReading.ExecuteAsync(
-                            itemContext, reading, context.Actor,
-                            reason ?? throw new McpException("dismiss_reading needs reason."), key, cancellationToken);
+                        var dismissReason = reason ?? throw new McpException("dismiss_reading needs reason.");
+                        var dismissed = await leases.RunScopeAsync(
+                            EditScopeKind.Unidentified, item.Id, item.Version, heldToken: null, context.Actor, key,
+                            _ => dismissReading.ExecuteAsync(
+                                itemContext, reading, context.Actor, dismissReason, key, cancellationToken),
+                            cancellationToken);
                         return new UnidentifiedActionToolResult(
                             await ReloadAsync(item, cancellationToken),
                             "dismiss_reading",
@@ -650,7 +706,7 @@ internal sealed class UnidentifiedMcpTools(
                             linked.Reference);
                     }
                     default:
-                        throw new McpException("action must be register_images, dismiss_reading or link_case.");
+                        throw new McpException("action must be register_images, split_images, dismiss_reading or link_case.");
                 }
             },
             cancellationToken);
@@ -806,8 +862,14 @@ internal sealed class UnidentifiedMcpTools(
                 var normalizedReference = RequireReference(reference);
                 var item = await store.GetByReferenceAsync(normalizedReference, cancellationToken)
                     ?? throw new McpException("The Unidentified reference was not found.");
-                var result = await reopen.ExecuteAsync(
-                    new(item.Id, expectedVersion, context.Actor, key, reason, timeProvider.GetUtcNow()),
+                var result = await leases.RunScopeAsync(
+                    EditScopeKind.Unidentified, item.Id, expectedVersion, heldToken: null, context.Actor, key,
+                    token => reopen.ExecuteAsync(
+                        new(item.Id, expectedVersion, context.Actor, key, reason, timeProvider.GetUtcNow())
+                        {
+                            EditLeaseToken = token
+                        },
+                        cancellationToken),
                     cancellationToken);
                 return Map(result.Item);
             },

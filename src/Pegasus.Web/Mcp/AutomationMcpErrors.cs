@@ -123,15 +123,16 @@ internal static class AutomationMcpErrors
         }
         catch (EditScopeRequestRefusedException exception)
         {
+            var record = exception.ScopeKind == EditScopeKind.ImageIntake ? "Image Intake record" : "Triage Case";
             throw new McpException(exception.Refusal switch
             {
                 CaseEditRequestRefusal.AlreadyAsked =>
-                    "Refused: another editor has already asked to edit this Image Intake record; ask again later.",
+                    $"Refused: another editor has already asked to edit this {record}; ask again later.",
                 CaseEditRequestRefusal.Declined =>
-                    "Refused: the member of staff editing this Image Intake record declined; ask again later "
+                    $"Refused: the member of staff editing this {record} declined; ask again later "
                     + "or wait for the record to be free.",
                 _ =>
-                    "Refused: no answer to the request within 45 seconds; the Image Intake record is still held, "
+                    $"Refused: no answer to the request within 45 seconds; the {record} is still held, "
                     + "ask again later."
             });
         }

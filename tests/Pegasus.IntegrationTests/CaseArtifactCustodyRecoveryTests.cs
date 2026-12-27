@@ -3598,6 +3598,42 @@ public sealed class CaseArtifactCustodyRecoveryTests
             && entry.Message.Contains("could not be recorded", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// A save failure when the attempt row is written logs the inner SQL
+    /// error's number and message once, with no exception object.
+    /// </summary>
+    [Fact]
+    public async Task AnAttemptRecordSaveFailureLogsTheInnerSqlErrorOnce()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database);
+        await using (var db = await database.CreateContextAsync())
+        {
+            AddPendingVersion(db, caseId, 1);
+            await db.SaveChangesAsync();
+        }
+        await using var scope = database.CreateAsyncScope();
+        var inner = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var failure = new DbUpdateException(
+            "An error occurred while saving the entity changes.",
+            Sql(2627));
+        var factory = new ThrowingContextFactory(inner, throwOnCall: 2, exception: failure);
+        var artifacts = new CountingArtifactStore();
+        var logger = new RecordingLogger();
+
+        var result = await new ReconcilePendingArtifactCustody(
+            factory, new SuccessfulContentStore(), artifacts, TimeProvider.System, logger: logger)
+            .ExecuteAsync(50, default);
+
+        Assert.Equal(1, result.Failures);
+        var entry = Assert.Single(logger.Entries, item =>
+            item.Message.Contains("could not be recorded", StringComparison.Ordinal));
+        Assert.Equal(LogLevel.Warning, entry.Level);
+        Assert.Contains("SQL error 2627: sample error", entry.Message, StringComparison.Ordinal);
+        Assert.Equal(1, entry.Message.Split("sample error").Length - 1);
+        Assert.Null(entry.Exception);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -5200,18 +5236,18 @@ public sealed class CaseArtifactCustodyRecoveryTests
 
     /// <summary>Fails the context creation with the given call number, and only that one.</summary>
     private sealed class ThrowingContextFactory(
-        IDbContextFactory<PegasusDbContext> inner, int throwOnCall) : IDbContextFactory<PegasusDbContext>
+        IDbContextFactory<PegasusDbContext> inner, int throwOnCall, Exception? exception = null) : IDbContextFactory<PegasusDbContext>
     {
         private int calls;
 
         public PegasusDbContext CreateDbContext() =>
             Interlocked.Increment(ref calls) == throwOnCall
-                ? throw new InvalidOperationException("Injected context creation failure.")
+                ? throw (exception ?? new InvalidOperationException("Injected context creation failure."))
                 : inner.CreateDbContext();
 
         public Task<PegasusDbContext> CreateDbContextAsync(CancellationToken cancellationToken = default) =>
             Interlocked.Increment(ref calls) == throwOnCall
-                ? throw new InvalidOperationException("Injected context creation failure.")
+                ? throw (exception ?? new InvalidOperationException("Injected context creation failure."))
                 : inner.CreateDbContextAsync(cancellationToken);
     }
 

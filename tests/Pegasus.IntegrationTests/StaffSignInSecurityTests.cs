@@ -283,6 +283,95 @@ public sealed partial class StaffSignInSecurityTests
         Assert.Equal(HttpStatusCode.OK, await SignInPageAsync("2001:db8:1:3::1"));
     }
 
+    /// <summary>
+    /// App Service appends the real caller to whatever X-Forwarded-For the
+    /// caller sent, and its image may turn on the framework's own
+    /// forwarded-headers pass. Either way the limit and the security log use
+    /// the appended address, never the one the caller chose.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SignInCountsAndRecordsTheAddressTheFrontEndAppended(bool hostForwardsHeaders)
+    {
+        const string otherClientAddress = "203.0.113.8";
+        await using var testDatabase = await LocalDbTestDatabase.CreateAsync(migrate: false);
+        var settings = new Dictionary<string, string?>
+        {
+            ["Runtime:Profile"] = "Production",
+            ["ConnectionStrings:Pegasus"] = testDatabase.ConnectionString,
+            ["Features:LocalIntake"] = "false",
+            ["Features:LocalDocumentCustody"] = "false",
+            // Without a port the HTTPS redirect does nothing, and the forwarded
+            // scheme below would prove nothing.
+            ["https_port"] = "443"
+        };
+        if (hostForwardsHeaders)
+        {
+            // ASPNETCORE_FORWARDEDHEADERS_ENABLED, as configuration reads it.
+            settings["ForwardedHeaders_Enabled"] = "true";
+        }
+
+        using var factory = new ConfiguredWebApplicationFactory("Production", settings);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<PegasusDbContext>().Database.MigrateAsync();
+        }
+
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false, BaseAddress = new Uri("https://localhost")
+        });
+
+        async Task<(HttpStatusCode Status, string Html)> SendAsync(
+            string scheme,
+            string callerChosen,
+            string appended,
+            HttpContent? form = null)
+        {
+            using var request = new HttpRequestMessage(
+                form is null ? HttpMethod.Get : HttpMethod.Post,
+                $"{scheme}://localhost/Account/SignIn");
+            request.Headers.Add("X-Forwarded-For", $"{callerChosen}, {appended}:51234");
+            request.Headers.Add("X-Forwarded-Proto", "https");
+            request.Content = form;
+            using var response = await client.SendAsync(request);
+            return (response.StatusCode, await response.Content.ReadAsStringAsync());
+        }
+
+        // The front end speaks plain HTTP to the host: the forwarded scheme is
+        // what keeps the page from redirecting to itself.
+        var forwarded = await SendAsync("http", "198.51.100.1", ClientAddress);
+        Assert.Equal(HttpStatusCode.OK, forwarded.Status);
+
+        var page = await SendAsync("https", "198.51.100.2", ClientAddress);
+        Assert.Equal(HttpStatusCode.OK, page.Status);
+        var refused = await SendAsync(
+            "https",
+            "198.51.100.3",
+            ClientAddress,
+            CreateSignInForm(ReadAntiforgeryToken(page.Html), "incorrect password"));
+        Assert.Equal(HttpStatusCode.OK, refused.Status);
+        Assert.Equal(
+            ClientAddress,
+            await testDatabase.ScalarAsync<string>(
+                "SELECT ClientAddress FROM SecurityEvents WHERE Type = 'SignIn'"));
+
+        // A new caller-chosen address on every request buys no new allowance.
+        for (var attempt = 4; attempt <= StaffSessionPolicy.SignInAttemptsPerClientPerMinute; attempt++)
+        {
+            var allowed = await SendAsync("https", $"198.51.100.{attempt}", ClientAddress);
+            Assert.Equal(HttpStatusCode.OK, allowed.Status);
+        }
+
+        var limited = await SendAsync("https", "198.51.100.200", ClientAddress);
+        Assert.Equal(HttpStatusCode.TooManyRequests, limited.Status);
+
+        // Naming another client's address neither spends nor meets its allowance.
+        var otherClient = await SendAsync("https", ClientAddress, otherClientAddress);
+        Assert.Equal(HttpStatusCode.OK, otherClient.Status);
+    }
+
     [Fact]
     public async Task ForcedPasswordChangeAsksOnlyForTheNewPassword()
     {

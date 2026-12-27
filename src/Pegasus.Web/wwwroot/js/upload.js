@@ -34,7 +34,7 @@
         if (type.indexOf('image/') === 0) { return 'Image'; }
         if (type === 'application/pdf') { return 'PDF document'; }
         if (type === 'application/msword' || type.indexOf('wordprocessingml') >= 0) { return 'Word document'; }
-        if (type === 'message/rfc822' || type === 'application/vnd.ms-outlook') { return 'Email'; }
+        if (type === 'message/rfc822' || type === 'application/vnd.ms-outlook') { return 'E-mail'; }
         if (type === 'video/mp4' || type === 'video/quicktime') { return 'Video'; }
         var extension = (file.name.split('.').pop() || '').toUpperCase();
         return extension && extension !== file.name.toUpperCase() ? extension + ' file' : 'File';

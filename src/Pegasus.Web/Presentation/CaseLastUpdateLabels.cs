@@ -14,7 +14,10 @@ public static class CaseLastUpdateLabels
         CaseLifecycleState? state, DateTimeOffset? createdAtUtc,
         DateTimeOffset? enteredAtUtc, CaseLastUpdate? action)
     {
-        if (action is not null && (enteredAtUtc is not { } enteredAt || action.OccurredAtUtc >= enteredAt))
+        var date = CaseLastUpdateDate.Select(action?.OccurredAtUtc, action?.EventType,
+            action?.Reason is not null, enteredAtUtc, createdAtUtc);
+        if (action is not null && action.OccurredAtUtc == date
+            && (enteredAtUtc is not { } enteredAt || action.OccurredAtUtc >= enteredAt))
         {
             var words = EventWords(action.EventType, action.Reason);
             if (words is not null)

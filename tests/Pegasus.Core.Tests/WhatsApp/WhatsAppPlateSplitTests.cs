@@ -451,6 +451,45 @@ public sealed class WhatsAppPlateSplitTests
             group => Assert.Equal(3, Assert.Single(group)));
     }
 
+    [Theory]
+    [InlineData(22)]
+    [InlineData(25)]
+    [InlineData(40)]
+    [InlineData(49)]
+    public void ASecondUnsureAlbumStaysWithTheFirstRegardlessOfTheNextVehiclesDistance(int secondAt)
+    {
+        var run = Run(Seen(0, "AB12CDE", 0.95), Seen(20, "LX671WW", 0.72),
+            Seen(secondAt, "LX671WC", 0.55), Seen(50, "EF34GHI", 0.95));
+        run[0] = run[0] with { AlbumKey = "first" };
+        run[1] = run[1] with { AlbumKey = "unsure-one" };
+        run[2] = run[2] with { AlbumKey = "unsure-two" };
+        run[3] = run[3] with { AlbumKey = "later" };
+
+        Assert.Collection(Cut(run),
+            group => Assert.Equal(0, Assert.Single(group)),
+            group => Assert.Collection(group, item => Assert.Equal(1, item), item => Assert.Equal(2, item)),
+            group => Assert.Equal(3, Assert.Single(group)));
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(20)]
+    [InlineData(25)]
+    [InlineData(40)]
+    [InlineData(49)]
+    public void ADifferentUnsureAlbumSeparatesRegardlessOfTheNextVehiclesDistance(int unsureAt)
+    {
+        var run = Run(Seen(0, "AB12CDE", 0.95), Seen(unsureAt, "LX671WW", 0.72), Seen(50, "EF34GHI", 0.95));
+        run[0] = run[0] with { AlbumKey = "first" };
+        run[1] = run[1] with { AlbumKey = "unsure" };
+        run[2] = run[2] with { AlbumKey = "later" };
+
+        Assert.Collection(Cut(run),
+            group => Assert.Equal(0, Assert.Single(group)),
+            group => Assert.Equal(1, Assert.Single(group)),
+            group => Assert.Equal(2, Assert.Single(group)));
+    }
+
     [Fact]
     public void AnAcceptedDifferentVehicleEndsTheReturnToTheEarlierSet()
     {

@@ -49,6 +49,7 @@ public sealed partial class DetailsModel
     private IAddCaseDocument addCaseDocument => field ??= PostService<IAddCaseDocument>();
     private ISaveCaseWorkspace saveCaseWorkspace => field ??= PostService<ISaveCaseWorkspace>();
     private ICreateAudit createAudit => field ??= PostService<ICreateAudit>();
+    private UndoAudit undoAudit => field ??= PostService<UndoAudit>();
     private IOpenCaseQuery openCaseQuery => field ??= PostService<IOpenCaseQuery>();
     private IMarkCaseQueryDone markCaseQueryDone => field ??= PostService<IMarkCaseQueryDone>();
     private IReopenCaseQuery reopenCaseQuery => field ??= PostService<IReopenCaseQuery>();

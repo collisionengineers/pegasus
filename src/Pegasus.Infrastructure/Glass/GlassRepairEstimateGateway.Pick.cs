@@ -78,6 +78,7 @@ public sealed partial class GlassRepairEstimateGateway
         // authority and comes back to the picker.
         var facts = await caseAuthority.RequireEditAuthorityAsync(
             request.Actor, session.CaseId, provider.CaseVersion, provider.LeaseToken, cancellationToken);
+        await caseAuthority.RequireStandingWorkAsync(session.CaseId, session.CreatedAtUtc, cancellationToken);
         (provider.Registration, provider.MileageMiles) = GlassRepairEstimateSessionPolicy.RequireUnchangedVehicle(
             provider.Registration, provider.MileageMiles, provider.Placeholder,
             vehicleRecorded: provider.MvaVehicleId is not null, facts.Registration, facts.MileageMiles);

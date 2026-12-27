@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Workflow;
+using Pegasus.Core.Vehicle;
 using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web.Pages.Cases;
 
@@ -24,7 +25,8 @@ public sealed class CaseCommandFailureLoggingTests
         nameof(CaseVersionConflictException),
         nameof(CaseOperationConflictException),
         nameof(CaseTerminalMutationException),
-        nameof(RegistrationChangeNotConfirmedException)
+        nameof(RegistrationChangeNotConfirmedException),
+        nameof(StaleVehicleAnswerException)
     };
 
     [Theory]
@@ -39,6 +41,7 @@ public sealed class CaseCommandFailureLoggingTests
             nameof(CaseOperationConflictException) => new CaseOperationConflictException(CaseId, "operation-1"),
             nameof(CaseTerminalMutationException) => new CaseTerminalMutationException(CaseId),
             nameof(RegistrationChangeNotConfirmedException) => new RegistrationChangeNotConfirmedException(),
+            nameof(StaleVehicleAnswerException) => new StaleVehicleAnswerException(CaseId),
             _ => throw new ArgumentOutOfRangeException(nameof(refusalType), refusalType, null)
         };
         var logger = new CapturingLogger<CaseCommandFailureLoggingTests>();

@@ -10,7 +10,7 @@ Lifecycle is in [cases](cases.md), findings in
 [estimates](estimates.md) and sending in
 [reports-and-sending](reports-and-sending.md).
 
-A Case with outstanding scheduled emails has a **Scheduled emails** link
+A Case with outstanding scheduled e-mails has a **Scheduled e-mails** link
 and count in its ribbon, opening Files → Correspondence.
 
 ## In short
@@ -58,6 +58,10 @@ A Triage Case at the same address renders the Triage Case page instead
   section under the section row. A jump to a blocker's field outlines the
   field and centres it only when it lies more than half a screen down its
   section, so the page never backs into the section before.
+- On a phone the ribbon scrolls away and the section row stays, as one button
+  that names the section in view and opens the list of sections. Facts read two
+  to a line and are edited one to a line. Without script the links stand in the
+  page.
 - Reading and editing show the same fields in the same places. Each value
   carries its source tag (Extracted, AI, E-mail, Lookup, Matrix, Principal,
   Principal API, Automatic, Photo link, Triage) in both modes, a staff value none, and keeps it until staff
@@ -99,6 +103,7 @@ state and current finding); **Figures** (Repair cost inc VAT, Engineer's
 Value, Repair cost of value); **Original report** on the created Audit's
 view;
 **Next action**; and **Report not ready** while anything is outstanding.
+On a phone Next action comes first, above Pinned notes.
 
 ### Next action
 
@@ -160,9 +165,11 @@ report's own, a Held Case included; otherwise the first that applies:
   and focuses it while editing.
 - The Damage markers step has **View images** beside its control once an
   image can be read, opening the window Pop out opens.
-- Once Report sent is recorded, open tasks follow the step, oldest first,
-  each opening the Tasks dialog. A cancellation message linked to an open
-  Case adds Cancellation received with Open message.
+- Once Report sent is recorded, open tasks follow the step, oldest first:
+  each description opens the Tasks dialog, and each task offers Complete in
+  one press (when tasks may change; returns to the Case without opening the
+  dialog). A cancellation message linked to an open Case adds Cancellation
+  received with Open message.
 - A stale generation adds the dismissable warning "A newer fact changed
   after this generation. Generate again before delivery."
 - The Cases list's Current work names the same step
@@ -192,7 +199,8 @@ report's own, a Held Case included; otherwise the first that applies:
 - Offers only what Core permits for the state and viewer, in and out of a
   session. Create audit alone is always listed on an Inspection + Audit or
   Audit Case, greyed with Core's refusal on hover when refused (the Claim Source's
-  rule reads as that same line).
+  rule reads as that same line). Undo audit is offered only while Core allows
+  it, with the same Case authority.
 - Inside a session an item keeps it: the page holds the next lease and stays
   editing, unless the action closed or archived the Case. Outside one it runs
   under a lease claimed for that action and consumed by it; a refused or
@@ -220,6 +228,7 @@ report's own, a Held Case included; otherwise the first that applies:
 | Place on Hold / Release Hold | Not closed | Reason; optional Review on date |
 | Correct principal | Not closed, where the Case's origin allows | |
 | Create audit | Inspection + Audit or Audit Case; lands on the Audit view, or on the first report's Report section when Next action is Generate report and the Principal's grid would change that report. The dialog states the Case/PO, the [Audit reference](cases.md#create-audit) and the Engineer. When it will replace the unsent first report, it says "This replaces the unsent first report." | Nothing |
+| Undo audit | [An Audit whose report is not sent](cases.md#undo-audit), while the Case is open and not Held. Returns to the primary work. When it will replace the unsent first report, it says "This replaces the unsent first report." | Reason |
 | Close case | Outcomes Core permits | Outcome, reason; "E-mail the Principal" for Collision Engineers rejected |
 
 ## Editing and saving
@@ -333,13 +342,16 @@ report's own, a Held Case included; otherwise the first that applies:
 ### Case details
 
 - Case card: Claim reference (the Principal's claim number; Our ref is the
-  immutable Case reference on the ribbon), Incident date, Received, Due by,
+  immutable Case reference on the ribbon), Incident date, Instruction date,
+  Created date, Due by,
   Sign-off Engineer, the mailbox and time a report was sent, and the derived
   Matter line (nature of incident, claimant, incident date).
-- Received is a date, with no time ([Received date](cases.md#received-date)).
+- Instruction date is a date, with no time
+  ([Instruction date](cases.md#instruction-date)).
   Staff change it in the Case form; a Case always has one, so an emptied box
   changes nothing. In the primary view of a Case that has its Audit it only
   reads.
+- [Created date](cases.md#created-date) stands beside it and only ever reads.
 - Due by shows staff's date, else the instruction's deadline. Overdue shows
   beside it only on an open Case (Not ready, Review, With Engineer, Held),
   from the persisted due instant under the Work Centre's rule, so it can
@@ -444,9 +456,12 @@ Inspection + Audit Cases, Create audit reads it: Hastings withholds the Audit
   mileage saves nothing but stays chosen; a typed mileage saves both, and a
   reload before then returns to Miles.
 - Lookup-only facts are read-only. **Look up DVLA & MOT** opens a dialog
-  comparing the Case with DVLA and DVSA, row by row, and changes nothing until
-  **Use selected**. A press looks up the registration typed in the box and waits
-  for that box's save; the dialog is answered in place, and without script by
+  comparing the Case with DVLA and DVSA, row by row, and puts none of their
+  values on the Case until **Use selected**. The press also checks the Case's
+  mileage against the MOT history it brought
+  ([mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage)).
+  A press looks up the registration typed in the box and waits for that box's
+  save; the dialog is answered in place, and without script by
   `?dialog=vehicle-lookup`.
 - Leaving the registration cell with a changed value asks "Change the
   registration?" before the save is sent: Change registration saves it and
@@ -594,7 +609,7 @@ Inspection + Audit Cases, Create audit reads it: Hastings withholds the Audit
   Actor pins and unpins through its tool and adds a note pinned (operator,
   21 December 2026: "Allow the Automation Actor").
 - While a note is pinned, **Pinned notes** is the first card in the right
-  sidebar, standing out by a navy edge and a pale navy heading (no amber and
+  sidebar (after Next action on a phone), standing out by a navy edge and a pale navy heading (no amber and
   no warning triangle, which are the alerts'), newest pinned first. Each note
   is headed by its writer and when it was written, beside the pin that unpins
   it. A note longer than five lines (three once the sidebar folds) is cut,
@@ -675,7 +690,8 @@ has an **Urgent** filter.
 ### Tasks
 
 - The Actions menu's Tasks dialog (each open task in Next action opens it
-  too). Tasks belong to the Case, so both views show one list; a post
+  from its description too, and its Complete finishes it in place when tasks
+  may change). Tasks belong to the Case, so both views show one list; a post
   returns with `?dialog=tasks`.
 - Open tasks first, then Scheduled ones (amber for Open, navy for Scheduled,
   green for Completed, neutral for Cancelled). Each row names the task (with
@@ -853,45 +869,63 @@ Inspection, or a standalone Audit Case's first Audit.
 - Append-only records (receipts, dispatch, document processing) cannot
   change Case state around the version check.
 
-### Triage and Image Intake scopes
+### Triage, Vehicle images and Unidentified scopes
 
-- While a Vehicle images record awaits instruction, Edit claims a scope
-  for five minutes with a one-minute heartbeat. Save checks the token and
-  version, applies and releases in one transaction. Cancel releases and
-  changes nothing. Leaving releases by beacon. A new record has no scope.
-  A merged or closed record takes no edit or hand-over. Adding a
-  [record note](image-intake.md#the-two-record-pages) needs no scope.
-- A Triage Case has no Edit and no Case lease: each change claims its Triage
-  scope for that one save, wherever a Case would need a lease (custody and
-  upload association included), and releases it. A save posted against a
-  version the Triage has moved past is refused. Triage system work never
-  yields to the scope and leaves the Triage version alone.
+Everything that is worked as a Case is edited one way (operator, 24 December
+2026: "everything thats a case needs the same read only -> press edit /
+lease model that we use for the main cases"). A Triage Case, a Vehicle images
+record and an Unidentified item open read-only; Edit claims the record's edit
+scope, and the page then offers the record's changes.
+
+- A scope follows the Case lease rules above: five minutes with a one-minute
+  heartbeat; a lapsed matching token carries on; opening the record again or
+  pressing Edit resumes your own with the same token; a claim is
+  refused only for a newer expected version; a claim replayed with the same
+  operation key and details returns the same token while live and expired
+  after. Cancel and leaving by a link release it and change nothing. Nothing
+  is saved without it, and others see who is editing.
+- Ask to edit, Accept, Deny and Take over anyway after 45 seconds are the
+  Case's, with the record named in the holder's question ("{name} has asked to
+  edit this Triage record."). Staff take an Automation-held scope at once; the
+  Automation Actor asks and waits and never forces; staff through a connector
+  or Pegasus Desktop ask and wait with no Take over anyway. A hand-over is
+  history in the record.
+- A save checks holder, token and version in its own transaction, renews the
+  scope and leaves it, its token and any request against it standing. A save
+  that closes the record ends it.
+- The version a save presents is the record's own, exactly. A page drawn
+  before system work moved it is refused once as changed, where a Case accepts
+  the save; the record opened again carries the same edit on and saves.
+- A record in a state that takes no change offers no Edit:
+
+| Record | Edit is offered | Changes that need it | Need none |
+| --- | --- | --- | --- |
+| Triage Case | While open; once `Completed`, for Record correction only | Assign, Record finding, Record correction, Complete Triage, Cancel Triage, Link case, Unlink case, linking or unlinking response evidence | A note, Send chaser and Reply with finding, Open file, Add evidence, Reopen |
+| Vehicle images | While Awaiting instruction | Principal, registration, Split images, Close with reason, crop, rotation and tags | A note, opening files and messages, opening Add to an existing case |
+| Unidentified item | While open | Link to Case, Create case, Register images, Split images, Open the Triage, Close with reason, Dismiss a reading, crop, rotation and tags | A note, opening, answering or requesting again, Send to AI, Reopen |
+
+- Reopen is offered on the closed record without Edit and holds the scope for
+  that one command, as a closed Case's reopen holds its lease.
+- Send to AI starts a job that proposes a destination and changes nothing on
+  the item, so it runs whoever is editing.
+- A one-off change from elsewhere (a link from the Inbox or an upload, Create
+  case, a connector write) claims the scope for that command and releases it,
+  also when the change is refused, so it is refused while somebody holds it.
+  The one exception is an Inbox link whose failure leaves the outcome unknown:
+  it keeps its claim, so the same confirmation can be retried, and the claim
+  lapses within five minutes.
+  A change to any of the received material behind an Unidentified item or a Vehicle
+  images record (linking it, registering it, creating a Case or a Triage from
+  it) is refused while somebody else edits that record. A connector or Desktop
+  write by the person holding the scope runs under it.
+- System work never yields to a scope: merging, pairing, filing, a recorded
+  reply and automatic resolution go on, and where they move the record's
+  version the edit stands. The automatic link that closes a Triage Case ends
+  the edit left on it. An edit left on a Vehicle images record or an
+  Unidentified item the system closed is no longer renewed, and lapses.
 - A scope covers its record only; a command touching a Triage Case and an
-  instruction Case checks both.
-- Scopes follow the Case rules: a lapsed matching token carries on; a claim
-  or write is refused only for a newer expected version; your own claim
-  resumes with the same token; a claim replayed with the same operation key
-  and details returns the same token while live and expired after (Case
-  claims replay the same way).
-- A Triage Case's scope is taken over at once: staff or the Automation Actor
-  take a staff-held scope; only staff take an Automation-held one;
-  Automation never takes Automation's. It is history.
-- A Vehicle images record's scope is asked for as a Case lease is (above):
-  the second editor's bar offers Ask to edit, then "Waiting for {name} to
-  answer…" or "{name} declined." with Ask to edit again; the holder's page
-  shows "{name} has asked to edit this Vehicle images record." with Accept and
-  Deny, and its long poll, title flash, notification and 45-second window are
-  the Case's. The scope row holds the one request standing against it; it
-  ends when the holder changes, the scope lapses or is released, or the
-  holder's own save ends the scope, and the holder's heartbeat leaves it
-  standing. Accept hands the scope over in one transaction (a new token, the
-  hand-over in the record's history) and the requester's page resumes it. After
-  45 seconds unanswered the requester's bar offers Take over anyway. Staff
-  take an Automation-held scope at once; the Automation Actor asks and waits
-  and never forces; staff through a connector or Pegasus Desktop ask and wait
-  with no Take over anyway.
-- A vehicle-images record's Principal change, closure or staff merge checks
-  holder, token and lifecycle version in its own transaction.
+  instruction Case checks both. The page's Link case and Unlink case claim the
+  instruction Case's lease for that one command.
 - Disabling an account or revoking its sessions clears its scopes.
 
 ### History and refusals

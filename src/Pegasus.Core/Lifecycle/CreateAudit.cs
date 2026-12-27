@@ -4,9 +4,6 @@ using Pegasus.Core.Custody;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Workflow;
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json.Serialization;
 
 namespace Pegasus.Core.Lifecycle;
 
@@ -33,54 +30,19 @@ public sealed record CreateAuditRequest(
     bool ContinuesSession = false,
     bool RendersReplacement = false,
     bool ConfirmsReplacement = false,
-    Guid? ConfirmedReplacement = null);
-
-public enum AuditPrimaryReportIntent { None, Stale, Replace }
-public enum AuditPrimaryReportObservation { NotMade, Made, Pending, Failed }
-
-public sealed record AuditReplacementDocument(
-    CaseReportArtifactKind Kind,
-    CaseReportGenerationOutcome? Outcome,
-    Guid? GenerationId,
-    IReadOnlyList<AssessmentReadinessItem> Reasons,
-    CaseReportArtifactFiling? Filing = null,
-    string? FailureCode = null,
-    bool IsRecorded = false,
-    string? FailureMessage = null,
-    bool PressFailed = false)
-{
-    [JsonIgnore]
-    public Exception? Failure { get; init; }
-}
-
-/// <summary>Stable retry keys accepted by the existing report page.</summary>
-public static class AuditReplacementKeys
-{
-    public static string For(Guid auditWorkId, CaseReportArtifactKind kind) =>
-        new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"create-audit-first/{auditWorkId:N}/{kind}"))[..16]).ToString("N");
-}
+    Guid? ConfirmedReplacement = null) : IAuditWorkRequest;
 
 public sealed record CreateAuditResult(
     CaseIdentity Case,
     Guid AuditWorkId,
     string AuditReference,
-    bool IsReplay)
-{
-    public AuditPrimaryReportIntent Intent { get; init; }
-    public AuditPrimaryReportObservation Observed { get; init; } = AuditPrimaryReportObservation.NotMade;
-    public string? IssuedSessionToken { get; init; }
-    public string? RetainedSessionToken { get; init; }
-    public long CommittedVersion { get; init; }
-    [JsonIgnore]
-    public Exception? PressFailure { get; init; }
-    public IReadOnlyList<AuditReplacementDocument> ReplacementDocuments { get; init; } = [];
-}
+    bool IsReplay) : AuditPrimaryReportResult(IsReplay);
 
 /// <summary>
 /// What the store committed: the result and the custody work item that
 /// creates the Audit's <c>a.</c> folder, published after the commit.
 /// </summary>
-public sealed record CreateAuditOutcome(CreateAuditResult Result, Guid CustodyWorkId);
+public sealed record CreateAuditOutcome(CreateAuditResult Result, Guid CustodyWorkId, bool PublishCustody = true);
 
 /// <summary>
 /// The Inspection decisions the Audit's copy starts without, so that the
@@ -192,6 +154,22 @@ public static class AuditPolicy
 {
     private const string AuditStepPrincipalCode = "PCH";
     private const string TotalLossOutcomeCode = "total_loss";
+
+    /// <summary>Anyone who may act on the Case can undo its unsent Audit outside a hold.</summary>
+    public static bool CanUndo(
+        CaseLifecycleState state, bool archived, bool hasAudit, bool sentOrSending) =>
+        hasAudit && !sentOrSending && !archived
+        && state is not (CaseLifecycleState.Held or CaseLifecycleState.ReportSent)
+        && !CaseLifecycleRules.IsTerminal(state);
+
+    /// <summary>The primary may have been sent, or its mark withdrawn, since Create audit.</summary>
+    public static CaseLifecycleState RestoredState(CaseLifecycleState beforeCreate, bool primarySent) =>
+        primarySent ? CaseLifecycleState.ReportSent
+        : beforeCreate == CaseLifecycleState.ReportSent ? CaseLifecycleState.ReportPreparation
+        : beforeCreate;
+
+    public static string UndoHistoryLine(string auditReference, string actorName) =>
+        $"Audit {auditReference} undone by {actorName}";
 
     /// <summary>
     /// Why the Case cannot have its Audit created, or null when it can: an
@@ -442,77 +420,28 @@ public sealed class CreateAudit(
             throw new ArgumentOutOfRangeException(nameof(request), "The operation key or edit lease is too long.");
         }
 
-        var outcome = await _store.CreateAsync(
-            request with { OperationKey = operationKey, EditLeaseToken = editLeaseToken },
-            cancellationToken);
-        if (!outcome.Result.IsReplay)
+        var trimmed = request with { OperationKey = operationKey, EditLeaseToken = editLeaseToken };
+        var outcome = await _store.CreateAsync(trimmed, cancellationToken);
+        if (!outcome.Result.IsReplay && outcome.PublishCustody)
         {
             await _committedExternalWorkPublisher.PublishAsync(outcome.CustodyWorkId, cancellationToken);
         }
 
-        if (outcome.Result.IsReplay || outcome.Result.Intent != AuditPrimaryReportIntent.Replace)
-            return outcome.Result;
-
         var workId = outcome.Result.AuditWorkId;
-        var token = outcome.Result.IssuedSessionToken ?? editLeaseToken;
-        var report = CaseReportActs.RequestFor(request.Actor, request.CaseId, outcome.Result.CommittedVersion,
-            token, AuditReplacementKeys.For(workId, CaseReportArtifactKind.AssessmentReport),
-            CaseReportArtifactKind.AssessmentReport, null, CaseWorkSelector.Primary);
-        var keys = new CaseReportCompanionKeys(
-            AuditReplacementKeys.For(workId, CaseReportArtifactKind.FeeNote),
-            AuditReplacementKeys.For(workId, CaseReportArtifactKind.PrincipalInvoice),
-            AuditReplacementKeys.For(workId, CaseReportArtifactKind.ImagePack),
-            AuditReplacementKeys.For(workId, CaseReportArtifactKind.RepairSpecification));
-        try
-        {
-            var press = await _reportActs.GenerateReportAsync(report, keys, cancellationToken);
-            cancellationToken.ThrowIfCancellationRequested();
-            var documents = press.Select(document =>
-            {
-                var artifact = document.Result?.Generation?.Artifacts.SingleOrDefault(item => item.Kind == document.Request.Kind);
-                return new AuditReplacementDocument(document.Request.Kind, document.Result?.Outcome,
-                    document.Result?.Generation?.Id, document.Result?.Reasons ?? [], artifact?.Filing,
-                    artifact?.FailureCode,
-                    artifact is not null && CaseReportDeliveryPolicy.IsDeliverable(artifact),
-                    document.Failure is ReportRenderRejectedException rejected ? rejected.Message : null,
-                    document.Failure is not null) { Failure = document.Failure };
-            }).ToArray();
-            if (documents.Any(document => document.Failure is not null))
-            {
-                // A renderer may throw after its artifact was frozen. Recover
-                // that row exactly as a replay does, retaining the fresh fault.
-                var savedOutcome = await _store.CreateAsync(
-                    request with { OperationKey = operationKey, EditLeaseToken = editLeaseToken }, cancellationToken);
-                documents = documents.Select(document => savedOutcome.Result.ReplacementDocuments
-                    .FirstOrDefault(item => item.Kind == document.Kind) is { } saved
-                        ? document with { GenerationId = saved.GenerationId, Filing = saved.Filing,
-                            FailureCode = saved.FailureCode, IsRecorded = saved.IsRecorded }
-                        : document).ToArray();
-            }
-            var made = documents.FirstOrDefault(item => item.Kind == CaseReportArtifactKind.AssessmentReport);
-            var observed = made is null ? AuditPrimaryReportObservation.NotMade
-                : made.IsRecorded ? AuditPrimaryReportObservation.Made
-                : made.PressFailed || made.Filing == CaseReportArtifactFiling.StorageFailed
-                    || made.Outcome == CaseReportGenerationOutcome.Failed
-                    ? AuditPrimaryReportObservation.Failed
-                : made.Filing == CaseReportArtifactFiling.NotProduced
-                    || made.Outcome is CaseReportGenerationOutcome.NotReady or CaseReportGenerationOutcome.NotFound
-                    ? AuditPrimaryReportObservation.NotMade : AuditPrimaryReportObservation.Pending;
-            return outcome.Result with { Observed = observed, ReplacementDocuments = documents };
-        }
-        catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
-        {
-            try
-            {
-                var observed = await _store.CreateAsync(
-                    request with { OperationKey = operationKey, EditLeaseToken = editLeaseToken }, cancellationToken);
-                return outcome.Result with { Observed = observed.Result.Observed,
-                    ReplacementDocuments = observed.Result.ReplacementDocuments, PressFailure = exception };
-            }
-            catch (Exception observationFailure) when (!cancellationToken.IsCancellationRequested)
-            {
-                return outcome.Result with { PressFailure = new AggregateException(exception, observationFailure) };
-            }
-        }
+        return await AuditReplacementPress.RunAsync(
+            _reportActs,
+            trimmed,
+            editLeaseToken,
+            outcome.Result,
+            kind => AuditReplacementKeys.For(workId, kind),
+            async () => (await _store.CreateAsync(trimmed, cancellationToken)).Result,
+            cancellationToken) is { } press
+                ? outcome.Result with
+                {
+                    Observed = press.Observed,
+                    ReplacementDocuments = press.Documents,
+                    PressFailure = press.Failure
+                }
+                : outcome.Result;
     }
 }

@@ -17,6 +17,8 @@ public sealed partial class BackdropClickScriptContractTests
 
         Assert.Contains("pressedOnBackdrop = event.target === backdrop;", site, StringComparison.Ordinal);
         Assert.Contains("if (pressed && event.target === backdrop) {", site, StringComparison.Ordinal);
+        // The second click of a double click that opened the dialog closes nothing (#2991).
+        Assert.Contains("if (event.detail > 1) { return; }", site, StringComparison.Ordinal);
         Assert.Contains("onBackdropClick: onBackdropClick", site, StringComparison.Ordinal);
     }
 

@@ -18,15 +18,15 @@ public sealed class EditScopeAuthorityTests
     [Theory]
     [InlineData(StaffRole.User)]
     [InlineData(StaffRole.Engineer)]
-    public void OrdinaryStaffMayClaimCaseworkButNotAdministrationScopes(StaffRole role)
+    public void OrdinaryStaffMayClaimEveryScope(StaffRole role)
     {
-        AssertCaseworkOnly(ActionActor.Staff(Guid.NewGuid(), [role]));
+        AssertEveryScope(ActionActor.Staff(Guid.NewGuid(), [role]));
     }
 
     [Fact]
-    public void AutomationMayClaimCaseworkButNotAdministrationScopes()
+    public void AutomationMayClaimEveryScope()
     {
-        AssertCaseworkOnly(ActionActor.Automation("automation"));
+        AssertEveryScope(ActionActor.Automation("automation"));
     }
 
     private static readonly Guid RecordId = Guid.Parse("7d2c4a1e-5b3f-4e8a-9c6d-1f2e3a4b5c6d");
@@ -142,16 +142,13 @@ public sealed class EditScopeAuthorityTests
     }
 
     /// <summary>
-    /// Take over follows the Case rule: a staff-held scope is taken over by a colleague or the
-    /// Automation Actor, an Automation-held one by staff only, and a holder whose kind was never
-    /// recorded by nobody.
+    /// Take over follows the Case rule: a scope the Automation Actor holds is taken over by staff
+    /// only, and a holder whose kind was never recorded by nobody.
     /// </summary>
     [Fact]
     public void AutomationNeverTakesOverAnAutomationHolder()
     {
         var live = Now.AddMinutes(1);
-        Assert.Equal(EditScopeClaim.TakeOver, Claim(Colleague, takeOver: true, ActorKind.Staff, Holder.SubjectId, live));
-        Assert.Equal(EditScopeClaim.TakeOver, Claim(Automation, takeOver: true, ActorKind.Staff, Holder.SubjectId, live));
         Assert.Equal(
             EditScopeClaim.TakeOver,
             Claim(Holder, takeOver: true, ActorKind.Automation, Automation.SubjectId, live));
@@ -163,14 +160,17 @@ public sealed class EditScopeAuthorityTests
     }
 
     /// <summary>
-    /// A Vehicle images record's scope is taken over as a Case lease is: a member of staff takes
+    /// Every record's scope is taken over as a Case lease is: a member of staff takes
     /// an Automation holder's at once, and a member of staff's only after asking its holder and
     /// getting no answer through the window. A colleague who did not ask, a declined or
     /// withdrawn request, a request addressed to someone who no longer holds the scope, and the
     /// Automation Actor are all refused.
     /// </summary>
-    [Fact]
-    public void AnImageRecordIsTakenOverOnlyAfterAnUnansweredRequest()
+    [Theory]
+    [InlineData(EditScopeKind.Triage)]
+    [InlineData(EditScopeKind.ImageIntake)]
+    [InlineData(EditScopeKind.Unidentified)]
+    public void ARecordIsTakenOverOnlyAfterAnUnansweredRequest(EditScopeKind kind)
     {
         var live = Now.AddMinutes(1);
         var asked = Now.Subtract(CaseEditAuthority.RequestAnswerWindow).AddSeconds(-1);
@@ -179,30 +179,35 @@ public sealed class EditScopeAuthorityTests
 
         Assert.Equal(
             EditScopeClaim.TakeOver,
-            ClaimImage(Colleague, ActorKind.Staff, Holder.SubjectId, live, unanswered));
+            TakeOver(Colleague, ActorKind.Staff, Holder.SubjectId, live, unanswered));
         Assert.Equal(
             EditScopeClaim.TakeOver,
-            ClaimImage(Colleague, ActorKind.Automation, Automation.SubjectId, live, null));
+            TakeOver(Colleague, ActorKind.Automation, Automation.SubjectId, live, null));
 
         // No request, a request still inside its window, another editor's, another holder's,
         // an answered one: each is refused.
         Assert.Throws<EditScopeConflictException>(() =>
-            ClaimImage(Colleague, ActorKind.Staff, Holder.SubjectId, live, null));
-        Assert.Throws<EditScopeConflictException>(() => ClaimImage(
+            TakeOver(Colleague, ActorKind.Staff, Holder.SubjectId, live, null));
+        Assert.Throws<EditScopeConflictException>(() => TakeOver(
             Colleague, ActorKind.Staff, Holder.SubjectId, live, unanswered with { RequestedAtUtc = Now }));
-        Assert.Throws<EditScopeConflictException>(() => ClaimImage(
+        Assert.Throws<EditScopeConflictException>(() => TakeOver(
             Colleague, ActorKind.Staff, Holder.SubjectId, live, unanswered with { Requester = Guid.NewGuid().ToString() }));
-        Assert.Throws<EditScopeConflictException>(() => ClaimImage(
+        Assert.Throws<EditScopeConflictException>(() => TakeOver(
             Colleague, ActorKind.Staff, Holder.SubjectId, live, unanswered with { Holder = Guid.NewGuid().ToString() }));
-        Assert.Throws<EditScopeConflictException>(() => ClaimImage(
+        Assert.Throws<EditScopeConflictException>(() => TakeOver(
             Colleague, ActorKind.Staff, Holder.SubjectId, live, unanswered with { Answer = CaseEditRequestAnswer.Declined }));
-        Assert.Throws<EditScopeConflictException>(() => ClaimImage(
+        Assert.Throws<EditScopeConflictException>(() => TakeOver(
             Colleague, ActorKind.Staff, Holder.SubjectId, live, unanswered with { Answer = CaseEditRequestAnswer.Withdrawn }));
-        Assert.Throws<EditScopeConflictException>(() => ClaimImage(
+        Assert.Throws<EditScopeConflictException>(() => TakeOver(
             Automation, ActorKind.Staff, Holder.SubjectId, live, unanswered with { RequesterKind = ActorKind.Automation, Requester = Automation.SubjectId }));
 
-        // A Triage Case's scope keeps the immediate takeover.
-        Assert.Equal(EditScopeClaim.TakeOver, Claim(Colleague, takeOver: true, ActorKind.Staff, Holder.SubjectId, live));
+        EditScopeClaim TakeOver(
+            ActionActor actor,
+            ActorKind holderKind,
+            string holder,
+            DateTimeOffset expiresAtUtc,
+            CaseEditRequestSnapshot? request) =>
+            EditScopeAuthority.RequireClaim(kind, RecordId, actor, true, holderKind, holder, expiresAtUtc, Now, request);
     }
 
     /// <summary>
@@ -240,12 +245,10 @@ public sealed class EditScopeAuthorityTests
             EditScopeClaim.Resume,
             ResumeOwn(Holder, takeOver: true, ActorKind.Staff, Holder.SubjectId, live));
 
-        // A colleague's live scope is refused without takeOver, exactly as an ordinary claim is,
-        // and taken over only when the caller itself asks.
+        // A colleague's live scope is refused exactly as an ordinary claim is.
         Assert.Throws<EditScopeConflictException>(() =>
             ResumeOwn(Holder, takeOver: false, ActorKind.Staff, Colleague.SubjectId, live));
-        Assert.Equal(
-            EditScopeClaim.TakeOver,
+        Assert.Throws<EditScopeConflictException>(() =>
             ResumeOwn(Holder, takeOver: true, ActorKind.Staff, Colleague.SubjectId, live));
 
         // Not asked, the holder's own live scope still refuses a one-off claim.
@@ -268,16 +271,6 @@ public sealed class EditScopeAuthorityTests
             EditScopeKind.Triage, RecordId, actor, takeOver, retainedHolderKind, retainedHolder, expiresAtUtc, Now,
             request: null, resumeOwn: true);
 
-    private static EditScopeClaim ClaimImage(
-        ActionActor actor,
-        ActorKind? retainedHolderKind,
-        string? retainedHolder,
-        DateTimeOffset? expiresAtUtc,
-        CaseEditRequestSnapshot? request) =>
-        EditScopeAuthority.RequireClaim(
-            EditScopeKind.ImageIntake, RecordId, actor, true, retainedHolderKind, retainedHolder, expiresAtUtc, Now,
-            request);
-
     private static EditScopeClaim Claim(
         ActionActor actor,
         bool takeOver,
@@ -287,18 +280,11 @@ public sealed class EditScopeAuthorityTests
         EditScopeAuthority.RequireClaim(
             EditScopeKind.Triage, RecordId, actor, takeOver, retainedHolderKind, retainedHolder, expiresAtUtc, Now);
 
-    private static void AssertCaseworkOnly(ActionActor actor)
+    private static void AssertEveryScope(ActionActor actor)
     {
         foreach (var kind in Enum.GetValues<EditScopeKind>())
         {
-            if (kind is EditScopeKind.Triage or EditScopeKind.ImageIntake)
-            {
-                EditScopeAuthority.RequireActor(kind, actor);
-            }
-            else
-            {
-                Assert.Throws<StaffAuthorizationException>(() => EditScopeAuthority.RequireActor(kind, actor));
-            }
+            EditScopeAuthority.RequireActor(kind, actor);
         }
     }
 }

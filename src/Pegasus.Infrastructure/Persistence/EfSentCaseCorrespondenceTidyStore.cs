@@ -73,9 +73,9 @@ internal sealed class EfSentCaseCorrespondenceTidyStore(
         try
         {
             var value = json is null ? null : JsonSerializer.Deserialize<ScheduledTidyEligibility>(json);
-            return value is null || value.Messages is null ? new([]) : value;
+            return value is null || value.Messages is null || value.UnretainedOriginals is null ? new([], []) : value;
         }
-        catch (JsonException) { return new([]); }
+        catch (JsonException) { return new([], []); }
     }
 
     public async Task<IReadOnlyList<CaseCorrespondenceMessage>> ListMessagesAsync(
@@ -91,8 +91,11 @@ internal sealed class EfSentCaseCorrespondenceTidyStore(
         PegasusDbContext db, Guid caseId, DateTimeOffset retainedAtOrBeforeUtc, CancellationToken cancellationToken)
     {
         var received = await ListReceivedAsync(db, caseId, retainedAtOrBeforeUtc, cancellationToken);
+        var originals = await ListForwardOriginalsAsync(
+            db, caseId, received, retainedAtOrBeforeUtc, cancellationToken);
         return received
             .Where(IsWritable)
+            .Concat(originals)
             .DistinctBy(row => row.Id)
             .OrderBy(row => row.ReceivedAtUtc)
             .ThenBy(row => row.Id)
@@ -102,6 +105,71 @@ internal sealed class EfSentCaseCorrespondenceTidyStore(
                 row.ImmutableMessageId,
                 row.InternetMessageIdentity,
                 row.SentFolderIdentity))
+            .ToArray();
+    }
+
+    public async Task<IReadOnlyList<UnretainedForwardOriginal>> ListUnretainedForwardOriginalsAsync(
+        Guid caseId,
+        DateTimeOffset retainedAtOrBeforeUtc,
+        CancellationToken cancellationToken)
+    {
+        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await ListUnretainedForwardOriginalsAsync(db, caseId, retainedAtOrBeforeUtc, cancellationToken);
+    }
+
+    internal static async Task<IReadOnlyList<UnretainedForwardOriginal>> ListUnretainedForwardOriginalsAsync(
+        PegasusDbContext db, Guid caseId, DateTimeOffset retainedAtOrBeforeUtc, CancellationToken cancellationToken)
+    {
+        var received = await ListReceivedAsync(db, caseId, retainedAtOrBeforeUtc, cancellationToken);
+        var forwards = StaffForwards(received);
+        if (forwards.Length == 0)
+        {
+            return [];
+        }
+
+        // An original Pegasus holds an Inbox copy of in the forwarding mailbox,
+        // whenever it was retained, is the retained path's: it is moved by its
+        // own identity, or left because it holds another Case.
+        var inbox = EfRetainedMailboxMessageStore.ToCode(MailFolderScope.Inbox);
+        var named = forwards.SelectMany(forward => forward.Named).Distinct(StringComparer.Ordinal).ToArray();
+        var retained = await db.RetainedMailboxMessages.AsNoTracking()
+            .Where(message => message.FolderScope == inbox
+                && message.MailboxId != null
+                && message.CanonicalInternetMessageIdentity != null
+                && named.Contains(message.CanonicalInternetMessageIdentity))
+            .Join(
+                db.ApprovedMailboxes.AsNoTracking(),
+                message => message.MailboxId!.Value,
+                mailbox => mailbox.Id,
+                (message, mailbox) => new { mailbox.Address, Identity = message.CanonicalInternetMessageIdentity! })
+            .ToArrayAsync(cancellationToken);
+        // The approved mailboxes are a handful of rows; the forwarding address is
+        // matched as the retained path matches it, ignoring case.
+        var mailboxes = await db.ApprovedMailboxes.AsNoTracking()
+            .Select(mailbox => new
+            {
+                mailbox.Address,
+                mailbox.MailboxIdentity,
+                mailbox.SentFolderIdentity,
+                InUse = mailbox.AllowIncoming || mailbox.AllowOutgoing,
+                mailbox.ActivatedAtUtc
+            })
+            .ToArrayAsync(cancellationToken);
+        return forwards
+            .Where(forward => !retained.Any(row => SameAddress(row.Address, forward.ForwardingAddress)
+                && forward.Named.Contains(row.Identity, StringComparer.Ordinal)))
+            .Select(forward => new
+            {
+                forward.Original,
+                Mailbox = mailboxes.FirstOrDefault(mailbox => SameAddress(mailbox.Address, forward.ForwardingAddress)
+                    && IsWritable(mailbox.MailboxIdentity, mailbox.InUse, mailbox.ActivatedAtUtc))
+            })
+            .Where(item => item.Mailbox is not null)
+            .Select(item => new UnretainedForwardOriginal(
+                item.Mailbox!.MailboxIdentity!,
+                item.Mailbox!.SentFolderIdentity,
+                item.Original))
+            .Distinct()
             .ToArray();
     }
 
@@ -141,12 +209,120 @@ internal sealed class EfSentCaseCorrespondenceTidyStore(
                     message.Id,
                     message.ImmutableMessageId,
                     message.ReceivedAtUtc,
+                    message.ExternalReceiptToken,
+                    message.SenderAddress,
+                    message.InReplyToIdentitiesJson,
+                    message.CanonicalInternetMessageIdentity,
+                    mailbox.Address,
                     mailbox.MailboxIdentity,
                     mailbox.AllowIncoming || mailbox.AllowOutgoing,
                     mailbox.ActivatedAtUtc,
                     message.InternetMessageIdentity,
-                    mailbox.SentFolderIdentity))
+                    mailbox.SentFolderIdentity,
+                    message.ToAddressesJson))
             .ToArrayAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// The staff forwards among <paramref name="received"/>: held in
+    /// instructions@ or pegasustest@ with that mailbox in their own To (one
+    /// only copied there is our own message, not a forward), with the address
+    /// that forwarded each and the one message it was made from, the first
+    /// identity it retained, as retained and in the forms an identity
+    /// column is compared with.
+    /// </summary>
+    private static StaffForward[] StaffForwards(MessageRow[] received) =>
+        received
+            .Where(row => PrincipalMailRoutePolicy.HoldsStaffForwards(row.MailboxAddress)
+                && !string.IsNullOrWhiteSpace(row.SenderAddress)
+                && (JsonSerializer.Deserialize<string[]>(row.ToAddressesJson) ?? [])
+                    .Contains(row.MailboxAddress, StringComparer.OrdinalIgnoreCase))
+            .Select(row => new
+            {
+                ForwardingAddress = row.SenderAddress!,
+                Original = EfIntakeMutationStore.DeserializeReplyIdentities(row.InReplyToIdentitiesJson).FirstOrDefault()
+            })
+            .Where(forward => !string.IsNullOrWhiteSpace(forward.Original))
+            .Select(forward => new StaffForward(
+                forward.ForwardingAddress,
+                forward.Original!,
+                EfIntakeMutationStore.ReplyIdentityLookup([forward.Original!])))
+            .ToArray();
+
+    private sealed record StaffForward(string ForwardingAddress, string Original, string[] Named);
+
+    /// <summary>
+    /// The original each Collision Engineers staff forward among <paramref
+    /// name="received"/> was made from: the forward is held in instructions@
+    /// or, on the test instance, pegasustest@, an approved mailbox sent it, and
+    /// the message it answers is that mailbox's own Inbox message. That is one
+    /// message, the first identity the forward retained
+    /// (<c>LocalEmailDisplayReader.ReplyIdentities</c>), never the earlier
+    /// messages of its thread. The original goes with the forward whether or
+    /// not it is linked to the Case; one that holds another Case is left, since
+    /// the tidy never touches another Case's message.
+    /// </summary>
+    private static async Task<List<MessageRow>> ListForwardOriginalsAsync(
+        PegasusDbContext db,
+        Guid caseId,
+        MessageRow[] received,
+        DateTimeOffset retainedAtOrBeforeUtc,
+        CancellationToken cancellationToken)
+    {
+        var forwards = StaffForwards(received);
+        if (forwards.Length == 0)
+        {
+            return [];
+        }
+
+        var mailboxChannel = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.Mailbox);
+        var inbox = EfRetainedMailboxMessageStore.ToCode(MailFolderScope.Inbox);
+        var named = forwards.SelectMany(forward => forward.Named).Distinct(StringComparer.Ordinal).ToArray();
+        var candidates = await db.RetainedMailboxMessages.AsNoTracking()
+            .Where(message => message.FolderScope == inbox
+                && message.MailboxId != null
+                && message.CanonicalInternetMessageIdentity != null
+                && named.Contains(message.CanonicalInternetMessageIdentity)
+                && message.RetainedAtUtc <= retainedAtOrBeforeUtc)
+            .Join(
+                db.ApprovedMailboxes.AsNoTracking(),
+                message => message.MailboxId!.Value,
+                mailbox => mailbox.Id,
+                (message, mailbox) => new MessageRow(
+                    message.Id,
+                    message.ImmutableMessageId,
+                    message.ReceivedAtUtc,
+                    message.ExternalReceiptToken,
+                    message.SenderAddress,
+                    message.InReplyToIdentitiesJson,
+                    message.CanonicalInternetMessageIdentity,
+                    mailbox.Address,
+                    mailbox.MailboxIdentity,
+                    mailbox.AllowIncoming || mailbox.AllowOutgoing,
+                    mailbox.ActivatedAtUtc,
+                    message.InternetMessageIdentity,
+                    mailbox.SentFolderIdentity,
+                    message.ToAddressesJson))
+            .ToArrayAsync(cancellationToken);
+        var originals = new List<MessageRow>();
+        // The original sits in the mailbox that forwarded it, never another one
+        // that happens to hold a message the forward names.
+        foreach (var candidate in candidates.Where(row => IsWritable(row)
+            && forwards.Any(forward => SameAddress(row.MailboxAddress, forward.ForwardingAddress)
+                && forward.Named.Contains(row.CanonicalInternetMessageIdentity!, StringComparer.Ordinal))))
+        {
+            var held = await CurrentIntakeAssociations.HeldCaseIdsAsync(
+                db,
+                db.IntakeReceipts.Where(receipt => receipt.SourceChannel == mailboxChannel
+                    && receipt.ExternalReceiptToken == candidate.ExternalReceiptToken),
+                cancellationToken);
+            if (held.All(heldCaseId => heldCaseId == caseId))
+            {
+                originals.Add(candidate);
+            }
+        }
+
+        return originals;
     }
 
     /// <summary>
@@ -156,20 +332,32 @@ internal sealed class EfSentCaseCorrespondenceTidyStore(
     /// the test instance.
     /// </summary>
     private static bool IsWritable(MessageRow row) =>
-        row.MailboxIdentity is not null
-        && row.MailboxActivatedAtUtc is not null
-        && row.MailboxInUse;
+        IsWritable(row.MailboxIdentity, row.MailboxInUse, row.MailboxActivatedAtUtc);
+
+    private static bool IsWritable(string? mailboxIdentity, bool inUse, DateTimeOffset? activatedAtUtc) =>
+        mailboxIdentity is not null
+        && activatedAtUtc is not null
+        && inUse;
+
+    private static bool SameAddress(string? left, string? right) =>
+        string.Equals(left?.Trim(), right?.Trim(), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>One Inbox-scope retained message with the approved mailbox it sits in.</summary>
     private sealed record MessageRow(
         Guid Id,
         string ImmutableMessageId,
         DateTimeOffset ReceivedAtUtc,
+        string ExternalReceiptToken,
+        string? SenderAddress,
+        string? InReplyToIdentitiesJson,
+        string? CanonicalInternetMessageIdentity,
+        string MailboxAddress,
         string? MailboxIdentity,
         bool MailboxInUse,
         DateTimeOffset? MailboxActivatedAtUtc,
         string? InternetMessageIdentity,
-        string? SentFolderIdentity);
+        string? SentFolderIdentity,
+        string ToAddressesJson);
 
     public async Task<bool> RecordAsync(
         Guid operationId,

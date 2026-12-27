@@ -66,7 +66,9 @@
 
     // A click on a backdrop counts only when the press began on it too:
     // a text selection dragged out of the dialog and released on the
-    // backdrop fires its click there, and must not close the dialog.
+    // backdrop fires its click there, and must not close the dialog. Nor
+    // does the second click of a double click: the first press opened the
+    // dialog over what was being pressed.
     function onBackdropClick(backdrop, handler) {
         var pressedOnBackdrop = false;
         backdrop.addEventListener('pointerdown', function (event) {
@@ -75,6 +77,7 @@
         backdrop.addEventListener('click', function (event) {
             var pressed = pressedOnBackdrop;
             pressedOnBackdrop = false;
+            if (event.detail > 1) { return; }
             if (pressed && event.target === backdrop) {
                 handler(event);
             }
@@ -644,7 +647,9 @@
     }
     // The pressed control drawn afresh: a Case action redraws the Case, so
     // the result shows on the button that took the pressed one's place. Most
-    // Case forms have no id, so a form is also found by its action.
+    // Case forms have no id, so a form is also found by its action, naming the
+    // same image (data-busy-solo only) or task: after a task Complete the
+    // pressed row is gone and another task's form shares its action.
     function replacementFor(control, form) {
         if (!form) {
             return null;
@@ -653,15 +658,21 @@
         var action = form.getAttribute('action');
         if (!next && action) {
             // A tag row (data-busy-solo) shares its action with the tag form of
-            // every other image tile: the form drawn in place of its own is
-            // the one naming the same image. Other forms are found by action.
+            // every other image tile, and every task's Complete shares its
+            // action with the other tasks': the form drawn in place of the
+            // pressed one names the same image (data-busy-solo only) or task.
             var image = control.hasAttribute('data-busy-solo') ? form.elements.namedItem('occurrenceId') : null;
+            var task = form.elements.namedItem('taskId');
             next = Array.prototype.find.call(document.forms, function (candidate) {
                 if (candidate.getAttribute('action') !== action) {
                     return false;
                 }
-                var theirs = image && candidate.elements.namedItem('occurrenceId');
-                return !image || (theirs && theirs.value === image.value);
+                var theirsImage = image && candidate.elements.namedItem('occurrenceId');
+                if (image && !(theirsImage && theirsImage.value === image.value)) {
+                    return false;
+                }
+                var theirsTask = task && candidate.elements.namedItem('taskId');
+                return !task || (theirsTask && theirsTask.value === task.value);
             }) || null;
         }
         if (!(next instanceof HTMLFormElement) || next === form) {
@@ -1529,7 +1540,10 @@
                 }
                 document.removeEventListener('keydown', onKeydown, true);
                 if (invoker) {
-                    invoker.focus();
+                    // An item of a menu that closed as the dialog opened is
+                    // hidden and takes no focus: its menu's button does.
+                    var menu = invoker.closest('details[data-menu]:not([open])');
+                    (menu ? menu.querySelector('summary') : invoker).focus();
                 }
                 dialog.dispatchEvent(new CustomEvent('pegasus:dialog-close', { bubbles: true }));
             }
@@ -2590,6 +2604,9 @@
     // then stays at its top.
     function reveal(dialog) {
         var opened = dialog.querySelector('[data-mail-opened]');
+        // Beside a composer's form the conversation scrolls on its own and is
+        // placed by its own module below.
+        if (opened && opened.closest('[data-compose-conversation]')) { return; }
         var body = opened ? opened.closest('.dialog-body') : null;
         if (!body || body.querySelector('.notice, .panel, .validation-summary-errors')) { return; }
         body.scrollTop += opened.getBoundingClientRect().top - body.getBoundingClientRect().top;
@@ -2935,6 +2952,13 @@
             holder.dataset.mailSentBound = 'true';
             var details = holder.closest('details');
             if (!details || details.open) {
+                // A page may carry a composer it has not opened (a Triage
+                // Case's reply): its view is asked for once it opens.
+                var dialog = holder.closest('[data-dialog]');
+                if (dialog && dialog.hidden) {
+                    dialog.addEventListener('pegasus:dialog-open', function () { start(holder); }, { once: true });
+                    return;
+                }
                 start(holder);
                 return;
             }
@@ -2948,6 +2972,43 @@
     }
     bindAsSent(document);
     (window.pegasusMountBinders = window.pegasusMountBinders || []).push(bindAsSent);
+})();
+
+// --- The conversation beside a composer's form -----------------------------
+// It scrolls on its own and starts at the message being answered, under the
+// row before it, so staff see there is more above. It is placed again when
+// that message's view as sent takes its height, unless staff have scrolled it.
+(function () {
+    'use strict';
+
+    function place(pane) {
+        var opened = pane.querySelector('[data-mail-opened]');
+        if (!opened) { return; }
+        var before = opened.previousElementSibling;
+        pane.scrollTop += opened.getBoundingClientRect().top - pane.getBoundingClientRect().top
+            - (before ? before.offsetHeight : 0);
+        pane.dataset.placedAt = String(pane.scrollTop);
+    }
+
+    document.addEventListener('pegasus:dialog-open', function (event) {
+        var pane = event.target instanceof Element ? event.target.querySelector('[data-compose-conversation]') : null;
+        if (pane) { place(pane); }
+    });
+    document.addEventListener('pegasus:mail-sent-shown', function (event) {
+        var target = event.target instanceof Element ? event.target : null;
+        var pane = target ? target.closest('[data-compose-conversation]') : null;
+        if (pane && target.closest('[data-mail-opened]') && pane.dataset.placedAt === String(pane.scrollTop)) { place(pane); }
+    });
+    // A composer the page opened as it loaded is open already.
+    function placeOpen() {
+        document.querySelectorAll('[data-dialog]:not([hidden]) [data-compose-conversation]').forEach(place);
+    }
+    placeOpen();
+    // On a phone the pane does not scroll, the whole composer does, so placing
+    // it moves nothing; turned sideways the pane scrolls again and is placed.
+    window.matchMedia('(min-width: 600px)').addEventListener('change', function (event) {
+        if (event.matches) { placeOpen(); }
+    });
 })();
 
 // ===========================================================================

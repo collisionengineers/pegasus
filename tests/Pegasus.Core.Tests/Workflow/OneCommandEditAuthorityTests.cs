@@ -51,19 +51,20 @@ public sealed class OneCommandEditAuthorityTests
     }
 
     [Fact]
-    public void ATriageSaveIsRefusedAsChangedWhenTheRecordMovedPastThePostedVersion()
+    public void AConnectorsCaseWriteIsRefusedAsChangedWhenTheCaseMovedPastTheExpectedVersion()
     {
         var caseId = Guid.NewGuid();
 
-        var refused = Assert.Throws<EditScopeVersionConflictException>(() =>
-            OneCommandEditAuthority.RequireTriageSaveAtPostedVersion(
-                new OneCommandEditClaim(caseId, true, 5, "scope-token", "k"), 4));
+        var refused = Assert.Throws<CaseVersionConflictException>(() =>
+            OneCommandEditAuthority.RequireCaseWriteAtExpectedVersion(
+                new OneCommandEditClaim(caseId, false, 5, "lease-token", "k"), 4));
 
         Assert.Equal((4L, 5L), (refused.ExpectedVersion, refused.ActualVersion));
-        OneCommandEditAuthority.RequireTriageSaveAtPostedVersion(
-            new OneCommandEditClaim(caseId, true, 4, "scope-token", "k"), 4);
-        OneCommandEditAuthority.RequireTriageSaveAtPostedVersion(
-            new OneCommandEditClaim(caseId, false, 5, "lease-token", "k"), 4);
+        OneCommandEditAuthority.RequireCaseWriteAtExpectedVersion(
+            new OneCommandEditClaim(caseId, false, 4, "lease-token", "k"), 4);
+        // A Triage Case's store checks its own version.
+        OneCommandEditAuthority.RequireCaseWriteAtExpectedVersion(
+            new OneCommandEditClaim(caseId, true, 5, "scope-token", "k"), 4);
     }
 
     [Fact]
@@ -139,6 +140,9 @@ public sealed class OneCommandEditAuthorityTests
         }
 
         public Task<EditScopeLease> HeartbeatAsync(HeartbeatEditScopeRequest request, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task RequireMaterialFreeAsync(IReadOnlyCollection<Guid> receiptIds, ActionActor actor, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
         public Task ReleaseAsync(ReleaseEditScopeRequest request, CancellationToken cancellationToken)

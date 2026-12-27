@@ -898,6 +898,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
         }
 
         var limits = result.MimeLimits ??= new MimeLimitState();
+        var allowAttachedOriginal = senderIdentityKind == IntakeSenderIdentityKind.Transport;
         foreach (var attachment in message.Attachments)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -914,7 +915,9 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
                     attachment.EmbeddedMessage,
                     nestedLabel,
                     result,
-                    senderIdentityKind: null,
+                    allowAttachedOriginal && nestedDepth == 0
+                        ? IntakeSenderIdentityKind.AttachedOriginal
+                        : null,
                     nestedDepth + 1,
                     cancellationToken);
                 continue;
@@ -965,6 +968,9 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
                     attachmentLabel,
                     format,
                     isInlineImage,
+                    allowAttachedOriginal && nestedDepth == 0
+                        ? IntakeSenderIdentityKind.AttachedOriginal
+                        : null,
                     result,
                     limits,
                     cancellationToken);

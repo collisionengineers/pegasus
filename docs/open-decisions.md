@@ -130,8 +130,7 @@ once its answer is written into the doc that owns it.
   reachable until the reader's token is set.
 - **Decision needed**: confirm or change each.
   - Which numbers are Collision Engineers' own (`WhatsApp:OwnNumbers`).
-  - Every member of staff confirms, dismisses or ends a chat's link to a
-    contact, and a chat is confirmed to at most one contact of each type.
+  - A chat is confirmed to at most one contact of each type.
   - How a link is suggested: a phone number, shared group members, then the
     chat's name; a phone that matches two contacts suggests both and a name
     two contacts share suggests neither.
@@ -172,10 +171,6 @@ once its answer is written into the doc that owns it.
     JPEG it carries, can no longer be opened.
   - Case linking tries up to 50 newly kept messages a minute before the
     older ones, looking three minutes back from its last run.
-  - Where WhatsApp is reached: Administrators from Administration ›
-    Integrations; other staff only from a Case's Open in WhatsApp link.
-    Whether other staff need their own way in, or should not reach the
-    page at all.
   - The Category filter offers one Business entry, which lists the chats
     the audit called Business together with those it gave no category.
   - A contact's own page: Link a chat offers at most 15 chats and leaves

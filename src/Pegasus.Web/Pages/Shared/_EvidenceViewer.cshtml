@@ -43,7 +43,12 @@
                data-precase-asset. Apply saves the drawn frame with the view's
                rotation, Clear restores the original, Cancel leaves crop mode;
                the Tag select puts a tag on and a chip's × takes it off. *@
-            var returnUrl = Context.Request.Path + Context.Request.QueryString;
+            // The tools are drawn while the record is being edited: both posts present its scope.
+            // A page answering a post is returned to by its address alone.
+            var editToken = ViewData["PreCaseImageEditToken"] as string;
+            var returnUrl = HttpMethods.IsGet(Context.Request.Method)
+                ? Context.Request.Path + Context.Request.QueryString
+                : Context.Request.Path.ToString();
             <div class="evidence-precase" data-precase-tools data-busy-tagging="@OperatorLabels.Busy.Tagging" hidden>
                 <span class="evidence-precase-set" data-precase-view>
                     <button type="button" class="btn btn--small" data-precase-crop-start>@OperatorLabels.PreCaseImages.Crop</button>
@@ -77,6 +82,7 @@
                 <input type="hidden" name="cropHeight" />
                 <input type="hidden" name="clear" value="false" />
                 <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+                <input type="hidden" name="editLeaseToken" value="@editToken" />
                 <input type="hidden" name="returnUrl" value="@returnUrl" />
             </form>
             <form method="post" asp-page="/PreCaseImages/Index" asp-page-handler="Tag" data-precase-tag-form hidden>
@@ -84,6 +90,7 @@
                 <input type="hidden" name="tagId" />
                 <input type="hidden" name="applied" />
                 <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+                <input type="hidden" name="editLeaseToken" value="@editToken" />
                 <input type="hidden" name="returnUrl" value="@returnUrl" />
             </form>
         }

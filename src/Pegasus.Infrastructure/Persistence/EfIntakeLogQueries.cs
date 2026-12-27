@@ -150,15 +150,30 @@ internal sealed class EfIntakeLogQueries(
         PegasusDbContext context,
         CancellationToken cancellationToken)
     {
-        var candidates = await Candidates(context, context.IntakeReceipts.AsNoTracking()
-                .Where(item => context.IntakeWorkItems.Any(work =>
-                    work.ProcessedReceiptId == item.Id && work.State == "failed")))
-            .ToListAsync(cancellationToken);
-        return candidates.Count(candidate => !IntakeLogPolicy.ReachedACase(ComposeOutcome(candidate)));
+        // EffectiveCase gives a manual association precedence, including an
+        // inactive one. Otherwise a Case link or the latest successful
+        // allocation reaches a Case. Keep that decision in SQL so the health
+        // read returns a count, not one composed row per historical failure.
+        var failedReceipts = context.IntakeWorkItems.AsNoTracking()
+            .Where(work => work.State == "failed" && work.ProcessedReceiptId != null)
+            .GroupBy(work => work.ProcessedReceiptId)
+            .Select(group => group.Key);
+        return await context.IntakeReceipts.AsNoTracking()
+            .Where(item => failedReceipts.Contains(item.Id))
+            .Where(item => item.ManualAssociation != null
+                ? !item.ManualAssociation.IsActive
+                : !context.CaseIntakeLinks.Any(link => link.IntakeReceiptId == item.Id)
+                    && context.IntakeAllocationAttempts
+                        .Where(attempt => attempt.IntakeReceiptId == item.Id)
+                        .OrderByDescending(attempt => attempt.AttemptNumber)
+                        .Select(attempt => attempt.Status == "succeeded" ? attempt.CaseId : null)
+                        .FirstOrDefault() == null)
+            .CountAsync(cancellationToken);
     }
 
+    // A picture split off an e-mail was not received: the log keeps the e-mail.
     private static IQueryable<IntakeReceiptEntity> Newest(IQueryable<IntakeReceiptEntity> query) =>
-        query
+        SplitEmailPictures.Exclude(query)
             .OrderByDescending(item => item.ReceivedAtUtc)
             .ThenByDescending(item => item.Id)
             .Take(MaximumCandidates);
@@ -255,8 +270,10 @@ internal sealed class EfIntakeLogQueries(
             new IntakeLogActions(
                 // Re-evaluate applies only before the file became a Case and
                 // while its Unidentified item is not closed: the store
-                // refuses both, so the drawer does not offer them.
-                CanReevaluate: receipt.AcceptedCaseId is null && !unidentifiedClosed,
+                // refuses both, so the drawer does not offer them. A picture
+                // split off an e-mail has no evaluation of its own to repeat.
+                CanReevaluate: receipt.AcceptedCaseId is null && !unidentifiedClosed
+                    && receipt.SourceReaderKey != SplitEmailPictures.ReaderKey,
                 CanRetryAllocation: IntakeAllocationRetryRule.IsAvailable(
                     attempts.LastOrDefault(), receipt.AcceptedCaseId, receipt.CurrentCaseId),
                 CanRetryOcr: IntakeOcrRetryPolicy.CanRetry(

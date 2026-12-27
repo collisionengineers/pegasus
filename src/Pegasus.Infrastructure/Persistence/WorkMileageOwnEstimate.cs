@@ -45,7 +45,7 @@ internal static class WorkMileageOwnEstimate
             : (MileageCandidateSource.Document, FiledEstimateReading.MileagePolicyKey,
                 FiledEstimateReading.MileagePolicyVersion);
         var versionKey = versionId.ToString("D");
-        var workIds = await context.CaseWorks.Where(item => item.CaseId == caseId)
+        var workIds = await context.ActiveCaseWorks.Where(item => item.CaseId == caseId)
             .Select(item => item.Id).ToListAsync(cancellationToken);
         var fromKind = fromSource.ToString();
         var candidates = await context.WorkMileageCandidates

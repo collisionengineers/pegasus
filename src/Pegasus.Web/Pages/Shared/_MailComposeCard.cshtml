@@ -4,8 +4,11 @@
 @* The one send-e-mail dialogue's card in a dialogue: its head, then the form. *@
 @{
     var titleId = Model.Part("title");
+    // With the conversation beside the form the card is wider.
+    var cardClass = "dialog mail-compose-dialog dialog--send"
+        + (Model.Conversation.Count > 0 ? " mail-compose-dialog--conversation" : string.Empty);
 }
-<section class="dialog mail-compose-dialog dialog--send" role="dialog" aria-modal="true" aria-labelledby="@titleId">
+<section class="@cardClass" role="dialog" aria-modal="true" aria-labelledby="@titleId">
     <header class="dialog-head">
         <div>
             @if (Model.EyebrowContent is { } eyebrow)

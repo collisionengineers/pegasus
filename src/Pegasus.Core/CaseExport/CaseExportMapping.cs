@@ -112,9 +112,10 @@ public static partial class CaseExportMapping
     public const string ExportDateSource = "SystemDefault:Export date";
 
     /// <summary>
-    /// Named source for the Instruction Date field: the Case's Received date, which
-    /// is its instruction date (operator, 24 September 2026). Every Case has one,
-    /// so the field is always accepted and never unrecorded.
+    /// Named source for the Instruction Date field: the Case's own Instruction
+    /// date (operator, 24 September 2026). Every Case has one, so the field is
+    /// always accepted and never unrecorded. The stored value keeps the date's
+    /// earlier name.
     /// </summary>
     public const string ReceivedDateSource = "Case:Received date";
 
@@ -125,7 +126,7 @@ public static partial class CaseExportMapping
     ///
     /// The rules, all of them:
     ///
-    /// 1. Instruction Date is the Case's Received date (operator, 24 September
+    /// 1. Instruction Date is the Case's Instruction date (operator, 24 September
     ///    2026), accepted under <see cref="ReceivedDateSource"/>; every Case has
     ///    one, so it is never unrecorded.
     /// 2. A missing inspection date becomes <paramref name="today"/>, per

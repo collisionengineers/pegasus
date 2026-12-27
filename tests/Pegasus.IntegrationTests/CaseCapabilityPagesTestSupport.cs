@@ -931,13 +931,6 @@ internal static partial class CaseWebTestSupport
         /// <summary>The due instant the page frame's summary carries (the Work Centre's, from the due work row).</summary>
         public DateTimeOffset? SummaryDueAtUtc { get; init; }
 
-        /// <summary>The detected Sent evidence the projection offers for confirmation (D10).</summary>
-        public IReadOnlyList<RetainedApprovedMailboxReportSentEvidence> AvailableReportSentEvidence
-        {
-            get;
-            init;
-        } = [];
-
         public IReadOnlyList<CaseHistoryEntry> HistoryEntries { get; init; } = [];
 
         public IReadOnlyList<CaseCorrespondenceEmail> CorrespondenceEmails { get; init; } = [];
@@ -1059,7 +1052,6 @@ internal static partial class CaseWebTestSupport
             return Task.FromResult<CasePageFrame?>(new(
                 FocusedFrame(),
                 CaseDocuments,
-                AvailableReportSentEvidence,
                 RecordNotes,
                 DataOverride ?? CreateData(),
                 LinkedTriage: LinkedTriage,

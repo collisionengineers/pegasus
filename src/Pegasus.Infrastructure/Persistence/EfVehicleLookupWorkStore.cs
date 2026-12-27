@@ -352,9 +352,7 @@ internal sealed class EfVehicleLookupWorkStore(
             ActorKind = ActorKind.SystemWorker.ToString(),
             ActorSubjectId = "vehicle-lookup",
             ActorRolesJson = "[]",
-            Reason = result.Failure is null
-                ? "Vehicle lookup outcome recorded."
-                : $"Vehicle lookup outcome recorded with failure code '{result.Failure.Code}'.",
+            Reason = OutcomeReason(result.Failure?.Code),
             OccurredAtUtc = recordedAtUtc,
             BeforeVersion = beforeCaseVersion,
             AfterVersion = workflow.Version,
@@ -388,6 +386,11 @@ internal sealed class EfVehicleLookupWorkStore(
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
+
+    /// <summary>The Case history's words for an answer, queued or pressed.</summary>
+    internal static string OutcomeReason(string? failureCode) => failureCode is null
+        ? "Vehicle lookup outcome recorded."
+        : $"Vehicle lookup outcome recorded with failure code '{failureCode}'.";
 
     /// <summary>One answer as its row, for a queued lookup and a pressed one alike.</summary>
     internal static VehicleLookupObservationEntity NewObservation(

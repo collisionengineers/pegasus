@@ -83,8 +83,8 @@ public sealed class ShellAndStatusPageWebTests
         using var authenticated = IntakeWebDriver.CreateClient(factory);
         var frames = new[]
         {
-            (Route: "/", Asset: "pegasus-mark-refined-128.png", Hash: "C0DC190BE46512B79E0B1F363B1BBDA5FF5C1E2E23CEECBCD8EBCBC30E639BE0", Client: authenticated),
-            (Route: "/Account/AccessDenied", Asset: "pegasus-mark-refined-256.png", Hash: "F5C5C9E1EE51979D098488203C798EA999D9AC465C7CEB1E35DC8E101F789054", Client: authenticated)
+            (Route: "/", Asset: "pegasus-mark-refined-128.png", Hash: "1D6758A5F9D90EA4539DBB498BF0171A93C23B85E9C3868BDDC7D6ABC724A1CB", Client: authenticated),
+            (Route: "/Account/AccessDenied", Asset: "pegasus-mark-refined-256.png", Hash: "E3C9712DE05E18D93BD21857F3961A8832941D91D942FA1E34F513944B545E1D", Client: authenticated)
         };
 
         foreach (var frame in frames)
@@ -819,8 +819,91 @@ public sealed class ShellAndStatusPageWebTests
         var palette = await client.GetStringAsync("/Notifications?handler=ShellDialog&name=command");
 
         Assert.DoesNotContain("href=\"/PhotoCapture\"", html, StringComparison.Ordinal);
+        Assert.Equal(["/Search", "/Tools", "/Administration"], MorePlaces(html));
         Assert.DoesNotContain("data-route=\"/PhotoCapture\"", palette, StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// WhatsApp stands straight after Inbox for every member of staff, on the
+    /// rail and in the palette, where a reader is configured.
+    /// </summary>
+    [Fact]
+    public async Task TheRailAndPaletteShowWhatsAppToAUserWhereAReaderIsConfigured()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var configured = factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("WhatsApp:Readers:office1:Token", "test-whatsapp-shell-token");
+            builder.ConfigureServices(services =>
+                services.PostConfigure<Microsoft.AspNetCore.Authentication.PolicySchemeOptions>(
+                    "Pegasus",
+                    options => options.ForwardDefaultSelector = static _ =>
+                        Microsoft.AspNetCore.Identity.IdentityConstants.ApplicationScheme));
+        });
+        await using (var scope = configured.Services.CreateAsyncScope())
+        {
+            var users = scope.ServiceProvider
+                .GetRequiredService<Microsoft.AspNetCore.Identity.UserManager<PegasusIdentityUser>>();
+            var user = new PegasusIdentityUser { Id = Guid.NewGuid(), UserName = "wa-rail-user", IsEnabled = true, MustChangePassword = false };
+            Assert.True((await users.CreateAsync(user, "Password-1")).Succeeded);
+            Assert.True((await users.AddToRoleAsync(user, StaffRole.User.ToString())).Succeeded);
+        }
+
+        using var client = await WhatsAppPagesWebTests.SignInAsync(configured, "wa-rail-user", "Password-1");
+        var html = await client.GetStringAsync("/WhatsApp/Overview");
+        var palette = await client.GetStringAsync("/Notifications?handler=ShellDialog&name=command");
+
+        Assert.DoesNotContain("href=\"/Administration\"", html, StringComparison.Ordinal);
+        Assert.Equal(["/WhatsApp/Overview", "/PhotoCapture", "/Search", "/Tools"], MorePlaces(html));
+        Assert.Matches("<a (?=[^>]*nav-link--more)(?=[^>]*href=\"/WhatsApp/Overview\")(?=[^>]*aria-current=\"page\")", MoreMenu(html));
+        Assert.Matches("href=\"/Inbox\"[^>]*>[\\s\\S]*?</a>\\s*<a [^>]*href=\"/WhatsApp/Overview\"[^>]*>\\s*<svg[^>]*><use href=\"[^\"]*#icon-message-square\"", html);
+        Assert.Matches("<a (?=[^>]*data-nav-whatsapp)(?=[^>]*aria-current=\"page\")", html);
+        Assert.Matches("data-route=\"/Inbox\">[\\s\\S]*?</button>\\s*<button [^>]*data-route=\"/WhatsApp/Overview\" data-command-whatsapp>", palette);
+    }
+
+    /// <summary>
+    /// A phone's bottom bar is the rail's own navigation (v73 E): four places
+    /// marked for the bar, and More, a details that opens without script, with
+    /// every other rail link in the rail's order and the account line.
+    /// </summary>
+    [Fact]
+    public async Task ThePhoneBarAndMoreTogetherOfferExactlyTheRailsPlaces()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        var html = await client.GetStringAsync("/Tools");
+        var more = MoreMenu(html);
+        var nav = PrimaryNav(html);
+        var rail = Hrefs(nav[..nav.IndexOf("<details", StringComparison.Ordinal)], "<a (?=[^>]*class=\"nav-link\")[^>]*>");
+        var bar = Hrefs(nav, "<a (?=[^>]*data-nav-bar)[^>]*>");
+
+        Assert.Equal(["/", "/Inbox", "/Upload", "/Cases"], bar);
+        Assert.Equal(["/PhotoCapture", "/Search", "/Tools", "/Administration"], MorePlaces(html));
+        Assert.Equal(rail.Except(bar).ToArray(), MorePlaces(html));
+
+        Assert.Equal(1, Regex.Count(html, "aria-label=\"Primary\""));
+        Assert.Matches("^<details class=\"nav-more\" data-menu>\\s*<summary class=\"nav-link\">[\\s\\S]*?<span>More</span>\\s*</summary>", more);
+        Assert.Matches("<a (?=[^>]*href=\"/Tools\")(?=[^>]*aria-current=\"page\")", more);
+        Assert.Equal(1, Regex.Count(more, "<button "));
+        Assert.Matches("<button (?=[^>]*nav-link--more)(?=[^>]*data-dialog-open=\"account-dialog\")", more);
+
+        // Without viewport-fit=cover a phone reports no safe area to keep the bar clear of.
+        Assert.Matches("<meta name=\"viewport\" content=\"[^\"]*viewport-fit=cover\"", html);
+    }
+
+    private static string PrimaryNav(string html) => Between(html, "<nav class=\"primary-nav\"", "</nav>");
+
+    private static string MoreMenu(string html)
+    {
+        var nav = PrimaryNav(html);
+        return nav[nav.IndexOf("<details class=\"nav-more\"", StringComparison.Ordinal)..];
+    }
+
+    private static string[] MorePlaces(string html) => Hrefs(MoreMenu(html), "<a [^>]*>");
+
+    private static string[] Hrefs(string html, string link) =>
+        [.. Regex.Matches(html, link).Select(match => Regex.Match(match.Value, "href=\"([^\"]*)\"").Groups[1].Value)];
 
     /// <summary>
     /// Ctrl U looks for the rail's Upload link, which the server paints, so it

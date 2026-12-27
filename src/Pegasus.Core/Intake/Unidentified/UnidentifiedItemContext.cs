@@ -200,7 +200,7 @@ public sealed class GetUnidentifiedItemContext(
     // lowest-ordinal member the receipt offer would let register. It is offered
     // only once every member has been processed and the upload is not
     // discarded, while no member has reached a Case or an Image intake: the
-    // group goes to one destination, never split.
+    // group goes to one destination, once any split has left it.
     private async Task<UnidentifiedItemContext> GroupContextAsync(
         ActionActor actor,
         UnidentifiedItem item,

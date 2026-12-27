@@ -145,8 +145,8 @@ public enum DocumentSemanticRole
     ExternalEstimate,
 
     /// <summary>
-    /// The repairer's invoice for the repair, typed by staff or the
-    /// Automation Actor.
+    /// The repairer's invoice for the repair, typed by staff, the Automation
+    /// Actor or, for vMobility's, a new Case's filing.
     /// </summary>
     RepairInvoice,
 

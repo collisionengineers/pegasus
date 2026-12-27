@@ -818,6 +818,51 @@ public sealed class ReportDispatchPolicyTests
             Assert.Single(plan.Cc, copy => copy.Address == "x@rule.example").Source);
     }
 
+    /// <summary>
+    /// An In hire condition names the fact and its values as administration
+    /// shows them: Yes, No and Not told (#2980).
+    /// </summary>
+    [Fact]
+    public void AnInHireConditionIsLabelledWithTheFactAndItsWords()
+    {
+        var rules = Every(
+            [],
+            [
+                new ReportSendingRule(
+                    [
+                        [new ReportSendingCondition(ReportSendingFact.InHire, [CaseInHire.Yes])],
+                        [new ReportSendingCondition(ReportSendingFact.InHire, [CaseInHire.No, CaseInHire.NotTold], Not: true)]
+                    ],
+                    [Cc(["x@rule.example"])])
+            ]);
+
+        var plan = Plan(Facts(rules) with { InHire = true });
+
+        Assert.Equal(
+            "Rule 1: In hire Yes or In hire not No or Not told",
+            Assert.Single(plan.Cc, copy => copy.Address == "x@rule.example").Source);
+    }
+
+    /// <summary>
+    /// A label refuses a fact it has no words for instead of reading it as
+    /// Previous job (#2980).
+    /// </summary>
+    [Fact]
+    public void ARuleLabelThrowsForAnUnknownFact()
+    {
+        var unknown = (ReportSendingFact)int.MaxValue;
+        var rules = Every(
+            [],
+            [
+                new ReportSendingRule(
+                    [[new ReportSendingCondition(unknown, ["x"], Not: true)]],
+                    [Cc(["x@rule.example"])])
+            ]);
+        var facts = Facts(rules);
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => ReportDispatchPolicy.Plan(facts, Now));
+    }
+
     // ---- subject ---------------------------------------------------------------
 
     // Which mailbox a report leaves from, and whether it is a reply, is
@@ -830,6 +875,20 @@ public sealed class ReportDispatchPolicyTests
 
         Assert.Equal("Re: Claim AB12 CDE", plan.Subject);
         Assert.Null(plan.Stop);
+    }
+
+    /// <summary>
+    /// A staff forward is answered as though the original had arrived
+    /// directly (operator, 3 November 2026): the subject drops the forward's "FW:".
+    /// </summary>
+    [Fact]
+    public void AnAnswerToAStaffForwardDropsTheForwardPrefix()
+    {
+        var plan = Plan(
+            Rules(),
+            instruction: Instruction(subject: "FW: Claim AB12 CDE") with { SenderAddress = "desk@collisionengineers.co.uk" });
+
+        Assert.Equal("Re: Claim AB12 CDE", plan.Subject);
     }
 
     [Theory]
@@ -1462,7 +1521,7 @@ public sealed class ReportDispatchPolicyTests
         IReadOnlyList<string>? cc = null,
         string? subject = "Claim AB12 CDE") => new(
         RetainedId, MailboxId, "engineers@collisionengineers.example", "immutable-1",
-        "<instruction@insurer.example>", "conversation-1", sender, cc ?? [], subject);
+        "<instruction@insurer.example>", "conversation-1", sender, cc ?? [], subject, SenderAddress: null);
 
     private static ReportDispatchFacts Facts(
         PrincipalReportSendingRules rules,

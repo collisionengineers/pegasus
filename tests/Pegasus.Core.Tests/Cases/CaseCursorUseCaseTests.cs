@@ -130,14 +130,17 @@ public sealed class CaseCursorUseCaseTests
             new(actor, filters, CaseSearchOrder.ReferenceAsc, firstPage.NextCursor, 1), CancellationToken.None));
     }
 
-    [Fact]
-    public async Task AnOrderOnlyTheNumberedSearchHasIsRefused()
+    [Theory]
+    [InlineData(CaseSearchOrder.DueAsc)]
+    [InlineData(CaseSearchOrder.CreatedAsc)]
+    [InlineData(CaseSearchOrder.CreatedDesc)]
+    public async Task AnOrderOnlyTheNumberedSearchHasIsRefused(CaseSearchOrder order)
     {
         var search = new SearchCasesByCursor(new FakeCaseQueryStore(), new FakeCursorProtector());
         var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
 
         await Assert.ThrowsAsync<ArgumentException>(() => search.ExecuteAsync(
-            new(actor, new CaseSearchFilters(), CaseSearchOrder.DueAsc), CancellationToken.None));
+            new(actor, new CaseSearchFilters(), order), CancellationToken.None));
     }
 
     [Fact]
@@ -228,7 +231,7 @@ public sealed class CaseCursorUseCaseTests
         public Task<CaseSectionFrame?> GetSectionFrameAsync(Guid caseId, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
-        public Task<CasePageFrameData?> GetPageFrameAsync(Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken) =>
+        public Task<CasePageFrameData?> GetPageFrameAsync(Guid caseId, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
         public Task<CaseFilesSectionData?> GetFilesSectionAsync(Guid caseId, bool includeDocuments, CaseSectionFrame? frame, CancellationToken cancellationToken) =>

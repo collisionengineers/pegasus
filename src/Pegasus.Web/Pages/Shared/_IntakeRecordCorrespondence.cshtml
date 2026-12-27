@@ -26,7 +26,7 @@
             <div class="panel-body">
                 @if (Model.CorrespondenceFailed)
                 {
-                    <p class="muted" role="alert">@(Model.ChatFailed ? "WhatsApp messages could not be loaded." : "This section could not be loaded.")</p>
+                    <p class="muted" role="alert">@(Model.ChatFailed ? OperatorLabels.WhatsApp.MessagesNotLoaded : "This section could not be loaded.")</p>
                 }
                 else
                 {

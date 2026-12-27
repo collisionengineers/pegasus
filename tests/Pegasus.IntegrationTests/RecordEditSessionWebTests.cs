@@ -1,0 +1,553 @@
+using System.Globalization;
+using System.Net;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Pegasus.Core.Identity;
+using Pegasus.Core.Intake;
+using Pegasus.Core.Intake.Unidentified;
+using Pegasus.Core.Triage;
+using Pegasus.Core.Workflow;
+using Pegasus.Web.Authentication;
+using Pegasus.Web.Presentation;
+
+namespace Pegasus.IntegrationTests;
+
+/// <summary>
+/// The one edit model on a Triage Case and an Unidentified item (operator, 24 December 2026:
+/// "everything thats a case needs the same read only -> press edit / lease model that we use for
+/// the main cases"): the page opens read only, Edit holds the record, a second member of staff sees
+/// who is editing and asks for it, and nothing changes without the held scope. Vehicle images is
+/// covered over the same scope in <see cref="ImageIntakeWebTests"/>.
+/// </summary>
+[Trait("Category", "SqlServer")]
+public sealed class RecordEditSessionWebTests
+{
+    private const string ColleagueName = "bulk-000";
+
+    private static readonly ActionActor Viewer =
+        ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+
+    [Theory]
+    [InlineData(EditScopeKind.Triage)]
+    [InlineData(EditScopeKind.Unidentified)]
+    public async Task TheRecordOpensReadOnlyAndEditOffersItsChanges(EditScopeKind kind)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var address = RecordEditTestDriver.Address(kind, await SeedAsync(factory, kind));
+
+        var opened = await IntakeWebDriver.GetHtmlAsync(client, address);
+        Assert.Contains("data-record-edit-form", opened, StringComparison.Ordinal);
+        Assert.Null(RecordEditTestDriver.EditToken(opened));
+        Assert.DoesNotContain(ChangeControl(kind), opened, StringComparison.Ordinal);
+        Assert.Null(await RecordEditTestDriver.HolderAsync(factory, kind, RecordId(address)));
+
+        var edit = await RecordEditTestDriver.PressEditAsync(client, address);
+        Assert.Contains(ChangeControl(kind), edit.Html, StringComparison.Ordinal);
+        Assert.Contains("case-edit-badge", edit.Html, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-record-edit-form", edit.Html, StringComparison.Ordinal);
+        Assert.Equal(
+            Viewer.SubjectId, await RecordEditTestDriver.HolderAsync(factory, kind, RecordId(address)));
+
+        // Opened again, the record is still being edited: the same scope, resumed.
+        Assert.Equal(edit.Token, RecordEditTestDriver.EditToken(await IntakeWebDriver.GetHtmlAsync(client, address)));
+    }
+
+    [Theory]
+    [InlineData(EditScopeKind.Triage)]
+    [InlineData(EditScopeKind.Unidentified)]
+    public async Task AChangeIsRefusedWithoutTheScopeAndSavedUnderIt(EditScopeKind kind)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var id = await SeedAsync(factory, kind);
+
+        Assert.Contains(
+            RecordEditSession.Expired, await ChangeAsync(factory, client, kind, id, token: null), StringComparison.Ordinal);
+        Assert.Contains(
+            RecordEditSession.Expired, await ChangeAsync(factory, client, kind, id, MadeUpToken), StringComparison.Ordinal);
+        Assert.Equal(0, await VersionAsync(factory, kind, id));
+
+        var edit = await RecordEditTestDriver.PressEditAsync(client, RecordEditTestDriver.Address(kind, id));
+        var saved = await ChangeAsync(factory, client, kind, id, edit.Token);
+        Assert.Equal(1, await VersionAsync(factory, kind, id));
+        // A save leaves the edit open; closing the item ends it, as closing a Case ends its lease.
+        Assert.Equal(
+            kind == EditScopeKind.Triage ? edit.Token : null, RecordEditTestDriver.EditToken(saved));
+        Assert.Equal(
+            kind == EditScopeKind.Triage ? Viewer.SubjectId : null,
+            await RecordEditTestDriver.HolderAsync(factory, kind, id));
+    }
+
+    [Theory]
+    [InlineData(EditScopeKind.Triage)]
+    [InlineData(EditScopeKind.Unidentified)]
+    public async Task ASecondPersonSeesWhoIsEditingAndCannotChangeTheRecord(EditScopeKind kind)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var id = await SeedAsync(factory, kind);
+        var address = RecordEditTestDriver.Address(kind, id);
+        var colleague = await ColleagueAsync(factory);
+        var held = await RecordEditTestDriver.ClaimAsAsync(factory, kind, id, colleague);
+        var sentence = $"{ColleagueName} is editing this {RecordEditSession.RecordName(kind)}.";
+
+        var opened = await IntakeWebDriver.GetHtmlAsync(client, address);
+        Assert.Matches($"data-edit-authority>.*?{ColleagueName} is editing\\s", Regex.Replace(opened, "\\s+", " "));
+        Assert.Contains("data-record-ask-to-edit", opened, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-record-edit-form", opened, StringComparison.Ordinal);
+        Assert.DoesNotContain("name=\"takeOver\"", opened, StringComparison.Ordinal);
+        Assert.DoesNotContain(ChangeControl(kind), opened, StringComparison.Ordinal);
+
+        Assert.Contains(sentence, await ChangeAsync(factory, client, kind, id, MadeUpToken), StringComparison.Ordinal);
+        // A page drawn before the colleague began offers Edit; pressed, it names them and claims nothing.
+        foreach (var takeOver in new[] { "false", "true" })
+        {
+            using var pressed = await RecordEditTestDriver.PostAsync(client, address, Handler(kind, "Edit"), new()
+            {
+                ["expectedVersion"] = "0",
+                ["takeOver"] = takeOver
+            });
+            Assert.Equal(HttpStatusCode.OK, pressed.StatusCode);
+            var refused = await pressed.Content.ReadAsStringAsync();
+            Assert.Contains(sentence, refused, StringComparison.Ordinal);
+            Assert.Null(RecordEditTestDriver.EditToken(refused));
+        }
+
+        Assert.Equal(0, await VersionAsync(factory, kind, id));
+        Assert.Equal(held.Holder, await RecordEditTestDriver.HolderAsync(factory, kind, id));
+    }
+
+    [Theory]
+    [InlineData(EditScopeKind.Triage)]
+    [InlineData(EditScopeKind.Unidentified)]
+    public async Task AnUnansweredRequestOffersTakeOverAnywayOnlyAfterTheAnswerWindow(EditScopeKind kind)
+    {
+        var clock = Clock();
+        using var factory = new IntakeWebApplicationFactory(clock);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var id = await SeedAsync(factory, kind);
+        var address = RecordEditTestDriver.Address(kind, id);
+        await RecordEditTestDriver.ClaimAsAsync(factory, kind, id, await ColleagueAsync(factory));
+
+        using (var asked = await RecordEditTestDriver.PostAsync(client, address, Handler(kind, "RequestEdit"), new()
+        {
+            ["expectedVersion"] = "0",
+            ["operationKey"] = Guid.NewGuid().ToString("N")
+        }, script: true))
+        {
+            Assert.Equal("pending", (await JsonAsync(asked)).GetProperty("state").GetString());
+        }
+
+        var waiting = await IntakeWebDriver.GetHtmlAsync(client, address);
+        Assert.Contains("data-edit-request-waiting", waiting, StringComparison.Ordinal);
+        Assert.Contains("data-record-edit-watch", waiting, StringComparison.Ordinal);
+        Assert.Contains("data-record-edit-withdraw", waiting, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-record-ask-to-edit", waiting, StringComparison.Ordinal);
+        Assert.DoesNotContain("name=\"takeOver\"", waiting, StringComparison.Ordinal);
+        using (var watched = await RecordEditTestDriver.PostAsync(
+            client, address, Handler(kind, "WatchEditRequest"), [], script: true))
+        {
+            var view = await JsonAsync(watched);
+            Assert.Equal(ColleagueName, view.GetProperty("holder").GetProperty("name").GetString());
+            Assert.True(view.GetProperty("request").GetProperty("isViewer").GetBoolean());
+        }
+
+        clock.Advance(CaseEditAuthority.RequestAnswerWindow + TimeSpan.FromSeconds(1));
+        var unanswered = await IntakeWebDriver.GetHtmlAsync(client, address);
+        Assert.Contains(CaseWorkspaceLabels.Frame.TakeOverAnyway, unanswered, StringComparison.Ordinal);
+        Assert.Contains("name=\"takeOver\" value=\"true\"", unanswered, StringComparison.Ordinal);
+
+        var edit = await RecordEditTestDriver.PressEditAsync(client, address);
+        Assert.Contains(ChangeControl(kind), edit.Html, StringComparison.Ordinal);
+        Assert.Equal(Viewer.SubjectId, await RecordEditTestDriver.HolderAsync(factory, kind, id));
+    }
+
+    [Theory]
+    [InlineData(EditScopeKind.Triage)]
+    [InlineData(EditScopeKind.Unidentified)]
+    public async Task TheHolderDeniesThenAcceptsARequestToEdit(EditScopeKind kind)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var id = await SeedAsync(factory, kind);
+        var address = RecordEditTestDriver.Address(kind, id);
+        var colleague = await ColleagueAsync(factory);
+        var edit = await RecordEditTestDriver.PressEditAsync(client, address);
+
+        await AnswerAsync("decline");
+        Assert.Equal(edit.Token, RecordEditTestDriver.EditToken(await IntakeWebDriver.GetHtmlAsync(client, address)));
+
+        await AnswerAsync("accept");
+        Assert.Equal(colleague.SubjectId, await RecordEditTestDriver.HolderAsync(factory, kind, id));
+        var after = await IntakeWebDriver.GetHtmlAsync(client, address);
+        Assert.Null(RecordEditTestDriver.EditToken(after));
+        Assert.Contains("data-record-ask-to-edit", after, StringComparison.Ordinal);
+        Assert.Contains(
+            $"{ColleagueName} is editing this {RecordEditSession.RecordName(kind)}.",
+            await ChangeAsync(factory, client, kind, id, edit.Token),
+            StringComparison.Ordinal);
+        Assert.Equal(0, await VersionAsync(factory, kind, id));
+
+        async Task AnswerAsync(string answer)
+        {
+            Guid requestId;
+            await using (var scope = factory.Services.CreateAsyncScope())
+            {
+                var raised = await scope.ServiceProvider.GetRequiredService<IEditScopeRequests>().RaiseRequestAsync(
+                    new(kind, id, 0, colleague, $"ask-{answer}"), CancellationToken.None);
+                requestId = Assert.IsType<CaseEditRequestSnapshot>(raised.Request).Id;
+            }
+
+            var asked = await IntakeWebDriver.GetHtmlAsync(client, address);
+            Assert.Contains(
+                CaseWorkspaceLabels.Frame.AsksToEditRecord(ColleagueName, RecordEditSession.RecordName(kind)),
+                asked,
+                StringComparison.Ordinal);
+            using var answered = await RecordEditTestDriver.PostAsync(
+                client, address, Handler(kind, "AnswerEditRequest"), new()
+                {
+                    ["requestId"] = requestId.ToString("D"),
+                    ["answer"] = answer,
+                    ["editLeaseToken"] = edit.Token
+                }, script: true);
+            Assert.Equal(HttpStatusCode.NoContent, answered.StatusCode);
+        }
+    }
+
+    [Theory]
+    [InlineData(EditScopeKind.Triage)]
+    [InlineData(EditScopeKind.Unidentified)]
+    public async Task ALapsedEditResumesUntilSomebodyElseTakesTheRecord(EditScopeKind kind)
+    {
+        var clock = Clock();
+        using var factory = new IntakeWebApplicationFactory(clock);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var id = await SeedAsync(factory, kind);
+        var address = RecordEditTestDriver.Address(kind, id);
+        var edit = await RecordEditTestDriver.PressEditAsync(client, address);
+
+        clock.Advance(EditScopeAuthority.Duration + TimeSpan.FromSeconds(1));
+        var lapsed = await IntakeWebDriver.GetHtmlAsync(client, address);
+        Assert.Null(RecordEditTestDriver.EditToken(lapsed));
+        Assert.Contains("data-record-edit-form", lapsed, StringComparison.Ordinal);
+
+        // Nobody has taken it: the page that slept through its heartbeats picks the edit up again.
+        Assert.Equal(HttpStatusCode.OK, await HeartbeatAsync());
+        Assert.Equal(edit.Token, RecordEditTestDriver.EditToken(await IntakeWebDriver.GetHtmlAsync(client, address)));
+
+        clock.Advance(EditScopeAuthority.Duration + TimeSpan.FromSeconds(1));
+        await RecordEditTestDriver.ClaimAsAsync(factory, kind, id, await ColleagueAsync(factory));
+        Assert.Equal(HttpStatusCode.Conflict, await HeartbeatAsync());
+        Assert.Contains(
+            $"{ColleagueName} is editing this {RecordEditSession.RecordName(kind)}.",
+            await ChangeAsync(factory, client, kind, id, edit.Token),
+            StringComparison.Ordinal);
+        Assert.Equal(0, await VersionAsync(factory, kind, id));
+
+        async Task<HttpStatusCode> HeartbeatAsync()
+        {
+            using var beat = await RecordEditTestDriver.PostAsync(
+                client, address, Handler(kind, "HeartbeatEdit"), new() { ["editLeaseToken"] = edit.Token }, script: true);
+            return beat.StatusCode;
+        }
+    }
+
+    [Theory]
+    [InlineData(EditScopeKind.Triage, "CancelEdit", HttpStatusCode.Redirect)]
+    [InlineData(EditScopeKind.Triage, "ReleaseScopeBeacon", HttpStatusCode.NoContent)]
+    [InlineData(EditScopeKind.Unidentified, "CancelEdit", HttpStatusCode.Redirect)]
+    [InlineData(EditScopeKind.Unidentified, "ReleaseScopeBeacon", HttpStatusCode.NoContent)]
+    public async Task CancelAndTheLeavingBeaconGiveTheRecordBack(
+        EditScopeKind kind, string handler, HttpStatusCode answer)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var id = await SeedAsync(factory, kind);
+        var address = RecordEditTestDriver.Address(kind, id);
+        var edit = await RecordEditTestDriver.PressEditAsync(client, address);
+
+        using var left = await RecordEditTestDriver.PostAsync(
+            client, address, Handler(kind, handler), new() { ["editLeaseToken"] = edit.Token });
+
+        Assert.Equal(answer, left.StatusCode);
+        Assert.Null(await RecordEditTestDriver.HolderAsync(factory, kind, id));
+        Assert.Null(RecordEditTestDriver.EditToken(await IntakeWebDriver.GetHtmlAsync(client, address)));
+        Assert.Equal(0, await VersionAsync(factory, kind, id));
+    }
+
+    /// <summary>
+    /// A closed record offers no Edit. Its Reopen holds the record for that one command, as a
+    /// closed Case's does, so it is refused while a colleague holds it and leaves nothing held.
+    /// </summary>
+    [Theory]
+    [InlineData(EditScopeKind.Triage)]
+    [InlineData(EditScopeKind.Unidentified)]
+    public async Task AClosedRecordOffersNoEditAndReopensUnderAScopeOfItsOwn(EditScopeKind kind)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var id = await SeedAsync(factory, kind);
+        var address = RecordEditTestDriver.Address(kind, id);
+        var edit = await RecordEditTestDriver.PressEditAsync(client, address);
+        await PostChangeAsync(client, kind, id, 0, edit.Token, closes: true);
+        Assert.Equal(1, await VersionAsync(factory, kind, id));
+        var closed = await IntakeWebDriver.GetHtmlAsync(client, address);
+        Assert.DoesNotContain("data-record-edit-form", closed, StringComparison.Ordinal);
+        Assert.Null(RecordEditTestDriver.EditToken(closed));
+
+        var colleague = await ColleagueAsync(factory);
+        var held = await RecordEditTestDriver.ClaimAsAsync(factory, kind, id, colleague, expectedVersion: 1);
+        Assert.Contains(
+            $"{ColleagueName} is editing this {RecordEditSession.RecordName(kind)}.",
+            await ReopenAsync(),
+            StringComparison.Ordinal);
+        Assert.Equal(1, await VersionAsync(factory, kind, id));
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            // A closed record's scope is never kept alive; it lapses unless it is released.
+            var scopes = scope.ServiceProvider.GetRequiredService<IEditScopeLeases>();
+            await Assert.ThrowsAsync<EditScopeExpiredException>(() =>
+                scopes.HeartbeatAsync(new(kind, id, colleague, held.Token), CancellationToken.None));
+            await scopes.ReleaseAsync(
+                new(kind, id, colleague, "colleague-release", held.Token), CancellationToken.None);
+        }
+        var reopened = await ReopenAsync();
+        Assert.Equal(2, await VersionAsync(factory, kind, id));
+        Assert.Contains("data-record-edit-form", reopened, StringComparison.Ordinal);
+        Assert.Null(await RecordEditTestDriver.HolderAsync(factory, kind, id));
+
+        async Task<string> ReopenAsync()
+        {
+            var fields = new Dictionary<string, string>
+            {
+                ["expectedVersion"] = "1",
+                ["operationKey"] = Guid.NewGuid().ToString("N"),
+                ["reason"] = "Closed by mistake."
+            };
+            if (kind == EditScopeKind.Triage)
+            {
+                fields["actionName"] = "reopen";
+            }
+            using var response = await RecordEditTestDriver.PostAsync(
+                client, address, kind == EditScopeKind.Triage ? "TriageAction" : "Reopen", fields);
+            return await PageAsync(client, address, response);
+        }
+    }
+
+    /// <summary>
+    /// Linking an item's material from another page claims nothing on the item, and is refused while
+    /// a colleague edits it.
+    /// </summary>
+    [Fact]
+    public async Task ALinkFromAnotherPageIsRefusedWhileAColleagueEditsTheItem()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(factory, client, "AB12 CDE", "EDIT-MODEL-01");
+        var (receiptId, itemId, _) = await UnidentifiedRecordWebTests.SeedOpenItemAsync(
+            factory, UnidentifiedReasonCode.UnreadableOrCorruptContent);
+        var colleague = await ColleagueAsync(factory);
+        await RecordEditTestDriver.ClaimAsAsync(factory, EditScopeKind.Unidentified, itemId, colleague);
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var receipt = await services.GetRequiredService<IIntakeReceiptQueries>().GetAsync(receiptId, CancellationToken.None);
+        var lease = await ImageIntakePersistenceTests.ClaimLeaseAsync(services, caseId, Viewer, "link-held-item");
+
+        var refused = await Assert.ThrowsAsync<EditScopeConflictException>(() =>
+            services.GetRequiredService<ILinkIntake>().ExecuteAsync(
+                new(receiptId, caseId, receipt!.Version, lease.Version, lease.Token, Viewer, "link-while-held", "Belongs to this Case."),
+                CancellationToken.None));
+        Assert.Equal((EditScopeKind.Unidentified, itemId), (refused.ScopeKind, refused.RecordId));
+        Assert.Equal(0, await VersionAsync(factory, EditScopeKind.Unidentified, itemId));
+
+        // The one editing the item is not refused by their own edit.
+        await services.GetRequiredService<IEditScopeLeases>()
+            .RequireMaterialFreeAsync([receiptId], colleague, CancellationToken.None);
+    }
+
+    /// <summary>
+    /// An upload's Add to an existing case holds the Triage Case for that one command: a link that
+    /// is refused gives it back, so the uploader is not left editing it, and the same confirmation
+    /// goes through once the refusal's cause is gone.
+    /// </summary>
+    [Fact]
+    public async Task ARefusedUploadLinkGivesTheTriageCaseBack()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var triageId = await SeedAsync(factory, EditScopeKind.Triage);
+        var (receiptId, itemId, _) = await UnidentifiedRecordWebTests.SeedOpenItemAsync(
+            factory, UnidentifiedReasonCode.UnreadableOrCorruptContent);
+        var colleague = await ColleagueAsync(factory);
+        var held = await RecordEditTestDriver.ClaimAsAsync(factory, EditScopeKind.Unidentified, itemId, colleague);
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var receipt = await services.GetRequiredService<IIntakeReceiptQueries>().GetAsync(receiptId, CancellationToken.None);
+        var confirmation = new UploadCaseAttachmentInput(Guid.NewGuid(), receipt!.Version, 0);
+        var decision = services.GetRequiredService<IUploadCaseDecision>();
+
+        var refused = await decision.AttachAsync(
+            receiptId, triageId, reference: null, confirmation, Viewer, CancellationToken.None);
+        Assert.False(refused.Succeeded);
+        Assert.Equal(RecordEditSession.HeldBySomeone(EditScopeKind.Unidentified), refused.Message);
+        Assert.Null(await RecordEditTestDriver.HolderAsync(factory, EditScopeKind.Triage, triageId));
+
+        await services.GetRequiredService<IEditScopeLeases>().ReleaseAsync(
+            new(EditScopeKind.Unidentified, itemId, colleague, "colleague-done", held.Token), CancellationToken.None);
+        var linked = await decision.AttachAsync(
+            receiptId, triageId, reference: null, confirmation, Viewer, CancellationToken.None);
+        Assert.True(linked.Succeeded, linked.Message);
+        Assert.Null(await RecordEditTestDriver.HolderAsync(factory, EditScopeKind.Triage, triageId));
+    }
+
+    /// <summary>
+    /// System work moves a record's version and leaves an edit of it standing, as it does a Case's:
+    /// the page drawn before it is refused once as changed, and the page opened again carries the
+    /// same edit on and saves. The poll that records a reply on a Triage Case is driven for real in
+    /// <see cref="SentEvidencePollPersistenceTests"/>.
+    /// </summary>
+    [Theory]
+    [InlineData(EditScopeKind.Triage)]
+    [InlineData(EditScopeKind.Unidentified)]
+    public async Task AnEditCarriesOnPastSystemWorkThatMovesTheVersion(EditScopeKind kind)
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var id = await SeedAsync(factory, kind);
+        var address = RecordEditTestDriver.Address(kind, id);
+        var edit = await RecordEditTestDriver.PressEditAsync(client, address);
+
+        await MoveVersionAsync();
+        var moved = await VersionAsync(factory, kind, id);
+        Assert.True(moved > 0);
+
+        Assert.DoesNotContain(
+            RecordEditSession.Expired,
+            await PostChangeAsync(client, kind, id, version: 0, edit.Token, closes: false),
+            StringComparison.Ordinal);
+        Assert.Equal(moved, await VersionAsync(factory, kind, id));
+
+        Assert.Equal(edit.Token, RecordEditTestDriver.EditToken(await IntakeWebDriver.GetHtmlAsync(client, address)));
+        await PostChangeAsync(client, kind, id, moved, edit.Token, closes: false);
+        Assert.Equal(moved + 1, await VersionAsync(factory, kind, id));
+
+        async Task MoveVersionAsync()
+        {
+            if (kind == EditScopeKind.Triage)
+            {
+                await using var context = await (await factory.DatabaseAsync).CreateContextAsync();
+                await context.Triage.Where(triage => triage.CaseId == id).ExecuteUpdateAsync(update =>
+                    update.SetProperty(triage => triage.Version, triage => triage.Version + 1));
+                return;
+            }
+
+            await using var scope = factory.Services.CreateAsyncScope();
+            var store = scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>();
+            var system = ActionActor.Automation(ReconcileUnidentifiedDestinations.AutomationActorId);
+            await store.ResolveAsync(new(
+                id, 0, system, "system-resolve", "Resolved by the system.",
+                UnidentifiedResolutionTargetKind.ExternalReference, "target-1", null,
+                IntakeWebApplicationFactory.FixedUtcNow));
+            await store.ReopenAsync(new(
+                id, 1, system, "system-reopen", "The destination was withdrawn.",
+                IntakeWebApplicationFactory.FixedUtcNow));
+        }
+    }
+
+    private static readonly string MadeUpToken = new('a', CaseEditAuthority.LeaseTokenLength);
+
+    private static CaseWorkflowPersistenceTests.MutableTimeProvider Clock() =>
+        new(IntakeWebApplicationFactory.FixedUtcNow);
+
+    /// <summary>A control the page draws only while the record is being edited.</summary>
+    private static string ChangeControl(EditScopeKind kind) => kind == EditScopeKind.Triage
+        ? "data-dialog=\"triage-assign-dialog\""
+        : "data-dialog=\"unidentified-close-dialog\"";
+
+    private static string Handler(EditScopeKind kind, string name) =>
+        kind == EditScopeKind.Triage ? "Triage" + name : name;
+
+    private static Guid RecordId(string address) => Guid.Parse(address[(address.LastIndexOf('/') + 1)..]);
+
+    private static async Task<Guid> SeedAsync(IntakeWebApplicationFactory factory, EditScopeKind kind)
+    {
+        if (kind == EditScopeKind.Triage)
+        {
+            return await MailboxIntakeTestData.SeedTriageCaseAsync(factory.Services, originReceiptId: null, "t.QDOS31001");
+        }
+
+        var (_, itemId, _) = await UnidentifiedRecordWebTests.SeedOpenItemAsync(
+            factory, UnidentifiedReasonCode.UnreadableOrCorruptContent);
+        return itemId;
+    }
+
+    private static async Task<ActionActor> ColleagueAsync(IntakeWebApplicationFactory factory)
+    {
+        await IntakeWebDriver.SeedUserAccountsAsync(factory, 1);
+        return ActionActor.Staff(await IntakeWebDriver.StaffIdAsync(factory, ColleagueName), [StaffRole.User]);
+    }
+
+    private static async Task<long> VersionAsync(IntakeWebApplicationFactory factory, EditScopeKind kind, Guid id)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        return kind == EditScopeKind.Triage
+            ? (await scope.ServiceProvider.GetRequiredService<ITriageQueries>().GetAsync(id, CancellationToken.None))!
+                .Record.Version
+            : (await scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>().GetAsync(id, CancellationToken.None))!
+                .Version;
+    }
+
+    /// <summary>One change at the record's own version, and the page it leaves: Assign on a Triage Case, Close on an item.</summary>
+    private static async Task<string> ChangeAsync(
+        IntakeWebApplicationFactory factory, HttpClient client, EditScopeKind kind, Guid id, string? token) =>
+        await PostChangeAsync(client, kind, id, await VersionAsync(factory, kind, id), token, closes: false);
+
+    /// <summary><paramref name="closes"/> cancels a Triage Case instead; an item's change is its closure either way.</summary>
+    private static async Task<string> PostChangeAsync(
+        HttpClient client, EditScopeKind kind, Guid id, long version, string? token, bool closes)
+    {
+        var fields = new Dictionary<string, string>
+        {
+            ["expectedVersion"] = version.ToString(CultureInfo.InvariantCulture),
+            ["operationKey"] = Guid.NewGuid().ToString("N"),
+            ["editLeaseToken"] = token ?? string.Empty,
+            ["reason"] = "Not one of ours."
+        };
+        if (kind == EditScopeKind.Triage)
+        {
+            fields["actionName"] = closes ? "cancel" : "assign";
+            if (!closes)
+            {
+                fields["assigneeId"] = Viewer.SubjectId;
+            }
+        }
+        var address = RecordEditTestDriver.Address(kind, id);
+        using var response = await RecordEditTestDriver.PostAsync(
+            client, address, kind == EditScopeKind.Triage ? "TriageAction" : "Close", fields);
+        return await PageAsync(client, address, response);
+    }
+
+    /// <summary>The page a post leaves: a Triage action redraws it, an item's redirects to it.</summary>
+    private static async Task<string> PageAsync(HttpClient client, string address, HttpResponseMessage response)
+    {
+        if (response.StatusCode == HttpStatusCode.Redirect)
+        {
+            return await IntakeWebDriver.GetHtmlAsync(client, address);
+        }
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return await response.Content.ReadAsStringAsync();
+    }
+
+    private static async Task<JsonElement> JsonAsync(HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var document = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return document.RootElement.Clone();
+    }
+}

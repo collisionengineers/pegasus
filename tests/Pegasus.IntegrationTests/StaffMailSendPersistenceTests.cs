@@ -27,6 +27,41 @@ public sealed class StaffMailSendPersistenceTests
     private static readonly JsonSerializerOptions ReportSnapshotJson = new(JsonSerializerDefaults.Web);
 
     [Fact]
+    public async Task ADeadlockRecordingARefusedSendIsRetried()
+    {
+        var deadlock = new DeadlockOnceCommandInterceptor("UPDATE [StaffMailSendOperations]");
+        var transport = new RecordingStaffMailTransport { RejectSendWith = "graph_rejected_403" };
+        var mailbox = Guid.NewGuid();
+        await using var database = await CreateDatabaseAsync(services =>
+        {
+            services.AddSingleton<IApprovedStaffSendMailboxQueries>(new ApprovedMailboxQueries(mailbox));
+            services.AddSingleton<IReadLogicalDocumentVersion, UnusedLogicalDocumentReader>();
+            services.AddSingleton<IStaffMailTransport>(transport);
+            services.AddScoped<StaffMailSend>();
+        }, options => { PegasusSqlServer.Configure(options, options.Options.Extensions.OfType<Microsoft.EntityFrameworkCore.Infrastructure.RelationalOptionsExtension>().Single().ConnectionString!); options.AddInterceptors(deadlock); });
+        var fixture = await SeedReportSentCaseAsync(database, mailbox, Guid.NewGuid(), false, false);
+        var actor = await SeedStaffAsync(database, "mail.deadlock.sender");
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            db.ApprovedMailboxes.Add(StaffSendMailbox(mailbox, "deadlock-sender", true, "sent"));
+            await db.CaseWorkflows.Where(row => row.CaseId == fixture.CaseId)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.Version, 1L));
+            await db.SaveChangesAsync();
+        }
+        transport.BeforeSend = () => { deadlock.Armed = true; return Task.CompletedTask; };
+        var command = new StaffMailSendCommand(actor, mailbox, 1, StaffMailPurpose.GeneralCorrespondence,
+            fixture.CaseId, 1, StaffMailComposeMode.New, null, [new("recipient@example.invalid", null)],
+            [], "Subject", "Body", [], "deadlock-refusal");
+        var result = await scope.ServiceProvider.GetRequiredService<StaffMailSend>().SendAsync(command, CancellationToken.None);
+        Assert.Equal(1, deadlock.Thrown);
+        Assert.Equal(StaffMailState.Failed, result.State);
+        await using var check = await factory.CreateDbContextAsync();
+        Assert.Equal(StaffMailState.Failed, (await check.Set<StaffMailSendOperationEntity>().SingleAsync()).State);
+    }
+
+    [Fact]
     public async Task ScheduledMessageKeepsTheOriginalStaffAndCannotAlsoBeSentImmediately()
     {
         var transport = new RecordingStaffMailTransport();
@@ -3040,8 +3075,9 @@ public sealed class StaffMailSendPersistenceTests
     }
 
     private static Task<LocalDbTestDatabase> CreateDatabaseAsync(
-        Action<IServiceCollection>? configureServices = null) =>
-        LocalDbTestDatabase.CreateAsync(configureServices: services =>
+        Action<IServiceCollection>? configureServices = null,
+        Action<DbContextOptionsBuilder>? configureDatabase = null) =>
+        LocalDbTestDatabase.CreateAsync(configureDatabase: configureDatabase, configureServices: services =>
         {
             services.AddScoped<EfStaffMailSendStore>();
             services.AddScoped<IStaffMailSendStore>(provider =>

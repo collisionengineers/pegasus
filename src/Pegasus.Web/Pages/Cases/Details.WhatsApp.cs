@@ -105,8 +105,8 @@ public sealed partial class DetailsModel
             caseReference = frame.Workflow.Identity.Reference;
             registration = frame.Summary.Registration;
             // A contact's messages start from when the Case was in fact
-            // received; a changed Received date is for display and the report.
-            receivedAtUtc = frame.Summary.ReceivedBeforeChangeAtUtc ?? frame.Summary.ReceivedAtUtc;
+            // received; a changed Instruction date is for display and the report.
+            receivedAtUtc = frame.Summary.ArrivedAtUtc;
             isArchived = frame.Workflow.Archive is not null;
             isClosed = CaseLifecycleRules.IsTerminal(frame.Workflow.State);
             isHeld = frame.Workflow.State == CaseLifecycleState.Held;

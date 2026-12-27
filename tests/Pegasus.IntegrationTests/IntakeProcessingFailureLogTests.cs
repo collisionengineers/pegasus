@@ -1,4 +1,6 @@
 using System.Net;
+using System.Reflection;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -133,6 +135,42 @@ public sealed class IntakeProcessingFailureLogTests
         Assert.Contains($"asset {secondAsset:D}: artifact_integrity_failure", entry.Message, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A Case-filing attempt whose save failed names the wrapped SQL error's
+    /// number and message once, still with no exception object.
+    /// </summary>
+    [Fact]
+    public void CaseFilingFailureNamesTheInnerSqlErrorNumberAndMessageOnce()
+    {
+        var logger = new DiagnosticLogCapture<IntakeProcessingFailureLog>();
+        var failureLog = new IntakeProcessingFailureLog(logger);
+        var sql = Sql(2627, "Cannot insert duplicate key row in object 'dbo.Cases'.");
+        var save = new DbUpdateException(
+            "An error occurred while saving the entity changes.",
+            sql);
+
+        failureLog.CaseFilingFailure(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            associationVersion: 1,
+            attempt: 1,
+            maxAttempts: 5,
+            failureCode: "intake_processing_failure",
+            terminal: true,
+            causes: [new(null, "intake_processing_failure", save)]);
+
+        var entry = Assert.Single(logger.Entries);
+        Assert.Null(entry.Exception);
+        Assert.Contains("SQL error 2627", entry.Message, StringComparison.Ordinal);
+        Assert.Contains(
+            "root Microsoft.Data.SqlClient.SqlException (SQL error 2627): Cannot insert duplicate key row in object 'dbo.Cases'.",
+            entry.Message,
+            StringComparison.Ordinal);
+        Assert.Equal(
+            1,
+            entry.Message.Split("Cannot insert duplicate key row in object 'dbo.Cases'.").Length - 1);
+    }
+
     [Fact]
     public void CaseFilingFailureWithNoCauseSaysNone()
     {
@@ -160,5 +198,20 @@ public sealed class IntakeProcessingFailureLogTests
         var resolved = provider.GetRequiredService<IIntakeProcessingFailureLog>();
 
         Assert.IsType<IntakeProcessingFailureLog>(resolved);
+    }
+
+    private static SqlException Sql(int number, string message)
+    {
+        const BindingFlags all = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+        Type[] errorParameters =
+            [typeof(int), typeof(byte), typeof(byte), typeof(string), typeof(string), typeof(string), typeof(int), typeof(Exception)];
+        var error = typeof(SqlError).GetConstructor(all, binder: null, errorParameters, modifiers: null)!
+            .Invoke([number, (byte)0, (byte)0, "server", message, string.Empty, 1, null]);
+        var errors = typeof(SqlErrorCollection).GetConstructor(all, binder: null, Type.EmptyTypes, modifiers: null)!
+            .Invoke([]);
+        typeof(SqlErrorCollection).GetMethod("Add", all, [typeof(SqlError)])!.Invoke(errors, [error]);
+        return (SqlException)typeof(SqlException)
+            .GetMethod("CreateException", all, [typeof(SqlErrorCollection), typeof(string), typeof(Guid), typeof(Exception)])!
+            .Invoke(null, [errors, "16.0.0", Guid.NewGuid(), null])!;
     }
 }

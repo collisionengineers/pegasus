@@ -1,6 +1,7 @@
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Support;
 
 namespace Pegasus.Core.Reports;
 
@@ -60,7 +61,7 @@ public sealed class PrepareReportPrintPictures(IListReportPrintPictureCandidates
                 || (exception is OperationCanceledException && !cancellationToken.IsCancellationRequested))
             {
                 failures++;
-                firstFailure ??= exception.GetType().Name;
+                firstFailure ??= ExceptionLogText.TypeOrSql(exception);
                 Defer(candidate.VersionId);
             }
         }

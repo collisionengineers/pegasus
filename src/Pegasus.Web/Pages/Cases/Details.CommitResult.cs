@@ -287,6 +287,12 @@ public sealed partial class DetailsModel
         // use the same sent boundary as a full page before naming the report.
         if (CreateAuditReplacementGenerationId is not null)
             ReportSendHistory = await reportSendHistory.GetAsync(id, work, cancellationToken);
+        else if (UndoAuditReplacementGenerationId is not null)
+        {
+            var primaryHistory = await reportSendHistory.GetAsync(id, CaseWorkSelector.Primary, cancellationToken);
+            if (IsPrimaryView) ReportSendHistory = primaryHistory;
+            else OtherReportSendHistory = primaryHistory;
+        }
 
         return true;
     }

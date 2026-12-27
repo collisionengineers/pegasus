@@ -612,8 +612,37 @@ internal sealed class WhatsAppMcpTools(
 
                 var versions = ExpectedVersions(expectedVersions, ids, eligibleOnly, "link");
 
-                var linked = await Translate(() => linkMessages.ExecuteAsync(
+                Task<WhatsAppLinkMessagesResult> LinkAsync() => Translate(() => linkMessages.ExecuteAsync(
                     new(context.Actor, caseId, ids, reason, key, eligibleOnly, versions), cancellationToken));
+
+                // Filing and chasing hold the Case before the link is made: a Case that moved past
+                // expectedVersion refuses the call with nothing linked, and system work that
+                // follows the link cannot refuse the follow-on of the same call.
+                WhatsAppLinkMessagesResult? heldLink = null;
+                async Task<T> LinkAndFollowOnAsync<T>(long version, Func<string, Task<T>> followOnAct)
+                {
+                    try
+                    {
+                        return await leases.RunCaseAsync(
+                            caseId,
+                            version,
+                            editLeaseToken,
+                            context.Actor,
+                            key,
+                            async token =>
+                            {
+                                heldLink = await LinkAsync();
+                                return await Translate(() => followOnAct(token));
+                            },
+                            cancellationToken);
+                    }
+                    catch (KeyNotFoundException) when (heldLink is null)
+                    {
+                        throw new McpException("The case was not found.");
+                    }
+                }
+
+                var linked = target is null && !recordChase ? await LinkAsync() : null;
                 string? followOn = null;
                 Guid? occurrence = null;
                 bool? alreadyDone = null;
@@ -622,15 +651,10 @@ internal sealed class WhatsAppMcpTools(
                 if (target is { } fileTarget)
                 {
                     var version = expectedVersion!.Value;
-                    var filed = await leases.RunCaseAsync(
-                        caseId,
+                    var filed = await LinkAndFollowOnAsync(
                         version,
-                        editLeaseToken,
-                        context.Actor,
-                        key,
-                        token => Translate(() => fileMedia.ExecuteAsync(
-                            new(context.Actor, caseId, messageId, fileTarget, key, version, token), cancellationToken)),
-                        cancellationToken);
+                        token => fileMedia.ExecuteAsync(
+                            new(context.Actor, caseId, messageId, fileTarget, key, version, token), cancellationToken));
                     followOn = fileTarget == WhatsAppFileTarget.Image ? "file_image" : "file_document";
                     occurrence = filed.DocumentOccurrenceId;
                     alreadyDone = filed.AlreadyFiled;
@@ -641,13 +665,9 @@ internal sealed class WhatsAppMcpTools(
                     followOn = "chase";
                     try
                     {
-                        await leases.RunCaseAsync(
-                            caseId,
+                        await LinkAndFollowOnAsync(
                             version,
-                            editLeaseToken,
-                            context.Actor,
-                            key,
-                            token => Translate(() => recordCaseChase.ExecuteAsync(
+                            token => recordCaseChase.ExecuteAsync(
                                 new(
                                     messageId,
                                     new ManualChaseRecord(
@@ -661,8 +681,7 @@ internal sealed class WhatsAppMcpTools(
                                         timeProvider.GetUtcNow(),
                                         chaseOutcome!,
                                         chaseNote)),
-                                cancellationToken)),
-                            cancellationToken);
+                                cancellationToken));
                         alreadyDone = false;
                     }
                     catch (McpException exception) when (exception.Message == AlreadyRecordedSentence)
@@ -687,10 +706,11 @@ internal sealed class WhatsAppMcpTools(
                     }
                 }
 
+                var made = (linked ?? heldLink)!;
                 return new WhatsAppLinkToolResult(
-                    caseId, linked.Linked, linked.AlreadyLinked, followOn, occurrence, alreadyDone, queryId, key,
-                    Left: linked.Messages.Count(item => item.Outcome is not (WhatsAppLinkMessageOutcome.Linked or WhatsAppLinkMessageOutcome.AlreadyLinked)),
-                    Messages: [.. linked.Messages.Select(item => new WhatsAppLinkedMessageToolItem(item.MessageId, LinkOutcomeText(item.Outcome)))],
+                    caseId, made.Linked, made.AlreadyLinked, followOn, occurrence, alreadyDone, queryId, key,
+                    Left: made.Messages.Count(item => item.Outcome is not (WhatsAppLinkMessageOutcome.Linked or WhatsAppLinkMessageOutcome.AlreadyLinked)),
+                    Messages: [.. made.Messages.Select(item => new WhatsAppLinkedMessageToolItem(item.MessageId, LinkOutcomeText(item.Outcome)))],
                     ImageAlreadyHeld: followOn == "file_image" && occurrence is null && alreadyDone == true);
             },
             cancellationToken);

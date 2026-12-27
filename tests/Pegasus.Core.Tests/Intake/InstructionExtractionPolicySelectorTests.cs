@@ -49,6 +49,48 @@ public sealed class InstructionExtractionPolicySelectorTests
         Assert.Equal(instruction, Assert.Single(selected.InstructionContent));
     }
 
+    [Theory]
+    [InlineData(true, InstructionPolicySelectionOutcome.Selected)]
+    [InlineData(false, InstructionPolicySelectionOutcome.NotApplicable)]
+    public void OnlyAProvedStaffForwardCanUseTheAttachedOriginal(bool staffForward, InstructionPolicySelectionOutcome expected)
+    {
+        var selector = new InstructionExtractionPolicySelector([Profile("CURRENT", ["Assessment Instruction"])]);
+        var read = Readable("") with
+        {
+            Content = [new(IntakeEvidenceSource.EmailBody, "message, attached email 1, message body", "Assessment Instruction")],
+            TransportEvidence =
+            [
+                new(IntakeEvidenceSource.Sender, staffForward ? "digital@collisionengineers.co.uk" : "kalan@autologistic.co.uk",
+                    IntakeSenderIdentityKind.Transport, "message"),
+                new(IntakeEvidenceSource.Sender, "kalan@autologistic.co.uk", IntakeSenderIdentityKind.AttachedOriginal, "message, attached email 1")
+            ]
+        };
+        Assert.Equal(expected, Select(selector, read).Outcome);
+        var deeper = read with { Content = [read.Content[0] with { SourceLabel = "message, attached email 1, attached email 2, message body" }] };
+        Assert.Equal(InstructionPolicySelectionOutcome.NotApplicable, Select(selector, deeper).Outcome);
+    }
+
+    [Fact]
+    public void ProvedInlineOriginalSurvivesQuotedLocatorWithoutItsOlderThread()
+    {
+        var selector = new InstructionExtractionPolicySelector([Profile("CURRENT", ["Assessment Instruction"], ["Older Report"])]);
+        const string header = "From: kalan@autologistic.co.uk\nSent: 7 September 2026\nTo: digital@collisionengineers.co.uk\nSubject: instruction\n\n";
+        var read = Readable("") with
+        {
+            Content = [new(IntakeEvidenceSource.EmailBody, "message, quoted history",
+                header + "Assessment Instruction\n\n" + header + "Older Report",
+                IntakeSourceLocator.ForMessagePart(IntakeMessagePart.QuotedHistory))],
+            TransportEvidence =
+            [
+                new(IntakeEvidenceSource.Sender, "digital@collisionengineers.co.uk", IntakeSenderIdentityKind.Transport, "message"),
+                new(IntakeEvidenceSource.Sender, "kalan@autologistic.co.uk", IntakeSenderIdentityKind.InlineForwardedOriginal, "message, inline forwarded-message header")
+            ]
+        };
+        var selection = Select(selector, read);
+        Assert.Equal(InstructionPolicySelectionOutcome.Selected, selection.Outcome);
+        Assert.DoesNotContain("Older Report", Assert.Single(selection.InstructionContent).Text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void ADocumentCarryingEveryRequiredSignalSelectsThatProfile()
     {

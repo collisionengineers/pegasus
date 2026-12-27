@@ -1015,6 +1015,43 @@ public sealed class CaseReportGenerationTests
     }
 
     /// <summary>
+    /// Undo audit came between the freeze and the retry: a file custody holds
+    /// is still confirmed, and one never drawn is not drawn now.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARetryOnAnUndoneWorkFinishesARecordedFileAndDrawsNothingNew(bool held)
+    {
+        var store = new FakeStore { WorkUndone = true };
+        var renderer = new RecordingRenderer();
+        var custody = new RecordingCustody();
+        var status = new RecordingCustodyStatus
+        {
+            Result = held
+                ? new CaseArtifactCustodyResult(
+                    CaseArtifactCustodyDisposition.Confirmed, Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(),
+                    "box-file", "box-version", Sha256Of([1, 2, 3]), 3, "application/pdf", null, null)
+                : null,
+        };
+        var generate = Use(store, renderer, custody, status);
+
+        if (held)
+        {
+            Assert.Equal(CaseReportGenerationOutcome.Generated, (await generate.ExecuteAsync(Request(), default)).Outcome);
+            Assert.Single(store.Confirmations);
+        }
+        else
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => generate.ExecuteAsync(Request(), default));
+            Assert.Empty(store.Confirmations);
+        }
+        Assert.Empty(store.Outcomes);
+        Assert.Empty(renderer.Kinds);
+        Assert.Equal(0, custody.Calls);
+    }
+
+    /// <summary>
     /// A drawn file carries its own creation time, so drawing a file custody
     /// still holds as Pending could never match it. The retry records what
     /// custody says, with custody's identities, and draws nothing.
@@ -2302,6 +2339,8 @@ public sealed class CaseReportGenerationTests
 
         public Exception? FreezeException { get; init; }
 
+        public bool WorkUndone { get; init; }
+
         public Guid? PendingDocumentId { get; init; }
 
         public Guid? PendingVersionId { get; init; }
@@ -2408,7 +2447,7 @@ public sealed class CaseReportGenerationTests
                 new CaseReportArtifactRecord(
                     ArtifactId, GenerationId, kind, CaseReportArtifactStatus.Pending, "operation-1",
                     PendingDocumentId, PendingVersionId, null, null, null, null, null, null, null, null),
-            ]);
+            ]) with { WorkUndone = WorkUndone };
 
         /// <summary>This store's generation in <paramref name="state"/> holding <paramref name="artifacts"/>.</summary>
         /// <remarks><paramref name="report"/> is the frozen report, a Repairable one by default.</remarks>

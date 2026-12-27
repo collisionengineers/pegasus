@@ -73,34 +73,51 @@ internal sealed class EfRetainedMailDismissalStore(
         }
 
         var before = ResponseState.Of(message);
-        // A removed tag never returns, and a tag already there is not set again,
-        // so neither writes a second history entry.
-        var unchanged = eventKind == MarkedEventKind
-            ? before.MarkedAtUtc is not null || before.RemovedAtUtc is not null
-            : before.RemovedAtUtc is not null;
-        if (unchanged)
+        var marking = eventKind == MarkedEventKind;
+        // Staff mark what the pages offer, a removed tag included. Otherwise a
+        // removed tag is not removed twice, and for the Automation Actor it never
+        // returns and a mark already there is not set again. An act that changes
+        // nothing writes no history.
+        var byStaff = marking && actor.Kind == ActorKind.Staff;
+        var settled = !byStaff
+            && (before.RemovedAtUtc is not null || (marking && before.MarkedAtUtc is not null));
+        var shown = !settled && (byStaff || !marking)
+            ? await EfRetainedMailboxMessageStore.ResponseSummaryAsync(context, messageId, cancellationToken)
+            : null;
+        var showing = byStaff && shown?.ResponseTag == RetainedMailResponseTag.ResponseNeeded;
+        if (settled || showing)
         {
             await transaction.CommitAsync(cancellationToken);
-            return before.ToResult(messageId, isReplay: false);
+            var unchanged = before.ToResult(messageId, isReplay: false);
+            // A template's tag shows with no mark stored: it answers marked too.
+            return showing ? unchanged with { IsMarked = true } : unchanged;
         }
 
-        var offered = eventKind == MarkedEventKind
-            ? RetainedMailResponseTagPolicy.CanMark(
-                EfRetainedMailboxMessageStore.ParseFolderScope(message.FolderScope))
-            : RetainedMailResponseTagPolicy.CanRemove(
-                await EfRetainedMailboxMessageStore.ResponseTagAsync(context, messageId, cancellationToken));
+        var received = RetainedMailResponseTagPolicy.CanMark(
+            EfRetainedMailboxMessageStore.ParseFolderScope(message.FolderScope));
+        var offered = shown is null
+            ? received
+            : byStaff
+                ? shown.OffersResponseNeeded
+                : RetainedMailResponseTagPolicy.CanRemove(shown.ResponseTag);
         if (!offered)
         {
-            throw new RetainedMailResponseTagRefusedException(eventKind == MarkedEventKind
-                ? "Only a received message can be marked Response Needed."
-                : "The message does not show Response Needed, so there is no tag to remove.");
+            throw new RetainedMailResponseTagRefusedException(!marking
+                ? "The message does not show Response Needed, so there is no tag to remove."
+                : received
+                    ? "The message has been answered, so it cannot be marked Response Needed."
+                    : "Only a received message can be marked Response Needed.");
         }
 
         var now = timeProvider.GetUtcNow();
-        if (eventKind == MarkedEventKind)
+        if (marking)
         {
             message.ResponseNeededAtUtc = now;
             message.ResponseNeededBySubjectId = actor.SubjectId;
+            // Only a member of staff reaches here with a removal to clear; the
+            // history keeps it.
+            message.ResponseNeededRemovedAtUtc = null;
+            message.ResponseNeededRemovedBySubjectId = null;
         }
         else
         {

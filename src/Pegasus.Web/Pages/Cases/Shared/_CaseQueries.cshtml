@@ -71,7 +71,7 @@
                                         </div>
                                     }
                                 </td>
-                                <td class="queries-cell-category" data-query-category="@categoryValue">
+                                <td class="queries-cell-category" data-label="@QueryLabels.Category" data-query-category="@categoryValue">
                                     @if (canChangeCategory)
                                     {
                                         <button type="button" class="btn btn--small query-category-btn"
@@ -135,13 +135,13 @@
                                         </div>
                                     }
                                 </td>
-                                <td class="queries-cell-raised">
+                                <td class="queries-cell-raised" data-label="@QueryLabels.Raised">
                                     <div class="query-meta">
                                         <time datetime="@query.RaisedAtUtc.ToString("O")">@OperatorLabels.OfficeTime(query.RaisedAtUtc)</time>
                                         <span>@query.RaisedByDisplayName</span>
                                     </div>
                                 </td>
-                                <td class="queries-cell-assigned">
+                                <td class="queries-cell-assigned" data-label="@QueryLabels.AssignedTo">
                                     @if (query.IsOpen && assignees is not null)
                                     {
                                         <span class="query-assignee-control">

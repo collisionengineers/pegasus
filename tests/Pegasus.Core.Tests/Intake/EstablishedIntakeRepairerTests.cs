@@ -221,6 +221,34 @@ public sealed class EstablishedIntakeRepairerTests
         Assert.Same(introducer, established?.Field);
     }
 
+    /// <summary>
+    /// A repairer the instruction names wins even when Contacts does not hold
+    /// it: neither the introducer nor the text puts another garage on the Case.
+    /// </summary>
+    [Fact]
+    public void ANamedRepairerThatIsNoContactIsNotReplacedByAnother()
+    {
+        var name = Field(RepairerNameField, "Riverside Accident Repair");
+
+        Assert.Null(EstablishedIntakeRepairer.For(
+            [name], [ProPaint], "AX", "Riverside Accident Repair. Collected from Pro Paint Bodyshop."));
+        Assert.Null(EstablishedIntakeRepairer.For(
+            [name, Field(IntroducerField, "M A Bodyshop")], [Bodyshop], "AX"));
+    }
+
+    /// <summary>The same garage printed another way still links to its contact.</summary>
+    [Fact]
+    public void ANamedRepairerIsStillFoundWhenOnlyItsSpellingDiffers()
+    {
+        var name = Field(RepairerNameField, "ProPaint Bodyshop Ltd");
+
+        Assert.Same(ProPaint, EstablishedIntakeRepairer.For(
+            [name], [ProPaint, Quayside], "AX", "Repairer: ProPaint Bodyshop Ltd")?.Repairer);
+        Assert.Same(Bodyshop, EstablishedIntakeRepairer.For(
+            [Field(RepairerNameField, "M.a Bodyshop Ltd"), Field(IntroducerField, "M A Bodyshop")],
+            [Named, Bodyshop])?.Repairer);
+    }
+
     [Fact]
     public void OnlyARepairerNameAnIntroducerOrTextIsEvidence()
     {

@@ -1111,7 +1111,7 @@ public sealed class StartupWarmupTests
             throw new NotSupportedException();
 
         public Task<RetainedMailDetail?> GetByOriginReceiptAsync(
-            Guid originReceiptId, CancellationToken cancellationToken) =>
+            Guid originReceiptId, CancellationToken cancellationToken, bool withConversation = false) =>
             throw new NotSupportedException();
 
         public Task<Guid?> FindIdByExternalReceiptTokenAsync(

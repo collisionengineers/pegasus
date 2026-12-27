@@ -23,16 +23,8 @@ public sealed class EfCaseQueryStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
     TimeProvider timeProvider) : ICaseQueryStore, ICaseKindQueries, ICaseCircumstancesQueries, ICaseDocumentQueries, INotReadyCaseQueries, IAvailableReportSentEvidenceQueries
 {
-    public async Task<IReadOnlyDictionary<Guid, CaseLastUpdate>> GetLastStaffUpdatesAsync(
-        IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(caseIds);
-        if (caseIds.Count == 0) { return new Dictionary<Guid, CaseLastUpdate>(); }
-        var ids = JsonSerializer.Serialize(caseIds.Distinct());
-        const string sql =
-            "SELECT page.CaseId, latest.EventType, latest.Reason, latest.OccurredAtUtc "
-            + "FROM OPENJSON(@ids) WITH (CaseId uniqueidentifier '$') AS page "
-            + "CROSS APPLY (SELECT TOP (1) e.EventType, e.Reason, e.OccurredAtUtc "
+    private const string LastStaffUpdateSelection =
+            "SELECT TOP (1) e.EventType, e.Reason, e.OccurredAtUtc "
             + "FROM dbo.CaseWorkflowEvents AS e WHERE e.CaseId = page.CaseId AND ("
             + "(e.EventType = N'operator_note' AND e.ActorKind = N'Staff') OR "
             + "e.EventType IN (N'manual_case_created', N'case_created_as_replacement', "
@@ -46,21 +38,41 @@ public sealed class EfCaseQueryStore(
             + "e.Reason COLLATE Latin1_General_100_BIN2 LIKE N'Taken by %' OR "
             + "(e.Reason COLLATE Latin1_General_100_BIN2 = N'Set to Unassigned' "
             + "AND DATALENGTH(e.Reason) = DATALENGTH(N'Set to Unassigned'))))) "
-            + "ORDER BY e.OccurredAtUtc DESC, e.AfterVersion DESC, e.Id DESC) AS latest";
+            + "ORDER BY e.OccurredAtUtc DESC, e.AfterVersion DESC, e.Id DESC";
+
+    public async Task<IReadOnlyDictionary<Guid, CaseLastUpdate>> GetLastStaffUpdatesAsync(
+        IReadOnlyCollection<Guid> caseIds, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(caseIds);
+        if (caseIds.Count == 0) { return new Dictionary<Guid, CaseLastUpdate>(); }
+        var ids = JsonSerializer.Serialize(caseIds.Distinct());
+        const string sql =
+            "SELECT page.CaseId, latest.EventType, latest.Reason, latest.OccurredAtUtc "
+            + "FROM OPENJSON(@ids) WITH (CaseId uniqueidentifier '$') AS page "
+            + "CROSS APPLY (" + LastStaffUpdateSelection + ") AS latest";
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var idsParameter = new SqlParameter("@ids", SqlDbType.NVarChar, -1) { Value = ids };
         var rows = await context.Database.SqlQueryRaw<LastStaffUpdateRow>(sql, idsParameter)
             .ToArrayAsync(cancellationToken);
         return rows.ToDictionary(row => row.CaseId,
-            row => new CaseLastUpdate(row.EventType, row.Reason, row.OccurredAtUtc));
+            row => new CaseLastUpdate(row.EventType!, row.Reason, row.OccurredAtUtc!.Value));
+    }
+
+    private static IQueryable<LastStaffUpdateRow> LastUpdateRows(PegasusDbContext context)
+    {
+        const string sql =
+            "SELECT page.CaseId, latest.EventType, latest.Reason, latest.OccurredAtUtc "
+            + "FROM dbo.CaseWorkflows AS page "
+            + "OUTER APPLY (" + LastStaffUpdateSelection + ") AS latest";
+        return context.Database.SqlQueryRaw<LastStaffUpdateRow>(sql);
     }
 
     private sealed class LastStaffUpdateRow
     {
         public Guid CaseId { get; set; }
-        public string EventType { get; set; } = string.Empty;
+        public string? EventType { get; set; }
         public string? Reason { get; set; }
-        public DateTimeOffset OccurredAtUtc { get; set; }
+        public DateTimeOffset? OccurredAtUtc { get; set; }
     }
 
     /// <inheritdoc />
@@ -208,6 +220,11 @@ public sealed class EfCaseQueryStore(
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var rows = ApplySearchFilters(SearchRows(context, query.Filters.IncludeTriage), query.Filters);
 
+        if (query.Order is CaseSearchOrder.LastUpdateAsc or CaseSearchOrder.LastUpdateDesc)
+        {
+            return await SearchByLastUpdateAsync(context, rows, query, cancellationToken);
+        }
+
         var skip = checked((query.Page - 1) * query.PageSize);
         var ordered = OrderPage(context, rows, query.Order);
         var page = await ordered
@@ -229,6 +246,42 @@ public sealed class EfCaseQueryStore(
             query.PageSize,
             query.Page > 1,
             hasNextPage);
+    }
+
+    private async Task<SearchCasesResult> SearchByLastUpdateAsync(
+        PegasusDbContext context, IQueryable<SearchRow> rows, SearchCasesQuery query, CancellationToken cancellationToken)
+    {
+        // Mirrors CaseLastUpdateDate.Select; keep the SQL-translatable expression
+        // here and compare both owners across every branch in integration tests.
+        var candidates = from row in rows
+                         join candidate in LastUpdateRows(context) on row.CaseId equals candidate.CaseId into updates
+                         from update in updates.DefaultIfEmpty()
+                         select new
+                         {
+                             Row = row,
+                             EventType = update!.EventType,
+                             Reason = update.Reason,
+                             EventAt = update.OccurredAtUtc,
+                             Date = update!.OccurredAtUtc != null
+                                 && (row.StateEnteredAtUtc == null || update.OccurredAtUtc >= row.StateEnteredAtUtc)
+                                 && (update.EventType != "operator_note" || update.Reason != null)
+                                     ? update.OccurredAtUtc!.Value
+                                     : row.StateEnteredAtUtc ?? row.CreatedAtUtc
+                         };
+        var ordered = query.Order == CaseSearchOrder.LastUpdateAsc
+            ? candidates.OrderBy(item => item.Date)
+            : candidates.OrderByDescending(item => item.Date);
+        var page = await ordered.ThenBy(item => item.Row.Reference).ThenBy(item => item.Row.CaseId)
+            .Skip(checked((query.Page - 1) * query.PageSize)).Take(query.PageSize + 1)
+            .ToArrayAsync(cancellationToken);
+        var now = timeProvider.GetUtcNow();
+        var items = page.Take(query.PageSize).Select(item => MapSearchItem(item.Row, now) with
+        {
+            LastUpdateAtUtc = item.Date,
+            LastUpdateEvent = item.EventType == null ? null : new CaseLastUpdate(
+                item.EventType, item.Reason, item.EventAt!.Value)
+        }).ToArray();
+        return new(items, query.Page, query.PageSize, query.Page > 1, page.Length > query.PageSize);
     }
 
     /// <summary>
@@ -526,6 +579,11 @@ public sealed class EfCaseQueryStore(
             CaseSearchOrder.HoldReviewDesc => rows
                 .OrderBy(item => item.HoldReviewOn == null)
                 .ThenByDescending(item => item.HoldReviewOn),
+            // CaseSearchItem.ArrivedAtUtc in SQL.
+            CaseSearchOrder.CreatedAsc => rows
+                .OrderBy(item => item.ReceivedBeforeChangeAtUtc ?? item.ReceivedAtUtc),
+            CaseSearchOrder.CreatedDesc => rows
+                .OrderByDescending(item => item.ReceivedBeforeChangeAtUtc ?? item.ReceivedAtUtc),
             _ => OrderRows(rows, order)
         };
     }
@@ -634,14 +692,25 @@ public sealed class EfCaseQueryStore(
     /// <summary>
     /// The Claim Source's Audit reports rule (Inspection + Audit Cases with no
     /// Audit yet) and the primary outcome cells an unpaired PCH standalone
-    /// Audit Case needs for <see cref="AuditPolicy.TakesAuditStep(CaseSectionFrame)"/>.
+    /// Audit Case needs for <see cref="AuditPolicy.TakesAuditStep(CaseSectionFrame)"/>;
+    /// on a Case with its Audit, whether that Audit's report was sent or may be.
     /// </summary>
     private static async Task<CaseSectionFrame> WithAuditFactsAsync(
         PegasusDbContext context, CaseSectionFrame frame, PrincipalEntity principal, CancellationToken cancellationToken)
     {
-        if (frame.Works is not { HasAudit: false } works)
+        if (frame.Works is not { } works)
         {
             return frame;
+        }
+
+        if (works.Audit is { } audit)
+        {
+            return frame with
+            {
+                AuditSentOrSending = frame.Workflow.ReportSentEvidence is not null
+                    || audit.DeclaredReportSent is not null
+                    || await EfCaseReportSendHistoryQueries.SentOrSendingAsync(context, audit.Id, cancellationToken)
+            };
         }
 
         if (frame.Summary.CaseType == CaseType.InspectionAndAudit)
@@ -698,7 +767,6 @@ public sealed class EfCaseQueryStore(
     /// </summary>
     public async Task<CasePageFrameData?> GetPageFrameAsync(
         Guid caseId,
-        CaseWorkSelector work,
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
@@ -717,19 +785,18 @@ public sealed class EfCaseQueryStore(
 
         // The workflow decides whether the Case exists; once it does, the other
         // reads are independent. Three chains run side by side, each on its own
-        // context: the frame (on this one), the documents with the unlinked
-        // sent evidence, and the notes with the linked Triage.
+        // context: the frame (on this one), the documents, and the notes with
+        // the linked Triage.
         var framing = ReadFrameAsync(context, workflow, caseId, cancellationToken);
-        var evidence = ReadDocumentsAndSentEvidenceAsync(workflow, caseId, work, cancellationToken);
+        var documents = ((ICaseDocumentQueries)this).ListAsync(caseId, cancellationToken);
         var related = ReadNotesAndTriageAsync(workflow, caseId, cancellationToken);
-        await Task.WhenAll(framing, evidence, related);
+        await Task.WhenAll(framing, documents, related);
         var (frame, linkedCancellationMessageId) = framing.Result;
         // The three chains have ended, so this context is free again.
         var (alerts, pinnedNotes) = await EfCaseAlertStore.ReadForPageAsync(context, workflow, cancellationToken);
         return new(
             frame,
-            evidence.Result.Documents,
-            evidence.Result.AvailableReportSentEvidence,
+            documents.Result,
             related.Result.RecordNotes,
             linkedCancellationMessageId,
             related.Result.LinkedTriage,
@@ -781,24 +848,6 @@ public sealed class EfCaseQueryStore(
                 : null);
     }
 
-    private async Task<(IReadOnlyList<CaseDocument> Documents, IReadOnlyList<RetainedApprovedMailboxReportSentEvidence> AvailableReportSentEvidence)>
-        ReadDocumentsAndSentEvidenceAsync(
-            CaseWorkflowEntity workflow,
-            Guid caseId,
-            CaseWorkSelector work,
-            CancellationToken cancellationToken)
-    {
-        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var documents = await ReadDocumentsAsync(context, caseId, cancellationToken);
-        // Only the ribbon's and dialog's Confirm-sent control draws these; its
-        // gate (Inspection view or Report preparation) is a subset of this one.
-        var availableReportSentEvidence = work == CaseWorkSelector.Primary
-            || workflow.State == nameof(CaseLifecycleState.ReportPreparation)
-                ? await ReadAvailableReportSentEvidenceAsync(context, cancellationToken)
-                : [];
-        return (documents, availableReportSentEvidence);
-    }
-
     private async Task<(CaseRecordNotes RecordNotes, IReadOnlyList<CaseLinkedTriage> LinkedTriage)>
         ReadNotesAndTriageAsync(CaseWorkflowEntity workflow, Guid caseId, CancellationToken cancellationToken)
     {
@@ -807,11 +856,48 @@ public sealed class EfCaseQueryStore(
         return (recordNotes, await ReadLinkedTriageAsync(context, caseId, cancellationToken));
     }
 
-    async Task<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>> IAvailableReportSentEvidenceQueries.ListAsync(
+    async Task<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>> IAvailableReportSentEvidenceQueries.ListForWorkAsync(
+        Guid caseId,
+        CaseWorkSelector work,
         CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        return await ReadAvailableReportSentEvidenceAsync(context, cancellationToken);
+        var currentId = await CaseWorkScope.CurrentIdAsync(context, caseId, cancellationToken);
+        var workId = work == CaseWorkSelector.Primary ? caseId : currentId;
+        // The current work's link is on the workflow, a past work's on its own row.
+        var ofWorkflow = context.CaseWorkflows.Where(item => item.CaseId == caseId).Select(item => item.ReportSentEvidenceId);
+        var ofPastWorks = context.ActiveCaseWorks.Where(item => item.CaseId == caseId && item.Id != currentId)
+            .Select(item => item.ReportSentEvidenceId);
+        var ofThisWork = workId == currentId ? ofWorkflow : ofPastWorks;
+        var ofTheOtherWork = workId == currentId ? ofPastWorks : ofWorkflow;
+        var rows = await (
+                from evidence in context.CaseReportSentEvidence.AsNoTracking()
+                join operation in context.Set<StaffMailSendOperationEntity>().AsNoTracking()
+                    on evidence.ImmutableItemIdentity equals operation.ObservedSentImmutableMessageId
+                join mailbox in context.Set<ApprovedMailboxEntity>().AsNoTracking()
+                    on operation.MailboxId equals mailbox.Id
+                from generation in context.Set<CaseReportGenerationEntity>().AsNoTracking()
+                where generation.CaseId == caseId
+                    && generation.WorkId == workId
+                    && (operation.ContextId == generation.Id || operation.SecondContextId == generation.Id)
+                    && operation.Purpose == StaffMailPurpose.CaseReport
+                    && operation.State == StaffMailState.Sent
+                    && (evidence.CaseId == null
+                        // One send of both reports links to each work in turn.
+                        || (evidence.CaseId == caseId
+                            && ofTheOtherWork.Any(id => id == evidence.Id)
+                            && !ofThisWork.Any(id => id == evidence.Id)
+                            && context.Set<CaseReportGenerationEntity>().Any(other => other.CaseId == caseId
+                                && other.WorkId != workId
+                                && (operation.ContextId == other.Id || operation.SecondContextId == other.Id))))
+                    && evidence.DiscoveredByKind == nameof(ActorKind.SystemWorker)
+                    && evidence.MailboxIdentity == mailbox.Address
+                select evidence)
+            .Distinct()
+            .OrderByDescending(evidence => evidence.SentAtUtc)
+            .ThenBy(evidence => evidence.Id)
+            .ToArrayAsync(cancellationToken);
+        return rows.Select(MapRetainedEvidence).ToArray();
     }
 
     async Task<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>> IAvailableReportSentEvidenceQueries.ListMatchingReportAsync(
@@ -844,20 +930,6 @@ public sealed class EfCaseQueryStore(
             .Distinct()
             .OrderBy(evidence => evidence.SentAtUtc)
             .ThenBy(evidence => evidence.Id)
-            .ToArrayAsync(cancellationToken);
-        return rows.Select(MapRetainedEvidence).ToArray();
-    }
-
-    private static async Task<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>> ReadAvailableReportSentEvidenceAsync(
-        PegasusDbContext context,
-        CancellationToken cancellationToken)
-    {
-        var rows = await context.CaseReportSentEvidence
-            .AsNoTracking()
-            .Where(item => item.CaseId == null && item.DiscoveredByKind == nameof(ActorKind.SystemWorker))
-            .OrderByDescending(item => item.SentAtUtc)
-            .ThenBy(item => item.Id)
-            .Take(100)
             .ToArrayAsync(cancellationToken);
         return rows.Select(MapRetainedEvidence).ToArray();
     }
@@ -1093,7 +1165,7 @@ public sealed class EfCaseQueryStore(
             {
                 item.StandaloneAuditEvidenceId,
                 item.AuditCustodyRemoteId,
-                HasAuditWork = item.Works.Any(work => work.Kind == CaseWorkKinds.Audit),
+                HasAuditWork = item.Works.Any(work => work.UndoneAtUtc == null && work.Kind == CaseWorkKinds.Audit),
                 CaseFolderHoldActive = context.ExternalWorkItems.Any(work => work.OperationKey == holdKey
                     && work.State != ExternalWorkStatePersistence.Completed),
                 AuditFolderFailed = item.ExternalWork.Any(work =>
@@ -1481,6 +1553,8 @@ public sealed class EfCaseQueryStore(
             {
                 continue;
             }
+            var isStaffForward = receipt.EffectiveSenderAddress is { } effectiveSender
+                && !string.Equals(effectiveSender, message.SenderAddress, StringComparison.OrdinalIgnoreCase);
             result[receipt.Id] = new CaseCorrespondenceEmail(message.Id, message.ReceivedAtUtc, receipt.EffectiveSenderAddress,
                 message.SenderDisplayName, message.SenderAddress, message.Subject,
                 receipt.Classification is null ? null
@@ -1488,7 +1562,7 @@ public sealed class EfCaseQueryStore(
                 message.SourceSha256)
             {
                 ClassificationVersion = receipt.Classification?.Version,
-                BodyExcerpt = EfRetainedMailboxMessageStore.CleanedExcerpt(receipt.BodyHead, message.BodyExcerpt)
+                BodyExcerpt = EfRetainedMailboxMessageStore.CleanedExcerpt(receipt.BodyHead, message.BodyExcerpt, isStaffForward)
             };
         }
         return result;

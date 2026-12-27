@@ -163,7 +163,7 @@ internal static class EfImageSourceResolution
     {
         var missing = MissingTokens(tokens, chatBurst);
         var pending = await PendingMembersAsync(context, missing, cancellationToken);
-        return Window(chatBurst, pending.Values);
+        return Window(tokens, chatBurst, pending.Values);
     }
 
     internal static async Task<Dictionary<Guid, IntakeChatWindow>> WindowsAsync(
@@ -175,7 +175,7 @@ internal static class EfImageSourceResolution
         var missing = bursts.ToDictionary(pair => pair.Key, pair => MissingTokens(byRecord[pair.Key], pair.Value));
         var pending = await PendingMembersAsync(context, missing.Values.SelectMany(keys => keys).Distinct().ToArray(),
             cancellationToken);
-        return bursts.ToDictionary(pair => pair.Key, pair => Window(pair.Value,
+        return bursts.ToDictionary(pair => pair.Key, pair => Window(byRecord[pair.Key], pair.Value,
             missing[pair.Key].Where(pending.ContainsKey).Select(key => pending[key])));
     }
 
@@ -223,16 +223,22 @@ internal static class EfImageSourceResolution
         tokens.Select(token => WhatsAppBurstIntake.TryReadFirstMessageId(token, out var id) ? id : (Guid?)null)
             .Where(id => id.HasValue).Select(id => id!.Value).Distinct();
 
-    private static IntakeChatWindow Window(ResolvedBurstMessage[] chatBurst, IEnumerable<PendingMember> pending)
+    private static IntakeChatWindow Window(
+        IReadOnlyCollection<string> tokens, ResolvedBurstMessage[] chatBurst, IEnumerable<PendingMember> pending)
     {
-        // Every retained member, the anchor among them, establishes the chat
-        // and one stretch of it. A pending receipt's time is already fixed by
-        // its own allocation.
+        // Every retained member establishes the chat and one stretch of it. The
+        // first message only names the chat for a record that does not hold its
+        // picture: a split put that picture on another record, whose Case it
+        // goes to. A pending receipt's time is already fixed by its own
+        // allocation.
+        var held = chatBurst.Where(message =>
+            (message.MediaBurstKey is { } key && tokens.Contains(key, StringComparer.Ordinal))
+            || tokens.Contains(WhatsAppBurstIntake.GroupToken(message.Id), StringComparer.Ordinal)).ToArray();
         // Each is kept with the time its stretch was taken from, so a merge
         // can tell that a reader has since corrected a photograph's time.
-        var defining = chatBurst.Select(message => (message.Id, Sent: message.TimestampUtc)).ToArray();
+        var defining = held.Select(message => (message.Id, Sent: message.TimestampUtc)).ToArray();
         var members = defining.Select(item => item.Id).ToHashSet();
-        var sent = chatBurst.Select(message => message.TimestampUtc).ToList();
+        var sent = held.Select(message => message.TimestampUtc).ToList();
         foreach (var member in pending)
         {
             sent.Add(member.Sent);
@@ -240,6 +246,10 @@ internal static class EfImageSourceResolution
             {
                 members.Add(id);
             }
+        }
+        if (sent.Count == 0)
+        {
+            sent.Add(chatBurst[0].TimestampUtc);
         }
         return new(chatBurst[0].ChatId, ImageIntakeSource.CorrespondenceIntervals(sent), members, defining);
     }

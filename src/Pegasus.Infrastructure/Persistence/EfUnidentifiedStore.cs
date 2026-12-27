@@ -7,6 +7,7 @@ using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
+using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -287,6 +288,9 @@ public sealed class EfUnidentifiedStore(
 
         var entity = locked ?? throw new KeyNotFoundException("The Unidentified item does not exist.");
         var history = ApplyResolution(context, entity, request);
+        await ProveEditScopeAsync(
+            context, entity, request.ExpectedVersion, request.Actor, request.EditLeaseToken, request.ResolvedAtUtc,
+            closesRecord: true, cancellationToken);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new(Map(entity), Map(history), false);
@@ -356,6 +360,34 @@ public sealed class EfUnidentifiedStore(
         return history;
     }
 
+    /// <summary>
+    /// Proves the item's edit scope for a change a member of staff or the Automation Actor makes,
+    /// and completes it at the version the change leaves. The reconciliation that records where the
+    /// system took the material holds no scope: it runs in the Worker too, and yields to nobody.
+    /// </summary>
+    private static async Task ProveEditScopeAsync(
+        PegasusDbContext context,
+        UnidentifiedItemEntity entity,
+        long expectedVersion,
+        ActionActor actor,
+        string? editLeaseToken,
+        DateTimeOffset occurredAtUtc,
+        bool closesRecord,
+        CancellationToken cancellationToken)
+    {
+        if (actor.Kind == ActorKind.Automation
+            && string.Equals(actor.SubjectId, ReconcileUnidentifiedDestinations.AutomationActorId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        await EfEditScopeStore.RequireAsync(
+            context, EditScopeKind.Unidentified, entity.Id, entity.Version, expectedVersion, actor, editLeaseToken,
+            occurredAtUtc, cancellationToken);
+        EfEditScopeStore.Complete(
+            context, EditScopeKind.Unidentified, entity.Id, entity.Version, closesRecord);
+    }
+
     public async Task<UnidentifiedReopenResult> ReopenAsync(
         ReopenUnidentifiedRequest request,
         CancellationToken cancellationToken = default)
@@ -418,6 +450,9 @@ public sealed class EfUnidentifiedStore(
         // to the item: the next resolution is reconciled from scratch.
         entity.ReconciledAssociationVersion = null;
         entity.Version++;
+        await ProveEditScopeAsync(
+            context, entity, request.ExpectedVersion, request.Actor, request.EditLeaseToken, request.ReopenedAtUtc,
+            closesRecord: false, cancellationToken);
         var history = new UnidentifiedHistoryEntity
         {
             Id = Guid.NewGuid(),
@@ -863,7 +898,9 @@ public sealed class EfUnidentifiedStore(
         CancellationToken cancellationToken)
     {
         var mailbox = EfIntakeReceiptStore.ToCode(IntakeSourceChannel.Mailbox);
-        var reopened = UnidentifiedState.Open.ToString();
+        // A reopening alone starts the item's time in the queue again: a split or
+        // a change of editor leaves it as it was.
+        var resolved = UnidentifiedState.Resolved.ToString();
         var history = context.Set<UnidentifiedHistoryEntity>().AsNoTracking();
         var rows = await ordered
             .Select(row => new QueueRowSource(
@@ -881,7 +918,7 @@ public sealed class EfUnidentifiedStore(
                     : row.Receipt.EvidenceJson,
                 row.Route == null ? null : row.Route.EffectiveSenderAddress,
                 history
-                    .Where(entry => entry.UnidentifiedItemId == row.Item.Id && entry.NewState == reopened)
+                    .Where(entry => entry.UnidentifiedItemId == row.Item.Id && entry.PreviousState == resolved)
                     .Max(entry => (DateTimeOffset?)entry.OccurredAtUtc)))
             .ToArrayAsync(cancellationToken);
         return rows.Select(MapQueueRow).ToArray();

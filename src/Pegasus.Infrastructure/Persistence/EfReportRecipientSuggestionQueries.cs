@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Intake;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
 
@@ -47,8 +48,8 @@ public sealed class EfReportRecipientSuggestionQueries(
                              @case.AuditWorkflow,
                              @case.Year,
                              @case.Sequence,
-                             HasPrimaryWork = context.CaseWorks.Any(item => item.CaseId == @case.Id && item.Kind == CaseWorkKinds.Primary),
-                             HasAuditWork = context.CaseWorks.Any(item => item.CaseId == @case.Id && item.Kind == CaseWorkKinds.Audit),
+                             HasPrimaryWork = context.ActiveCaseWorks.Any(item => item.CaseId == @case.Id && item.Kind == CaseWorkKinds.Primary),
+                             HasAuditWork = context.ActiveCaseWorks.Any(item => item.CaseId == @case.Id && item.Kind == CaseWorkKinds.Audit),
                              PrincipalCode = principal.Code,
                              PrincipalName = principal.Organization.Name,
                              principal.ReportSendingRulesJson,
@@ -107,12 +108,23 @@ public sealed class EfReportRecipientSuggestionQueries(
                     message.InternetMessageIdentity,
                     message.ConversationIdentity,
                     message.CcAddressesJson,
-                    message.Subject
+                    message.Subject,
+                    message.SenderAddress,
+                    message.BodyPlainText
                 })
                 .FirstOrDefaultAsync(cancellationToken);
             if (retained is not null && row.ReceiptChannel == "mailbox" && retained.MailboxId is { } mailboxId)
             {
-                var cc = JsonSerializer.Deserialize<string[]>(retained.CcAddressesJson, RetainedJsonOptions) ?? [];
+                // A staff forward held in instructions@ is answered as
+                // though the original had arrived directly, so its Cc is
+                // the original's own, less the mailbox that forwarded it.
+                var cc = StaffMailAnswer.OriginalSender(
+                        retained.MailboxAddress, retained.SenderAddress, row.EffectiveSender) is null
+                    ? JsonSerializer.Deserialize<string[]>(retained.CcAddressesJson, RetainedJsonOptions) ?? []
+                    : StaffForwardBodyCleaner.ForwardedRecipients(retained.BodyPlainText ?? string.Empty, row.EffectiveSender).Cc
+                        .Where(address => !string.Equals(
+                            address, retained.SenderAddress?.Trim(), StringComparison.OrdinalIgnoreCase))
+                        .ToArray();
                 instruction = new ReportInstructionMessage(
                     retained.Id,
                     mailboxId,
@@ -122,7 +134,8 @@ public sealed class EfReportRecipientSuggestionQueries(
                     retained.ConversationIdentity,
                     row.EffectiveSender,
                     cc,
-                    retained.Subject);
+                    retained.Subject,
+                    retained.SenderAddress);
             }
         }
 
@@ -233,7 +246,7 @@ public sealed class EfReportRecipientSuggestionQueries(
         PegasusDbContext context, Guid caseId, Guid principalId, string vehicle, CancellationToken cancellationToken)
     {
         var sameVehicle =
-            from work in context.CaseWorks.AsNoTracking()
+            from work in context.ActiveCaseWorks.AsNoTracking()
             join field in context.CaseDataFields.AsNoTracking() on work.Id equals field.WorkId
             where work.CaseId != caseId
                 && field.FieldName == CaseDataFieldNames.VehicleRegistration

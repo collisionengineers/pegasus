@@ -19,7 +19,7 @@ Pegasus is an operational, desktop-first case-management tool for an
 office of about eight staff, not a marketing site, document system, mobile
 product or command centre. Pages are compact working surfaces for scanning,
 comparing, deciding and reviewing evidence. The pages keep their responsive
-breakpoints, but there is no mobile-specific staff product.
+breakpoints, and there is one Pegasus, whose pages also fit a phone.
 
 ## Design principles
 
@@ -95,7 +95,8 @@ stripe. Top to bottom:
 2. **"Work"** label, then the links in this order:
    1. Work Centre (`/`), `layout-dashboard`;
    2. Inbox, `inbox`, and Upload, `upload`, where the deployment composes
-      mail intake;
+      mail intake; between them WhatsApp, `message-square`, where a WhatsApp
+      reader is configured;
    3. Cases, `list-checks`, also current on Unidentified, Vehicle images
       and retained-source pages;
    4. Photo capture, `camera`, while photo capture is switched on;
@@ -121,13 +122,26 @@ Manage labels, Collapse, the health line and the user block hide, the
 current-route border moves to the bottom edge, and the account button
 appears in the utility bar.
 
+Under 600px, a phone held upright, the same `nav` is a 56px bar fixed to the
+foot of the screen: the links marked `data-nav-bar` (Work Centre, Inbox,
+Upload, Cases) and **More**, sharing the width equally however many there are,
+with the current place under a `--red` top border. More (`.nav-more`) is a
+`details[data-menu]` that opens above the bar with every other rail link and
+the account line; `_Layout` writes each of those links once, with its
+condition, for both the rail and More. `--tab-bar-h` is the bar and the
+phone's safe area below it, and `0px` from 600px up: the page foot, scroll
+padding, toasts, an open menu and any pane sized from the screen height add
+it. Dialogs, the Case viewer and full-screen panels cover the bar.
+
 ### Utility bar
 
 The utility bar is dark, sticky and 48px high (`--utility-h`) with a 3px
 `--red` top border. It holds the global search input with its "Ctrl K"
 hint, the primary **New case** link to the creation form, and the bell, whose
 `.bell-count` shows the person's unread count and is absent at zero. At
-760px it wraps and search takes its own row. What the bell, search and
+760px it wraps and search takes its own row. Under 600px it is one 56px row:
+the Pegasus mark, search without the "Ctrl K" hint, New case as its plus icon
+(its words are read aloud) and the bell. What the bell, search and
 command palette do is owned by [Work Centre](../product/work-centre.md).
 
 There is no strip of open-record tabs under the utility bar on any page.
@@ -185,10 +199,10 @@ design instruction.
 
 The **Unidentified record** uses the same frame with the ribbon alone:
 the reference under "Unidentified", Received, Kind, Source, Needs attention,
-the state chip, Back to Cases and Refresh. The column holds panels for the
+the state chip, Edit, Back to Cases and Refresh. The column holds panels for the
 retained e-mail or files, Extracted photographs, Registration readings and
-History. The aside's one card is Resolve while the item is open (Link to
-Case first, Close with reason set apart at the bottom) or the outcome with
+History. The aside's one card is Resolve while the item is open (while it is
+edited, Link to Case first, Close with reason set apart at the bottom) or the outcome with
 Reopen; below 1441px it folds above the column and its actions run in a
 row.
 
@@ -328,7 +342,8 @@ two radii.
 | `--page-pad` | `18px` (12px at 760px) |
 | `--row` | `40px` |
 | `--control` | `36px` |
-| `--utility-h` | `48px` (96px at 760px) |
+| `--utility-h` | `48px` (96px at 760px, 56px under 600px) |
+| `--tab-bar-h` | `0px` (56px and the safe area under 600px) |
 | `--env-banner-h` | `0px` (`28px` when `.env-banner` is present) |
 
 Spacing steps are 4, 8, 12, 18 and 24px. Panels and panes are `--gap`
@@ -342,13 +357,14 @@ Layouts are desktop-first and reflow at these widths:
 | 1440px | Record frames fold the aside above the column |
 | 1360px | `case-context` hides; admin grids drop to two columns |
 | 1180px | `queue-layout`'s first pane narrows to 170px; the advanced search grid takes three columns; `case-overview-grid` stacks |
-| 1100px | `pane-layout--3` drops its first pane; the identity ribbon wraps three items to a row |
+| 1100px | `pane-layout--3` drops its first pane; the identity ribbon wraps three items to a row; a composer's conversation moves under its form |
 | 980px | The rail lies down; `admin-nav` wraps into rows; `--content-max` is released; the Work Centre ledgers fold Owner and Received into the task cell |
 | 900px | The repair spec form takes two columns |
 | 760px | Single column: panes stack with a top border, fact grids take one column and metric strips two, page actions wrap, dialogs pad 10px |
+| 599px | The rail is a bar at the foot of the screen with More, and the utility bar one row; buttons, tabs, chips, boxes and the labels of ticks are at least 44px high; a dialog fills the screen: its body scrolls, its head and foot stay, and the foot's buttons share its width at 48px (a staff account's settings and Compare estimates, with two bodies, scroll whole); typed text, selects and text areas are 16px, which a phone does not zoom; an Inbox row is a card and its list scrolls with the page; the send-e-mail dialogue scrolls as one page; the repair spec grid being edited scrolls inside its own box; a row of the Cases list and of every Work Centre tab is a card, its headings beside the values as captions (`data-label`); the Cases queues are one line that opens the list (`cases-queue-fold`) and sort from a list (`cases-sort`); the Work Centre folds its kind chips behind Kinds (`wc-kinds`) and draws Activity under the list; a Case's section row stays in view as one button that names the section and opens the list, Next action leads its aside, facts read two to a line, and its tasks, e-mails, queries and repair spec lines (while reading) are cards; the image viewer has its tools at the foot; Upload leads with Choose files and keeps its buttons above the bar |
 
-The reflow keeps a constrained desktop window or 200% zoom usable; it does
-not make a mobile product. Page stylesheets add their own steps inside this
+The reflow keeps a constrained desktop window or 200% zoom usable, and under
+600px fits the pages to a phone. Page stylesheets add their own steps inside this
 scale. Reduced motion removes every transition; forced colours outline the
 current route, the selected tab and section link, and primary and dark
 buttons in `CanvasText` and `ButtonText`.
@@ -380,14 +396,8 @@ use the master; it uses the two refined Pegasus marks, copied byte for byte:
 
 | Asset | Source and SHA-256 | Web copy and SHA-256 | Used by |
 | --- | --- | --- | --- |
-| Refined mark, 128px | `docs/design/brand/logos/pegasus-mark-refined-128.png`<br>`C0DC190BE46512B79E0B1F363B1BBDA5FF5C1E2E23CEECBCD8EBCBC30E639BE0` | `src/Pegasus.Web/wwwroot/images/pegasus-mark-refined-128.png`<br>`C0DC190BE46512B79E0B1F363B1BBDA5FF5C1E2E23CEECBCD8EBCBC30E639BE0` | `_Layout`, the rail brand at 52px |
-| Refined mark, 256px | `docs/design/brand/logos/pegasus-mark-refined-256.png`<br>`F5C5C9E1EE51979D098488203C798EA999D9AC465C7CEB1E35DC8E101F789054` | `src/Pegasus.Web/wwwroot/images/pegasus-mark-refined-256.png`<br>`F5C5C9E1EE51979D098488203C798EA999D9AC465C7CEB1E35DC8E101F789054` | `_LayoutAuth`, the identity panel at 96px |
-
-The original non-seasonal refined marks are preserved alongside the durable
-source as `docs/design/brand/logos/pegasus-mark-refined-128-original.png`
-(`1D6758A5F9D90EA4539DBB498BF0171A93C23B85E9C3868BDDC7D6ABC724A1CB`) and
-`docs/design/brand/logos/pegasus-mark-refined-256-original.png`
-(`E3C9712DE05E18D93BD21857F3961A8832941D91D942FA1E34F513944B545E1D`).
+| Refined mark, 128px | `docs/design/brand/logos/pegasus-mark-refined-128.png`<br>`1D6758A5F9D90EA4539DBB498BF0171A93C23B85E9C3868BDDC7D6ABC724A1CB` | `src/Pegasus.Web/wwwroot/images/pegasus-mark-refined-128.png`<br>`1D6758A5F9D90EA4539DBB498BF0171A93C23B85E9C3868BDDC7D6ABC724A1CB` | `_Layout`, the rail brand at 52px |
+| Refined mark, 256px | `docs/design/brand/logos/pegasus-mark-refined-256.png`<br>`E3C9712DE05E18D93BD21857F3961A8832941D91D942FA1E34F513944B545E1D` | `src/Pegasus.Web/wwwroot/images/pegasus-mark-refined-256.png`<br>`E3C9712DE05E18D93BD21857F3961A8832941D91D942FA1E34F513944B545E1D` | `_LayoutAuth`, the identity panel at 96px |
 
 - Never redraw the gear, extract it from a screenshot, recolour the master
   or invent another mark.
@@ -443,8 +453,8 @@ match Lucide v0.468.0.
 | chevron-left | 15600F6026449B1774765FC1D3FEB031B138A5BBBBDCAE093BBF74916FC9FC1C | Back, pagination, rail Collapse |
 | chevron-down | 1F53994823DCEF6CADA4CEC22977DA374C990426263586E4EC311A143D7DBAEC | Disclosure, select, section fold |
 | arrow-right | 8D71DDF9FA45179F46B6BBF17B1F6EFE7E75CE2268A52339C57D63F254F01543 | Open full record, transitions |
-| user | F65ADAD280F676F332453250E16AA79746715C589E370973D9457DF176742E56 | Staff accounts, With Engineer, Assign, Claimant and parties |
-| more-horizontal | C1A4C4920823A69EC2AC52D857C011D4EEF7E4BDE6051F3D8A2665EEAB25BE60 | Account button, overflow menus |
+| user | F65ADAD280F676F332453250E16AA79746715C589E370973D9457DF176742E56 | Staff accounts, With Engineer, Assign, Claimant and parties; a phone's More: the account line |
+| more-horizontal | C1A4C4920823A69EC2AC52D857C011D4EEF7E4BDE6051F3D8A2665EEAB25BE60 | Account button, overflow menus, a phone's More |
 | clock | A6C097EC634E7D5B12F7455B463F77B3B96FD57C00585F8780BFC90A683701CB | Freshness, due |
 | alert-circle | 563457371665FE2C918D74439CBD5CCFF0382D39B39691DBB7228EEAC26F6F42 | Error summary, blocked |
 | alert-triangle | B90088818042B44505F214F711BB9D79F5751ED6D3E489699D5DC9BF01C2989C | Warning notice, Report a problem, Case alerts |
@@ -500,14 +510,14 @@ match Lucide v0.468.0.
 | square | 7FA36224EAE826CF7CE1320F27BB389EF13B3FA5D359948A7A78720FEF80E8ED | An unticked item; tile In report off |
 | square-check | 05FC6728D20C44ACD31C6226C6B99396AD5B490B89460D8E018CC004655A7F41 | Tile In report on; Case Tasks |
 | undo | EE6DD129D3AD4ADD8FE1C87A3CDC8DE2E28B129C006C3F2AE52C5EB0C5FC2794 | Restore, Reopen, restore composed wording |
-| tag | DD7CD667273A81E81C0901A77A43153FC8A1C8FC51FDFB98F5CFDF2AB7AC4596 | Image tile: Tag |
+| tag | DD7CD667273A81E81C0901A77A43153FC8A1C8FC51FDFB98F5CFDF2AB7AC4596 | Image tile: Tag; Inbox row Add Response Needed |
 | file-image | DAE10E1CDF7EE095323DC27D60CF5A113ADB9830B2A02A2A90BF11FAEEED3808 | Image tile: print on its own page |
 | mail-open | 02B6080FE619C000EA414770A608F38F623664387E60F227B185C134641C1A10 | Administration: Templates |
 | camera | 08402EEB94664F771FCAFBDDF9E0D122B27CA3113245262C898599F72F60BB0C | Rail: Photo capture; Send photo link; Administration: Photo links |
 | aperture | 876FA54FB306FC79253303BBA33CFFF3544B66EA6B038DDD4B61F87C9692D242 | Viewer: Take snapshot from a video |
 | text | 34D0476D663BE4F0ED14BDF8542B0F64D0F11B37D5C77B989521FA05F4E215E1 | Message dialog: plain-text switch |
 | mail-search | 196F212500D2766A00FDD03AFBC1A79B6EB8E3726B2EB62BCFC034366CD90CED | Administration: Mail classifier |
-| message-square | 1CE1CA6906613F829DAC6E9D953C3BE0A32CB2FC650C9EAB8ADA2F02043BE8DB | Administration › Integrations WhatsApp panel; Case Files WhatsApp tab |
+| message-square | 1CE1CA6906613F829DAC6E9D953C3BE0A32CB2FC650C9EAB8ADA2F02043BE8DB | Rail and command palette: WhatsApp; WhatsApp pages; Administration › Integrations WhatsApp panel; Case Files WhatsApp tab |
 | pin | 6DC8B72653B81F20DAB547181866995AEDA7834F91C0B0C77C9977158BDCE0D0 | Pinned notes: the card's head, and the pin button on each pinned note and Case note row |
 | zap | 998D4DC807CBE0CE4AF837D6282BCB925F8B169A1CE6DF4B1A2B06D6210474A0 | Case urgency action, Urgent banner, and the Cases list's Urgent toggle and chip |
 | arrow-left-right | 9293E8A4107D2C7DF8EBD3CDC21E33DBD88D3CB3B2AC75F29094BC7B4F3D517A | Correct principal |
@@ -602,6 +612,10 @@ extraction-engine, deployment, adapter or version terms. "Provider" is never
 operator copy; "Principal" is the word. These remain valid code
 identifiers. Review enforces this list; no CI check does.
 
+It is written "e-mail" and "e-mails", never "email", in what a person reads
+in Pegasus, connector tool text included. A value or name a connector passes
+(`email`) keeps its own spelling.
+
 ## Accessibility
 
 The staff pages support keyboard and pointer use, screen readers, 200% zoom,
@@ -637,7 +651,8 @@ is not vocabulary for new work.
 | `brand`, `brand-copy`, `primary-nav`, `nav-label`, `nav-link` | Rail lockup and navigation |
 | `rail-collapse`, `rail-collapsed` (on `app-shell`), `[data-rail-toggle]` | The 64px collapsed rail and its control |
 | `rail-health`, `rail-user`, `avatar` | Rail foot |
-| `utility-bar`, `utility-search`, `utility-actions`, `utility-account` | The dark bar; the account button shows below 980px |
+| `[data-nav-bar]`, `nav-more`, `nav-more-places`, `nav-link--more` | A phone's bottom bar: its own places, More, and the places in it |
+| `utility-bar`, `utility-search`, `utility-actions`, `utility-account` | The dark bar; the account button shows below 980px, and under 600px More has it |
 | `bell-wrap`, `bell-count`, `row-list`, `row-form`, `row-button--unread` | The bell and the Notifications dialog's one-button rows |
 | `external-shell`, `external-shell--maintenance`, `auth-identity`, `auth-brand`, `auth-company`, `auth-panel`, `auth-card`, `auth-card--wide`, `auth-card--maintenance`, `maintenance-emblem`, `maintenance-icon`, `maintenance-message`, `maintenance-bar`, `password-reveal`, `glass-wait`, `glass-case` | The navless frame, the Down for maintenance screen and the Glass's window card |
 | `skip-link`, `sr-only` | Accessibility |
@@ -668,7 +683,7 @@ is not vocabulary for new work.
 | `record`, `record-head`, `record-accent`, `record-bar`, `record-body` | Single-record container: a message and the Upload sheet |
 | `sticky-block` (`[data-sticky-block]`) | A record frame's sticky block, measured at runtime into `--sticky-h` |
 | `ribbon`, `ribbon-facts`, `ribbon-item`, `ribbon-ref`, `ribbon-registration`, `ribbon-value`, `ribbon-chips`, `ribbon-actions` | The 56px identity ribbon; the `ribbon-value` in `ribbon-ref` is the page's H1 |
-| `section-row`, `section-nav`, `section-link`, `section-tools` | The 40px section row; the link in view carries `aria-current` |
+| `section-row`, `section-nav`, `section-link`, `section-tools`, `section-menu` | The 40px section row; the link in view carries `aria-current`; on a phone `section-menu` names it and opens the links |
 | `workspace`, `workspace-aside`, `context-card` | A record frame's column beside its 285px aside, and the aside's context cards |
 | `record-section`, `panel[data-collapse]`, `panel-collapse`, `is-collapsed`, `is-editing`, `is-locked` | A foldable section panel, remembered per browser, and the record's edit and read-only states |
 | `fg`, `fc`, `fv`, `fi`, `ro` | One-look cells: the value (`fv`) is a greyed box that becomes its white control (`fi`) while editing; `ro` keeps a cell read-only while the rest edits |
@@ -682,7 +697,8 @@ is not vocabulary for new work.
 | Class | Role |
 | --- | --- |
 | `dialog-backdrop`, `dialog`, `dialog-head`, `dialog-body`, `dialog-foot` | Modal dialog |
-| `mail-compose-dialog` and its `mail-compose-*` parts, `dialog--send`, `send-files`, `send-file`, `recip-box` | The one send-e-mail dialogue, drawn by `_MailComposer` from a `MailComposerView` at 880px: fields that scroll above a pinned footer; From, To and Cc (and Case / PO where offered) in two columns, then Subject, Message and attachments or Files rows; Cancel and the one primary Send. A composer's own fields are its slots; without script, or after a refused send, it renders as a page card |
+| `mail-compose-dialog` and its `mail-compose-*` parts, `dialog--send`, `send-files`, `send-file`, `recip-box` | The one send-e-mail dialogue, drawn by `_MailComposer` from a `MailComposerView` at 880px: fields that scroll above a pinned footer; From, To and Cc (and Case / PO where offered) in two columns, then Subject, Message and attachments or Files rows; Cancel and the one primary Send. A composer's own fields are its slots; without script, or after a refused send, it renders as a page card. Under 600px a label and its box share a line, Add To and Add Cc show a plus with their words read aloud, a hint shows while its box is in use, and the body is the one thing that scrolls |
+| `mail-compose-dialog--conversation`, `mail-compose-conversation` | The send-e-mail dialogue when it answers a message: up to 1320px, the form at the left and the conversation (`_MailConversation`) at the right in equal columns, each scrolling on its own above the one footer. At 1100px and below it is 880px and the window's height, with the conversation under the form. Under 600px the conversation has no scroll of its own, so `site.js` has nothing to place until the window is 600px or more |
 | `command-dialog`, `report-preview` | Command palette; report draft preview |
 | `toast-region`, `toast` | Toasts |
 
@@ -701,11 +717,11 @@ record of those classes.
 
 | Stylesheet | Pages | Main class families |
 | --- | --- | --- |
-| `work-centre.css` | Work Centre | `wc-*` |
+| `work-centre.css` | Work Centre; the WhatsApp landing page's figure cards | `wc-*` |
 | `cases-index.css` | Cases | the Cases list |
 | `case-workspace.css`, `triage.css` | The Case record, Triage Cases and the images window | damage plan (`damage-*`, `dm`), `valuation-card`, `next-step`, `notes-timeline`, `doc-list`, `derived` |
 | `inbox.css` | Inbox, messages and a Case's mail | `inbox-*`, `dialog--mail`, `mail-stack`, `mail-settings-*`, `mail-sent` |
-| `whatsapp.css` | `/WhatsApp` and Case Files WhatsApp tab | `wa-*` |
+| `whatsapp.css` | WhatsApp landing page and chat view, and Case Files WhatsApp tab | `wa-*` |
 | `upload.css` | Upload, upload status and New case | `up-*` |
 | `unidentified.css`, `pre-case-images.css` | Unidentified record | `unidentified-*` |
 | `image-record.css`, `pre-case-images.css` | Vehicle images record | the image record |
@@ -723,6 +739,7 @@ record of those classes.
 | `_ReasonDialog` | A dialog naming the requirement and consequence, with a labelled reason, confirm and cancel |
 | `_EvidenceViewer`, `_ImageGallery` | Evidence viewer and image gallery |
 | `_MailComposer`, `_MailComposeCard`, `_MailComposeForm`, `_MailSendStatus` | The one send-e-mail dialogue and its page form |
+| `_MailConversation` | An e-mail conversation as one stack of rows, from `MailConversation.Rows`: the e-mail dialogue, the message page and a composer that answers a message |
 | `_UploadPicker`, `_UploadReview` and its parts, `_UploadDestinationCard` | Upload |
 | `_PhotoCaptureDetails`, `_PhotoLinkDefaults` | What a photo link's sender told us, and photo link settings |
 | `_NotificationList`, `_ReleaseNoteBody` | Notification rows and a release note |

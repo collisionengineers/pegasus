@@ -26,6 +26,10 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
     internal DbSet<CaseSequenceEntity> CaseSequences => Set<CaseSequenceEntity>();
     internal DbSet<CaseEntity> Cases => Set<CaseEntity>();
     internal DbSet<CaseWorkEntity> CaseWorks => Set<CaseWorkEntity>();
+
+    // Undo retains the Audit and its dependent rows for history. A Case's
+    // live work, including joins and correlated subqueries, excludes it.
+    internal IQueryable<CaseWorkEntity> ActiveCaseWorks => CaseWorks.Where(work => work.UndoneAtUtc == null);
     internal DbSet<CaseIntakeLinkEntity> CaseIntakeLinks => Set<CaseIntakeLinkEntity>();
     internal DbSet<CaseDataSnapshotEntity> CaseDataSnapshots => Set<CaseDataSnapshotEntity>();
     internal DbSet<CaseDataFieldEntity> CaseDataFields => Set<CaseDataFieldEntity>();
@@ -98,6 +102,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
     internal DbSet<MarketResearchSubmissionEntity> MarketResearchSubmissions => Set<MarketResearchSubmissionEntity>();
     internal DbSet<MarketResearchSubmissionFileEntity> MarketResearchSubmissionFiles => Set<MarketResearchSubmissionFileEntity>();
     internal DbSet<PrincipalApiCredentialEntity> PrincipalApiCredentials => Set<PrincipalApiCredentialEntity>();
+    internal DbSet<PrincipalApiCallEntity> PrincipalApiCalls => Set<PrincipalApiCallEntity>();
     internal DbSet<PrincipalSubmissionEntity> PrincipalSubmissions => Set<PrincipalSubmissionEntity>();
     internal DbSet<LabourRateCardEntity> LabourRateCards => Set<LabourRateCardEntity>();
 
@@ -268,6 +273,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
         CaseWorkModelConfiguration.Configure(builder);
         AssessmentModelConfiguration.Configure(builder);
         PrincipalCredentialModelConfiguration.Configure(builder);
+        PrincipalApiCallModelConfiguration.Configure(builder);
         PrincipalSubmissionModelConfiguration.Configure(builder);
         IntakeAllocationModelConfiguration.Configure(builder);
 
@@ -1475,7 +1481,7 @@ internal sealed class CaseEntity : IApplicationManagedConcurrencyToken
     public bool InstructionComplete { get; set; }
     public bool ImagesComplete { get; set; }
     public DateTimeOffset CreatedAtUtc { get; set; }
-    // The Received date staff set, as the London start of that day; null
+    // The Instruction date staff set, as the London start of that day; null
     // while it is the origin receipt's, or the creation's
     // (CaseDataPolicy.CorrectedReceivedAt).
     public DateTimeOffset? CorrectedReceivedAtUtc { get; set; }

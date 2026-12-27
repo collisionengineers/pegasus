@@ -119,10 +119,10 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
         var hasTriagePhrase = bodyTexts.Any(text =>
             text.Contains(TriagePhrase, StringComparison.Ordinal));
         // The second template's tell is its generated subject line. Anchored
-        // past any forward or reply prefix, because a Principal may forward it
-        // or answer on it — and because a human writing "about your Engineer
-        // Triage query" mid-subject is not the tell, exactly as a human
-        // sentence mentioning the body phrase is not.
+        // past any forward or reply prefix, because every QDOS message reaches
+        // us as a staff forward — and because a human writing "about your
+        // Engineer Triage query" mid-subject is not the tell, exactly as a
+        // human sentence mentioning the body phrase is not.
         var hasTriageSubject = TriageSubjectRegex().IsMatch(subject);
         var attachmentTriageCandidates = documentFragments
             .Where(fragment => IsAttachmentTriageLetter(fragment.Text))
@@ -174,8 +174,8 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
                 "body.triage-only-request",
                 hasTriagePhrase,
                 hasTriagePhrase
-                    ? $"An email body contains the operator-guaranteed phrase '{TriagePhrase}'."
-                    : $"No email body contains the phrase '{TriagePhrase}'."),
+                    ? $"An e-mail body contains the operator-guaranteed phrase '{TriagePhrase}'."
+                    : $"No e-mail body contains the phrase '{TriagePhrase}'."),
             new(
                 "subject.engineer-triage",
                 hasTriageSubject,
@@ -206,14 +206,14 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
                 "body.pav-dispute-letter",
                 hasPavDispute,
                 hasPavDispute
-                    ? $"The email body contains the generated dispute sentence '{PavDisputeTell}'."
-                    : $"The email body does not contain '{PavDisputeTell}'."),
+                    ? $"The e-mail body contains the generated dispute sentence '{PavDisputeTell}'."
+                    : $"The e-mail body does not contain '{PavDisputeTell}'."),
             new(
                 "body.report-chase-notice",
                 hasReportChase,
                 hasReportChase
-                    ? $"The email body contains the generated chase sentence '{ReportChaseTell}'."
-                    : $"The email body does not contain '{ReportChaseTell}'.")
+                    ? $"The e-mail body contains the generated chase sentence '{ReportChaseTell}'."
+                    : $"The e-mail body does not contain '{ReportChaseTell}'.")
         ];
 
         // An automatic reply is correspondence: it is not given a category, even
@@ -340,7 +340,7 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
         var subject = readResult.TransportEvidence
             .FirstOrDefault(item => item.Source == IntakeEvidenceSource.Subject)?.Value ?? string.Empty;
         var texts = instructionContent
-            .Select(fragment => MailBodyText.SplitForwardedHeader(fragment.Text).Body)
+            .Select(fragment => StaffForwardBodyCleaner.SplitForwardedHeader(fragment.Text).Body)
             .ToArray();
         // Every ULA instruction is a standalone Audit: the selected content is
         // the letter the ULA signature matched, and it carries no wording tell.
@@ -355,7 +355,7 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
         var requests = instructionContent
             .GroupBy(fragment => InstructionExtractionPolicySelector.DocumentIdentity(fragment.SourceLabel), StringComparer.Ordinal)
             .Select(document => document
-                .Select(fragment => MailBodyText.SplitForwardedHeader(fragment.Text).Body)
+                .Select(fragment => StaffForwardBodyCleaner.SplitForwardedHeader(fragment.Text).Body)
                 .ToArray())
             .Select(document => (Texts: document, IsAudit: standaloneUlaAudit
                 || (isPch && document.Any(text =>
@@ -523,7 +523,7 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
     {
         // An Authority Note is not the report whose outcome the Audit reads;
         // its terms can mention a total loss without stating one.
-        if (fragments.Any(fragment => AuthorityNoteTitleRegex().IsMatch(fragment.Text)))
+        if (fragments.Any(fragment => PrintsAuthorityNoteTitle(fragment.Text)))
         {
             return null;
         }
@@ -615,11 +615,14 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
     [GeneratedRegex(@"^\s*Automatic reply\s*:", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex AutomaticReplyRegex();
 
-    // A reply can reach us behind a forward prefix, as "FW: RE: ...", and an
-    // anchor that only accepts a leading "RE:" reads that as a brand-new
-    // message. For a Triage request the consequence was a second Triage opened
-    // for ordinary thread correspondence: reply context is what makes Triage
-    // opening ask whether the thread already holds a Case or Triage.
+    // A reply reaches us behind the forward, not in front of it. The comment
+    // on TriageSubjectRegex already records why — "every QDOS message reaches
+    // us as a staff forward" — so the ordinary shape of a reply in this
+    // mailbox is "FW: RE: ...", and an anchor that only accepts a leading
+    // "RE:" reads that as a brand-new message. For a Triage request the
+    // consequence was a second Triage opened for ordinary thread
+    // correspondence: reply context is what makes Triage opening ask whether
+    // the thread already holds a Case or Triage.
     //
     // Matching a reply anywhere in the chain needs no new anchor shape: any
     // chain containing "RE:" either opens with it, or reaches it past
@@ -681,6 +684,9 @@ public sealed partial class PrincipalMailClassificationPolicy(string principalCo
     // Audit identity. The report is accepted only on an unnegated literal.
     [GeneratedRegex(@"\brepairable\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex RepairableLiteralRegex();
+
+    /// <summary>Whether the text prints "Authority Note" as a line of its own, the document's title.</summary>
+    internal static bool PrintsAuthorityNoteTitle(string text) => AuthorityNoteTitleRegex().IsMatch(text);
 
     [GeneratedRegex(@"^[ \t]*Authority[ \t]+Note[ \t]*\r?$", RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.CultureInvariant, 100)]
     private static partial Regex AuthorityNoteTitleRegex();

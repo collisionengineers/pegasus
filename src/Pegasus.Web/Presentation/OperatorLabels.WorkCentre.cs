@@ -37,6 +37,16 @@ public static partial class OperatorLabels
         public const string FindInWorkCentre = "Filter Work Centre items";
         public const string FindWorkCentrePlaceholder = "Filter by Case, VRM, claimant or action…";
         public const string FindPlaceholder = "Find in this work";
+
+        /// <summary>Read aloud only, for a phone's Cases sort list (operator, 23 December 2026).</summary>
+        public const string Sort = "Sort";
+
+        /// <summary>Read aloud only: the arrow that turns the open sort round. Its column's heading, then the
+        /// order the list is in, ascending or descending, as the table's heading says it.</summary>
+        public static string SortBy(string heading, string? direction) => $"{Sort} {heading}, {direction}";
+
+        /// <summary>The Needs attention filter chips, and the button that opens them on a phone.</summary>
+        public const string Kinds = "Kinds";
         public const string ClearFilters = "Clear filters";
         public const string NothingNeedsAttention = "Nothing needs attention";
         public const string NoMatches = "No work matches these filters.";
@@ -72,8 +82,8 @@ public static partial class OperatorLabels
         public const string NoSystemActions = "No system action in the last 7 days";
         public const string SystemActionsUnavailable = "System actions are unavailable.";
         public const string AiActions = "AI Actions";
-        public const string ScheduledEmails = "Scheduled emails";
-        public const string ScheduledEmailsUnavailable = "Scheduled emails are unavailable.";
+        public const string ScheduledEmails = "Scheduled e-mails";
+        public const string ScheduledEmailsUnavailable = "Scheduled e-mails are unavailable.";
         public const string NoAiActions = "No AI action in the last 7 days";
         public const string AiActionsUnavailable = "AI actions are unavailable.";
         public const string NoReasonRecorded = "No reason recorded";

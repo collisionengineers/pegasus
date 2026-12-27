@@ -674,6 +674,7 @@ public sealed partial class MultiFormatIntakeWebTests
 
     private const string ArrivalMailbox = "instructions@collisionengineers.co.uk";
     private const string DeskAddress = "desk@collisionengineers.co.uk";
+    private const string OutsideAddress = "randerson@qdosassist.co.uk";
 
     private const string ReplyOverAQuotedRequest =
         "Thanks, we will inspect on Thursday.\r\n\r\n"
@@ -689,14 +690,15 @@ public sealed partial class MultiFormatIntakeWebTests
 
     /// <summary>
     /// A desk@ message as the poll retains it in instructions@ and intake then
-    /// reads it.
+    /// reads it: the retained row holds the arrival mailbox and the recipients.
     /// </summary>
     private static async Task<(IntakeReceipt Receipt, RetainedMailDetail Detail)> ReceiveInInstructionsAsync(
-        IntakeWebApplicationFactory factory, string body)
+        IntakeWebApplicationFactory factory, string[] to, string[] cc, string body)
     {
         var message = new MimeMessage();
         message.From.Add(new MailboxAddress("Desk", DeskAddress));
-        message.To.Add(MailboxAddress.Parse(ArrivalMailbox));
+        message.To.AddRange(to.Select(address => (InternetAddress)MailboxAddress.Parse(address)));
+        message.Cc.AddRange(cc.Select(address => (InternetAddress)MailboxAddress.Parse(address)));
         message.Subject = "RE: Inspection request";
         message.Body = new TextPart("plain") { Text = body };
         using var output = new MemoryStream();
@@ -722,8 +724,8 @@ public sealed partial class MultiFormatIntakeWebTests
                         [],
                         DeskAddress,
                         "Desk",
-                        [ArrivalMailbox],
-                        [],
+                        to,
+                        cc,
                         [],
                         "RE: Inspection request",
                         body,
@@ -743,23 +745,89 @@ public sealed partial class MultiFormatIntakeWebTests
     }
 
     [Fact]
-    public async Task AStaffMessageQuotingAPrincipalIsRoutedByItsOwnSender()
+    public async Task AStaffReplyOnlyCopiedToTheArrivalMailboxIsOurOwnMessageAndNotAForward()
     {
         using var factory = new IntakeWebApplicationFactory();
 
-        var (receipt, detail) = await ReceiveInInstructionsAsync(factory, ReplyOverAQuotedRequest);
+        var (receipt, detail) = await ReceiveInInstructionsAsync(
+            factory, [OutsideAddress], [ArrivalMailbox], ReplyOverAQuotedRequest);
 
         var route = Assert.IsType<MailRouteEvaluationResult>(receipt.MailRouteDecision);
         Assert.Equal(MailRouteDisposition.NoMatch, route.Disposition);
         Assert.Equal(DeskAddress, route.EffectiveSender?.Address);
         Assert.Empty(route.OriginalIdentities);
-        // No Case and no Triage come of what the message quotes.
-        Assert.Equal(IntakeDecision.NeedsSorting, receipt.Decision);
-        Assert.Null(receipt.CurrentCaseId);
-        Assert.Null(receipt.InstructionDraft);
-        Assert.Null(receipt.MailClassificationDecision?.Category);
+        Assert.False(IntakeSearchProjection.IsStaffForward(route));
+        // The list and the message name our own sender and keep our own words.
         Assert.Equal(DeskAddress, detail.Summary.EffectiveSenderAddress);
+        Assert.Null(Pegasus.Web.Pages.Mail.IndexModel.ForwarderLine(detail.Summary));
+        await using var scope = factory.Services.CreateAsyncScope();
+        var listed = Assert.Single((await scope.ServiceProvider.GetRequiredService<IRetainedMailQueries>()
+            .ListAsync(new(null, MailFolderScope.Inbox), 1, 25, CancellationToken.None)).Items);
+        Assert.Equal(DeskAddress, listed.EffectiveSenderAddress);
+        Assert.Null(Pegasus.Web.Pages.Mail.IndexModel.ForwarderLine(listed));
         Assert.Contains("we will inspect on Thursday", detail.BodyPlainText, StringComparison.Ordinal);
+        Assert.Contains("we will inspect on Thursday", detail.Summary.BodyExcerpt, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task TheSameStaffMessageWithTheArrivalMailboxInItsToIsStillAForward()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+
+        var (receipt, detail) = await ReceiveInInstructionsAsync(
+            factory, [ArrivalMailbox], [], ReplyOverAQuotedRequest);
+
+        Assert.Equal(OutsideAddress, receipt.MailRouteDecision?.EffectiveSender?.Address);
+        Assert.True(IntakeSearchProjection.IsStaffForward(receipt.MailRouteDecision));
+        Assert.Equal(OutsideAddress, detail.Summary.EffectiveSenderAddress);
+    }
+
+    /// <summary>
+    /// The poll submits intake before it keeps the message, so the rule holds
+    /// from the receipt token's approved mailbox when no row is there yet.
+    /// </summary>
+    [Fact]
+    public async Task ACopyReadBeforeThePollKeepsItIsStillOurOwnMessage()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var message = new MimeMessage();
+        message.From.Add(new MailboxAddress("Desk", DeskAddress));
+        message.To.Add(MailboxAddress.Parse(OutsideAddress));
+        message.Cc.Add(MailboxAddress.Parse(ArrivalMailbox));
+        message.Subject = "RE: Inspection request";
+        message.Body = new TextPart("plain") { Text = ReplyOverAQuotedRequest };
+        using var output = new MemoryStream();
+        await message.WriteToAsync(output);
+
+        var receiptId = await MailboxIntakeTestData.SubmitAndProcessAsync(
+            factory.Services,
+            "reply.eml",
+            "message/rfc822",
+            output.ToArray(),
+            PolledToken());
+
+        var route = Assert.IsType<MailRouteEvaluationResult>((await GetReceiptAsync(factory, receiptId)).MailRouteDecision);
+        Assert.Equal(DeskAddress, route.EffectiveSender?.Address);
+        Assert.Empty(route.OriginalIdentities);
+    }
+
+    [Fact]
+    public async Task ACopyQuotingTwoOutsideSendersTakesNoOriginalAndRaisesNoAmbiguity()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var body = ReplyOverAQuotedRequest
+            + "\r\n\r\nFrom: Alex Bruce <abruce@qdosassist.co.uk>\r\n"
+            + "Sent: 19 August 2026 09:00\r\n"
+            + "To: Robin Anderson <randerson@qdosassist.co.uk>\r\n"
+            + "Subject: Inspection request\r\n\r\nThe first request.";
+
+        var (receipt, detail) = await ReceiveInInstructionsAsync(factory, [OutsideAddress], [ArrivalMailbox], body);
+
+        var route = Assert.IsType<MailRouteEvaluationResult>(receipt.MailRouteDecision);
+        Assert.Equal(MailRouteDisposition.NoMatch, route.Disposition);
+        Assert.Equal(DeskAddress, route.EffectiveSender?.Address);
+        Assert.Empty(route.OriginalIdentities);
+        Assert.Equal(DeskAddress, detail.Summary.EffectiveSenderAddress);
     }
 
     [Fact]

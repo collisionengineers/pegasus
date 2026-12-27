@@ -29,6 +29,7 @@ export interface MailSummary {
   id: string;
   mailboxAddress: string;
   senderAddress: string | null;
+  /** The original sender behind a staff forward; the sender itself otherwise. */
   effectiveSenderAddress: string | null;
   senderDisplayName: string | null;
   subject: string | null;

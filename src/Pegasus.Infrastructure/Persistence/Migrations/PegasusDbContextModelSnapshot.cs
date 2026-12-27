@@ -3300,6 +3300,9 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<Guid?>("ReportSentEvidenceId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<DateTimeOffset?>("UndoneAtUtc")
+                        .HasColumnType("datetimeoffset");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ReportApprovalId")
@@ -3311,13 +3314,16 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasFilter("[ReportSentEvidenceId] IS NOT NULL");
 
                     b.HasIndex("CaseId", "Kind")
-                        .IsUnique();
+                        .IsUnique()
+                        .HasFilter("[UndoneAtUtc] IS NULL");
 
                     b.ToTable("CaseWorks", null, t =>
                         {
                             t.HasCheckConstraint("CK_CaseWorks_Kind", "[Kind] IN (N'primary', N'audit')");
 
                             t.HasCheckConstraint("CK_CaseWorks_PrimaryId", "[Kind] <> N'primary' OR [Id] = [CaseId]");
+
+                            t.HasCheckConstraint("CK_CaseWorks_Undone", "[UndoneAtUtc] IS NULL OR [Kind] = N'audit'");
                         });
                 });
 
@@ -7425,6 +7431,41 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         {
                             t.HasCheckConstraint("CK_PhotoCaptureTokens_Purpose", "[Purpose] IN ('email', 'copy', 'handoff', 'session', 'text')");
                         });
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.PrincipalApiCallEntity", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CalledAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<int>("DurationMilliseconds")
+                        .HasColumnType("int");
+
+                    b.Property<string>("KeyId")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nchar(16)")
+                        .IsFixedLength();
+
+                    b.Property<Guid>("PrincipalId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Route")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<int>("StatusCode")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PrincipalId", "CalledAtUtc");
+
+                    b.ToTable("PrincipalApiCalls", (string)null);
                 });
 
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.PrincipalApiCredentialEntity", b =>
@@ -12030,6 +12071,15 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.HasOne("Pegasus.Infrastructure.Persistence.PhotoCaptureEntity", null)
                         .WithMany()
                         .HasForeignKey("CaptureId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.PrincipalApiCallEntity", b =>
+                {
+                    b.HasOne("Pegasus.Infrastructure.Persistence.PrincipalEntity", null)
+                        .WithMany()
+                        .HasForeignKey("PrincipalId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

@@ -40,6 +40,72 @@ internal sealed partial class EfQueuedCustodyProcessor
         return (assets, omitted, decisions.Waiting.Count > 0);
     }
 
+    /// <summary>Files a split took from the folder of <paramref name="Source"/>, and what stays there.</summary>
+    private sealed record SplitMove(
+        CaseCustodyRoot Source,
+        IReadOnlyList<(Guid AssetId, string FileId, string VersionId, string ContentHash)> Files,
+        IReadOnlySet<string> Keep);
+
+    /// <summary>The record's files that another Vehicle images record's folder still holds.</summary>
+    private static async Task<IReadOnlyList<SplitMove>> LoadSplitMovesAsync(
+        PegasusDbContext context, Guid imageIntakeId, Guid[] assetIds, CancellationToken cancellationToken)
+    {
+        var held = await (
+            from asset in context.IntakeAssets.AsNoTracking()
+            join source in context.ImageIntakes.AsNoTracking()
+                on asset.BoxParentFolderId equals source.CustodyRootRemoteId
+            where assetIds.Contains(asset.Id) && source.Id != imageIntakeId
+                && asset.BoxFileId != null && asset.BoxVersionId != null
+            select new
+            {
+                asset.Id, FileId = asset.BoxFileId!, VersionId = asset.BoxVersionId!, asset.ContentHash,
+                SourceId = source.Id, Root = source.CustodyRootRemoteId!, Reference = source.ImageIntakeReference
+            }).ToArrayAsync(cancellationToken);
+        var moves = new List<SplitMove>();
+        foreach (var source in held.GroupBy(row => new { row.SourceId, row.Root, row.Reference }))
+        {
+            var files = source.Select(row => (row.Id, row.FileId, row.VersionId, row.ContentHash)).ToArray();
+            var keep = await context.IntakeAssets.AsNoTracking()
+                .Where(asset => asset.BoxParentFolderId == source.Key.Root && asset.BoxFileId != null
+                    && !assetIds.Contains(asset.Id))
+                .Select(asset => asset.BoxFileId!)
+                .ToArrayAsync(cancellationToken);
+            moves.Add(new(
+                new(source.Key.SourceId, source.Key.Root, source.Key.Reference),
+                files,
+                keep.ToHashSet(StringComparer.Ordinal)));
+        }
+        return moves;
+    }
+
+    /// <summary>
+    /// Moves the files a split took into the record's own folder, by the same
+    /// move that folds a record into its Case. A file keeps its identity and
+    /// version. An attempt that stopped part way finds the files it moved in
+    /// the new folder, so the work's next attempt finishes it.
+    /// </summary>
+    private async Task<(Guid AssetId, CustodyDocumentVersion Version)[]> MoveSplitAssetsAsync(
+        ImageCreatePayload payload,
+        CaseCustodyRoot root,
+        CustodyEffectLeaseGuard leaseGuard,
+        CancellationToken cancellationToken)
+    {
+        foreach (var move in payload.SplitMoves)
+        {
+            await caseCustody.MergeImageCaseContentsAsync(
+                move.Source,
+                root,
+                $"{payload.OperationKey}:split:{move.Source.CaseId:N}",
+                new ImageCaseFold(
+                    move.Files.Select(file => file.FileId).ToHashSet(StringComparer.Ordinal), move.Keep),
+                leaseGuard,
+                cancellationToken);
+        }
+        return [.. payload.SplitMoves.SelectMany(move => move.Files).Select(file => (
+            file.AssetId,
+            new CustodyDocumentVersion(root.CaseId, file.FileId, file.ContentHash, file.VersionId, file.VersionId)))];
+    }
+
     private async Task<(ImageCaseFold Files, bool Waiting)> ReserveFoldAsync(ImageMergePayload payload, CancellationToken cancellationToken)
     {
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);

@@ -23,6 +23,7 @@ public sealed class WhatsAppReadsPersistenceTests
     private const string OtherChat = "447700900302@s.whatsapp.net";
     private const string GroupChat = "120363043077428456@g.us";
     private static readonly DateTimeOffset At = new(2031, 5, 6, 10, 30, 0, TimeSpan.Zero);
+    private static readonly string[] SearchMatchNames = ["A garage", "Oakwood group", "Other garage"];
 
     [Fact]
     public async Task ABatchWaitsForAnotherReadersBatchAndTreatsItsMessageAsStored()
@@ -418,6 +419,130 @@ public sealed class WhatsAppReadsPersistenceTests
     }
 
     [Fact]
+    public async Task TheOverviewCountsPicturesAndLinkedMessagesInOfficeDays()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        // Office days in summer time: today began at 23:00 UTC on 5 May, the seven days on 29 April.
+        var todayStart = new DateTimeOffset(2031, 5, 5, 23, 0, 0, TimeSpan.Zero);
+        var periodStart = new DateTimeOffset(2031, 4, 29, 23, 0, 0, TimeSpan.Zero);
+        static WhatsAppMessageInput Picture(string id, string chat, DateTimeOffset at) =>
+            Message(id, chat, at, null) with { MessageType = "image", MimeType = "image/jpeg", FileName = id + ".jpg" };
+        await ApplyAsync(
+            database,
+            Picture("too-old", ContactChat, periodStart.AddSeconds(-1)),
+            Picture("first-day", ContactChat, periodStart),
+            Picture("yesterday", ContactChat, todayStart.AddSeconds(-30)),
+            Picture("midnight", ContactChat, todayStart),
+            Picture("ours", ContactChat, todayStart.AddMinutes(1)) with { FromMe = true },
+            Picture("sticker", ContactChat, todayStart.AddMinutes(2)) with { MessageType = "sticker" },
+            Picture("deleted", ContactChat, todayStart.AddMinutes(3)) with { RevokedAtUtc = At },
+            Picture("set-1", OtherChat, At),
+            Picture("set-2", OtherChat, At.AddSeconds(30)),
+            Picture("set-3", OtherChat, At.AddSeconds(60)),
+            Message("words", OtherChat, At.AddSeconds(70), "and one more"),
+            Picture("after-words", OtherChat, At.AddSeconds(80)),
+            Picture("private", GroupChat, At));
+        await database.ExecuteAsync($"UPDATE WhatsAppChats SET AuditSeedCategory = N'Private' WHERE ChatJid = N'{GroupChat}'");
+
+        var caseA = await SeedCaseAsync(database, 61);
+        var caseB = await SeedCaseAsync(database, 62);
+        foreach (var id in new[] { "set-1", "set-2", "set-3", "too-old", "first-day", "yesterday", "private" })
+        {
+            await LinkAsync(database, caseA, id, automatic: false);
+        }
+
+        await LinkAsync(database, caseB, "too-old", automatic: true);
+        await LinkAsync(database, caseB, "words", automatic: true);
+        await LinkAsync(database, caseB, "midnight", automatic: false, ended: true);
+        await LinkedAtAsync(database, "first-day", todayStart.AddSeconds(-1));
+        await LinkedAtAsync(database, "yesterday", periodStart.AddSeconds(-1));
+
+        var chats = new ReadWhatsAppChats(new EfWhatsAppReads(Factory(database)));
+        var overview = await chats.OverviewAsync(ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), At, CancellationToken.None);
+
+        Assert.True(overview.HasChats);
+        Assert.Equal(new WhatsAppOverviewFigure(5, 7), overview.PicturesReceived);
+        // "too-old" was linked today, to two Cases, and counts once.
+        Assert.Equal(new WhatsAppOverviewFigure(5, 6), overview.MessagesLinked);
+        Assert.Equal(
+            "after-words | set-1 set-2 set-3 | midnight | yesterday | first-day",
+            string.Join(" | ", overview.LatestPictures.Select(set =>
+                string.Join(' ', set.Pictures.Select(picture => picture.ProviderMessageId)))));
+        Assert.Equal(
+            ["QDOS31061 set-1 3 3", "QDOS31061 too-old 2 1", "QDOS31062 too-old 1 1", "QDOS31062 words 1 1"],
+            overview.LatestLinked
+                .Select(row => $"{row.CaseReference} {row.Latest.ProviderMessageId} {row.Messages} {row.LatestPictures}")
+                .Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task ALinkedRowShowsTheWholeSetOfPicturesWhenEachWasLinkedAtItsOwnTime()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        static WhatsAppMessageInput Picture(string id, DateTimeOffset at, string chat = ContactChat) =>
+            Message(id, chat, at, null) with { MessageType = "image", MimeType = "image/jpeg", FileName = id + ".jpg" };
+        await ApplyAsync(
+            database,
+            Message("before", ContactChat, At.AddSeconds(-10), "the car"),
+            Picture("set-1", At),
+            Picture("set-2", At.AddSeconds(5)),
+            Picture("set-3", At.AddSeconds(10)),
+            Message("elsewhere", OtherChat, At, "another chat"),
+            Picture("part-1", At, GroupChat),
+            Picture("part-2", At.AddSeconds(5), GroupChat));
+        var caseId = await SeedCaseAsync(database, 63);
+        foreach (var id in new[] { "before", "set-1", "set-2", "set-3", "elsewhere", "part-2" })
+        {
+            await LinkAsync(database, caseId, id, automatic: true);
+        }
+
+        // One picture was linked before the seven days, one a minute before the last.
+        await LinkedAtAsync(database, "set-1", At.AddDays(-8));
+        await LinkedAtAsync(database, "set-2", At.AddMinutes(1));
+        await LinkedAtAsync(database, "set-3", At.AddMinutes(2));
+        // Only the second of these two pictures is linked, so they are two sets, not one.
+        await LinkedAtAsync(database, "part-2", At.AddMinutes(3));
+
+        var chats = new ReadWhatsAppChats(new EfWhatsAppReads(Factory(database)));
+        var overview = await chats.OverviewAsync(
+            ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), At, CancellationToken.None);
+
+        Assert.Equal(
+            "part-2: pictures 1, linked 1 | set-1: pictures 3, linked 3 | elsewhere: pictures 1, linked 1",
+            string.Join(" | ", overview.LatestLinked.Select(row =>
+                $"{row.Latest.ProviderMessageId}: pictures {row.LatestPictures}, linked {row.Messages}")));
+    }
+
+    [Fact]
+    public async Task ALongRunOfPicturesIsCutFromTheOldestOfTheCappedRead()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        // One picture more than twelve full sets hold: the first is counted, not read.
+        const int read = WhatsAppOverview.MaximumPictureSets * WhatsAppPictureSets.MaximumPictures;
+        await ApplyAsync(
+            database,
+            [
+                .. Enumerable.Range(1, read + 1).Select(number =>
+                    Message($"run-{number}", ContactChat, At.AddSeconds(number), null) with
+                    {
+                        MessageType = "image",
+                        MimeType = "image/jpeg",
+                        FileName = $"run-{number}.jpg"
+                    })
+            ]);
+
+        var chats = new ReadWhatsAppChats(new EfWhatsAppReads(Factory(database)));
+        var overview = await chats.OverviewAsync(
+            ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), At, CancellationToken.None);
+
+        Assert.Equal(read + 1, overview.PicturesReceived.Period);
+        Assert.Equal(WhatsAppOverview.MaximumPictureSets, overview.LatestPictures.Count);
+        Assert.All(overview.LatestPictures, set => Assert.Equal(WhatsAppPictureSets.MaximumPictures, set.Pictures.Count));
+        Assert.Equal("run-222", overview.LatestPictures[0].Pictures[0].ProviderMessageId);
+        Assert.Equal("run-2", overview.LatestPictures[^1].Pictures[0].ProviderMessageId);
+    }
+
+    [Fact]
     public async Task TheChatListIsSearchedByPhoneByRegistrationAndByContactName()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
@@ -466,6 +591,44 @@ public sealed class WhatsAppReadsPersistenceTests
         Assert.Equal("Other garage", Assert.Single(await Names("XY34 FGH")));
         Assert.Equal("Other garage", Assert.Single(await Names("brindle")));
         Assert.Empty(await Names("Quarry"));
+    }
+
+    [Fact]
+    public async Task ChatSearchReadsMatchingMessagesOnceAndKeepsTheResultOrderAndPages()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await ApplyAsync(database,
+            Message("body", ContactChat, At, "needle in the text"),
+            Message("caption", OtherChat, At.AddMinutes(1), null) with { Caption = "needle in the caption" },
+            Message("file", GroupChat, At.AddMinutes(2), null) with { FileName = "needle.jpg" },
+            Message("second-hit", ContactChat, At.AddMinutes(3), "another needle"));
+        var counter = new SqlStatementCounter();
+        var factory = new PooledDbContextFactory<PegasusDbContext>(
+            new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(database.ConnectionString)
+                .AddInterceptors(counter).Options);
+        var reads = new EfWhatsAppReads(factory);
+
+        var all = await reads.ListChatsAsync(new(WhatsAppChatScope.All, "needle", 0, 50), CancellationToken.None);
+        Assert.Equal(3, all.Total);
+        Assert.Equal(SearchMatchNames,
+            all.Chats.Select(chat => chat.Name).OrderBy(name => name));
+        var searchRead = Assert.Single(counter.Statements, sql =>
+            sql.Contains("[RetainedWhatsAppMessages]", StringComparison.Ordinal)
+            && sql.Contains("[Body]", StringComparison.Ordinal)
+            && sql.Contains("[Caption]", StringComparison.Ordinal)
+            && sql.Contains("[FreshRegistrationsJson]", StringComparison.Ordinal));
+        Assert.Contains("DISTINCT", searchRead, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("[WhatsAppChats]", searchRead, StringComparison.Ordinal);
+        // A single JSON parameter keeps the SQL shape fixed for both rare and
+        // common words, including lists longer than SQL Server's parameter limit.
+        var chatReads = counter.Statements.Where(sql =>
+            sql.Contains("[WhatsAppChats]", StringComparison.Ordinal)
+            && sql.Contains("OPENJSON", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(2, chatReads.Length);
+
+        var page = await reads.ListChatsAsync(new(WhatsAppChatScope.All, "needle", 1, 1), CancellationToken.None);
+        Assert.Equal(3, page.Total);
+        Assert.Equal(all.Chats[1].ChatId, Assert.Single(page.Chats).ChatId);
     }
 
     [Fact]
@@ -2085,6 +2248,15 @@ public sealed class WhatsAppReadsPersistenceTests
             PromotedCaseDocumentId = promotedDocument
         });
         await context.SaveChangesAsync();
+    }
+
+    private static async Task LinkedAtAsync(LocalDbTestDatabase database, string providerMessageId, DateTimeOffset at)
+    {
+        var messageId = await MessageIdAsync(database, providerMessageId);
+        await using var context = await database.CreateContextAsync();
+        await context.Set<WhatsAppMessageCaseLinkEntity>()
+            .Where(link => link.MessageId == messageId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(link => link.LinkedAtUtc, at));
     }
 
     private static async Task<Guid> AddContactAsync(LocalDbTestDatabase database, string name, string role = "repairer")

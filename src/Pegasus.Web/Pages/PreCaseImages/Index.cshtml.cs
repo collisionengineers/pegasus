@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
+using Pegasus.Core.Workflow;
 using Pegasus.Web.Presentation;
 
 namespace Pegasus.Web.Pages.PreCaseImages;
@@ -15,7 +16,8 @@ namespace Pegasus.Web.Pages.PreCaseImages;
 [Authorize(Roles = StaffRoleNames.Administrator + "," + StaffRoleNames.Engineer + "," + StaffRoleNames.User)]
 public sealed class IndexModel(
     ISavePreCaseImageCrop saveCrop,
-    ITagPreCaseImage tagImage) : StaffPageModel, Pegasus.Web.Presentation.IShellFreeGet
+    ITagPreCaseImage tagImage,
+    RecordEditSession editSession) : StaffPageModel, Pegasus.Web.Presentation.IShellFreeGet
 {
     /// <summary>Shown above the gallery the post returns to.</summary>
     public const string ErrorKey = "PreCaseImageError";
@@ -32,6 +34,7 @@ public sealed class IndexModel(
         decimal? cropHeight,
         bool clear,
         string operationKey,
+        string? editLeaseToken,
         string? returnUrl,
         CancellationToken cancellationToken)
     {
@@ -56,13 +59,20 @@ public sealed class IndexModel(
                     clear ? CaseAssetRotation.None : (CaseAssetRotation)rotation,
                     crop,
                     actor,
-                    operationKey),
+                    operationKey)
+                {
+                    EditLeaseToken = editLeaseToken
+                },
                 cancellationToken);
             TempData["Confirmation"] = clear ? OperatorLabels.PreCaseImages.CropCleared : OperatorLabels.PreCaseImages.CropSaved;
         }
         catch (StaffAuthorizationException)
         {
             return Forbid();
+        }
+        catch (Exception exception) when (exception is EditScopeConflictException or EditScopeExpiredException)
+        {
+            TempData[ErrorKey] = await RefusedAsync(exception, actor, cancellationToken);
         }
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or KeyNotFoundException)
         {
@@ -80,6 +90,7 @@ public sealed class IndexModel(
         Guid tagId,
         bool applied,
         string operationKey,
+        string? editLeaseToken,
         string? returnUrl,
         CancellationToken cancellationToken)
     {
@@ -91,13 +102,20 @@ public sealed class IndexModel(
         try
         {
             await tagImage.ExecuteAsync(
-                new TagPreCaseImageRequest(intakeAssetId, tagId, applied, actor, operationKey),
+                new TagPreCaseImageRequest(intakeAssetId, tagId, applied, actor, operationKey)
+                {
+                    EditLeaseToken = editLeaseToken
+                },
                 cancellationToken);
             TempData["Confirmation"] = applied ? OperatorLabels.PreCaseImages.TagAdded : OperatorLabels.PreCaseImages.TagRemoved;
         }
         catch (StaffAuthorizationException)
         {
             return Forbid();
+        }
+        catch (Exception exception) when (exception is EditScopeConflictException or EditScopeExpiredException)
+        {
+            TempData[ErrorKey] = await RefusedAsync(exception, actor, cancellationToken);
         }
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or KeyNotFoundException)
         {
@@ -108,6 +126,18 @@ public sealed class IndexModel(
         }
 
         return Return(returnUrl);
+    }
+
+    /// <summary>Who is editing the record, or that this page's edit has lapsed.</summary>
+    private Task<string?> RefusedAsync(Exception refusal, ActionActor actor, CancellationToken cancellationToken)
+    {
+        var (kind, recordId) = refusal switch
+        {
+            EditScopeConflictException held => (held.ScopeKind, held.RecordId),
+            EditScopeExpiredException lapsed => (lapsed.ScopeKind, lapsed.RecordId),
+            _ => throw new ArgumentException("The refusal is not an edit scope's.", nameof(refusal))
+        };
+        return editSession.RefusalAsync(kind, recordId, actor, refusal, cancellationToken);
     }
 
     private IActionResult Return(string? returnUrl) =>

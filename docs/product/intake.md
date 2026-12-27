@@ -79,6 +79,25 @@ Principal API, accepted or rejected on arrival, in
 [image-intake](image-intake.md). New case makes a Case with no receipt
 ([cases](cases.md)).
 
+**Staff forwards.** A staff forward is a message from a Collision Engineers
+address whose own To holds the mailbox it arrived in. A staff message only
+copied to that mailbox is our own message: no original sender is read from a
+header quoted in it, and it is routed by its own sender. A staff forward is
+routed by its proved original sender:
+the forwarded-message header in its body names it, and an e-mail it also
+carried as an attachment is then just an attachment. With several outside senders in the body, an attached original decides instead. With no such header,
+the e-mail staff attached is the original. A quoted sender header with a name
+but no address does not discard an outside address an earlier header proved.
+With no outside address before it, as when the first header has no address or
+only a staff one, the body proves no inline sender. A malformed
+sender address, or a sender matching both a direct identity and an
+intermediary, needs sorting ([principals](principals.md)). When a forwarded thread has several outside
+senders, each is checked against the direct Principal routes. Exactly one
+matching sender supplies the route, reply and current message; none or more
+than one matching sender needs sorting, including two senders of the same
+Principal. A thread with several senders and an intermediary match also
+needs sorting, including one that also has a direct match.
+
 ## What material becomes
 
 **Only images become Unidentified.** Image-only material that cannot be
@@ -393,7 +412,8 @@ At Case creation, on every route:
    nothing ([contacts-and-access](contacts-and-access.md)).
 2. **Repairer**: the repairer the instruction names, else the Introducer
    when it is a garage held as a Repairer, else the instruction's text;
-   there is no sender step.
+   there is no sender step. A repairer the instruction names is never replaced
+   by another garage, even when it is not in Contacts.
 
 Several matches or none leave it blank. New Cases only; no contact is ever
 created; staff can change the result. Sending rules read the contact, not
@@ -464,8 +484,9 @@ or completion evidence.
 - **Files**: standard Case custody and a Box folder with the request and its
   attachments; a failed custody job retries as any Case's does. A Triage
   made by Create case has no source.
-- **Editing**: each change is one action under the Triage edit scope
-  ([case-workspace](case-workspace.md)).
+- **Editing**: read-only until Edit, which holds the Triage edit scope
+  ([case-workspace](case-workspace.md#triage-vehicle-images-and-unidentified-scopes)).
+  A note needs none and leaves the Triage's version alone.
 - **Due**: a Triage with no finding is due the Triage target (Workflow
   configuration, whole days, default 1) after opening
   ([work-centre](work-centre.md)).
@@ -477,8 +498,9 @@ or completion evidence.
 ### The Triage Case page
 
 A Triage Case's page is its Case address, `/Cases/{id}`, headed by its `t.`
-Case/PO. It shows none of a Case's sections and has no Edit step: each
-action posts once.
+Case/PO. It shows none of a Case's sections. It opens read-only, and Edit,
+held as on any other Case, offers the changes below. Send chaser, Reply with
+finding, Open file, Add evidence, a note and Reopen need no Edit.
 
 | State | Next step | Other actions |
 | --- | --- | --- |
@@ -492,7 +514,8 @@ action posts once.
   send leaves them offered); Open file when the request did not come by
   e-mail; Assign while staff can be chosen; Link case, or Unlink case once
   linked, while the Triage is open and its linked Case can be read and is
-  not held under an edit lease. On the page a closed Triage is reopened
+  not held under an edit lease. A colleague who is editing is named in the
+  ribbon, with Ask to edit. On the page a closed Triage is reopened
   before it is unlinked.
 - **Record finding** takes Roadworthiness, Repair outcome and a reason. Its
   Complete Triage tick completes the Triage in the same post; its Reply with
@@ -500,7 +523,10 @@ action posts once.
   and opens the composer once the Triage completes. A repeated post replays
   both saves. With more than one active finding Record finding is withheld
   and the page names the reconciliation needed.
-- **Record correction** on a `Completed` Triage supersedes its finding.
+- **Record correction** on a `Completed` Triage supersedes its finding. It is
+  the one change Edit offers there. Saving it returns the Triage to
+  `FindingRecorded` and the edit carries on. A `Completed` Triage without one
+  finding to correct, and a `Cancelled` one, offer no Edit.
 - Complete asks no reason; Cancel Triage, Reopen, Link case and Unlink case
   each ask one.
 - **Assign** lists the staff who may be chosen, the signed-in person first
@@ -617,6 +643,8 @@ the destination is the staff decision, made first.
   declaration travels with every file and is read again at post; the same
   upload presented for another Case is refused. A replay keeps the Case and
   types first recorded.
+- On a phone Choose files comes first, and Clear and Upload stay above the bar
+  at the foot of the screen, as on an ordinary upload.
 - Each file row has its own type select; a file with no type chosen files as
   Other, and a photograph is an Image whatever was chosen
   ([documents](documents.md)).
@@ -747,7 +775,7 @@ disagree on a field.
 | Claimant name, circumstances, date of incident | From the instruction |
 | Inspection address | [contacts-and-access](contacts-and-access.md) |
 
-- The instruction date is the Received date: the Europe/London date the
+- The Instruction date is the Europe/London date the
   instruction was received, or the date staff created the Case. It is never
   read, typed or stated over the API; the export and the report print it.
 - A one-token QDOS vehicle description is read as the registration in any UK
@@ -786,7 +814,8 @@ The **Intake log** (Administration › Logs, Administrators only; the page is
 [administration](administration.md)'s) lists one row per received file with
 its outcome: Case created, Added to Case, Triage, Vehicle images, Unidentified,
 No Case Found, Could not be read, Closed, Processing failed, Allocation failed
-or OCR failed. Failed files counts the last three. Three technical actions,
+or OCR failed. A picture [split off](image-intake.md#image-intake-records) an
+e-mail has no row: the e-mail has. Failed files counts the last three. Three technical actions,
 each with a reason and offered only where it applies:
 
 - **Retry allocation** when the last allocation attempt failed and can be

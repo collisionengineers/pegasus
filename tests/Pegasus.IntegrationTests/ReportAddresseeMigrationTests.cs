@@ -40,9 +40,9 @@ public sealed class ReportAddresseeMigrationTests
                 Id = caseId, PrincipalId = principal.Id, SequenceLineageId = principal.SequenceLineageId,
                 Year = 2031, Sequence = 1, Reference = "QDOS31001", Type = "inspection",
                 InitialState = "Review", CustodyState = "Confirmed", CreatedAtUtc = DateTimeOffset.UtcNow,
-                Version = 1, ConcurrencyToken = Guid.NewGuid(),
-                Works = [new CaseWorkEntity { Id = caseId, CaseId = caseId, Kind = CaseWorkKinds.Primary, CreatedAtUtc = DateTimeOffset.UtcNow }]
+                Version = 1, ConcurrencyToken = Guid.NewGuid()
             });
+            await HistoricalCaseWorks.SaveWithPrimaryWorkAsync(context, caseId, DateTimeOffset.UtcNow);
             context.CaseAssessmentFields.AddRange(
                 new CaseAssessmentFieldEntity { WorkId = caseId, FieldPath = "report.fao_the_court", Value = "true", RecordedByKind = "Staff", RecordedBy = "test", RecordedAtUtc = DateTimeOffset.UtcNow },
                 new CaseAssessmentFieldEntity { WorkId = caseId, FieldPath = AssessmentVocabulary.AgreedFee, Value = "100", RecordedByKind = "Staff", RecordedBy = "test", RecordedAtUtc = DateTimeOffset.UtcNow });

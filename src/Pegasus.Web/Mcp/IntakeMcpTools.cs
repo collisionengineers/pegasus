@@ -45,7 +45,7 @@ internal sealed record IntakeToolDetail(
     string? CaseReference,
     string? ClassifiedCaseType,
     string? EstablishedPrincipalCode,
-    [property: Description("Whether the item proved one sender: true when it did, false when its route was evaluated and found none, and null when no sender step ran for it, so nothing is known about its sender.")] bool? HasEffectiveSender,
+    [property: Description("Whether the item proved one original sender: true when it did, false when its route was evaluated and found none, and null when no sender step ran for it, so nothing is known about its sender.")] bool? HasEffectiveSender,
     string? SenderDirectoryPrincipalCode,
     [property: Description("When the item has established no Principal and its sender belongs to several by the Contacts directory (its own and those it is a Claim Source for): exactly those Principals' codes, one of which accept takes as principalCode when the instruction says whose work it is. Empty otherwise.")]
     IReadOnlyList<string> SenderDirectoryPrincipalChoices,
@@ -153,6 +153,7 @@ internal sealed class IntakeMcpTools(
     ITriageQueries triages,
     StaffIntakeActions intakeActions,
     IImageIntakeStore imageIntakes,
+    Pegasus.Core.Workflow.IEditScopeLeases editScopes,
     TimeProvider timeProvider,
     AutomationMcpAuditor auditor)
 {
@@ -230,7 +231,7 @@ internal sealed class IntakeMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Submits one immutable intake source document (email, PDF, document, or image) into the durable intake queue on the automation channel. Content is base64; the decoded file is at most 100,000,000 bytes. The external receipt token is the durable source-occurrence identity: replaying the same token with identical content is a duplicate, and different content under the same token fails closed.")]
+    [Description("Submits one immutable intake source document (e-mail, PDF, document, or image) into the durable intake queue on the automation channel. Content is base64; the decoded file is at most 100,000,000 bytes. The external receipt token is the durable source-occurrence identity: replaying the same token with identical content is a duplicate, and different content under the same token fails closed.")]
     public async Task<IntakeSubmitToolResult> SubmitAsync(
         [Description("The leaf file name; path components are rejected.")] string fileName,
         [Description("The source media type.")] string mediaType,
@@ -310,7 +311,7 @@ internal sealed class IntakeMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Gets one received item as the Create case page reviews it: its version, processing decision, the Case it already belongs to, the classified case type, the Principal the item has established (establishedPrincipalCode: the draft's suggested Principal, else an accepted mail route's unless the instruction profile conflicts with it) or, when it has established none, the one active Principal Contact its sender belongs to by the Contacts directory (senderDirectoryPrincipalCode, a code to give accept as principalCode) or, when its sender belongs to several Principals by the directory (its own and those it is a Claim Source for), the codes of exactly those (senderDirectoryPrincipalChoices), one of which accept takes when the instruction says whose work it is and the e-mail carries that firm's own-work marker, whether the item proved a sender (hasEffectiveSender: true when it did, false when its route was evaluated and could establish no one sender, so none was matched against routes or Contacts, and null when no sender step ran for it), whether it is a website enquiry (websiteEnquiry: a private customer's, made a one-off Case with pegasus_case_create), the instruction draft and which identity-critical fields it still lacks, the allocation attempt (with attemptId and whether it can be retried), the inspection address: its state (Unresolved, Suggested, Accepted, Corrected or Supplied), the address extraction suggested with the fingerprint pegasus_intake_action resolve_inspection_address takes, and the settled value with the actor kind and subject that settled it; and the item's files (assetId, name, type, size and custody state; a Triage reply attaches Confirmed files by assetId).")]
+    [Description("Gets one received item as the Create case page reviews it: its version, processing decision, the Case it already belongs to, the classified case type, the Principal the item has established (establishedPrincipalCode: the draft's suggested Principal, else an accepted mail route's unless the instruction profile conflicts with it) or, when it has established none, the one active Principal Contact its sender belongs to by the Contacts directory (senderDirectoryPrincipalCode, a code to give accept as principalCode) or, when its sender belongs to several Principals by the directory (its own and those it is a Claim Source for), the codes of exactly those (senderDirectoryPrincipalChoices), one of which accept takes when the instruction says whose work it is and the e-mail carries that firm's own-work marker, whether the item proved a sender (hasEffectiveSender: true when it did, false when its route was evaluated and could establish no one original sender, so none was matched against routes or Contacts, and null when no sender step ran for it), whether it is a website enquiry (websiteEnquiry: a private customer's, made a one-off Case with pegasus_case_create), the instruction draft and which identity-critical fields it still lacks, the allocation attempt (with attemptId and whether it can be retried), the inspection address: its state (Unresolved, Suggested, Accepted, Corrected or Supplied), the address extraction suggested with the fingerprint pegasus_intake_action resolve_inspection_address takes, and the settled value with the actor kind and subject that settled it; and the item's files (assetId, name, type, size and custody state; a Triage reply attaches Confirmed files by assetId).")]
     public async Task<IntakeToolDetail> GetAsync(
         [Description(ReceiptIdDescription)] Guid receiptId,
         CancellationToken cancellationToken = default)
@@ -408,7 +409,7 @@ internal sealed class IntakeMcpTools(
         [Description("accept only: vehicle mileage.")] long? vehicleMileage = null,
         [Description("accept only: accident circumstances.")] string? accidentCircumstances = null,
         [Description("accept only: date of incident, yyyy-MM-dd.")] string? incidentDate = null,
-        [Description("accept only: the instruction's inspection date, yyyy-MM-dd; it is the Case's inspection deadline. The Case's Inspection date is the received date unless this differs from the date the item gave; a standalone Audit's is its original report's date where that is read.")] string? inspectionDate = null,
+        [Description("accept only: the instruction's inspection date, yyyy-MM-dd; it is the Case's inspection deadline. The Case's Inspection date is its Instruction date unless this differs from the date the item gave; a standalone Audit's is its original report's date where that is read.")] string? inspectionDate = null,
         [Description("allocate only: the allocation attemptId from pegasus_intake_get that failed and is being retried.")] Guid? expectedAttemptId = null,
         [Description("allocate: why the allocation is retried; register_images: why the images are registered under this registration; 1 to 500 characters.")] string? reason = null,
         [Description("resolve_inspection_address only: the address that corrects the suggestion, or is supplied where nothing was suggested, at most 1000 characters; omit to accept the suggestion.")] string? inspectionAddress = null,
@@ -751,7 +752,7 @@ internal sealed class IntakeMcpTools(
             principal,
             body is null
                 ? null
-                : MailBodyText.FreshBody(body));
+                : StaffForwardBodyCleaner.FreshBody(body, IntakeSearchProjection.IsStaffForward(receipt.MailRouteDecision)));
         switch (outcome)
         {
             case SenderPrincipalChoiceOutcome.NotOneOfTheSendersPrincipals:
@@ -837,6 +838,7 @@ internal sealed class IntakeMcpTools(
                 $"{string.Join(", ", missing)} is needed before this item can become a case.");
         }
 
+        await editScopes.RequireMaterialFreeAsync([receipt.Id], actor, cancellationToken);
         _ = await resolveIntake.ExecuteAsync(
             new(
                 receipt.Id,

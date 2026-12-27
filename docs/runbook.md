@@ -622,7 +622,7 @@ pull request.
 
 | Script | Run it after changing | What it shows |
 | --- | --- | --- |
-| `node scripts/Test-CasePageBrowser.mjs` | The Case page frame's jump, lazy-mount, scroll-spy or commit code, the Case alert check before Generate report and Send report, or pinned notes | Against a fixture Case page and scripted local answers, with the production `site.js` and `case-workspace.js`: where a section jump lands, which lazy sections it reads, which section link stays current, that report wording the Case refused is left out of later saves, and what the alert check does with its read: no alert, Go back, going on, a redraw, a failed or unanswered read, Tab inside it and a long alert's wrapping; and that a pin is said by its toast with Undo, where a keyboard press lands, that a double click unpins one note, Show more, and that Record chase opens from Actions and posts in place. Makes no request beyond its own local server; writes `artifacts/case-page/browser/` |
+| `node scripts/Test-CasePageBrowser.mjs` | The Case page frame's jump, lazy-mount, scroll-spy or commit code, the Case alert check before Generate report and Send report, or pinned notes | Against a fixture Case page and scripted local answers, with the production `site.js` and `case-workspace.js`: where a section jump lands, which lazy sections it reads, which section link stays current, that report wording the Case refused is left out of later saves, and what the alert check does with its read: no alert, Go back, going on, a redraw, a failed or unanswered read, Tab inside it and a long alert's wrapping; and that a pin is said by its toast with Undo, where a keyboard press lands, that a double click unpins one note, Show more, that Record chase opens from Actions and posts in place, and that Look up DVLA & MOT pressed straight from a changed registration waits for the question's answer. Makes no request beyond its own local server; writes `artifacts/case-page/browser/` |
 | `node scripts/Test-CaptureUploadBrowser.mjs` | Photo capture's upload queue or its Extras step | Against scripted local answers, with the production `capture.js`, `capture.css` and `shell.html`: that a file over 4 MiB goes in parts with the digest the commit checks, that a file the phone can no longer read says so and frees Send while an unreachable server keeps the signal sentence, and what Record and Choose open. Writes `artifacts/capture/browser/` with screenshots |
 | `node scripts/Test-GlassBrowser.mjs` | The Glass's window or return scripts | With local scripted responses and no provider request, the production workspace, Glass's window and return scripts. Writes `artifacts/issue-861/browser/` |
 | `node scripts/Test-CaseRefreshBrowser.mjs <base-url> <case-id> <triage-case-id>` | The Case page Refresh | Against a live run (`PEGASUS_USER` and `PEGASUS_PASSWORD` sign in where needed): a press the workspace intercepts leaves the control idle, so later presses work. It commits one cell with its own value, so it leaves one save on the Case. Writes `artifacts/case-refresh/browser/` |
@@ -818,9 +818,12 @@ the test instance use, and the grants they hold, are in
 2. Under a separately authorized tenant change, admit the Web and Worker
    identities to the mailbox's Exchange Application RBAC scope:
    - `Mail.Read` for both, for resolution and Inbox and Sent observation;
-   - `Mail.ReadWrite` for the Worker on every approved mailbox: it moves an
-     answered instruction and a ticked send's Case correspondence to Deleted
-     Items. Without it the move records `mailbox_not_permitted`;
+   - `Mail.ReadWrite` for the Worker on every approved mailbox, and on every
+     mailbox that forwards instructions to instructions@: it moves an answered
+     instruction and a ticked send's Case correspondence to Deleted Items (in
+     an Incoming mailbox the mail Pegasus retained, in a forwarding mailbox the
+     original of each forward, found by its Message-ID). Without it the move
+     records `mailbox_not_permitted`;
    - `Mail.ReadWrite` and `Mail.Send` for the Web on an Outgoing mailbox.
      Before releasing scheduled mail, the Worker also needs `Mail.Send`
      on each Outgoing mailbox. Verify both identities on existing mailboxes
@@ -1418,7 +1421,7 @@ running classifier to be `Resolved`.
 | `PEGASUS_WEB_ACTIVATION`, `PEGASUS_WORKER_ACTIVATION` | Fail-closed activation: `approved` creates the Web App, `approved-live-worker` turns the Worker's functions on. Default `disabled`. |
 | `PEGASUS_CLASSIFIER_ACTIVATION` | `approved` creates the classifier Function App (`infra/modules/classifier.bicep`). Default `disabled`. |
 | `ClassifierSweep__ContainerUri` | Derived by Bicep when the classifier is approved: the private request container in its storage account; it holds the request marker and the last-started scheduled sweep slot. The Web identity has Blob Data Contributor on the container; the classifier has Blob Data Owner on the account. |
-| `CLASSIFIER_TICK_CRON`, `CLASSIFIER_SWEEP_INTERVAL_MINUTES` | Classifier app settings derived by Bicep: `0 * * * * *` and `15`. Its timer checks for requests every minute and runs scheduled sweeps on quarter-hours. The old `CLASSIFIER_CRON` remains for the previous package during this release. |
+| `CLASSIFIER_TICK_CRON`, `CLASSIFIER_SWEEP_INTERVAL_MINUTES` | Classifier app settings derived by Bicep: `0 * * * * *` and `15`. Its timer checks for requests every minute and runs scheduled sweeps on quarter-hours. |
 | `PEGASUS_CLASSIFIER_DRY_RUN` | `true` makes every classifier tick log its proposals and change no mail; its run is still recorded. Default `false`. It changes only by a provision: `azd env set PEGASUS_CLASSIFIER_DRY_RUN true -e pegasus-prod`. |
 | `PEGASUS_ALERT_EMAIL` | The address alerts and budget notices go to. No default. |
 | `PEGASUS_ALERT_EMAIL_SECOND` | The second alert address, outside Exchange. Default empty, which adds no second receiver. |

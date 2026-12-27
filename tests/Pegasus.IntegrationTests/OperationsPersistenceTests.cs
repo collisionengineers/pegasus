@@ -196,6 +196,127 @@ public sealed class OperationsPersistenceTests
         Assert.Equal(0, (await health.GetIntakeDispatchHealthAsync(CancellationToken.None)).Failed);
     }
 
+    [Fact]
+    public async Task FailedIntakeCountKeepsTheLogCompositionAndDoesNotGrowStatements()
+    {
+        var counter = new SqlStatementCounter();
+        await using var database = await LocalDbTestDatabase.CreateAsync(
+            configureDatabase: options => options.AddInterceptors(counter));
+        var ids = await SeedRequestOperationsAsync(database);
+        var onCase = Guid.NewGuid();
+        var unlinked = Guid.NewGuid();
+        var retried = Guid.NewGuid();
+        var allocated = Guid.NewGuid();
+        var laterFailure = Guid.NewGuid();
+        var accepted = Guid.NewGuid();
+        await using (var context = await database.CreateContextAsync())
+        {
+            SeedFailedReceipt(context, onCase, "failed");
+            SeedFailedReceipt(context, unlinked, "failed");
+            SeedFailedReceipt(context, retried, "retry_scheduled");
+            SeedFailedReceipt(context, allocated, "failed");
+            SeedFailedReceipt(context, laterFailure, "failed");
+            SeedFailedReceipt(context, accepted, "failed");
+            context.CaseIntakeLinks.Add(new CaseIntakeLinkEntity
+            {
+                IntakeReceiptId = accepted, CaseId = ids.CaseId, CustodyWorkId = ids.RetryableFailureId,
+                LinkedAtUtc = FixedUtcNow, ActorKind = "Staff", ActorSubjectId = "operations-staff",
+                ActorRolesJson = "[]", Reason = "Accepted", OperationKey = $"operations-accept:{Guid.NewGuid():N}"
+            });
+            context.IntakeManualAssociations.AddRange(
+                Association(onCase, ids.CaseId, active: true),
+                Association(unlinked, ids.CaseId, active: false));
+            context.IntakeAllocationAttempts.AddRange(
+                Allocation(allocated, ids.CaseId, 1, "succeeded"),
+                Allocation(laterFailure, ids.CaseId, 1, "succeeded"),
+                Allocation(laterFailure, null, 2, "failed"),
+                Allocation(unlinked, ids.CaseId, 1, "succeeded"));
+            await context.SaveChangesAsync();
+        }
+
+        await using var scope = database.CreateAsyncScope();
+        var health = scope.ServiceProvider.GetRequiredService<IServiceHealthQueries>();
+        counter.Reset();
+        Assert.Equal(2, (await health.GetIntakeDispatchHealthAsync(CancellationToken.None)).Failed);
+        var initial = counter.Count;
+
+        await using (var context = await database.CreateContextAsync())
+        {
+            for (var i = 0; i < 20; i++)
+            {
+                var id = Guid.NewGuid();
+                SeedFailedReceipt(context, id, "failed");
+                context.IntakeManualAssociations.Add(Association(id, ids.CaseId, active: true));
+            }
+            await context.SaveChangesAsync();
+        }
+        counter.Reset();
+        Assert.Equal(2, (await health.GetIntakeDispatchHealthAsync(CancellationToken.None)).Failed);
+        var withTwenty = counter.Count;
+
+        await using (var context = await database.CreateContextAsync())
+        {
+            for (var i = 0; i < 20; i++)
+            {
+                var id = Guid.NewGuid();
+                SeedFailedReceipt(context, id, "failed");
+                context.IntakeManualAssociations.Add(Association(id, ids.CaseId, active: true));
+            }
+            await context.SaveChangesAsync();
+        }
+        counter.Reset();
+        Assert.Equal(2, (await health.GetIntakeDispatchHealthAsync(CancellationToken.None)).Failed);
+        Assert.True(initial > 0);
+        Assert.Equal(initial, withTwenty);
+        Assert.Equal(withTwenty, counter.Count);
+        var countRead = Assert.Single(counter.Reads, read =>
+            read.CommandText.Contains("[IntakeReceipts]", StringComparison.Ordinal));
+        Assert.Equal(1, countRead.Rows);
+    }
+
+    private static void SeedFailedReceipt(PegasusDbContext context, Guid receiptId, string state)
+    {
+        var stagedId = Guid.NewGuid();
+        context.IntakeReceipts.Add(Receipt(receiptId, "manual_upload", "failed-file.pdf", FixedUtcNow));
+        context.IntakeStagedReceipts.Add(new IntakeStagedReceiptEntity
+        {
+            Id = stagedId,
+            SourceFileName = "failed-file.pdf",
+            MediaType = "application/pdf",
+            SourceLength = 1,
+            SourceHash = new string('2', 64),
+            SourceChannel = "manual_upload",
+            ExternalReceiptToken = $"operations:{stagedId:N}",
+            ReceivedAtUtc = FixedUtcNow,
+            Actor = "worker",
+            StorageKey = $"staged/{stagedId:N}",
+            StagedAtUtc = FixedUtcNow,
+            WorkItem = new IntakeWorkItemEntity
+            {
+                Id = Guid.NewGuid(), StagedReceiptId = stagedId,
+                OperationKey = $"operations-intake:{stagedId:N}", State = state,
+                AttemptCount = 1, DueAtUtc = FixedUtcNow, ProcessedReceiptId = receiptId,
+                FailureCode = "intake_processing_failure"
+            }
+        });
+    }
+
+    private static IntakeManualAssociationEntity Association(Guid receiptId, Guid caseId, bool active) => new()
+    {
+        IntakeReceiptId = receiptId, CaseId = caseId, IsActive = active, Version = 0,
+        LinkedAtUtc = FixedUtcNow, ActorKind = "Staff", ActorSubjectId = "operations-staff",
+        ActorRolesJson = "[]", Reason = "Linked by hand.", LastOperationKey = $"operations-link:{Guid.NewGuid():N}"
+    };
+
+    private static IntakeAllocationAttemptEntity Allocation(Guid receiptId, Guid? caseId, int number, string status) => new()
+    {
+        Id = Guid.NewGuid(), IntakeReceiptId = receiptId, AttemptNumber = number,
+        Kind = "automatic", Status = status, PrincipalCode = "OPS", ActorKind = "Staff",
+        ActorSubjectId = "operations-staff", ActorRolesJson = "[]",
+        OperationKey = $"operations-allocation:{Guid.NewGuid():N}", CommandHash = new string('a', 64),
+        Reason = "Operations test", StartedAtUtc = FixedUtcNow, CaseId = caseId
+    };
+
     private static async Task<Guid> SeedAnotherCaseAsync(LocalDbTestDatabase database, Guid beside)
     {
         await using var context = await database.CreateContextAsync();

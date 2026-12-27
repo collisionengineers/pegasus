@@ -9,7 +9,7 @@ internal static class WorkMileageSentBoundary
     internal static async Task<bool> HasSentReportAsync(
         PegasusDbContext context, Guid caseId, Guid workId, CancellationToken cancellationToken)
     {
-        var pastWorkSent = await context.CaseWorks.AnyAsync(
+        var pastWorkSent = await context.ActiveCaseWorks.AnyAsync(
             item => item.Id == workId && item.ReportSentEvidenceId != null, cancellationToken);
         if (pastWorkSent || await context.CaseDeclaredReportSends.AnyAsync(
                 item => item.WorkId == workId && item.UndoneAtUtc == null,

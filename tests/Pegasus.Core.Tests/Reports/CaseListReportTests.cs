@@ -39,7 +39,7 @@ public sealed class CaseListReportTests
         var columns = CaseListColumns.Resolve(["case.received", "case.created"]);
         Assert.Collection(columns,
             column => { Assert.Equal("case.created", column.Key); Assert.Equal("Created date", column.Title); Assert.Equal(WorkbookColumnKind.Date, column.Kind); },
-            column => { Assert.Equal("case.received", column.Key); Assert.Equal("Instructed date", column.Title); Assert.Equal(WorkbookColumnKind.Date, column.Kind); });
+            column => { Assert.Equal("case.received", column.Key); Assert.Equal("Instruction date", column.Title); Assert.Equal(WorkbookColumnKind.Date, column.Kind); });
         var row = Assert.Single(await RowsAsync(Record(CaseType.Inspection) with
         {
             CreatedDate = new DateOnly(2026, 9, 1), ReceivedDate = new DateOnly(2026, 9, 8)
@@ -488,7 +488,7 @@ public sealed class CaseListReportTests
 
         var csv = WorkbookSheetCsv.Write(sheet);
         Assert.Equal(
-            "Case/PO,Report,Instructed date,Claimant name,Agreed fee,Engineer's Value,Images\r\n"
+            "Case/PO,Report,Instruction date,Claimant name,Agreed fee,Engineer's Value,Images\r\n"
             + "QDOS26001,Inspection,2026-09-01,\"'=HYPERLINK(\"\"x\"\")\",180.00,1250.50,0\r\n"
             + "QDOS26001,Audit,2026-09-01,,95.00,,N/A\r\n",
             csv);

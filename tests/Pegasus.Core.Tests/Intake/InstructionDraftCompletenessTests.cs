@@ -134,7 +134,7 @@ public sealed class InstructionDraftCompletenessTests
         Assert.Equal(["Claimant name", "Claim number"], InstructionDraftCompleteness.MissingClaimFieldNames(empty));
     }
 
-    /// <summary>The Case's Received date is its instruction date (operator, 24 September 2026), so no profile reads one, and a label kept only as a boundary is never a field with a role.</summary>
+    /// <summary>The Case's Instruction date is the day it was received (operator, 24 September 2026), so no profile reads one, and a label kept only as a boundary is never a field with a role.</summary>
     [Fact]
     public void NoInstructionProfileReadsAnInstructionDate()
     {

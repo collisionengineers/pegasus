@@ -377,7 +377,8 @@ internal sealed partial class EfQueuedCustodyProcessor(
     /// await one, so its role is given here with every other attachment's.
     /// Every other attachment is an Instruction unless what it prints gives
     /// it another type (<see cref="IntakeAttachmentTypePolicy"/>), read from
-    /// the text intake kept for it when it read the e-mail; a video or an
+    /// the text intake kept for it when it read the e-mail, or for vMobility's
+    /// scanned Collection note from its file name; a video or an
     /// archive prints nothing and is Other. On an Audit of an original
     /// engineer's report, a recognised third-party report is Other, never an
     /// Instruction (<see cref="RecognisedReportsAsync"/>): the
@@ -418,11 +419,20 @@ internal sealed partial class EfQueuedCustodyProcessor(
             .Where(document => document.IntakeReceiptId == receiptId && document.AttachmentOrdinal != null)
             .Select(document => new { document.SourceLabel, document.Text })
             .ToListAsync(cancellationToken);
-        var filingTypes = attachmentTexts
+        var textBySource = attachmentTexts
             .GroupBy(document => document.SourceLabel, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.First().Text, StringComparer.Ordinal);
+        var filingTypes = attachments
+            .GroupBy(attachment => attachment.SourceLabel, StringComparer.Ordinal)
             .ToDictionary(
                 group => group.Key,
-                group => IntakeAttachmentTypePolicy.FilingType(group.First().Text),
+                group =>
+                {
+                    var text = textBySource.GetValueOrDefault(group.Key);
+                    return IntakeAttachmentTypePolicy.FilingType(text)
+                        ?? IntakeAttachmentTypePolicy.ScannedFilingType(
+                            text, group.First().FileName, textBySource.Values);
+                },
                 StringComparer.Ordinal);
         retained.AddRange(await RetainTogetherAsync(
             attachments,
@@ -869,6 +879,11 @@ internal sealed partial class EfQueuedCustodyProcessor(
         var caseEntity = await context.Cases
             .AsNoTracking()
             .SingleAsync(value => value.Id == caseId, cancellationToken);
+        // The Case owns one later Audit folder, even between Undo and
+        // Create. Its own pending operation can finish during that gap.
+        var auditReference = workKind == ExternalWorkKinds.CreateAuditReferenceCustody
+            ? CaseReferenceFormat.AuditReport(caseEntity.Reference)
+            : caseEntity.AuditReference;
         if (caseEntity.OriginIntakeReceiptId is null)
         {
             return new(
@@ -876,7 +891,7 @@ internal sealed partial class EfQueuedCustodyProcessor(
                 caseEntity.Id,
                 caseEntity.Type,
                 caseEntity.Reference,
-                caseEntity.AuditReference,
+                auditReference,
                 null,
                 null,
                 null,
@@ -930,7 +945,7 @@ internal sealed partial class EfQueuedCustodyProcessor(
             caseEntity.Id,
             caseEntity.Type,
             caseEntity.Reference,
-            caseEntity.AuditReference,
+            auditReference,
             receipt.Id,
             receipt.SourceFileName,
             receipt.MediaType,
@@ -1185,12 +1200,6 @@ internal sealed partial class EfQueuedCustodyProcessor(
         var workflow = await context.CaseWorkflows
             .SingleAsync(value => value.CaseId == work.CaseId, cancellationToken);
         CaseMutationGuard.RequireMutable(workflow);
-        if (string.IsNullOrWhiteSpace(caseEntity.AuditReference))
-        {
-            throw new InvalidDataException(
-                "The later Audit custody operation has no immutable Audit identity.");
-        }
-
         // The folder is not a workflow fact: whoever is editing the Audit keeps
         // their lease and version, as a Case note leaves them.
         // The Audit can find an existing Case folder by name before the Case
@@ -1304,7 +1313,8 @@ internal sealed partial class EfQueuedCustodyProcessor(
             intake.ImageIntakeReference,
             operationKey,
             caseRootCreationToken,
-            assets);
+            assets,
+            await LoadSplitMovesAsync(context, intake.Id, [.. assets.Select(asset => asset.AssetId)], cancellationToken));
     }
 
     private static async Task<ImageMergePayload> LoadImageMergePayloadAsync(
@@ -1487,8 +1497,10 @@ internal sealed partial class EfQueuedCustodyProcessor(
             leaseGuard,
             cancellationToken);
         await leaseGuard.RequireCurrentAsync(cancellationToken);
+        var moved = await MoveSplitAssetsAsync(payload, root, leaseGuard, cancellationToken);
+        var movedIds = moved.Select(item => item.AssetId).ToHashSet();
         var retained = await RetainTogetherAsync(
-            payload.Assets,
+            payload.Assets.Where(asset => !movedIds.Contains(asset.AssetId)).ToArray(),
             leaseGuard,
             async (asset, index, token) =>
             {
@@ -1509,7 +1521,7 @@ internal sealed partial class EfQueuedCustodyProcessor(
                 return (AssetId: asset.AssetId, Version: version);
             },
             cancellationToken);
-        await CompleteImageCreateAsync(workId, leaseToken, root, retained, cancellationToken);
+        await CompleteImageCreateAsync(workId, leaseToken, root, [.. moved, .. retained], cancellationToken);
     }
 
     /// <summary>
@@ -2229,7 +2241,8 @@ internal sealed partial class EfQueuedCustodyProcessor(
         string ImageReference,
         string OperationKey,
         string? CaseRootCreationToken,
-        IReadOnlyList<ImageAssetPayload> Assets) : CustodyWorkPayload;
+        IReadOnlyList<ImageAssetPayload> Assets,
+        IReadOnlyList<SplitMove> SplitMoves) : CustodyWorkPayload;
 
     private sealed record ImageAssetPayload(
         Guid IntakeReceiptId,

@@ -82,7 +82,12 @@ public static class InstructionEvidenceImages
         return Ordered(assets).DistinctBy(asset => asset.ContentHash, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
-    /// <summary>Filing needs the same order with each repeated arrival still identifiable.</summary>
+    /// <summary>
+    /// Filing needs the same order with each repeated arrival still identifiable.
+    /// A received file that is itself the image comes first. Only a picture
+    /// split off an e-mail has other copies beside it, and it is the copy whose
+    /// file is stored.
+    /// </summary>
     public static IEnumerable<IntakeAssetRecord> Ordered(IEnumerable<IntakeAssetRecord> assets)
     {
         ArgumentNullException.ThrowIfNull(assets);
@@ -90,8 +95,8 @@ public static class InstructionEvidenceImages
             .Where(asset => IsImage(asset.MediaType))
             .OrderBy(asset => asset.Kind switch
             {
-                IntakeAssetKind.Attachment => 0,
-                IntakeAssetKind.Source => 1,
+                IntakeAssetKind.Source => 0,
+                IntakeAssetKind.Attachment => 1,
                 _ => 2
             })
             .ThenBy(asset => asset.FileName, StringComparer.OrdinalIgnoreCase)

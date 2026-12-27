@@ -557,26 +557,27 @@ public sealed class DesktopConnectorIngressTests
         }
 
         var current = version;
-        foreach (var note in new[] { "First from Desktop.", "Second from Desktop." })
+        foreach (var (action, assigneeId) in new (string, string?)[] { ("Assign", person.SubjectId), ("Unassign", null) })
         {
-            using var noted = await PostMcpAsync(desktop, token, ToolCallPayload(4, "pegasus_triage_note_add", new
+            using var written = await PostMcpAsync(desktop, token, ToolCallPayload(4, "pegasus_triage_assign", new
             {
                 caseId = triageId,
                 expectedVersion = current,
-                note,
+                action,
+                assigneeId,
                 editLeaseToken = personsToken,
                 operationKey = "mcp:" + Guid.NewGuid().ToString("N")
             }));
-            current = (await ReadStructuredContentAsync(noted))
+            current = (await ReadStructuredContentAsync(written))
                 .GetProperty("detail").GetProperty("record").GetProperty("version").GetInt64();
         }
 
-        Assert.True(current > version, "Desktop's notes must move the Triage version.");
+        Assert.True(current > version, "Desktop's writes must move the Triage version.");
         await using (var scope = host.Services.CreateAsyncScope())
         {
             await Assert.ThrowsAsync<TriageVersionConflictException>(() =>
-                scope.ServiceProvider.GetRequiredService<AddTriageNote>().ExecuteAsync(
-                    new(triageId, version, person, "browser-desktop-scope-stale", "From the version read before.")
+                scope.ServiceProvider.GetRequiredService<IAwaitTriageInformation>().ExecuteAsync(
+                    new(triageId, version, person, "browser-desktop-scope-stale")
                     {
                         EditLeaseToken = personsToken
                     },
@@ -606,11 +607,11 @@ public sealed class DesktopConnectorIngressTests
 
     /// <summary>
     /// A Desktop begin never widens what it asked for: on a Triage scope a colleague holds it is
-    /// refused unless it asks to take over, and asking still works; its own held scope is handed
-    /// back with the same token and nothing recorded.
+    /// refused unless it asks for it, and then it waits for the colleague's answer, as for a
+    /// Case; its own held scope is handed back with the same token and nothing recorded.
     /// </summary>
     [Fact]
-    public async Task ADesktopBeginOnAColleaguesTriageScopeIsRefusedUntilItAsksToTakeOver()
+    public async Task ADesktopBeginOnAColleaguesTriageScopeIsRefusedUntilTheColleagueHandsItOver()
     {
         using var factory = new IntakeWebApplicationFactory("Development", true);
         using var host = WithDesktopSignIn(factory);
@@ -630,18 +631,18 @@ public sealed class DesktopConnectorIngressTests
             version = item.GetProperty("version").GetInt64();
         }
 
+        var colleague = ActionActor.Staff(colleagueId, [StaffRole.User]);
         string colleagueToken;
         await using (var scope = host.Services.CreateAsyncScope())
         {
             var held = await scope.ServiceProvider.GetRequiredService<IEditScopeLeases>().ClaimAsync(
-                new(EditScopeKind.Triage, triageId, version, ActionActor.Staff(colleagueId, [StaffRole.User]), "colleague-scope"),
+                new(EditScopeKind.Triage, triageId, version, colleague, "colleague-scope"),
                 CancellationToken.None);
             colleagueToken = held.Token;
         }
 
-        async Task<System.Text.Json.JsonElement> BeginAsync(int rpcId, bool takeOver)
-        {
-            using var response = await PostMcpAsync(desktop, token, ToolCallPayload(rpcId, "pegasus_edit_begin", new
+        Task<HttpResponseMessage> BeginAsync(int rpcId, bool takeOver) =>
+            PostMcpAsync(desktop, token, ToolCallPayload(rpcId, "pegasus_edit_begin", new
             {
                 recordKind = "Triage",
                 recordId = triageId,
@@ -649,8 +650,9 @@ public sealed class DesktopConnectorIngressTests
                 takeOver,
                 operationKey = "mcp:desktop-asker-" + rpcId
             }));
-            return (await ReadStructuredContentAsync(response)).Clone();
-        }
+
+        async Task<string> TokenAsync(HttpResponseMessage response) =>
+            (await ReadStructuredContentAsync(response)).GetProperty("editLeaseToken").GetString()!;
 
         using (var refused = await PostMcpAsync(desktop, token, ToolCallPayload(2, "pegasus_edit_begin", new
         {
@@ -663,13 +665,25 @@ public sealed class DesktopConnectorIngressTests
             Assert.Contains("currently being edited", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
         }
 
-        var taken = (await BeginAsync(3, takeOver: true)).GetProperty("editLeaseToken").GetString()!;
+        var asking = BeginAsync(3, takeOver: true);
+        var request = await RecordEditTestDriver.WaitForPendingRequestAsync(
+            host, EditScopeKind.Triage, triageId, colleague, asking);
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<IEditScopeRequests>().AnswerRequestAsync(
+                new(EditScopeKind.Triage, triageId, colleague, request.Id,
+                    CaseEditRequestAnswer.Accepted, colleagueToken),
+                CancellationToken.None);
+        }
+        using var handed = await asking;
+        var taken = await TokenAsync(handed);
         Assert.NotEqual(colleagueToken, taken);
         Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
             $"SELECT COUNT(*) FROM TriageHistory WHERE TriageCaseId = '{triageId:D}' AND EventType = N'edit_lease_taken_over'"));
 
         // Their own scope now: a begin that does not ask to take over is handed it back, nothing recorded.
-        Assert.Equal(taken, (await BeginAsync(4, takeOver: false)).GetProperty("editLeaseToken").GetString());
+        using var resumed = await BeginAsync(4, takeOver: false);
+        Assert.Equal(taken, await TokenAsync(resumed));
         Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
             $"SELECT COUNT(*) FROM TriageHistory WHERE TriageCaseId = '{triageId:D}' AND EventType = N'edit_lease_taken_over'"));
     }

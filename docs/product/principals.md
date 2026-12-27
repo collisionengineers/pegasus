@@ -192,7 +192,7 @@ API."
 | ALL | ac-solicitors.co.uk | PHOUSE | parkhouseassist.com, parkhousebodyshop.com |
 | ALS | autologistic.co.uk | PW | porterwoodlaw.co.uk |
 | AMS | amssolicitors.co.uk | QCL | qc-law.co.uk |
-| AX | ax-uk.com | QDOS | qdosassist.co.uk, qdoslaw.co.uk, qdosassists.co.uk |
+| AX | ax-uk.com, accidentexchange.com | QDOS | qdosassist.co.uk, qdoslaw.co.uk, qdosassists.co.uk |
 | BC | bakercoleman.co.uk | RC | reesclayton.co.uk |
 | BLACK | blackstone-legal.co.uk | RJS | robertjameslaw.co.uk |
 | CW | countrywidevehicles.com | RL | regentlaw.co.uk |
@@ -209,8 +209,15 @@ API."
 - A domain matches only by exact, whole-domain equality, ignoring capitals.
   An identity containing `@` is one mailbox, never its domain. No suffix or
   subdomain widening, ever.
-- The sender is the one transport sender. A malformed
-  sender fails closed.
+- The sender is the effective sender: the one transport sender, or for a
+  Collision Engineers staff forward its proved external original sender
+  ([intake](intake.md)). A forwarded thread with several outside senders
+  routes when exactly one sender matches a direct Principal route; two matching
+  senders, even on the same Principal, remain for staff to sort. A thread
+  with several senders and any other sender matching an intermediary route
+  remains for staff to sort. An intermediary-only match also remains for
+  staff to sort. A malformed
+  sender or an unproved forward also fails closed.
 - An accepted sender on its own classifies and allocates nothing.
 - Branding never makes a Principal: HD UK Network letters on the YML mailbox
   are YML's, with HD UK Network recorded as the document issuer.
@@ -258,7 +265,9 @@ API."
 - SWADE is an inactive Principal and also a Claim Source linked to FRZ;
   existing SWADE Cases keep SWADE as their Principal.
 - CAN and HVL instruct andrew@, HALO and NORTHONE ben@, and WATERMANS andrew@,
-  engineers@ or desk@.
+  engineers@ or desk@. Staff forward these instructions to engineers@, which
+  stays an accepted practice. The report on a staff-forwarded instruction goes
+  To its original sender, so none of them has a Send to rule.
 
 ## Reading an instruction
 
@@ -275,7 +284,8 @@ the first evaluation and reused on every replay.
   document that names another assessor's report (Connexus Vehicle Assessors,
   Exclusive Vehicle Assessors), so a separate report never disqualifies or
   impersonates an instruction.
-- Nested messages and quoted history are not current.
+- A proved forwarded original stays current; nested messages and quoted
+  history do not.
 - No profile, a conflicting one or two profiles fail closed. There is no
   score, priority or tie-break.
 - Automatic extraction for any Principal but QDOS needs exactly one profile
@@ -350,7 +360,7 @@ are absent.
 - **Davison Flynn Duke (DFD).** The form is read by its field names: the
   incident date is Text16 (Text7 on the earlier template); Additional
   information is Text15 alone; Text17 is the date instructed and only ends
-  the field before it (the Case's Received date is its instruction date);
+  the field before it (the Case's Instruction date is the day it was received);
   "(Below is optional)" is a boundary, not a value. Its "Claim source" field
   names the Claim Source. Its "Vehicle location" is the inspection address;
   a location that is only a contact's name takes that contact's address
@@ -604,7 +614,7 @@ the operative report-sending SOP; the supplied SOP files are evidence. These
 facts are fixed for particular Principals:
 
 - **AX.** Send to engineersreports@ax-uk.com and
-  engineersinspections@ax-uk.com. If the Repairer is Easdons Bodyshop and the
+  engineersinspections@ax-uk.com. If the Repairer is Easdons Bodyshop, or the
   Claim Source is Guardian Accident Claims or James Claims, Paul Mandy is taken
   off the Cc.
 - **OAK, ALS and AX.** Paul Mandy (p.mandy@oakwoodscotland.co.uk) is copied on

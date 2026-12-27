@@ -3,6 +3,7 @@ using System.Text;
 namespace Pegasus.Core.Intake;
 
 /// <summary>One message of a conversation that Pegasus keeps, as the conversation policy reads it.</summary>
+/// <param name="EffectiveSenderAddress">The route's effective sender; for a staff forward, the original sender.</param>
 /// <param name="Body">The cleaned whole body.</param>
 /// <param name="HasHtmlBody">Whether the kept original has an HTML part; null when not known.</param>
 /// <param name="SourceSha256">The kept original's content hash, as stored.</param>
@@ -11,6 +12,7 @@ public sealed record KeptConversationMessage(
     RetainedMailDirection Direction,
     string? SenderDisplayName,
     string? SenderAddress,
+    string? EffectiveSenderAddress,
     IReadOnlyList<string> ToAddresses,
     IReadOnlyList<string> CcAddresses,
     DateTimeOffset ReceivedAtUtc,
@@ -111,17 +113,37 @@ public static class RetainedMailConversationPolicy
         KeptConversationMessage message)
     {
         var split = QuotedMailSplitter.Split(message.Body ?? string.Empty);
-        return (Kept(message, split.OwnText), split.Quoted);
+        var isStaffForward = !string.IsNullOrWhiteSpace(message.EffectiveSenderAddress)
+            && !string.Equals(message.EffectiveSenderAddress, message.SenderAddress, StringComparison.OrdinalIgnoreCase);
+        if (isStaffForward && split.Quoted.Count > 0 && string.IsNullOrWhiteSpace(split.OwnText))
+        {
+            // The forward carries nothing of its own: the row is the message
+            // it forwards, and what that message quotes is the chain.
+            var forwarded = split.Quoted[0];
+            return (
+                Kept(message, forwarded.SenderName, message.EffectiveSenderAddress, message.SenderAddress, forwarded.Text),
+                split.Quoted.Skip(1).ToArray());
+        }
+
+        return isStaffForward
+            ? (Kept(message, null, message.EffectiveSenderAddress, message.SenderAddress, split.OwnText), split.Quoted)
+            : (Kept(message, message.SenderDisplayName, message.SenderAddress, null, split.OwnText), split.Quoted);
     }
 
-    private static RetainedMailConversationMessage Kept(KeptConversationMessage message, string text)
+    private static RetainedMailConversationMessage Kept(
+        KeptConversationMessage message,
+        string? senderDisplayName,
+        string? senderAddress,
+        string? forwardedByAddress,
+        string text)
     {
         var offersAsSent = OffersAsSent(message);
         return new(
             message.Id,
             message.Direction,
-            message.SenderDisplayName,
-            message.SenderAddress,
+            senderDisplayName,
+            senderAddress,
+            forwardedByAddress,
             message.ToAddresses ?? [],
             message.CcAddresses ?? [],
             message.ReceivedAtUtc,
@@ -151,6 +173,7 @@ public static class RetainedMailConversationPolicy
         RetainedMailDirection.Quoted,
         message.SenderName,
         message.SenderAddress,
+        null,
         message.ToAddresses,
         message.CcAddresses,
         null,

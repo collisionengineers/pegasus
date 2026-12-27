@@ -20,9 +20,11 @@ public sealed record EstablishedRepairer(ContactChoice Repairer, InstructionRevi
 /// compared as the Claim Source fill compares names
 /// (<see cref="NamedInText.NameKey"/>). Otherwise the instruction's text: the
 /// one active Repairer linked to the Case's Principal that its subject, body
-/// or attachment text names, ignoring capitals and spaces. Two or more
-/// matches, or none, establish nothing, and a name that is not a Repairer
-/// never becomes one.
+/// or attachment text names, ignoring capitals and spaces. A repairer the
+/// instruction names always wins, in Contacts or not (operator, 24 December
+/// 2026): the introducer or the text then only answers when it names that same
+/// repairer, compared by name key. Two or more matches, or none, establish
+/// nothing, and a name that is not a Repairer never becomes one.
 /// </summary>
 public static class EstablishedIntakeRepairer
 {
@@ -65,6 +67,7 @@ public static class EstablishedIntakeRepairer
         string? instructionText = null)
     {
         ArgumentNullException.ThrowIfNull(activeRepairers);
+        string? namedKey = null;
         if (NamedIn(fields) is { } field)
         {
             var name = field.SuggestedValue!.Trim();
@@ -76,6 +79,8 @@ public static class EstablishedIntakeRepairer
             {
                 return new(named[0], field);
             }
+
+            namedKey = NamedInText.NameKey(name);
         }
 
         // An introducer that is a garage held as a Repairer is the Case's
@@ -87,7 +92,7 @@ public static class EstablishedIntakeRepairer
                 .Where(repairer => string.Equals(NamedInText.NameKey(repairer.Name), introduced, StringComparison.Ordinal))
                 .Take(2)
                 .ToArray();
-            if (named.Length == 1)
+            if (named.Length == 1 && IsTheNamedOne(named[0]))
             {
                 return new(named[0], introducer);
             }
@@ -95,8 +100,13 @@ public static class EstablishedIntakeRepairer
 
         return NamedInText.LinkedContact(
                 instructionText, casePrincipalCode, activeRepairers, NamedInText.Compact) is { } mentioned
+            && IsTheNamedOne(mentioned)
             ? new(mentioned, null)
             : null;
+
+        bool IsTheNamedOne(ContactChoice repairer) =>
+            namedKey is null
+            || string.Equals(NamedInText.NameKey(repairer.Name), namedKey, StringComparison.Ordinal);
     }
 
     /// <summary>

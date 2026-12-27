@@ -1835,23 +1835,33 @@ public sealed class ImageIntakePersistenceTests
         // Case has it.
         var photographId = Assert.Single(await queries.ListImagesAsync(
             registered.Record.Id, CancellationToken.None)).AssetId!.Value;
-        await services.GetRequiredService<ISavePreCaseImageCrop>().ExecuteAsync(
-            new(
-                photographId,
-                0,
-                CaseAssetRotation.Clockwise90,
-                new CaseAssetCrop(0.1m, 0.2m, 0.5m, 0.6m),
-                StaffActor(),
-                $"triage-record-crop:{Guid.NewGuid():N}"),
-            CancellationToken.None);
-        await services.GetRequiredService<ITagPreCaseImage>().ExecuteAsync(
-            new(
-                photographId,
-                ImageTagVocabulary.OverviewId,
-                true,
-                StaffActor(),
-                $"triage-record-tag:{Guid.NewGuid():N}"),
-            CancellationToken.None);
+        await RecordEditTestDriver.EditOnceAsync(
+            services, EditScopeKind.ImageIntake, registered.Record.Id, StaffActor(),
+            token => services.GetRequiredService<ISavePreCaseImageCrop>().ExecuteAsync(
+                new(
+                    photographId,
+                    0,
+                    CaseAssetRotation.Clockwise90,
+                    new CaseAssetCrop(0.1m, 0.2m, 0.5m, 0.6m),
+                    StaffActor(),
+                    $"triage-record-crop:{Guid.NewGuid():N}")
+                {
+                    EditLeaseToken = token
+                },
+                CancellationToken.None));
+        await RecordEditTestDriver.EditOnceAsync(
+            services, EditScopeKind.ImageIntake, registered.Record.Id, StaffActor(),
+            token => services.GetRequiredService<ITagPreCaseImage>().ExecuteAsync(
+                new(
+                    photographId,
+                    ImageTagVocabulary.OverviewId,
+                    true,
+                    StaffActor(),
+                    $"triage-record-tag:{Guid.NewGuid():N}")
+                {
+                    EditLeaseToken = token
+                },
+                CancellationToken.None));
 
         var triageScope = await services.GetRequiredService<IEditScopeLeases>().ClaimAsync(
             new(EditScopeKind.Triage, triage.CaseId, 0, StaffActor(), "link-images-triage-edit"),
@@ -2091,9 +2101,14 @@ public sealed class ImageIntakePersistenceTests
             services, ExternalWorkKinds.CreateImageCaseCustody, imageIntakeId: registered!.Record.Id);
         var photographId = Assert.Single(await queries.ListImagesAsync(
             registered.Record.Id, CancellationToken.None)).AssetId!.Value;
-        await services.GetRequiredService<ITagPreCaseImage>().ExecuteAsync(
-            new(photographId, ImageTagVocabulary.OverviewId, true, StaffActor(), $"chain-tag:{Guid.NewGuid():N}"),
-            CancellationToken.None);
+        await RecordEditTestDriver.EditOnceAsync(
+            services, EditScopeKind.ImageIntake, registered.Record.Id, StaffActor(),
+            token => services.GetRequiredService<ITagPreCaseImage>().ExecuteAsync(
+                new(photographId, ImageTagVocabulary.OverviewId, true, StaffActor(), $"chain-tag:{Guid.NewGuid():N}")
+                {
+                    EditLeaseToken = token
+                },
+                CancellationToken.None));
 
         // A manually uploaded record pairs by itself only with a Case created
         // after it registered, so the Triage Case is created a minute
@@ -3482,7 +3497,8 @@ public sealed class ImageIntakePersistenceTests
             },
             CancellationToken.None);
         Assert.Equal(principalId, saved.PrincipalId);
-        await Assert.ThrowsAsync<EditScopeExpiredException>(() => store.SetPrincipalAsync(
+        // The save kept the colleague's scope, so the earlier token is refused by it.
+        await Assert.ThrowsAsync<EditScopeConflictException>(() => store.SetPrincipalAsync(
             new(detail.Record.Id, null, owner, saved.LifecycleVersion)
             {
                 EditLeaseToken = lease.Token
@@ -3661,7 +3677,7 @@ public sealed class ImageIntakePersistenceTests
 
     /// <summary>
     /// Nobody is asked for a free scope or one the Automation Actor holds: the first is free to
-    /// claim and the second is taken by staff at once. A Triage Case's scope takes no requests.
+    /// claim and the second is taken by staff at once.
     /// </summary>
     [Fact]
     public async Task ARequestOnAFreeOrAutomationHeldScopeIsAnsweredWithoutAsking()
@@ -3706,9 +3722,6 @@ public sealed class ImageIntakePersistenceTests
             {
                 TakeOver = true
             },
-            CancellationToken.None));
-        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => requests.RaiseRequestAsync(
-            new(EditScopeKind.Triage, detail.Record.Id, 0, staff, "free-request-triage"),
             CancellationToken.None));
     }
 
@@ -3836,7 +3849,7 @@ public sealed class ImageIntakePersistenceTests
         string operationKey)
     {
         var lease = await services.GetRequiredService<IEditScopeLeases>().ClaimAsync(
-            new(EditScopeKind.ImageIntake, imageIntakeId, expectedVersion, actor, operationKey),
+            new(EditScopeKind.ImageIntake, imageIntakeId, expectedVersion, actor, operationKey) { TakeOver = true },
             CancellationToken.None);
         return lease.Token;
     }

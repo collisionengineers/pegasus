@@ -125,7 +125,7 @@ public sealed class AddTriageNoteTests
             CancellationToken cancellationToken)
         {
             Writes++;
-            return Task.FromResult(current with { Version = current.Version + 1 });
+            return Task.FromResult(current);
         }
 
         public Task<TriageRecord?> GetRecordAsync(Guid caseId, CancellationToken cancellationToken)

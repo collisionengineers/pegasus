@@ -38,11 +38,12 @@ public sealed class WorkerRuntimeRoleTests
         using var client = IntakeWebDriver.CreateClient(factory);
         var email = IntakeTestEvidence.CreateEngineerTriageRequest("triage-worker-recovery.eml");
         var receiptId = await MailboxIntakeTestData.SubmitAndProcessAsync(factory.Services, email);
+        Guid triageId;
         await using (var findingScope = factory.Services.CreateAsyncScope())
         {
             var services = findingScope.ServiceProvider;
             var staff = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
-            var triageId = (await services.GetRequiredService<ITriageQueries>().ListAsync(null, CancellationToken.None))
+            triageId = (await services.GetRequiredService<ITriageQueries>().ListAsync(null, CancellationToken.None))
                 .Single().CaseId;
             var editLease = await services.GetRequiredService<IEditScopeLeases>().ClaimAsync(
                 new(EditScopeKind.Triage, triageId, 0, staff, "worker-fill-finding-edit"),
@@ -56,6 +57,9 @@ public sealed class WorkerRuntimeRoleTests
                 },
                 CancellationToken.None);
         }
+        // The page is still open for editing when the Worker links the Triage.
+        var triageAddress = RecordEditTestDriver.Address(EditScopeKind.Triage, triageId);
+        Assert.NotNull(RecordEditTestDriver.EditToken(await IntakeWebDriver.GetHtmlAsync(client, triageAddress)));
         var caseId = await QdosTriageIntegrationTests.SeedMatchingFormalCaseAsync(factory.Services, receiptId);
         var database = await factory.DatabaseAsync;
         await database.ExecuteAsync($"""
@@ -70,6 +74,9 @@ public sealed class WorkerRuntimeRoleTests
             Assert.Equal(new TriageCasePairingResult(1, 1, 0), await pairing.ReconcileAsync(1, CancellationToken.None));
             Assert.Equal(new TriageCasePairingResult(0, 0, 0), await pairing.ReconcileAsync(1, CancellationToken.None));
         });
+        // The link closed the Triage, which ended the edit left on it: the completed record is read only.
+        Assert.Null(await RecordEditTestDriver.HolderAsync(factory, EditScopeKind.Triage, triageId));
+        Assert.Null(RecordEditTestDriver.EditToken(await IntakeWebDriver.GetHtmlAsync(client, triageAddress)));
         await using var scope = factory.Services.CreateAsyncScope();
         await using var context = await scope.ServiceProvider
             .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();

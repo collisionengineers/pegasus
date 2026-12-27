@@ -155,12 +155,28 @@ public sealed partial class DetailsModel
     /// <summary>The listed Create audit is live: its dialog renders and its button opens it.</summary>
     public bool CanCreateAudit => OffersCreateAudit && CreateAuditCondition is null;
 
+    public bool CanUndoAudit => !ColleagueIsEditing && Case is { } details
+        && AuditPolicy.CanUndo(
+            details.Workflow.State,
+            details.Workflow.Archive is not null,
+            Works?.HasAudit == true,
+            details.Frame.AuditSentOrSending || details.Workflow.ReportSentEvidence is not null
+                || Works?.Audit?.DeclaredReportSent is not null);
+
     public Guid? CreateAuditReplacementGenerationId =>
         CanCreateAudit && !ReportSendHistory.AnySend
         && CurrentReportGeneration is { } report
         && CaseReportDeliveryPolicy.IsDeliverable(report)
         && Case?.Frame.PrimaryCourtPartsOmissions is { } grid
-        && CourtPartsPolicy.ChangesReport(grid.For(report.Snapshot.Report.Outcome), report.Snapshot.Report)
+        && CourtPartsPolicy.ChangesReport(report.Snapshot.Report, grid.For(report.Snapshot.Report.Outcome))
+            ? report.Id : null;
+
+    /// <summary>The unsent first report Undo audit makes again, with the court parts it left out.</summary>
+    public Guid? UndoAuditReplacementGenerationId =>
+        CanUndoAudit && !(IsPrimaryView ? ReportSendHistory : OtherReportSendHistory).AnySend
+        && PrimaryReportGeneration is { } report
+        && CaseReportDeliveryPolicy.IsDeliverable(report)
+        && CourtPartsPolicy.ChangesReport(report.Snapshot.Report, ReportCourtParts.None)
             ? report.Id : null;
 
     /// <summary>
@@ -509,20 +525,7 @@ public sealed partial class DetailsModel
                         ConfirmsReplacement: true, ConfirmedReplacement: confirmedReplacement),
                     cancellationToken);
                 created = true;
-                if (result.IssuedSessionToken is { } issued) ContinueSession(issued);
-                else if (result.IsReplay)
-                {
-                    SkipLeaseReclaim();
-                    if (result.RetainedSessionToken is { } retained) ContinueSession(retained);
-                }
-                if (result.PressFailure is { } failure)
-                {
-                    LogCaseCommandFailed(logger, id, "create_audit", failure);
-                    if (result.Observed != AuditPrimaryReportObservation.Made)
-                        TempData["CaseError"] = ReportGenerationFailureMessage(CaseReportArtifactKind.AssessmentReport, failure);
-                }
-                foreach (var document in result.ReplacementDocuments.Reverse())
-                    PresentAuditReplacement(id, document);
+                PresentPrimaryReportChange(id, "create_audit", result);
                 return null;
             },
             exception => exception is AuditCreationException refusal
@@ -535,11 +538,60 @@ public sealed partial class DetailsModel
                 : RedirectToPage("/Cases/Details", new { id = caseId, section = ReturnSection }));
     }
 
-    private void PresentAuditReplacement(Guid caseId, AuditReplacementDocument document)
+    public Task<IActionResult> OnPostUndoAuditAsync(
+        Guid id,
+        Guid auditWorkId,
+        long expectedVersion,
+        string operationKey,
+        string reason,
+        string? editLeaseToken,
+        Guid? confirmedReplacement,
+        CancellationToken cancellationToken) =>
+        ExecuteCaseCommandUnderLeaseAsync(
+            id,
+            expectedVersion,
+            editLeaseToken,
+            "undo_audit",
+            async (actor, lease) =>
+            {
+                var result = await undoAudit.ExecuteAsync(
+                    new(id, expectedVersion, actor, RequireOperationKey(operationKey), reason, lease, auditWorkId,
+                        ContinuesSession: !string.IsNullOrWhiteSpace(editLeaseToken), RendersReplacement: true,
+                        ConfirmsReplacement: true, ConfirmedReplacement: confirmedReplacement),
+                    cancellationToken);
+                PresentPrimaryReportChange(id, "undo_audit", result);
+                return null;
+            },
+            exception => exception is UndoAuditConflictException ? exception.Message : CaseCommandRefused);
+
+    /// <summary>
+    /// After Create audit or Undo audit: the edit session carries on under the
+    /// token the act kept for it, and a first report that was not made again
+    /// is stated as Generate report states it.
+    /// </summary>
+    private void PresentPrimaryReportChange(Guid caseId, string command, AuditPrimaryReportResult result)
+    {
+        if (result.IssuedSessionToken is { } issued) ContinueSession(issued);
+        else if (result.IsReplay)
+        {
+            SkipLeaseReclaim();
+            if (result.RetainedSessionToken is { } retained) ContinueSession(retained);
+        }
+        if (result.PressFailure is { } failure)
+        {
+            LogCaseCommandFailed(logger, caseId, command, failure);
+            if (result.Observed != AuditPrimaryReportObservation.Made)
+                TempData["CaseError"] = ReportGenerationFailureMessage(CaseReportArtifactKind.AssessmentReport, failure);
+        }
+        foreach (var document in result.ReplacementDocuments.Reverse())
+            PresentAuditReplacement(caseId, command, document);
+    }
+
+    private void PresentAuditReplacement(Guid caseId, string command, AuditReplacementDocument document)
     {
         if (document.Failure is { } exception)
         {
-            LogCaseCommandFailed(logger, caseId, "create_audit", exception);
+            LogCaseCommandFailed(logger, caseId, command, exception);
             TempData["CaseError"] = ReportGenerationFailureMessage(document.Kind, exception);
             return;
         }

@@ -274,9 +274,10 @@ public sealed class TriageReferenceAllocationTests
     }
 
     [Fact]
-    public async Task AColleagueCanTakeOverTriageAndThePreviousTokenCannotRenew()
+    public async Task AColleagueTakesATriageOverOnlyUnansweredAndThePreviousTokenCannotRenew()
     {
-        using var factory = new IntakeWebApplicationFactory();
+        var clock = new CaseWorkflowPersistenceTests.MutableTimeProvider(IntakeWebApplicationFactory.FixedUtcNow);
+        using var factory = new IntakeWebApplicationFactory(clock);
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var created = await OpenTriageAsync(services, "AB12CDE", "TRIAGE-TAKEOVER");
@@ -288,12 +289,19 @@ public sealed class TriageReferenceAllocationTests
             new(EditScopeKind.Triage, created.CaseId, created.Version, first, "triage-first"),
             CancellationToken.None);
 
-        var taken = await leases.ClaimAsync(
-            new ClaimEditScopeRequest(
-                EditScopeKind.Triage, created.CaseId, created.Version, second, "triage-takeover")
-            {
-                TakeOver = true
-            }, CancellationToken.None);
+        var takeOver = new ClaimEditScopeRequest(
+            EditScopeKind.Triage, created.CaseId, created.Version, second, "triage-takeover")
+        {
+            TakeOver = true
+        };
+        // As for a Case: a member of staff is asked first, and taken over from only unanswered.
+        await Assert.ThrowsAsync<EditScopeConflictException>(
+            () => leases.ClaimAsync(takeOver, CancellationToken.None));
+        await AskAsync(services, created, second);
+        await Assert.ThrowsAsync<EditScopeConflictException>(
+            () => leases.ClaimAsync(takeOver, CancellationToken.None));
+        clock.Advance(CaseEditAuthority.RequestAnswerWindow + TimeSpan.FromSeconds(1));
+        var taken = await leases.ClaimAsync(takeOver, CancellationToken.None);
 
         Assert.NotEqual(held.Token, taken.Token);
         await Assert.ThrowsAsync<EditScopeConflictException>(() => leases.HeartbeatAsync(
@@ -312,7 +320,8 @@ public sealed class TriageReferenceAllocationTests
     [Fact]
     public async Task ATakeoverFromAnUnresolvableHolderNeverNamesItsIdentifier()
     {
-        using var factory = new IntakeWebApplicationFactory();
+        var clock = new CaseWorkflowPersistenceTests.MutableTimeProvider(IntakeWebApplicationFactory.FixedUtcNow);
+        using var factory = new IntakeWebApplicationFactory(clock);
         await using var scope = factory.Services.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var created = await OpenTriageAsync(services, "AB12CDE", "TRIAGE-TAKEOVER-UNNAMED");
@@ -324,6 +333,8 @@ public sealed class TriageReferenceAllocationTests
             new(EditScopeKind.Triage, created.CaseId, created.Version, unresolvable,
                 "triage-unnamed-first"),
             CancellationToken.None);
+        await AskAsync(services, created, colleague);
+        clock.Advance(CaseEditAuthority.RequestAnswerWindow + TimeSpan.FromSeconds(1));
 
         await leases.ClaimAsync(
             new ClaimEditScopeRequest(
@@ -485,6 +496,10 @@ public sealed class TriageReferenceAllocationTests
             CancellationToken.None);
         Assert.True(awaited.Version > created.Version);
 
+        // The write kept the scope; it is given back so the next claim is a fresh one.
+        await leases.ReleaseAsync(
+            new(EditScopeKind.Triage, created.CaseId, actor, "claim-version-await-release", lease.Token),
+            CancellationToken.None);
         var older = await leases.ClaimAsync(
             new(EditScopeKind.Triage, created.CaseId, created.Version, actor, "claim-version-older"),
             CancellationToken.None);
@@ -525,6 +540,14 @@ public sealed class TriageReferenceAllocationTests
 
         Assert.Equal(held.Token, picked.Token);
         Assert.True(picked.ExpiresAtUtc > clock.GetUtcNow());
+    }
+
+    private static async Task AskAsync(IServiceProvider services, TriageRecord triage, ActionActor asker)
+    {
+        var raised = await services.GetRequiredService<IEditScopeRequests>().RaiseRequestAsync(
+            new(EditScopeKind.Triage, triage.CaseId, triage.Version, asker, $"triage-ask:{Guid.NewGuid():N}"),
+            CancellationToken.None);
+        Assert.Equal(CaseEditRequestOutcome.Pending, raised.Outcome);
     }
 
     /// <summary>

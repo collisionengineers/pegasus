@@ -195,6 +195,7 @@ internal sealed class LocalDurableApprovedInboxSource(
                 : await ReadRetainedMetadataAsync(
                     read.Content,
                     folder,
+                    lease.MailboxAddress,
                     cancellationToken);
             messages.Add(new(
                 CreateImmutableMessageId(file.Name, read.Hash),
@@ -288,7 +289,7 @@ internal sealed class LocalDurableApprovedInboxSource(
 
             var metadata = read.Content is null || read.RetentionKey is not null
                 ? null
-                : await ReadRetainedMetadataAsync(read.Content, folder, cancellationToken);
+                : await ReadRetainedMetadataAsync(read.Content, folder, lease.MailboxAddress, cancellationToken);
             return new(
                 immutableMessageId,
                 MessageFileName(file, read, metadata),
@@ -380,13 +381,15 @@ internal sealed class LocalDurableApprovedInboxSource(
     private static async Task<RetainedMailboxMessageMetadata?> ReadRetainedMetadataAsync(
         byte[] content,
         string folderIdentity,
+        string arrivedInMailbox,
         CancellationToken cancellationToken)
     {
         try
         {
             await using var stream = new MemoryStream(content, writable: false);
             var display = LocalEmailDisplayReader.Read(
-                await MimeKit.MimeMessage.LoadAsync(stream, cancellationToken));
+                await MimeKit.MimeMessage.LoadAsync(stream, cancellationToken),
+                arrivedInMailbox: arrivedInMailbox);
             return new(
                 folderIdentity,
                 display.ThreadIdentity,

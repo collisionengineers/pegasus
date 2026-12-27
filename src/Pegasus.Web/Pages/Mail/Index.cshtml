@@ -16,7 +16,7 @@
 
 <header class="page-header">
     <div class="page-title">
-        <p class="eyebrow">Emails</p>
+        <p class="eyebrow">E-mails</p>
         <h1>Inbox</h1>
     </div>
     <div class="page-actions">
@@ -26,7 +26,7 @@
     </div>
 </header>
 
-<section class="pane-layout inbox-layout" data-mail-workspace data-mail-list="inbox" aria-label="Emails">
+<section class="pane-layout inbox-layout" data-mail-workspace data-mail-list="inbox" aria-label="E-mails">
     <div class="pane">
         <nav class="tabs scope-list" data-mail-scopes aria-label="Inbox"
              data-auto-submit-results="mail-scopes">
@@ -137,7 +137,7 @@
                 <div class="empty">
                     @if (Model.SearchTerm is not null)
                     {
-                        <p>No emails matched “@Model.SearchTerm”.</p>
+                        <p>No e-mails matched “@Model.SearchTerm”.</p>
                     }
                     else if (Model.Dismissed)
                     {
@@ -256,6 +256,26 @@
                                     else if (item.ResponseTag == RetainedMailResponseTag.Replied)
                                     {
                                         <span class="status status--green" data-response-tag>@OperatorLabels.Inbox.Replied</span>
+                                    }
+                                    else if (item.OffersResponseNeeded)
+                                    {
+                                        <form method="post" asp-page-handler="AddResponseNeeded" class="response-tag"
+                                              asp-route-mailbox="@Model.MailboxFilter"
+                                              asp-route-folder="@Model.FolderRouteValue"
+                                              asp-route-principal="@Model.PrincipalFilter"
+                                              asp-route-search="@Model.SearchTerm"
+                                              asp-route-queue="@Model.QueueFilter"
+                                              asp-route-sort="@Model.SortRouteValue"
+                                              asp-route-dir="@Model.SortDirectionRouteValue"
+                                              asp-route-pageNumber="@(currentPage > 1 ? currentPage : (int?)null)">
+                                            <input type="hidden" name="id" value="@item.Id" />
+                                            <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+                                            <button type="submit" class="icon-button response-tag-add" title="@OperatorLabels.Inbox.AddResponseNeeded"
+                                                    aria-label="@OperatorLabels.Inbox.AddResponseNeeded @subject"
+                                                    data-busy-label="@OperatorLabels.Busy.Adding">
+                                                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-tag")" /></svg>
+                                            </button>
+                                        </form>
                                     }
                                 </div>
                                 @if (!string.IsNullOrWhiteSpace(item.BodyExcerpt))

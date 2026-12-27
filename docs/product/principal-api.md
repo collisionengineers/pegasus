@@ -83,6 +83,24 @@ A credential is `pgs_<key id>_<secret>`, presented as
   was well formed, and never the secret.
 - A paused credential is refused before Pegasus reads the request body.
 
+## Record of calls
+
+Every call Pegasus answers for an accepted credential leaves one permanent
+row in `PrincipalApiCalls`: when it was made, the Principal, the key id
+presented, the method and route, the status and the duration in
+milliseconds.
+
+- A refused or failed call is recorded with the status it was given, a
+  paused submission's 403 and a 500 included.
+- A request refused before a credential is accepted has no Principal, so it
+  is not in this record: a missing or rejected credential and a refused rate
+  are security events, and an unmatched route is neither.
+- The route is its pattern, such as `/api/principal/v1/cases/{reference}`;
+  the reference or id asked for is not kept.
+- A record that cannot be written is logged as an error and does not change
+  the answer.
+- No page shows the record; it is read with a query.
+
 ## Submitting an instruction
 
 `POST /api/principal/v1/submissions` takes `application/json` (anything
@@ -151,7 +169,7 @@ declared value as stated.
   Principal's name once the Case exists, whichever route creates it
   (automatic allocation or a reasoned retry), under the receipt's operation
   key so it is written once. A Triage's note is not written.
-- **No instruction date.** The Case's Received date is the day Pegasus
+- **No instruction date.** The Case's Instruction date is the day Pegasus
   received the submission. The body has no `instructionDate`.
 - **Files** (optional, zero or more): each a `fileName` and base64
   `contentBase64`. The extension is the file type, as on every intake

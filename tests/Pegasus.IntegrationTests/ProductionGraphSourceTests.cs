@@ -2898,7 +2898,8 @@ public sealed class ProductionGraphSourceTests
     }
 
     /// <summary>
-    /// A message is looked up in its mailbox by its Message-ID. Graph holds the header
+    /// A staff forward's original Pegasus never retained is looked up in
+    /// the mailbox that forwarded it by its Message-ID. Graph holds the header
     /// with its angle brackets and compares it without regard to case, so a
     /// retained reply identity, upper-cased and without brackets, is given
     /// the brackets and nothing else; a quote is doubled for the filter.

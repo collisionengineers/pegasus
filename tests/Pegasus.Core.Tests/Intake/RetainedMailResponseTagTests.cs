@@ -14,7 +14,7 @@ public sealed class RetainedMailResponseTagTests
     private static readonly ActionActor Automation = ActionActor.Automation("client");
 
     private static readonly RetainedMailReplyTarget Target =
-        RetainedMailReplyTarget.For(Identity, Writer, []);
+        RetainedMailReplyTarget.For(Identity, [], Writer, Writer, []);
 
     [Fact]
     public void AReplyToTheSenderIsRepliedAndAForwardToSomeoneElseIsNot()
@@ -35,9 +35,24 @@ public sealed class RetainedMailResponseTagTests
     [Fact]
     public void AReplyToAddressIsTheWriterToo()
     {
-        var target = RetainedMailReplyTarget.For(Identity, "no-reply@principal.example", [Writer]);
+        var target = RetainedMailReplyTarget.For(
+            Identity, [], "no-reply@principal.example", "no-reply@principal.example", [Writer]);
 
         Assert.True(RetainedMailResponseTagPolicy.IsReplied(target, [new([Identity], [Writer])], []));
+    }
+
+    [Fact]
+    public void AStaffForwardIsAnsweredToItsOriginalSenderNamingTheMessageItForwarded()
+    {
+        const string forwarder = "desk@collisionengineers.co.uk";
+        var target = RetainedMailReplyTarget.For(
+            "<forward@collisionengineers.co.uk>", [Identity], forwarder, Writer, []);
+
+        Assert.Equal(["<forward@collisionengineers.co.uk>", Identity], target.MessageIdentities);
+        Assert.Equal([Writer], target.WriterAddresses);
+        Assert.True(RetainedMailResponseTagPolicy.IsReplied(target, [new([Identity], [Writer])], []));
+        // The forward itself names the original and goes to our own mailbox.
+        Assert.False(RetainedMailResponseTagPolicy.IsReplied(target, [new([Identity], [forwarder])], []));
     }
 
     [Theory]
@@ -56,7 +71,7 @@ public sealed class RetainedMailResponseTagTests
     }
 
     [Fact]
-    public async Task OnlyTheAutomationActorMarksAndItGivesAReason()
+    public async Task StaffMarkWithNoReasonAndTheAutomationActorGivesOne()
     {
         var store = new RecordingStore();
         var mark = new MarkResponseNeeded(store);
@@ -65,15 +80,37 @@ public sealed class RetainedMailResponseTagTests
 
         Assert.True(marked!.IsMarked);
         Assert.Equal(["mcp:mark-1:A chaser."], store.Acts);
-        await Assert.ThrowsAsync<StaffAuthorizationException>(
-            () => mark.ExecuteAsync(new(MessageId, Staff, "A chaser.", "mark-2"), default));
         await Assert.ThrowsAsync<ArgumentException>(
             () => mark.ExecuteAsync(new(MessageId, Automation, " ", "mcp:mark-3"), default));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => mark.ExecuteAsync(new(MessageId, Automation, null, "mcp:mark-none"), default));
         await Assert.ThrowsAsync<ArgumentException>(
             () => mark.ExecuteAsync(
                 new(MessageId, Automation, new string('a', MarkResponseNeeded.MaximumReasonLength + 1), "mcp:mark-4"),
                 default));
+        await Assert.ThrowsAsync<StaffAuthorizationException>(
+            () => mark.ExecuteAsync(new(MessageId, ActionActor.SystemWorker("worker"), null, "mark-5"), default));
         Assert.Single(store.Acts);
+
+        // Staff give no reason, and one that arrives with their mark is not kept.
+        await mark.ExecuteAsync(new(MessageId, Staff, null, "mark-2"), default);
+        await mark.ExecuteAsync(new(MessageId, Staff, "A chaser.", "mark-6"), default);
+        Assert.Collection(
+            store.Acts.Skip(1),
+            first => Assert.Equal("mark-2:", first),
+            second => Assert.Equal("mark-6:", second));
+    }
+
+    [Theory]
+    [InlineData(MailFolderScope.Inbox, false, RetainedMailResponseTag.None, true)]
+    [InlineData(MailFolderScope.Inbox, true, RetainedMailResponseTag.None, false)]
+    [InlineData(MailFolderScope.Inbox, false, RetainedMailResponseTag.ResponseNeeded, false)]
+    [InlineData(MailFolderScope.Inbox, true, RetainedMailResponseTag.Replied, false)]
+    [InlineData(MailFolderScope.Sent, false, RetainedMailResponseTag.None, false)]
+    public void StaffAreOfferedTheTagOnAnUnansweredReceivedEmailThatShowsNone(
+        MailFolderScope folder, bool isReplied, RetainedMailResponseTag shown, bool expected)
+    {
+        Assert.Equal(expected, RetainedMailResponseTagPolicy.CanAdd(folder, isReplied, shown));
     }
 
     [Fact]

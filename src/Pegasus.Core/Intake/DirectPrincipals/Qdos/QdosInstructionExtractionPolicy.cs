@@ -30,8 +30,8 @@ public sealed partial class QdosInstructionExtractionPolicy
     // v10 retains interleaved party blocks, records their contact choice, and
     // defaults a missing inspection date from the received London date.
     // v11 reads no instruction date: the letter's own date row is a label
-    // boundary only, because the Case's Received date is its instruction
-    // date (operator, 24 September 2026).
+    // boundary only, because the Case's Instruction date is the day
+    // it was received (operator, 24 September 2026).
     // v12 reads a claimant only where the value starts as a name: prose and
     // the synthesized address row no longer compete with it (7 October 2026).
     // v13 reads a `PL on` subject date as it reads an `RTA on` one, and a
@@ -171,7 +171,7 @@ public sealed partial class QdosInstructionExtractionPolicy
             PartyRole: ClaimantRole),
         // The letters print their own date ("Date:", "Instruction Date:",
         // "Date of Instruction:"), but it is not a Case fact: the Case's
-        // Received date is its instruction date (operator, 24 September
+        // Instruction date is the day it was received (operator, 24 September
         // 2026). The row stays a label boundary, so a flattened
         // "Our Ref: AKH//47743/1 Date: 22/08/2026" still ends the reference
         // and a party block still skips the row (IsDefinitionLabelledRow).

@@ -119,13 +119,13 @@
                     </div>
                 }
             </section>
-            @if (Model.HasVehicle)
+            @if (Model.ShowAnswers)
             {
                 <partial name="_ToolsValuations" model="Model" />
             }
         </div>
 
-        @if (Model.HasVehicle)
+        @if (Model.ShowAnswers)
         {
             <div class="tools-col">
                 <partial name="_ToolsHistory" model="Model" />

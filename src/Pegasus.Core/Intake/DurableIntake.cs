@@ -1013,7 +1013,8 @@ public sealed class ProcessQueuedIntake(
     IIntakeMutationStore? mutationStore = null,
     PhotoCapture.IPhotoCaptureStore? photoCaptures = null,
     Pegasus.Core.ImageIntake.IImageIntakeStore? imageIntakeStore = null,
-    IIntakeProcessingFailureLog? failureLog = null) : IProcessQueuedIntake
+    IIntakeProcessingFailureLog? failureLog = null,
+    IApprovedMailboxStore? approvedMailboxes = null) : IProcessQueuedIntake
 {
     private const string SystemActor = "system-worker:intake-processing";
 
@@ -1204,6 +1205,13 @@ public sealed class ProcessQueuedIntake(
                     ? (await submissionGroups.FindForMemberSourceAsync(
                         stagedReceipt.SourceIdentity, cancellationToken))?.DeclaredRegistration
                     : null;
+                // Which mailbox a message arrived in decides whether a staff
+                // message forwards anything.
+                var arrivedInMailbox = approvedMailboxes is not null
+                    && stagedReceipt.SourceIdentity.Channel == IntakeSourceChannel.Mailbox
+                    ? await PollApprovedInbox.ArrivalMailboxAsync(
+                        approvedMailboxes, stagedReceipt.SourceIdentity.ExternalReceiptToken, cancellationToken)
+                    : null;
                 processed = await processIntake.ExecuteRetainedAsync(
                     new IntakeSource(
                         stagedReceipt.SourceFileName,
@@ -1215,7 +1223,8 @@ public sealed class ProcessQueuedIntake(
                         stagedReceipt.DeclaredCaseId,
                         stagedReceipt.DeclaredDocumentType)
                     {
-                        DeclaredRegistration = declaredRegistration
+                        DeclaredRegistration = declaredRegistration,
+                        ArrivedInMailbox = arrivedInMailbox
                     },
                     durableStorageKey,
                     workItem.IsReevaluation,
@@ -2163,7 +2172,8 @@ public sealed class LinkIntake(
     ICaseStaffNotifier? caseNotifier = null,
     IIntakeWorkStore? workStore = null,
     IIntakeWorkEnqueuer? workEnqueuer = null,
-    ReconcileUnidentifiedDestinations? unidentifiedDestinations = null) : ILinkIntake
+    ReconcileUnidentifiedDestinations? unidentifiedDestinations = null,
+    IEditScopeLeases? editScopes = null) : ILinkIntake
 {
     public async Task ExecuteAsync(
         LinkIntakeRequest request,
@@ -2182,6 +2192,7 @@ public sealed class LinkIntake(
             request.EditLeaseToken);
         await IntakeCommandValidation.RequireSortableAsync(
             receiptQueries, request.ReceiptId, request.Actor, cancellationToken);
+        await RequireMaterialFreeAsync([request.ReceiptId], request.Actor, cancellationToken);
         await store.LinkAsync(request, timeProvider.GetUtcNow(), cancellationToken);
         await NotifyAndPairAsync(request.CaseId, request.ReceiptId, request.Actor, cancellationToken);
         await ResolveUnidentifiedAsync(request.ReceiptId, cancellationToken);
@@ -2219,6 +2230,8 @@ public sealed class LinkIntake(
                 member.ReceiptId, member.ExpectedIntakeVersion, request.Actor, member.OperationKey, reason: null);
         }
 
+        await RequireMaterialFreeAsync(
+            [.. request.Members.Select(member => member.ReceiptId)], request.Actor, cancellationToken);
         // The group owns one Unidentified item. The store resolves it with
         // the links. Pairing and Worker replay can now see the whole decision.
         await store.LinkGroupAsync(request, timeProvider.GetUtcNow(), cancellationToken);
@@ -2228,6 +2241,11 @@ public sealed class LinkIntake(
             await HandFilingToWorkerAsync(member.ReceiptId, cancellationToken);
         }
     }
+
+    /// <summary>A link closes the open record the material stands on, so it is refused while a colleague edits that record.</summary>
+    private Task RequireMaterialFreeAsync(
+        IReadOnlyCollection<Guid> receiptIds, ActionActor actor, CancellationToken cancellationToken) =>
+        editScopes?.RequireMaterialFreeAsync(receiptIds, actor, cancellationToken) ?? Task.CompletedTask;
 
     private async Task NotifyAndPairAsync(Guid caseId, Guid receiptId, ActionActor actor, CancellationToken cancellationToken)
     {

@@ -262,7 +262,7 @@ public static partial class OperatorLabels
         CaseClosureOutcome.PrincipalCancelled => "Principal cancelled",
         CaseClosureOutcome.CollisionEngineersRejected => "Collision Engineers rejected",
         CaseClosureOutcome.CreatedInError => "Created in error",
-        CaseClosureOutcome.SourceEmailUnlinked => "Source email unlinked",
+        CaseClosureOutcome.SourceEmailUnlinked => "Source e-mail unlinked",
         _ => Humanise(outcome.ToString())
     };
 
@@ -294,8 +294,6 @@ public static partial class OperatorLabels
         public const string NoteAdded = "Note added.";
         public const string ResponseLinked = "Response evidence linked.";
         public const string ResponseUnlinked = "Response evidence unlinked.";
-        public const string Changed = "This Triage record changed while you were working. Reload and try again.";
-        public const string Expired = "Editing expired before this change was saved. Reload and try again.";
         public const string ChooseAssignee = "Choose who to assign.";
 
         public const string Assignee = "Assignee";
@@ -907,6 +905,7 @@ public static partial class OperatorLabels
         "image_intake_registered" => "Vehicle images registered",
         "image_intake_registration_reasserted" => "Vehicle images re-registered",
         "image_intake_registration_corrected" => "Registration corrected",
+        "image_intake_split" or "image_intake_split_from" => "Images split",
         "merged_into_instruction_case" => "Merged into Instruction-initiated Case",
         "staff_closed" => "Staff-closed",
         "image_initiated_case_merged" => "Image-initiated Case merged in",
@@ -978,8 +977,9 @@ public static partial class OperatorLabels
     /// A date in the office's zone, for surfaces where the time of day is not
     /// part of what the operator is deciding.
     /// </summary>
-    public static string OfficeDate(DateTimeOffset value) =>
-        LondonCalendar.DateAt(value).ToString("dd MMM yyyy", CultureInfo.InvariantCulture);
+    public static string OfficeDate(DateTimeOffset value) => OfficeDate(LondonCalendar.DateAt(value));
+
+    public static string OfficeDate(DateOnly value) => value.ToString("dd MMM yyyy", CultureInfo.InvariantCulture);
 
     /// <summary>
     /// The date a due instant falls due. A Due by date's instant is the

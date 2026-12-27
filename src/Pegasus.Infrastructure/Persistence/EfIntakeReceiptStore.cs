@@ -130,7 +130,14 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
             draft.Actor,
             draft.ProcessedAtUtc);
         ApplyCaseMatchDecision(context, receipt, draft.CaseMatchDecision);
-        AppendNewDerivedAssets(context, receipt, draft.AssetRecords);
+        // A picture staff split off this e-mail is on its other record; reading
+        // the e-mail again finds it once more and must not bring it back.
+        var splitOff = await SplitEmailPictures.Of(context, [receipt.Id])
+            .Join(context.IntakeAssets, split => split.ReceiptId, asset => asset.IntakeReceiptId, (_, asset) => asset.ContentHash)
+            .ToArrayAsync(cancellationToken);
+        AppendNewDerivedAssets(
+            context, receipt,
+            [.. draft.AssetRecords.Where(asset => !splitOff.Contains(asset.ContentHash, StringComparer.OrdinalIgnoreCase))]);
         await ReplaceSearchDocumentsAsync(context, receipt, draft.SearchDocumentRecords, cancellationToken);
         receipt.Version++;
 
@@ -179,7 +186,7 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
 
-        var matches = context.IntakeReceipts.AsNoTracking();
+        var matches = SplitEmailPictures.Exclude(context.IntakeReceipts.AsNoTracking());
         if (decision is { } requested)
         {
             var code = ToCode(requested);
@@ -1354,7 +1361,7 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
         _ => throw UnknownCode("evidence finding", value)
     };
 
-    private static string ToCode(IntakeAssetKind value) => value switch
+    internal static string ToCode(IntakeAssetKind value) => value switch
     {
         IntakeAssetKind.Source => "source",
         IntakeAssetKind.Attachment => "attachment",
@@ -1372,7 +1379,7 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
         _ => throw UnknownCode("asset kind", value)
     };
 
-    private static string ToCode(IntakeAssetDisposition value) => value switch
+    internal static string ToCode(IntakeAssetDisposition value) => value switch
     {
         IntakeAssetDisposition.Source => "source",
         IntakeAssetDisposition.Attachment => "attachment",

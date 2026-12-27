@@ -494,6 +494,65 @@ public sealed class CaseViewsWebTests
         Assert.Equal(0, staff.SummaryReads);
     }
 
+    [Fact]
+    public async Task UndoAuditUsesTheReasonDialogAndNamesTheWorkThatWasShown()
+    {
+        var store = AuditedCase();
+        var work = store.Works!.Audit!;
+        var undo = new RecordingUndoAudit();
+        using var workspace = await EnterEditModeAsync(store, services =>
+            Substitute<IUndoAuditStore>(services, undo));
+        var page = await workspace.GetWorkspaceAsync();
+        Assert.Contains("data-dialog-open=\"case-undo-audit-dialog\"", page, StringComparison.Ordinal);
+        Assert.Contains($"name=\"auditWorkId\" value=\"{work.Id:D}\"", page, StringComparison.Ordinal);
+        Assert.Contains("case-undo-audit-dialog_reason", page, StringComparison.Ordinal);
+        Assert.Contains("handler=UndoAudit", page, StringComparison.Ordinal);
+        Assert.DoesNotContain(Frame.ReplacesUnsentReport, page, StringComparison.Ordinal);
+
+        var confirmed = Guid.NewGuid();
+        using var response = await workspace.Client.PostAsync(
+            $"/Cases/{store.CaseId:D}?handler=UndoAudit",
+            Form(workspace.AntiforgeryToken,
+                ("id", store.CaseId.ToString("D")),
+                ("auditWorkId", work.Id.ToString("D")),
+                ("expectedVersion", store.CaseVersion.ToString(CultureInfo.InvariantCulture)),
+                ("operationKey", "6b6b6c6d6e6f60616263646566676869"),
+                ("reason", "  Created in error  "),
+                ("confirmedReplacement", confirmed.ToString("D")),
+                ("editLeaseToken", store.LeaseToken)));
+        AssertPrg(response, store.CaseId, expectedQuery: string.Empty);
+        var request = Assert.Single(undo.Requests);
+        Assert.Equal("Created in error", request.Reason);
+        Assert.Equal(work.Id, request.AuditWorkId);
+        Assert.True(request is { ContinuesSession: true, RendersReplacement: true, ConfirmsReplacement: true });
+        Assert.Equal(confirmed, request.ConfirmedReplacement);
+        AssertClaimant(workspace, request.Actor);
+    }
+
+    [Theory]
+    [InlineData(CaseLifecycleState.Held)]
+    [InlineData(CaseLifecycleState.ReportSent)]
+    public async Task AHoldOrASentAuditRemovesUndo(CaseLifecycleState state)
+    {
+        var store = AuditedCase();
+        store.State = state;
+        using var host = new ReadingHost(store);
+        Assert.DoesNotContain("case-undo-audit-dialog", await host.ReadAsync($"/Cases/{store.CaseId:D}"),
+            StringComparison.Ordinal);
+    }
+
+    private sealed class RecordingUndoAudit : IUndoAuditStore
+    {
+        public List<UndoAuditRequest> Requests { get; } = [];
+
+        public Task<UndoAuditResult> UndoAsync(UndoAuditRequest request, CancellationToken cancellationToken)
+        {
+            Requests.Add(request);
+            return Task.FromResult(new UndoAuditResult(request.CaseId, request.AuditWorkId,
+                AuditReference, CaseLifecycleState.ReportSent, false) { CommittedVersion = request.ExpectedVersion + 1 });
+        }
+    }
+
     /// <summary>
     /// The dialog's one primary posts the session's envelope to the use case
     /// and lands back on this Case's default view with no notice; a refusal
@@ -1060,8 +1119,8 @@ public sealed class CaseViewsWebTests
         }
         Pegasus.Core.Tasks.CaseOpenTask[] openTasks =
         [
-            new(Guid.NewGuid(), "Send the invoice to the Principal"),
-            new(Guid.NewGuid(), "Phone the claimant")
+            new(Guid.NewGuid(), "Send the invoice to the Principal", Version: 2),
+            new(Guid.NewGuid(), "Phone the claimant", Version: 5)
         ];
         using var host = new ReadingHost(store, services =>
         {
@@ -1089,15 +1148,55 @@ public sealed class CaseViewsWebTests
         {
             Assert.Contains($"data-open-task=\"{task.Id:D}\"", list, StringComparison.Ordinal);
             Assert.Contains(task.Description, list, StringComparison.Ordinal);
-            // The row is the link: its description opens the dialog (v41 K3).
+            // The description is the link to the dialog (v41 K3), and Complete sits beside it.
+            var row = Regex.Match(
+                list,
+                $"<li class=\"blocker\" data-open-task=\"{task.Id:D}\">.*?</li>",
+                RegexOptions.Singleline | RegexOptions.CultureInvariant);
+            Assert.True(row.Success, $"The open task '{task.Description}' row is not rendered.");
+            var descriptionId = $"case-open-task-description-{task.Id:N}";
             Assert.Matches(
-                $"<li class=\"blocker\" data-open-task=\"{task.Id:D}\">\\s*<a [^>]*data-dialog-open=\"case-tasks-dialog\"[^>]*><strong>{Regex.Escape(task.Description)}</strong></a>\\s*</li>",
-                list);
+                $"<a [^>]*data-dialog-open=\"case-tasks-dialog\"[^>]*><strong id=\"{descriptionId}\">{Regex.Escape(task.Description)}</strong></a>",
+                row.Value);
+            Assert.Contains($"id=\"case-open-task-complete-{task.Id:N}\"", row.Value, StringComparison.Ordinal);
+            Assert.Contains("handler=CompleteCaseTask", row.Value, StringComparison.Ordinal);
+            Assert.Contains("name=\"fromDialog\" value=\"false\"", row.Value, StringComparison.Ordinal);
+            Assert.Contains($"name=\"expectedTaskVersion\" value=\"{task.Version}\"", row.Value, StringComparison.Ordinal);
+            Assert.Contains($"id=\"case-open-task-complete-button-{task.Id:N}\" aria-labelledby=\"case-open-task-complete-button-{task.Id:N} {descriptionId}\"", row.Value, StringComparison.Ordinal);
+            Assert.Contains($"data-busy-label=\"{OperatorLabels.Busy.Completing}\"", row.Value, StringComparison.Ordinal);
+            Assert.Contains($">{CaseWorkspaceLabels.Tasks.Complete}</button>", row.Value, StringComparison.Ordinal);
         }
         // Each opens the Tasks dialog, with ?dialog=tasks drawing it open without script.
         Assert.Equal(openTasks.Length, Occurrences(list, "data-dialog-open=\"case-tasks-dialog\""));
+        Assert.Equal(openTasks.Length, Occurrences(list, "handler=CompleteCaseTask"));
         Assert.Contains("dialog=tasks", list, StringComparison.Ordinal);
         Assert.DoesNotContain("section-tasks", list, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A Held Case still lists its open tasks but offers no Complete, as the
+    /// Tasks dialog offers no actions on a Held Case.
+    /// </summary>
+    [Fact]
+    public async Task AHeldCaseListsOpenTasksWithoutComplete()
+    {
+        var store = new RecordingCaseDetailsStore
+        {
+            State = CaseLifecycleState.Held,
+            HoldReason = "Awaiting the claimant",
+            ReportSentEvidence = SentEvidence(InspectionSentAtUtc)
+        };
+        var task = new Pegasus.Core.Tasks.CaseOpenTask(Guid.NewGuid(), "Return the keys");
+        using var host = new ReadingHost(store, services =>
+            Substitute<IGetCasePageFrame>(services, new PageFrameWithOpenTasks(store, [task])));
+
+        var html = await host.ReadAsync($"/Cases/{store.CaseId:D}");
+        var next = NextAction(html);
+
+        Assert.Contains($"data-open-task=\"{task.Id:D}\"", next, StringComparison.Ordinal);
+        Assert.Contains($"<strong id=\"case-open-task-description-{task.Id:N}\">{task.Description}</strong>", next, StringComparison.Ordinal);
+        Assert.Contains("data-dialog-open=\"case-tasks-dialog\"", next, StringComparison.Ordinal);
+        Assert.DoesNotContain("handler=CompleteCaseTask", next, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -1131,8 +1230,9 @@ public sealed class CaseViewsWebTests
         Assert.Contains("disabled aria-disabled=\"true\" data-archive-case>", bar, StringComparison.Ordinal);
         Assert.DoesNotContain("data-dialog-open=\"case-archive-dialog\"", bar, StringComparison.Ordinal);
 
-        // The task remains, so the card is drawn, holding the task list.
+        // The task remains, so the card is drawn, holding the task list without Complete.
         Assert.Contains("data-open-tasks>", NextAction(html), StringComparison.Ordinal);
+        Assert.DoesNotContain("handler=CompleteCaseTask", NextAction(html), StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -1710,15 +1810,82 @@ public sealed class CaseViewsWebTests
             var confirmed = $"name=\"confirmedReplacement\" value=\"{reports.Audit!.Id:D}\"";
             if (anySend)
             {
-                Assert.DoesNotContain(Frame.CreateAuditReplacesReport, html, StringComparison.Ordinal);
+                Assert.DoesNotContain(Frame.ReplacesUnsentReport, html, StringComparison.Ordinal);
                 Assert.DoesNotContain(confirmed, html, StringComparison.Ordinal);
             }
             else
             {
-                Assert.Contains(Frame.CreateAuditReplacesReport, html, StringComparison.Ordinal);
+                Assert.Contains(Frame.ReplacesUnsentReport, html, StringComparison.Ordinal);
                 Assert.Contains(confirmed, html, StringComparison.Ordinal);
             }
             Assert.DoesNotContain("data-lands-on-first-report", html, StringComparison.Ordinal);
+        }
+        AssertDialog(await workspace.GetWorkspaceAsync());
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"/Cases/{store.CaseId:D}?handler=Save")
+        {
+            Content = workspace.MutationForm(Guid.NewGuid().ToString("N"), "Claim corrected",
+                ("claimantName", "Updated claimant"), ("section", "claim"))
+        };
+        request.Headers.Add("X-Requested-With", "fetch");
+        request.Headers.Accept.ParseAdd("text/html");
+        using var response = await workspace.Client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        AssertDialog(await response.Content.ReadAsStringAsync());
+    }
+
+    /// <summary>
+    /// Undo audit names the unsent first report it makes again, on the page
+    /// and on a save's redrawn dialogs, though the Audit has no report yet.
+    /// </summary>
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task TheUndoAuditDialogNamesOnlyAnUnsentReportThatLeftPartsOut(bool anySend, bool omitted)
+    {
+        var store = new RecordingCaseDetailsStore
+        {
+            State = CaseLifecycleState.ReportPreparation, SummaryCaseType = CaseType.InspectionAndAudit,
+            AssignedEngineerId = Guid.NewGuid(), AcceptWorkspaceSaves = true
+        };
+        store.GiveAudit(InspectionSentAtUtc);
+        var first = ReportsPerWork.Generation(store.CaseId, Reference, CaseWorkKind.Primary);
+        var reports = new ReportsPerWork(store.CaseId)
+        {
+            Audit = null,
+            Inspection = first with
+            {
+                Snapshot = first.Snapshot with
+                {
+                    Report = first.Snapshot.Report with
+                    {
+                        OmittedCourtParts = omitted ? ReportCourtParts.StatementPage : ReportCourtParts.None
+                    }
+                }
+            }
+        };
+        using var workspace = await EnterEngineerEditModeAsync(store, services =>
+        {
+            Substitute<ISaveCaseWorkspace>(services, store);
+            Substitute<ICaseReportGenerationStore>(services, reports);
+            Substitute<ICaseReportSendHistoryQueries>(services, new SendsPerWork { AnySent = anySend });
+            Substitute<ICaseReportSnapshotSource>(services,
+                new AssessmentReportDraftWebTests.FakeProjectionSource(AssessmentReportDraftWebTests.ReadyInput(store.CaseId)));
+        }, keepDatabase: true);
+        void AssertDialog(string html)
+        {
+            Assert.Contains("case-undo-audit-dialog_reason", html, StringComparison.Ordinal);
+            var confirmed = $"name=\"confirmedReplacement\" value=\"{first.Id:D}\"";
+            if (anySend || !omitted)
+            {
+                Assert.DoesNotContain(Frame.ReplacesUnsentReport, html, StringComparison.Ordinal);
+                Assert.DoesNotContain(confirmed, html, StringComparison.Ordinal);
+            }
+            else
+            {
+                Assert.Contains(Frame.ReplacesUnsentReport, html, StringComparison.Ordinal);
+                Assert.Contains(confirmed, html, StringComparison.Ordinal);
+            }
         }
         AssertDialog(await workspace.GetWorkspaceAsync());
         using var request = new HttpRequestMessage(HttpMethod.Post, $"/Cases/{store.CaseId:D}?handler=Save")

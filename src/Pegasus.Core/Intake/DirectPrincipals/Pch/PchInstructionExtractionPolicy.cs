@@ -239,7 +239,7 @@ public sealed partial class PchInstructionExtractionPolicy
             CanonicalValue: InstructionFieldEngine.CanonicalDate,
             PartyRole: ClaimantRole),
         // The message's own "Date:" header is not a Case fact: the Case's
-        // Received date is its instruction date (operator, 24 September
+        // Instruction date is the day it was received (operator, 24 September
         // 2026). It stays a label boundary so the rows around it segment as
         // before; refusing every value means it yields no field (SBL's
         // hire-date boundary precedent).

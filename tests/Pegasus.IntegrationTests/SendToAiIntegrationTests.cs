@@ -431,7 +431,7 @@ public sealed partial class SendToAiIntegrationTests
             GetCaseSectionQuery query,
             CancellationToken cancellationToken) =>
             Task.FromResult<CasePageFrame?>(Frame(query.CaseId) is { } frame
-                ? new(frame, [], [], new(null, null), CreateData())
+                ? new(frame, [], new(null, null), CreateData())
                 : null);
 
         Task<CaseVehicleSection?> IGetCaseVehicleSection.ExecuteAsync(

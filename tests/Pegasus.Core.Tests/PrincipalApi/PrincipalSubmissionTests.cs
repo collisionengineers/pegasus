@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
@@ -698,6 +699,31 @@ public sealed class PrincipalSubmissionTests
         // connection, and the sweep swallows both.
         Assert.Equal("IOException: temporary database failure", result.FirstFailure);
         Assert.Equal(repairedId.ToString("D"), Assert.Single(history.Entries).AggregateId);
+    }
+
+    /// <summary>
+    /// A save failure swallowed by the sweep names the wrapped SQL error's
+    /// number and message in the first failure, not only EF's generic message.
+    /// </summary>
+    [Fact]
+    public async Task AcceptRecoveryNamesTheInnerSqlErrorInTheFirstFailure()
+    {
+        var failedId = Guid.NewGuid();
+        var store = new FakeStore();
+        var intake = new FakeIntakeSubmission();
+        var history = new FakeHistory();
+        store.Records[failedId] = Submission(failedId);
+        intake.AddStagedReceipt(StagedReceipt(failedId));
+        history.Failures[failedId] = new DbUpdateException(
+            "An error occurred while saving the entity changes.",
+            TestSqlException.Create(229, "The INSERT permission was denied."));
+
+        var result = await Reconcile(store, intake, history).ExecuteAsync(50);
+
+        Assert.Equal(1, result.Failures);
+        Assert.Equal(
+            "DbUpdateException: An error occurred while saving the entity changes. (SQL error 229: The INSERT permission was denied.)",
+            result.FirstFailure);
     }
 
     [Fact]

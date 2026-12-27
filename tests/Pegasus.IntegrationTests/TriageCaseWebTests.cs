@@ -281,9 +281,7 @@ public sealed partial class TriageCaseWebTests
         var triage = await CreateManualTriageAsync(factory.Services, "link-picker-triage");
         var inspection = await CreateManualInspectionAsync(factory.Services, "link-picker-inspection");
 
-        using var page = await client.GetAsync($"/Cases/{triage.CaseId:D}");
-        var html = await page.Content.ReadAsStringAsync();
-        Assert.Equal(HttpStatusCode.OK, page.StatusCode);
+        var html = (await RecordEditTestDriver.PressEditAsync(client, $"/Cases/{triage.CaseId:D}")).Html;
         Assert.Contains("for=\"triage-link-case-id\">Case / PO</label>", html, StringComparison.Ordinal);
         Assert.Contains(
             $"data-case-picker-url=\"/Cases/{triage.CaseId:D}?handler=TriageLinkCaseOptions\"",
@@ -503,7 +501,7 @@ public sealed partial class TriageCaseWebTests
         var staleReceiptId = await TriageQueuesWebTests.StoreMinimalReceiptAsync(services, "link-to-triage-stale.pdf");
         var staleReceipt = await GetReceiptAsync(services, staleReceiptId);
         var staleScope = await services.GetRequiredService<IEditScopeLeases>().ClaimAsync(
-            new(EditScopeKind.Triage, triage.CaseId, 1, actor, "link-stale-triage-edit"),
+            new(EditScopeKind.Triage, triage.CaseId, 1, actor, "link-stale-triage-edit") { TakeOver = true },
             CancellationToken.None);
         await Assert.ThrowsAsync<EditScopeVersionConflictException>(() => link.ExecuteAsync(
             new LinkIntakeRequest(
@@ -626,8 +624,8 @@ public sealed partial class TriageCaseWebTests
     }
 
     /// <summary>
-    /// A Triage Case has no Edit step (plan 01): no Edit Triage, Take over or
-    /// edit-session Cancel in any state, no heartbeat and no leaving beacon.
+    /// A Triage Case opens read only in every state: Edit is offered while its
+    /// state takes a change, and the changes are drawn once it is pressed.
     /// The ribbon carries the Principal and the Case, and there is no Source
     /// panel.
     /// </summary>
@@ -637,22 +635,24 @@ public sealed partial class TriageCaseWebTests
     [InlineData(TriageState.FindingRecorded)]
     [InlineData(TriageState.Completed)]
     [InlineData(TriageState.Cancelled)]
-    public async Task TheTriagePageHasNoEditStepInAnyState(TriageState state)
+    public async Task TheTriagePageOpensReadOnlyAndOffersEditWhileItsStateTakesAChange(TriageState state)
     {
         using var factory = new IntakeWebApplicationFactory();
         using var client = IntakeWebDriver.CreateClient(factory);
-        var triage = await CreateManualTriageAsync(factory.Services, $"no-edit-step-{state}");
+        var triage = await CreateManualTriageAsync(factory.Services, $"read-only-{state}");
         await SetTriageStateAsync(factory.Services, triage.CaseId, state);
 
+        var mutable = state is not (TriageState.Completed or TriageState.Cancelled);
         var html = await GetHtmlAsync(client, $"/Cases/{triage.CaseId:D}");
 
-        Assert.DoesNotContain("Edit Triage", html, StringComparison.Ordinal);
+        Assert.Equal(mutable, html.Contains("handler=TriageEdit\"", StringComparison.Ordinal));
         Assert.DoesNotContain("Take over", html, StringComparison.Ordinal);
-        Assert.DoesNotContain("handler=TriageEdit", html, StringComparison.Ordinal);
         Assert.DoesNotContain("handler=TriageCancelEdit", html, StringComparison.Ordinal);
         Assert.DoesNotContain("data-edit-heartbeat", html, StringComparison.Ordinal);
         Assert.DoesNotContain("data-edit-scope-release", html, StringComparison.Ordinal);
-        Assert.DoesNotContain("name=\"editLeaseToken\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-dialog=\"triage-finding-dialog\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-dialog=\"triage-assign-dialog\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-triage-complete", html, StringComparison.Ordinal);
 
         var ribbon = TriageRibbon(html);
         Assert.Contains(
@@ -669,18 +669,26 @@ public sealed partial class TriageCaseWebTests
         Assert.DoesNotContain("await_information", html, StringComparison.Ordinal);
         Assert.DoesNotContain("data-triage-action=\"open-message\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain("record-bar", html, StringComparison.Ordinal);
-        var mutable = state is not (TriageState.Completed or TriageState.Cancelled);
-        Assert.Equal(mutable, ribbon.Contains("data-dialog-open=\"triage-cancel-dialog\"", StringComparison.Ordinal));
+        Assert.DoesNotContain("data-dialog-open=\"triage-cancel-dialog\"", ribbon, StringComparison.Ordinal);
         Assert.Equal(!mutable, ribbon.Contains("data-dialog-open=\"triage-reopen-dialog\"", StringComparison.Ordinal));
-        Assert.Equal(
-            state is TriageState.Open or TriageState.AwaitingInformation or TriageState.FindingRecorded,
-            html.Contains("data-dialog=\"triage-finding-dialog\"", StringComparison.Ordinal));
+        if (!mutable)
+        {
+            return;
+        }
+
+        var editing = (await RecordEditTestDriver.PressEditAsync(client, $"/Cases/{triage.CaseId:D}")).Html;
+        Assert.Contains("data-dialog-open=\"triage-cancel-dialog\"", TriageRibbon(editing), StringComparison.Ordinal);
+        Assert.DoesNotContain("data-dialog-open=\"triage-reopen-dialog\"", TriageRibbon(editing), StringComparison.Ordinal);
+        Assert.Contains("data-dialog=\"triage-finding-dialog\"", editing, StringComparison.Ordinal);
+        Assert.Contains("data-dialog=\"triage-assign-dialog\"", editing, StringComparison.Ordinal);
+        Assert.Contains("handler=TriageCancelEdit", editing, StringComparison.Ordinal);
+        Assert.Contains("data-edit-scope-release", editing, StringComparison.Ordinal);
     }
 
     /// <summary>
-    /// Complete posts once, with no reason and no prior claim; Complete needs
-    /// no response evidence. It writes its fixed history text and shows its
-    /// own notice.
+    /// Complete posts once, with no reason, and needs no response evidence. It
+    /// writes its fixed history text, shows its own notice and ends the edit
+    /// the finding was recorded in.
     /// </summary>
     [Fact]
     public async Task CompletePostsOnceWithNoReason()
@@ -688,7 +696,8 @@ public sealed partial class TriageCaseWebTests
         using var factory = new IntakeWebApplicationFactory();
         using var client = IntakeWebDriver.CreateClient(factory);
         var completing = await CreateManualTriageAsync(factory.Services, "one-post-complete");
-        var antiforgery = AntiforgeryValue(await GetHtmlAsync(client, $"/Cases/{completing.CaseId:D}"));
+        var edit = await RecordEditTestDriver.PressEditAsync(client, $"/Cases/{completing.CaseId:D}");
+        var antiforgery = AntiforgeryValue(edit.Html);
 
         var recorded = await PostTriageActionAsync(
             client,
@@ -696,11 +705,14 @@ public sealed partial class TriageCaseWebTests
             antiforgery,
             0,
             "record_finding",
+            ("editLeaseToken", edit.Token),
             ("reason", "Reviewed the request images."),
             ("roadworthiness", nameof(RoadworthinessFinding.Roadworthy)));
+        Assert.Equal(edit.Token, RecordEditTestDriver.EditToken(recorded));
         Assert.Contains(Pegasus.Web.Presentation.OperatorLabels.Triage.FindingRecorded, recorded, StringComparison.Ordinal);
 
-        var completed = await PostTriageActionAsync(client, completing.CaseId, antiforgery, 1, "complete");
+        var completed = await PostTriageActionAsync(
+            client, completing.CaseId, antiforgery, 1, "complete", ("editLeaseToken", edit.Token));
         Assert.Contains(Pegasus.Web.Presentation.OperatorLabels.Triage.Completed, completed, StringComparison.Ordinal);
         // A Triage staff created directly came by no e-mail: no reply to offer.
         Assert.DoesNotContain("data-triage-reply-link", completed, StringComparison.Ordinal);
@@ -725,7 +737,7 @@ public sealed partial class TriageCaseWebTests
         using var factory = new IntakeWebApplicationFactory();
         using var client = IntakeWebDriver.CreateClient(factory);
         var triage = await CreateManualTriageAsync(factory.Services, "record-and-complete");
-        var page = await GetHtmlAsync(client, $"/Cases/{triage.CaseId:D}");
+        var (editToken, page) = await RecordEditTestDriver.PressEditAsync(client, $"/Cases/{triage.CaseId:D}");
         var dialog = FindingDialog(page);
         Assert.Contains($"<h2 id=\"triage-finding-dialog-title\" tabindex=\"-1\">{Pegasus.Web.Presentation.OperatorLabels.Triage.RecordFinding}</h2>", dialog, StringComparison.Ordinal);
         Assert.Contains("name=\"completeTriage\" value=\"true\"", dialog, StringComparison.Ordinal);
@@ -735,6 +747,7 @@ public sealed partial class TriageCaseWebTests
         var operationKey = Guid.NewGuid().ToString("N");
         (string, string)[] fields =
         [
+            ("editLeaseToken", editToken),
             ("reason", "Reviewed the request images."),
             ("roadworthiness", nameof(RoadworthinessFinding.Roadworthy)),
             ("completeTriage", "true")
@@ -758,12 +771,12 @@ public sealed partial class TriageCaseWebTests
     }
 
     /// <summary>
-    /// One Assign control with no prior claim: the roster lists the signed-in
-    /// account first as "(you)" with nothing preselected, and Unassign posts
-    /// from the same dialog with no reason.
+    /// One Assign control while editing: the roster lists the signed-in account
+    /// first as "(you)" with nothing preselected, and Unassign posts from the
+    /// same dialog with no reason. Each save leaves the record in edit mode.
     /// </summary>
     [Fact]
-    public async Task AssignNeedsNoClaimAndListsTheSignedInAccountFirst()
+    public async Task AssignListsTheSignedInAccountFirstAndEachSaveKeepsTheEdit()
     {
         using var factory = new IntakeWebApplicationFactory();
         using var client = IntakeWebDriver.CreateClient(factory);
@@ -772,7 +785,7 @@ public sealed partial class TriageCaseWebTests
         // the page's ordering, not the roster's.
         var colleague = await CreateStaffAccountAsync(factory.Services, "aaron-engineer");
 
-        var page = await GetHtmlAsync(client, $"/Cases/{triage.CaseId:D}");
+        var (editToken, page) = await RecordEditTestDriver.PressEditAsync(client, $"/Cases/{triage.CaseId:D}");
         var ribbon = TriageRibbon(page);
         Assert.Contains("data-dialog-open=\"triage-assign-dialog\"", ribbon, StringComparison.Ordinal);
         Assert.Contains("<span>Assign</span>", ribbon, StringComparison.Ordinal);
@@ -789,7 +802,8 @@ public sealed partial class TriageCaseWebTests
 
         var antiforgery = AntiforgeryValue(page);
         var assigned = await PostTriageActionAsync(
-            client, triage.CaseId, antiforgery, 0, "assign", ("assigneeId", colleague.ToString("D")));
+            client, triage.CaseId, antiforgery, 0, "assign",
+            ("editLeaseToken", editToken), ("assigneeId", colleague.ToString("D")));
         Assert.Contains(
             Pegasus.Web.Presentation.OperatorLabels.Triage.AssignedTo("aaron-engineer"),
             assigned,
@@ -798,40 +812,42 @@ public sealed partial class TriageCaseWebTests
         Assert.Contains("data-triage-unassign", assigned, StringComparison.Ordinal);
         Assert.Equal(colleague, (await GetTriageAsync(factory.Services, triage.CaseId)).Record.AssigneeId);
 
-        var unassigned = await PostTriageActionAsync(client, triage.CaseId, antiforgery, 1, "unassign");
+        var unassigned = await PostTriageActionAsync(
+            client, triage.CaseId, antiforgery, 1, "unassign", ("editLeaseToken", editToken));
         Assert.Contains(Pegasus.Web.Presentation.OperatorLabels.Triage.Unassigned, unassigned, StringComparison.Ordinal);
         var detail = await GetTriageAsync(factory.Services, triage.CaseId);
         Assert.Null(detail.Record.AssigneeId);
         Assert.Equal("triage_unassigned", detail.History[^1].EventType);
         Assert.Equal(UnassignTriage.Reason, detail.History[^1].Reason);
-        await AssertNoLiveScopeAsync(factory.Services, triage.CaseId);
+        Assert.Equal(editToken, RecordEditTestDriver.EditToken(unassigned));
     }
 
     /// <summary>
-    /// An Automation session holding the Triage record refuses a staff save
-    /// with the "is editing" wording; the page still renders and nothing
-    /// changes.
+    /// An Automation session holding the Triage record is named on the page and
+    /// refuses a save made under an edit it took over; nobody can be asked, so
+    /// Take over is offered at once.
     /// </summary>
     [Fact]
-    public async Task AnAutomationSessionHoldingTheRecordRefusesAStaffAssign()
+    public async Task AnAutomationSessionHoldingTheRecordRefusesAStaffAssignAndIsTakenOverAtOnce()
     {
         using var factory = new IntakeWebApplicationFactory();
         using var client = IntakeWebDriver.CreateClient(factory);
         var triage = await CreateManualTriageAsync(factory.Services, "automation-holds-triage");
-        await using (var scope = factory.Services.CreateAsyncScope())
-        {
-            await scope.ServiceProvider.GetRequiredService<IEditScopeLeases>().ClaimAsync(
-                new(EditScopeKind.Triage, triage.CaseId, 0, ActionActor.Automation("triage-test-client"), "automation-holds-triage-edit"),
-                CancellationToken.None);
-        }
+        await RecordEditTestDriver.ClaimAsAsync(
+            factory, EditScopeKind.Triage, triage.CaseId, ActionActor.Automation("triage-test-client"));
 
-        var antiforgery = AntiforgeryValue(await GetHtmlAsync(client, $"/Cases/{triage.CaseId:D}"));
+        var held = await GetHtmlAsync(client, $"/Cases/{triage.CaseId:D}");
+        Assert.Contains("data-edit-authority", TriageRibbon(held), StringComparison.Ordinal);
+        Assert.Contains("name=\"takeOver\" value=\"true\"", TriageRibbon(held), StringComparison.Ordinal);
+        Assert.DoesNotContain("data-record-ask-to-edit", held, StringComparison.Ordinal);
+        var antiforgery = AntiforgeryValue(held);
         var refused = await PostTriageActionAsync(
             client,
             triage.CaseId,
             antiforgery,
             0,
             "assign",
+            ("editLeaseToken", new string('a', CaseEditAuthority.LeaseTokenLength)),
             ("assigneeId", DevelopmentOfflineIdentity.AdministratorId.ToString("D")));
 
         Assert.Contains("AI is editing this Triage record.", refused, StringComparison.Ordinal);
@@ -839,6 +855,9 @@ public sealed partial class TriageCaseWebTests
         var detail = await GetTriageAsync(factory.Services, triage.CaseId);
         Assert.Null(detail.Record.AssigneeId);
         Assert.Equal(0, detail.Record.Version);
+
+        var taken = await RecordEditTestDriver.PressEditAsync(client, $"/Cases/{triage.CaseId:D}");
+        Assert.Contains("data-dialog=\"triage-assign-dialog\"", taken.Html, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -853,23 +872,25 @@ public sealed partial class TriageCaseWebTests
         using var factory = new IntakeWebApplicationFactory();
         using var client = IntakeWebDriver.CreateClient(factory);
         var triage = await CreateManualTriageAsync(factory.Services, "repeat-complete");
-        var antiforgery = AntiforgeryValue(await GetHtmlAsync(client, $"/Cases/{triage.CaseId:D}"));
+        var edit = await RecordEditTestDriver.PressEditAsync(client, $"/Cases/{triage.CaseId:D}");
+        var antiforgery = AntiforgeryValue(edit.Html);
         _ = await PostTriageActionAsync(
             client,
             triage.CaseId,
             antiforgery,
             0,
             "record_finding",
+            ("editLeaseToken", edit.Token),
             ("reason", "Reviewed the request images."),
             ("roadworthiness", nameof(RoadworthinessFinding.Roadworthy)));
         var operationKey = Guid.NewGuid().ToString("N");
 
-        var first = await PostTriageActionAsync(client, triage.CaseId, antiforgery, 1, "complete", operationKey);
-        var second = await PostTriageActionAsync(client, triage.CaseId, antiforgery, 1, "complete", operationKey);
+        var first = await PostTriageActionAsync(client, triage.CaseId, antiforgery, 1, "complete", operationKey, ("editLeaseToken", edit.Token));
+        var second = await PostTriageActionAsync(client, triage.CaseId, antiforgery, 1, "complete", operationKey, ("editLeaseToken", edit.Token));
 
         Assert.Contains(Pegasus.Web.Presentation.OperatorLabels.Triage.Completed, first, StringComparison.Ordinal);
         Assert.Contains(Pegasus.Web.Presentation.OperatorLabels.Triage.Completed, second, StringComparison.Ordinal);
-        Assert.DoesNotContain(Pegasus.Web.Presentation.OperatorLabels.Triage.Changed, second, StringComparison.Ordinal);
+        Assert.DoesNotContain(Pegasus.Web.Presentation.RecordEditSession.Changed(EditScopeKind.Triage), second, StringComparison.Ordinal);
         var detail = await GetTriageAsync(factory.Services, triage.CaseId);
         Assert.Equal(TriageState.Completed, detail.Record.State);
         Assert.Equal(2, detail.Record.Version);
@@ -879,7 +900,7 @@ public sealed partial class TriageCaseWebTests
         // A different post at the old version is not a repeat: the store's
         // version check refuses it as changed, and nothing is written.
         var stale = await PostTriageActionAsync(client, triage.CaseId, antiforgery, 1, "reopen", ("reason", "Stale reopen"));
-        Assert.Contains(Pegasus.Web.Presentation.OperatorLabels.Triage.Changed, stale, StringComparison.Ordinal);
+        Assert.Contains(Pegasus.Web.Presentation.RecordEditSession.Changed(EditScopeKind.Triage), stale, StringComparison.Ordinal);
         Assert.Equal(2, (await GetTriageAsync(factory.Services, triage.CaseId)).Record.Version);
         await AssertNoLiveScopeAsync(factory.Services, triage.CaseId);
 
@@ -887,8 +908,8 @@ public sealed partial class TriageCaseWebTests
         // landed: Core would say the state does not permit it, a sentence
         // about a state this operator never saw. They are told it changed.
         var late = await PostTriageActionAsync(
-            client, triage.CaseId, antiforgery, 1, "complete", Guid.NewGuid().ToString("N"));
-        Assert.Contains(Pegasus.Web.Presentation.OperatorLabels.Triage.Changed, late, StringComparison.Ordinal);
+            client, triage.CaseId, antiforgery, 1, "complete", Guid.NewGuid().ToString("N"), ("editLeaseToken", edit.Token));
+        Assert.Contains(Pegasus.Web.Presentation.RecordEditSession.Changed(EditScopeKind.Triage), late, StringComparison.Ordinal);
         Assert.DoesNotContain("only after a finding is recorded", late, StringComparison.Ordinal);
         Assert.Equal(2, (await GetTriageAsync(factory.Services, triage.CaseId)).Record.Version);
         await AssertNoLiveScopeAsync(factory.Services, triage.CaseId);
@@ -906,25 +927,32 @@ public sealed partial class TriageCaseWebTests
         using var factory = new IntakeWebApplicationFactory();
         using var client = IntakeWebDriver.CreateClient(factory);
         var triage = await CreateManualTriageAsync(factory.Services, "completed-correction");
-        var antiforgery = AntiforgeryValue(await GetHtmlAsync(client, $"/Cases/{triage.CaseId:D}"));
+        var edit = await RecordEditTestDriver.PressEditAsync(client, $"/Cases/{triage.CaseId:D}");
+        var antiforgery = AntiforgeryValue(edit.Html);
         _ = await PostTriageActionAsync(
             client,
             triage.CaseId,
             antiforgery,
             0,
             "record_finding",
+            ("editLeaseToken", edit.Token),
             ("reason", "Reviewed the request images."),
             ("roadworthiness", nameof(RoadworthinessFinding.Roadworthy)),
             ("assessment", nameof(AssessmentFinding.Repairable)));
         var finding = Assert.Single((await GetTriageAsync(factory.Services, triage.CaseId)).Findings);
-        var completed = await PostTriageActionAsync(client, triage.CaseId, antiforgery, 1, "complete");
+        var completed = await PostTriageActionAsync(
+            client, triage.CaseId, antiforgery, 1, "complete", ("editLeaseToken", edit.Token));
+        await AssertNoLiveScopeAsync(factory.Services, triage.CaseId);
 
         var readOut = FindingReadOut(completed);
         Assert.Contains(">Roadworthy</dd>", readOut, StringComparison.Ordinal);
         Assert.Contains(">Repairable</dd>", readOut, StringComparison.Ordinal);
         Assert.DoesNotContain("data-dialog=\"triage-finding-dialog\"", completed, StringComparison.Ordinal);
-        Assert.Contains("data-dialog-open=\"triage-correction-dialog\"", TriageRibbon(completed), StringComparison.Ordinal);
-        var dialog = CorrectionDialog(completed);
+        Assert.DoesNotContain("triage-correction-dialog", completed, StringComparison.Ordinal);
+        var correcting = await RecordEditTestDriver.PressEditAsync(client, $"/Cases/{triage.CaseId:D}");
+        Assert.DoesNotContain("data-dialog=\"triage-finding-dialog\"", correcting.Html, StringComparison.Ordinal);
+        Assert.Contains("data-dialog-open=\"triage-correction-dialog\"", TriageRibbon(correcting.Html), StringComparison.Ordinal);
+        var dialog = CorrectionDialog(correcting.Html);
         Assert.Contains("data-triage-determinations", dialog, StringComparison.Ordinal);
         Assert.Contains("value=\"supersede_finding\"", dialog, StringComparison.Ordinal);
         Assert.Contains($"name=\"supersedesFindingId\" value=\"{finding.Id:D}\"", dialog, StringComparison.Ordinal);
@@ -937,6 +965,7 @@ public sealed partial class TriageCaseWebTests
             antiforgery,
             2,
             "supersede_finding",
+            ("editLeaseToken", correcting.Token),
             ("reason", "Further images show the damage."),
             ("roadworthiness", nameof(RoadworthinessFinding.Unroadworthy)),
             ("assessment", nameof(AssessmentFinding.TotalLoss)),
@@ -945,7 +974,8 @@ public sealed partial class TriageCaseWebTests
         var detail = await GetTriageAsync(factory.Services, triage.CaseId);
         Assert.Equal(TriageState.FindingRecorded, detail.Record.State);
         Assert.Equal(finding.Id, detail.Findings.Single(item => item.SupersedesFindingId is not null).SupersedesFindingId);
-        await AssertNoLiveScopeAsync(factory.Services, triage.CaseId);
+        // The Triage is open again, so the edit carries on.
+        Assert.Equal(correcting.Token, RecordEditTestDriver.EditToken(corrected));
     }
 
     private static CreateManualCaseRequest ManualTriageRequest(string operationKey, string registration) => new(
@@ -1088,7 +1118,7 @@ public sealed partial class TriageCaseWebTests
             .GetAsync(caseId, CancellationToken.None));
     }
 
-    /// <summary>Every save ends its own hold, so nothing is left holding the record.</summary>
+    /// <summary>Nothing is left holding the record.</summary>
     private static async Task AssertNoLiveScopeAsync(IServiceProvider services, Guid caseId)
     {
         await using var scope = services.CreateAsyncScope();

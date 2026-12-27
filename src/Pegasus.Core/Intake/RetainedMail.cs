@@ -116,6 +116,9 @@ public sealed record RetainedMailSummary(
     /// <summary>Whether a received e-mail waits for our answer or has had one; none on a sent one.</summary>
     public RetainedMailResponseTag ResponseTag { get; init; }
 
+    /// <summary>Whether staff are offered Add Response Needed on it.</summary>
+    public bool OffersResponseNeeded { get; init; }
+
     /// <summary>
     /// The version of the message's classification decision, the one a
     /// correction from the list must name; null while it has no decision.
@@ -200,13 +203,18 @@ public sealed record RetainedMailCursorPage(
 /// Its intake asset's custody is confirmed in Box, so a Word file has a PDF
 /// rendering to view; false where it has no asset or none yet.
 /// </param>
+/// <param name="IntakeReceiptId">
+/// The receipt that holds the asset, which its address names: the message's own,
+/// or the one a picture split off to another record has.
+/// </param>
 public sealed record RetainedMailAttachment(
     string FileName,
     string MediaType,
     long ContentLength,
     bool IsSearchable = false,
     Guid? IntakeAssetId = null,
-    bool IsHeldInBox = false);
+    bool IsHeldInBox = false,
+    Guid? IntakeReceiptId = null);
 
 /// <summary>
 /// One kept message of the conversation, in the same mailbox and from any of
@@ -232,6 +240,8 @@ public enum RetainedMailDirection
 /// One message of the conversation the dialogue stacks: a kept message, or one
 /// quoted inside a kept message that Pegasus does not keep (<paramref name="Id"/> null).
 /// </summary>
+/// <param name="SenderAddress">For a staff forward, the original sender's address.</param>
+/// <param name="ForwardedByAddress">The forwarding member of staff's address; null otherwise.</param>
 /// <param name="ReceivedAtUtc">When a kept message was received; null for a quoted one.</param>
 /// <param name="QuotedSentLocal">A quoted message's sent time where its header can be read, in no zone.</param>
 /// <param name="QuotedSentText">A quoted message's sent date as its header wrote it.</param>
@@ -243,6 +253,7 @@ public sealed record RetainedMailConversationMessage(
     RetainedMailDirection Direction,
     string? SenderDisplayName,
     string? SenderAddress,
+    string? ForwardedByAddress,
     IReadOnlyList<string> ToAddresses,
     IReadOnlyList<string> CcAddresses,
     DateTimeOffset? ReceivedAtUtc,
@@ -258,7 +269,7 @@ public sealed record RetainedMailConversationMessage(
 /// One retained message in full. <paramref name="BodyPlainText"/> is the cleaned
 /// whole body; <paramref name="FreshBodyPlainText"/> is what its sender wrote,
 /// without the history quoted beneath it
-/// (<see cref="MailBodyText.FreshBody"/>). <paramref name="Conversation"/>
+/// (<see cref="StaffForwardBodyCleaner.FreshBody"/>). <paramref name="Conversation"/>
 /// is the whole conversation, oldest first, when it was asked for; null when not.
 /// </summary>
 public sealed record RetainedMailDetail(
@@ -645,9 +656,11 @@ public interface IRetainedMailQueries
         RetainedMailSummary? summary,
         CancellationToken cancellationToken);
 
+    /// <summary>The retained message an intake receipt came from, read as <see cref="GetAsync"/> reads it.</summary>
     Task<RetainedMailDetail?> GetByOriginReceiptAsync(
         Guid originReceiptId,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        bool withConversation = false);
 
     /// <summary>
     /// The identifier of the retained message with this external receipt token,
@@ -958,9 +971,16 @@ public sealed class GetRetainedMail(
         return await CompleteAsync(detail, cancellationToken);
     }
 
+    public Task<RetainedMailDetail?> ExecuteByOriginReceiptAsync(
+        ActionActor actor,
+        Guid originReceiptId,
+        CancellationToken cancellationToken = default)
+        => ExecuteByOriginReceiptAsync(actor, originReceiptId, withConversation: false, cancellationToken);
+
     public async Task<RetainedMailDetail?> ExecuteByOriginReceiptAsync(
         ActionActor actor,
         Guid originReceiptId,
+        bool withConversation,
         CancellationToken cancellationToken = default)
     {
         StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
@@ -971,7 +991,7 @@ public sealed class GetRetainedMail(
                 nameof(originReceiptId));
         }
 
-        var detail = await queries.GetByOriginReceiptAsync(originReceiptId, cancellationToken);
+        var detail = await queries.GetByOriginReceiptAsync(originReceiptId, cancellationToken, withConversation);
         return await CompleteAsync(detail, cancellationToken);
     }
 

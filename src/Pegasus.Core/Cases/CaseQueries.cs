@@ -77,7 +77,15 @@ public enum CaseSearchOrder
 
     /// <summary>By a Held Case's review date.</summary>
     HoldReviewAsc,
-    HoldReviewDesc
+    HoldReviewDesc,
+
+    /// <summary>By the date shown in Last Update.</summary>
+    LastUpdateAsc,
+    LastUpdateDesc,
+
+    /// <summary>By the <see cref="CaseSearchItem.CreatedDate"/>, which no edit moves.</summary>
+    CreatedAsc,
+    CreatedDesc
 }
 
 public sealed record SearchCasesQuery(
@@ -123,9 +131,18 @@ public sealed record CaseSearchItem(
 
     /// <summary>
     /// When the Case was in fact received, set only where staff changed its
-    /// Received date.
+    /// Instruction date.
     /// </summary>
     public DateTimeOffset? ReceivedBeforeChangeAtUtc { get; init; }
+
+    /// <summary>
+    /// When the Case was in fact received, whatever Instruction date staff
+    /// set since: its instruction's receipt, or its creation by hand.
+    /// </summary>
+    public DateTimeOffset ArrivedAtUtc => ReceivedBeforeChangeAtUtc ?? ReceivedAtUtc;
+
+    /// <summary>The Case's Created date (<see cref="CaseDataPolicy.CreatedDate"/>).</summary>
+    public DateOnly CreatedDate => CaseDataPolicy.CreatedDate(ArrivedAtUtc, CreatedAtUtc);
 
     /// <summary>
     /// What a standalone Audit works from, taken from its Principal when the
@@ -153,6 +170,10 @@ public sealed record CaseSearchItem(
     public bool HasOpenQuery { get; init; }
 
     public bool IsUrgent { get; init; }
+
+    /// <summary>Last Update and its source when the numbered search sorted by it.</summary>
+    public DateTimeOffset? LastUpdateAtUtc { get; init; }
+    public CaseLastUpdate? LastUpdateEvent { get; init; }
 
     /// <summary>
     /// The Triage state of a Triage Case row (<see cref="CaseType"/> is
@@ -392,6 +413,9 @@ public sealed record CaseSectionFrame(
     /// </summary>
     public CaseAuditLimit? AuditLimit { get; init; }
 
+    /// <summary>The Audit has Sent evidence, an active mark or a send that has yet to settle.</summary>
+    public bool AuditSentOrSending { get; init; }
+
     /// <summary>
     /// The primary work's recorded original-report outcome
     /// (<see cref="AssessmentVocabulary.OriginalReportOutcome"/>),
@@ -452,7 +476,6 @@ public sealed record GetCaseSectionQuery(
 public sealed record CasePageFrame(
     CaseSectionFrame Frame,
     IReadOnlyList<CaseDocument> Documents,
-    IReadOnlyList<RetainedApprovedMailboxReportSentEvidence> AvailableReportSentEvidence,
     CaseRecordNotes RecordNotes,
     CaseDataProjection Data,
     Guid? CancellationMessageId = null,
@@ -497,7 +520,6 @@ public sealed record CasePageFrame(
 public sealed record CasePageFrameData(
     CaseSectionFrame Frame,
     IReadOnlyList<CaseDocument> Documents,
-    IReadOnlyList<RetainedApprovedMailboxReportSentEvidence> AvailableReportSentEvidence,
     CaseRecordNotes RecordNotes,
     Guid? LinkedCancellationMessageId = null,
     IReadOnlyList<CaseLinkedTriage>? LinkedTriage = null,
@@ -683,6 +705,17 @@ public sealed record CaseHeader(
 
 public sealed record CaseLastUpdate(string EventType, string? Reason, DateTimeOffset OccurredAtUtc);
 
+/// <summary>Chooses the date shown for a Case's latest update.</summary>
+public static class CaseLastUpdateDate
+{
+    public static DateTimeOffset? Select(DateTimeOffset? eventAt, string? eventType, bool noteHasReason,
+        DateTimeOffset? stateEnteredAt, DateTimeOffset? createdAt) =>
+        eventAt is { } instant && (stateEnteredAt is null || instant >= stateEnteredAt)
+            && (eventType != "operator_note" || noteHasReason)
+                ? instant
+                : stateEnteredAt ?? createdAt;
+}
+
 public interface ICaseQueryStore
 {
     /// <summary>The newest qualifying stage or assignment act, or staff note, for each supplied Case.</summary>
@@ -710,14 +743,9 @@ public interface ICaseQueryStore
         Guid caseId,
         CancellationToken cancellationToken);
 
-    /// <summary>
-    /// Reads the non-deferred body of the initial Case page. The unlinked
-    /// sent evidence is read only where the page can draw it: the Primary work
-    /// or a Case in Report preparation; otherwise the list is empty.
-    /// </summary>
+    /// <summary>Reads the non-deferred body of the initial Case page.</summary>
     Task<CasePageFrameData?> GetPageFrameAsync(
         Guid caseId,
-        CaseWorkSelector work,
         CancellationToken cancellationToken);
 
     /// <summary>
@@ -863,25 +891,33 @@ public sealed class GetCaseEditBasis(
             throw new ArgumentException("A case identifier is required.", nameof(query));
         }
 
-        // The data read needs only the identity and the work, not the frame,
-        // and each store opens its own context, so the two overlap.
-        var frameTask = store.GetSectionFrameAsync(query.CaseId, cancellationToken);
-        var dataTask = caseDataQueries.GetAsync(query.CaseId, query.Work, cancellationToken);
-        await Task.WhenAll(frameTask, dataTask);
-        var frame = frameTask.Result;
-        if (frame is null)
+        while (true)
         {
-            return null;
-        }
+            // The data read needs only the identity and the work, not the frame,
+            // and each store opens its own context, so the two overlap.
+            var frameTask = store.GetSectionFrameAsync(query.CaseId, cancellationToken);
+            var dataTask = caseDataQueries.GetAsync(query.CaseId, query.Work, cancellationToken);
+            await Task.WhenAll(frameTask, dataTask);
+            var frame = frameTask.Result;
+            if (frame is null)
+            {
+                return null;
+            }
 
-        var data = dataTask.Result
-            ?? throw new InvalidDataException("The accepted case is missing its typed data projection.");
-        if (data.Identity.CaseId != frame.Workflow.CaseId)
-        {
-            throw new InvalidDataException("A composed case projection belongs to another case.");
-        }
+            var data = dataTask.Result
+                ?? throw new InvalidDataException("The accepted case is missing its typed data projection.");
+            if (data.Identity.CaseId != frame.Workflow.CaseId)
+            {
+                throw new InvalidDataException("A composed case projection belongs to another case.");
+            }
 
-        return new(frame, data);
+            // A change that landed between the two is read again: an undone
+            // Audit's data never stands beside the Case's next version.
+            if (data.Version == frame.Workflow.Version)
+            {
+                return new(frame, data);
+            }
+        }
     }
 }
 
@@ -986,13 +1022,14 @@ public sealed class GetCasePageFrame(
         CaseSectionQueries.Validate(query);
         // A caller that already holds the Case's data as the Case now stands
         // (the save's own projection, answering the commit it just made) hands
-        // it in and the data read is skipped (#1951); it is used only while the
-        // frame shows the same version and state, so a write that landed in
-        // between is read, not papered over. Otherwise the two reads need only
-        // the Case id and work, and each opens its own context, so they run
-        // together. A missing Case is a quiet null from the frame whatever the
-        // data read returned.
-        var frameRead = store.GetPageFrameAsync(query.CaseId, query.Work, cancellationToken);
+        // it in and the data read is skipped (#1951). Otherwise the two reads
+        // need only the Case id and work, and each opens its own context, so
+        // they run together. Either way the data is used only while the frame
+        // shows the same version and state, so a write that landed in between
+        // is read, not papered over: an undone Audit's data is never offered
+        // for saving at the Case's next version. A missing Case is a quiet
+        // null from the frame whatever the data read returned.
+        var frameRead = store.GetPageFrameAsync(query.CaseId, cancellationToken);
         var dataRead = query.Data is null
             ? caseDataQueries.GetAsync(query.CaseId, query.Work, cancellationToken)
             : Task.FromResult<CaseDataProjection?>(query.Data);
@@ -1015,7 +1052,7 @@ public sealed class GetCasePageFrame(
         }
 
         var read = dataRead.Result;
-        if (query.Data is { } known
+        if (read is { } known
             && (known.Version != frame.Frame.Workflow.Version || known.State != frame.Frame.Workflow.State))
         {
             read = await caseDataQueries.GetAsync(query.CaseId, query.Work, cancellationToken);
@@ -1038,7 +1075,6 @@ public sealed class GetCasePageFrame(
         return new(
             frame.Frame,
             frame.Documents,
-            frame.AvailableReportSentEvidence,
             frame.RecordNotes,
             data,
             CaseCancellationNotice.Applies(frame.Frame.Workflow) ? frame.LinkedCancellationMessageId : null,
@@ -1405,10 +1441,17 @@ public interface INotReadyCaseQueries
         CancellationToken cancellationToken);
 }
 
-/// <summary>The retained report-Sent evidence no Case has linked yet.</summary>
+/// <summary>The retained report-Sent evidence staff can link to a work: the e-mails that carried its reports.</summary>
 public interface IAvailableReportSentEvidenceQueries
 {
-    Task<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>> ListAsync(CancellationToken cancellationToken);
+    /// <summary>
+    /// The e-mails that carried any report of the work and can still link to it, newest first: those
+    /// no Case has linked yet, and one that carried both reports and is linked only to the other work.
+    /// </summary>
+    Task<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>> ListForWorkAsync(
+        Guid caseId,
+        CaseWorkSelector work,
+        CancellationToken cancellationToken);
 
     Task<IReadOnlyList<RetainedApprovedMailboxReportSentEvidence>> ListMatchingReportAsync(
         Guid caseId,

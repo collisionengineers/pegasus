@@ -42,6 +42,13 @@ public sealed partial class QdosTriageIntegrationTests
         Assert.Contains("data-correspondence-row=", html, StringComparison.Ordinal);
         Assert.Contains("reply@example.invalid", html, StringComparison.Ordinal);
         Assert.Contains("Re: Originating triage subject", html, StringComparison.Ordinal);
+        // The request e-mail is beside the form, unfolded (v72).
+        var conversation = System.Text.RegularExpressions.Regex.Match(
+            html,
+            "<section class=\"mail-compose-conversation\"[^>]*>.*?</section>",
+            System.Text.RegularExpressions.RegexOptions.Singleline).Value;
+        Assert.Contains("data-mail-opened", conversation, StringComparison.Ordinal);
+        Assert.Contains("Originating triage body.", conversation, StringComparison.Ordinal);
         Assert.Equal(0, send.SendCalls);
     }
 
@@ -263,6 +270,7 @@ public sealed partial class QdosTriageIntegrationTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var html = await response.Content.ReadAsStringAsync();
         Assert.Contains("The send operation key is invalid or has expired.", html, StringComparison.Ordinal);
+        Assert.Contains("data-compose-conversation", html, StringComparison.Ordinal);
         Assert.Equal(0, send.SendCalls);
         // The redraw reuses the message and the mailbox the refused send read.
         Assert.Equal(1, counts.OriginMessageReads);
@@ -748,9 +756,8 @@ public sealed partial class QdosTriageIntegrationTests
         });
 
         var fixture = await SeedMailboxTriageAsync(factory);
-        using (var pageResponse = await client.GetAsync($"/Cases/{fixture.TriageCaseId}"))
         {
-            var page = await pageResponse.Content.ReadAsStringAsync();
+            var (_, page) = await RecordEditTestDriver.PressEditAsync(client, $"/Cases/{fixture.TriageCaseId}");
             Assert.Contains("name=\"replyWithFinding\" value=\"true\"", page, StringComparison.Ordinal);
         }
 
@@ -925,6 +932,91 @@ public sealed partial class QdosTriageIntegrationTests
         using var response = await client.SendAsync(request);
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         Assert.Equal(0, send.SendCalls);
+    }
+
+    /// <summary>
+    /// Issue 1042: a request a member of Collision Engineers forwarded is
+    /// answered to its original Principal sender, not the forwarding desk, and
+    /// the forward's own "FW:" is dropped from the subject.
+    /// </summary>
+    [Fact]
+    public async Task AStaffForwardedTriageRepliesToTheOriginalSender()
+    {
+        var send = new RecordingStaffMailSend();
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var factory = ConfigureStaffSend(baseFactory, send);
+        using var client = factory.CreateClient();
+
+        var fixture = await SeedMailboxTriageAsync(
+            factory,
+            senderAddress: "desk@collisionengineers.co.uk",
+            replyToAddress: "desk@collisionengineers.co.uk",
+            subject: "FW: Engineer Triage AB12CDE",
+            body: ForwardedTriageBody);
+
+        using var response = await client.GetAsync($"/Cases/{fixture.TriageCaseId}");
+        var html = await response.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("value=\"randerson@qdosassist.co.uk\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("value=\"desk@collisionengineers.co.uk\"", html, StringComparison.Ordinal);
+        Assert.Contains("value=\"Re: Engineer Triage AB12CDE\"", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("value=\"Re: FW:", html, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A staff forward held in instructions@ is answered as though it had
+    /// arrived in the mailbox that forwarded it: From starts on that mailbox, which staff may change
+    /// and the reply still names the forwarded message it answers.
+    /// </summary>
+    [Fact]
+    public async Task AStaffForwardedTriageIsAnsweredFromTheMailboxThatForwardedIt()
+    {
+        const string forwarder = "triage-forwarder@collisionengineers.co.uk";
+        var send = new RecordingStaffMailSend();
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var factory = ConfigureStaffSend(baseFactory, send);
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false
+        });
+
+        var forwarderId = await SeedSendingMailboxAsync(factory, forwarder);
+        var fixture = await SeedMailboxTriageAsync(
+            factory,
+            senderAddress: forwarder,
+            replyToAddress: forwarder,
+            subject: "FW: Engineer Triage AB12CDE",
+            body: ForwardedTriageBody,
+            mailboxAddress: "instructions@collisionengineers.co.uk");
+
+        using (var page = await client.GetAsync($"/Cases/{fixture.TriageCaseId}"))
+        {
+            var html = await page.Content.ReadAsStringAsync();
+            Assert.Matches(
+                new Regex(
+                    $"<select id=\"triage-compose-dialog-from\" name=\"fromMailboxId\"[^>]*>.*?<option value=\"{forwarderId:D}\" selected=\"selected\">{Regex.Escape(forwarder)}</option>",
+                    RegexOptions.Singleline | RegexOptions.CultureInvariant),
+                html);
+        }
+        var (operationKey, token) = await TriageChaserTokensAsync(client, $"/Cases/{fixture.TriageCaseId}");
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post, $"/Cases/{fixture.TriageCaseId}?handler=TriageSendReply");
+        request.Content = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = token,
+            ["expectedVersion"] = fixture.Version.ToString(CultureInfo.InvariantCulture),
+            ["operationKey"] = operationKey,
+            ["to"] = "randerson@qdosassist.co.uk",
+            ["subject"] = "Re: Engineer Triage AB12CDE",
+            ["body"] = "Please supply the requested additional vehicle details."
+        });
+        using var response = await client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        var command = Assert.Single(send.Commands);
+        Assert.Equal(forwarderId, command.ApprovedMailboxId);
+        Assert.Equal(StaffMailComposeMode.Reply, command.ComposeMode);
+        Assert.Equal(fixture.RetainedMessageId, command.OriginalMessage?.RetainedMessageId);
     }
 
     /// <summary>
@@ -1421,6 +1513,36 @@ public sealed partial class QdosTriageIntegrationTests
         DateOfIncident: null,
         InspectionAddress: null);
 
+    /// <summary>An Approved, activated Outgoing mailbox at <paramref name="address"/>: one that can send.</summary>
+    private static async Task<Guid> SeedSendingMailboxAsync(
+        WebApplicationFactory<Program> factory,
+        string address)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var contextFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await using var context = await contextFactory.CreateDbContextAsync();
+        if (await context.ApprovedMailboxes.SingleOrDefaultAsync(m => m.Address == address) is { } existing)
+        {
+            return existing.Id;
+        }
+        var id = Guid.NewGuid();
+        context.ApprovedMailboxes.Add(new()
+        {
+            Id = id,
+            Address = address,
+            AllowIncoming = false,
+            AllowOutgoing = true,
+            MailboxIdentity = $"forwarder-{id:N}",
+            InboxFolderIdentity = "inbox",
+            SentFolderIdentity = "sent-items",
+            MailboxGeneration = 1,
+            Version = 1,
+            ActivatedAtUtc = ChaserNowUtc
+        });
+        await context.SaveChangesAsync();
+        return id;
+    }
+
     private static async Task<Guid> GetMailboxIdAsync(
         WebApplicationFactory<Program> factory,
         string address)
@@ -1538,10 +1660,10 @@ public sealed partial class QdosTriageIntegrationTests
             inner.GetPreviewAsync(id, summary, cancellationToken);
 
         public Task<RetainedMailDetail?> GetByOriginReceiptAsync(
-            Guid originReceiptId, CancellationToken cancellationToken)
+            Guid originReceiptId, CancellationToken cancellationToken, bool withConversation = false)
         {
             counts.OriginMessageReads++;
-            return inner.GetByOriginReceiptAsync(originReceiptId, cancellationToken);
+            return inner.GetByOriginReceiptAsync(originReceiptId, cancellationToken, withConversation);
         }
 
         public Task<Guid?> FindIdByExternalReceiptTokenAsync(

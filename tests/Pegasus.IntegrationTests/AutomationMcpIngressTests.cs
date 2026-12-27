@@ -792,7 +792,7 @@ public sealed class AutomationMcpIngressTests
             var search = tools.RootElement.GetProperty("result").GetProperty("tools").EnumerateArray()
                 .Single(tool => tool.GetProperty("name").GetString() == "pegasus_case_search");
             var description = search.GetProperty("description").GetString()!;
-            foreach (var word in new[] { "urgent only", "With Engineer", "Unassigned", "Query", "Received from and to", "Origin" })
+            foreach (var word in new[] { "urgent only", "With Engineer", "Unassigned", "Query", "Instruction date from and to", "Origin" })
             {
                 Assert.Contains(word, description, StringComparison.Ordinal);
             }

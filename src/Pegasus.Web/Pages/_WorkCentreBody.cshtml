@@ -263,15 +263,15 @@
             else
             {
                 <div class="wc-table">
-                    <table class="table wc-ledger-table" aria-label="@Labels.ScheduledEmails">
+                    <table class="table wc-ledger-table wc-scheduled-table" aria-label="@Labels.ScheduledEmails">
                         <thead><tr><th scope="col">Case</th><th scope="col">Subject</th><th scope="col">Owner</th><th scope="col">Due</th><th scope="col">Status</th><th scope="col">Reason</th></tr></thead>
                         <tbody>
                         @foreach (var mail in scheduled.Items)
                         {
                             <tr>
                                 <td><a asp-page="/Cases/Details" asp-route-id="@mail.CaseId" asp-route-section="files" asp-fragment="case-files-correspondence">@mail.CaseReference</a></td>
-                                <td>@mail.Subject</td><td>@mail.Owner</td>
-                                <td>@Pegasus.Core.LondonCalendar.TimeAt(mail.DueUtc).ToString("dd MMM yyyy HH:mm", System.Globalization.CultureInfo.InvariantCulture)</td>
+                                <td>@mail.Subject</td><td data-label="@Labels.Owner">@mail.Owner</td>
+                                <td data-label="@Labels.Due">@Pegasus.Core.LondonCalendar.TimeAt(mail.DueUtc).ToString("dd MMM yyyy HH:mm", System.Globalization.CultureInfo.InvariantCulture)</td>
                                 <td>@ScheduledMailPresentation.Status(mail.State)</td>
                                 <td>@foreach (var reason in mail.Reasons) { @if (ScheduledMailPresentation.Reason(reason) is { } text) { <div>@text</div> } }</td>
                             </tr>
@@ -315,8 +315,14 @@
                     }
                 </div>
             </div>
+            @* On a phone the chips below fold behind this button (issue 3032),
+               open while one of them is on: work-centre.css draws it and folds
+               them there only. *@
+            <details class="wc-kinds" data-wc-kinds open="@(Model.Kinds.Count > 0)">
+                <summary class="btn"><span>@Labels.Kinds</span><svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-chevron-down")" /></svg></summary>
+            </details>
         </div>
-        <nav class="chips wc-filters" aria-label="Kinds">
+        <nav class="chips wc-filters" aria-label="@Labels.Kinds">
             @foreach (var kind in NeedsAttentionPresentation.ChipsFor(Model.Scope))
             {
                 var on = Model.Kinds.Contains(kind);
@@ -732,7 +738,7 @@
         {
             var actions = Model.SystemActions!;
             <div class="wc-table">
-                <table class="table wc-ledger-table" aria-label="@Labels.SystemActions">
+                <table class="table wc-ledger-table wc-system-table" aria-label="@Labels.SystemActions">
                     <thead>
                         <tr>
                             <th scope="col">@Labels.SystemActionColumn</th>

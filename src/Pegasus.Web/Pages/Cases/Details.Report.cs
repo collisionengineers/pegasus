@@ -220,6 +220,10 @@ public sealed partial class DetailsModel
     /// <summary>The other work's sends, which name its report as the send does.</summary>
     public CaseReportSendHistory OtherReportSendHistory { get; private set; } = CaseReportSendHistory.None;
 
+    /// <summary>The primary work's current report on either view of a Case that has its Audit.</summary>
+    private CaseReportGenerationRecord? PrimaryReportGeneration =>
+        IsPrimaryView ? CurrentReportGeneration : OtherReportGeneration;
+
     /// <summary>
     /// Whether the other work's report can go in the same send, by the rule
     /// the viewed report's own send follows
@@ -1113,7 +1117,7 @@ public sealed partial class DetailsModel
             {
                 var prepared = await PostService<SendCaseReport>().PrepareAsync(command, cancellationToken);
                 await PostService<ScheduleMail>().BookReportAsync(prepared, expectedCaseVersion, time, cancellationToken);
-                TempData["CaseStatus"] = "Email scheduled.";
+                TempData["CaseStatus"] = "E-mail scheduled.";
                 return RedirectToPage("/Cases/Details", null, new { id, section = "files" }, "case-files-correspondence");
             }
             operation = await sendCaseReport.ExecuteAsync(command, cancellationToken);

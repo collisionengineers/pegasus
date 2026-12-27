@@ -1,19 +1,21 @@
-// Asking to edit a Vehicle images record a colleague is editing, and answering the ask.
+// Editing a record other than a Case: a Triage Case, a Vehicle images record, an Unidentified item.
 //
-// The Case page's request-to-edit flow over an Image Intake record's edit scope. A page that
+// Leaving the record by a link gives its edit scope back, as leaving a Case does. The rest is the
+// Case page's request-to-edit flow over the record's edit scope. A page that
 // holds the scope, or has asked for it, long-polls the record: the holder's page learns of a
 // request within a second and opens a popup only Accept or Deny closes (a hidden tab flashes its
 // title and raises a desktop notification where it may), and the asking page learns of the
 // answer. The asking page never claims the record because it saw it free: only an accepted
-// request hands it the scope, which it then resumes as Edit record resumes its own. Every answer
+// request hands it the scope, which the page drawn again then resumes. Every answer
 // draws the page again from the server, which owns every rule.
 (function () {
     'use strict';
 
-    var watchForm = document.querySelector('[data-image-edit-watch]');
-    var dialog = document.querySelector('[data-dialog="image-intake-edit-request-dialog"]');
-    var askForm = document.querySelector('[data-image-request-edit]');
-    var withdrawForm = document.querySelector('[data-image-edit-withdraw]');
+    var watchForm = document.querySelector('[data-record-edit-watch]');
+    var dialog = document.querySelector('[data-dialog="record-edit-request-dialog"]');
+    var askForm = document.querySelector('[data-record-request-edit]');
+    var withdrawForm = document.querySelector('[data-record-edit-withdraw]');
+    var releaseForm = document.querySelector('form[data-edit-scope-release]');
     var WATCH_RETRY_MS = 5000;
     var editing = !!document.querySelector('[data-edit-heartbeat]');
     var stopped = false;
@@ -159,22 +161,15 @@
         if (state === drawn) {
             return;
         }
-        if (state === 'accepted' && holder && holder.isViewer) {
-            var enter = document.querySelector('[data-image-edit-enter]');
-            if (enter) {
-                stopped = true;
-                enter.requestSubmit();
-                return;
-            }
-        }
         if (state === 'declined' && typeof window.pegasusToast === 'function') {
             var declined = watchForm.getAttribute('data-edit-request-declined-text');
             if (declined) {
                 window.pegasusToast(declined);
             }
         }
-        // Declined, withdrawn, unanswered (the bar then offers Take over anyway) or ended: the
-        // bar draws what the viewer may do now.
+        // Accepted (the page drawn again resumes the scope handed over), declined, withdrawn,
+        // unanswered (the bar then offers Take over anyway) or ended: the bar draws what the
+        // viewer may do now.
         redraw();
     }
 
@@ -330,6 +325,34 @@
             });
         });
     }
+
+    // Leaving the record by a link ends edit mode: the scope is given back as the operator goes,
+    // so the record is free rather than held until the scope lapses. A link to this same record
+    // keeps editing, and closing the tab, Back and a reload leave the scope to lapse or be
+    // resumed, all as on a Case.
+    function leavesRecord(link) {
+        var url;
+        try {
+            url = new URL(link.href, window.location.href);
+        } catch (_) {
+            return false;
+        }
+        var recordId = (releaseForm.getAttribute('data-record-id') || '').toLowerCase();
+        return url.origin !== window.location.origin || url.pathname.toLowerCase().indexOf(recordId) === -1;
+    }
+    document.addEventListener('click', function (event) {
+        var link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+        if (!releaseForm || !link || event.defaultPrevented || event.button !== 0
+            || event.ctrlKey || event.metaKey || event.shiftKey
+            || link.hasAttribute('target') || link.hasAttribute('download')
+            || link.hasAttribute('data-evidence-item') || link.hasAttribute('data-mail-compose-open')
+            || link.getAttribute('href').startsWith('#')
+            || typeof navigator.sendBeacon !== 'function' || !leavesRecord(link)) {
+            return;
+        }
+        stopped = true;
+        navigator.sendBeacon(releaseForm.getAttribute('action') || window.location.href, new FormData(releaseForm));
+    });
 
     // As the asking page goes, a request nobody is waiting on is withdrawn.
     window.addEventListener('pagehide', function () {

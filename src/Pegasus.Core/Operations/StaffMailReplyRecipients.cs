@@ -12,14 +12,24 @@ public static class StaffMailReplyRecipients
 {
     private static readonly char[] Separators = [',', ';', '\n', '\r'];
 
-    /// <summary>Reply answers the message's Reply-To, or From without one.</summary>
+    /// <summary>
+    /// Reply answers the message's Reply-To, or From without one; a Collision
+    /// Engineers staff forward held in instructions@ is answered as though the
+    /// original had arrived directly, to its original sender.
+    /// </summary>
     public static (StaffMailRecipient[] To, StaffMailRecipient[] Cc) Reply(RetainedMailDetail detail)
     {
         ArgumentNullException.ThrowIfNull(detail);
-        return (Parse(detail.ReplyToAddresses), []);
+        return (OriginalSender(detail.Summary) is { } original
+            ? Parse(original)
+            : Parse(detail.ReplyToAddresses), []);
     }
 
-    /// <summary>Reply all adds the message's To and Cc, less <paramref name="ownAddress"/>.</summary>
+    /// <summary>
+    /// Reply all adds the message's To and Cc, less <paramref name="ownAddress"/>;
+    /// a staff forward held in instructions@ adds the original message's own,
+    /// read from its forwarded header, less the mailbox that forwarded it too.
+    /// </summary>
     public static (StaffMailRecipient[] To, StaffMailRecipient[] Cc) ReplyAll(
         RetainedMailDetail detail,
         string? ownAddress)
@@ -33,21 +43,36 @@ public static class StaffMailReplyRecipients
         var to = new List<StaffMailRecipient>();
         var cc = new List<StaffMailRecipient>();
         AddUnique(to, Reply(detail).To, seen);
-        AddUnique(to, detail.ToAddresses.Select(AddressRecipient), seen);
-        AddUnique(cc, detail.CcAddresses.Select(AddressRecipient), seen);
+        if (OriginalSender(detail.Summary) is not { } originalSender)
+        {
+            AddUnique(to, detail.ToAddresses.Select(AddressRecipient), seen);
+            AddUnique(cc, detail.CcAddresses.Select(AddressRecipient), seen);
+        }
+        else
+        {
+            seen.Add(detail.Summary.SenderAddress!.Trim());
+            var original = StaffForwardBodyCleaner.ForwardedRecipients(detail.BodyPlainText ?? string.Empty, originalSender);
+            AddUnique(to, original.To.Select(AddressRecipient), seen);
+            AddUnique(cc, original.Cc.Select(AddressRecipient), seen);
+        }
         return ([.. to], [.. cc]);
     }
 
     /// <summary>
     /// The Triage Case's reply answers the message's Reply-To, or From without
-    /// one.
+    /// one; a Collision Engineers staff forward, whichever mailbox holds it, is
+    /// answered to its proven original sender instead of the forwarding desk.
+    /// (issue 1042).
     /// </summary>
     public static StaffMailRecipient[] TriageReply(RetainedMailDetail detail)
     {
         ArgumentNullException.ThrowIfNull(detail);
-        return Reply(detail).To
-            .Where(item => IsMailboxAddress(item.Address))
-            .ToArray();
+        return PrincipalMailRoutePolicy.StaffForwardOriginalSender(
+            detail.Summary.SenderAddress, detail.Summary.EffectiveSenderAddress) is { } originalSender
+            ? ParseValid(originalSender)
+            : Reply(detail).To
+                .Where(item => IsMailboxAddress(item.Address))
+                .ToArray();
     }
 
     /// <summary>
@@ -86,6 +111,10 @@ public static class StaffMailReplyRecipients
     public static bool IsMailboxAddress(string value) =>
         MailAddress.TryCreate(value, out var parsed)
         && string.Equals(parsed.Address, value, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The original sender a staff forward held in instructions@ is answered to; null otherwise.</summary>
+    private static string? OriginalSender(RetainedMailSummary summary) =>
+        StaffMailAnswer.OriginalSender(summary.MailboxAddress, summary.SenderAddress, summary.EffectiveSenderAddress);
 
     private static void AddUnique(
         List<StaffMailRecipient> target,

@@ -352,7 +352,7 @@ stored whatever the host composes. What each does is in
 - Where at least one reader is configured under `WhatsApp:Readers:<id>:Token`,
   a **WhatsApp** panel stands below the table with an overall state chip, one
   row per configured reader (including readers that have never reported) and an
-  **Open WhatsApp** link opening `/WhatsApp` ([whatsapp](whatsapp.md)). Where
+  **Open WhatsApp** link to the landing page ([whatsapp](whatsapp.md)). Where
   no WhatsApp reader is configured, the panel is absent and nothing is read for
   it.
 
@@ -494,6 +494,10 @@ The one view over permanent history and the security log.
   Result, From and To. The period defaults to the last 31 days and runs to
   366; an invalid one shows "Choose a valid date range." Newest first, with
   a toggle. From, To and Time use London office time in whole minutes.
+  Search text of plain ASCII characters is compared with the action history
+  character by character, ignoring case, so a stored value holding any other
+  character may match differently from the language rules that other search
+  text and the security log keep.
 - If the Action logs cannot be read, the page shows “Activity is unavailable.”
   instead of an empty result, with the filters still available.
 - Actors are named: staff by username, with a connector's calls in the area
@@ -616,14 +620,14 @@ One row per report, open or closed, as a CSV or a one-sheet workbook.
   default, and come out in the list's own order. No column or an unknown
   one is refused; a failed read refuses the download.
 - **Created date** is the London date the instruction arrived, or the Case's
-  creation date for a Case made by hand. **Instructed date** is the editable
-  Received date on the Case; changing it does not change Created date.
+  creation date for a Case made by hand. **Instruction date** is the editable
+  one on the Case; changing it does not change Created date.
 - An Inspection + Audit Case has two rows, Inspection then Audit, named by
   **Report**; the Audit's row is listed before Create audit, its report
   cells blank. A standalone Audit Case has one Audit row before Create audit
   and two Audit rows afterwards, its primary Audit then its `ap.` second
-  Audit. The Case's own facts (Case/PO, Principal, Case type, Created date,
-  Instructed date, Stage, Assigned engineer) are on each row; **Audit reference** is on the
+  Audit. After Undo audit the rows are as they were before Create audit. The Case's own facts (Case/PO, Principal, Case type, Created date,
+  Instruction date, Stage, Assigned engineer) are on each row; **Audit reference** is on the
   created Audit work's row only (`a.` on Inspection + Audit, `ap.` on a
   paired standalone Audit); each report's measures and claim, vehicle and
   party details are its own. Case-wide counts read N/A on a created Audit

@@ -126,7 +126,19 @@ public sealed class EfAiJobStore(
     {
         AiJobPolicy.ValidateTransition(transition);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        // When market research was taken decides which vehicle it is of
+        // (VehicleRegistrationChanges), so a take waits for a save, Create audit
+        // or Undo audit in progress on the Case and reads its time after it. The
+        // Case is locked before the job, as filing an answer does.
+        var researchedCaseId = transition.TargetState == AiJobState.Taken && transition.ProgressNote is null
+            ? await ResearchedCaseIdAsync(context, transition.JobId, cancellationToken)
+            : null;
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        if (researchedCaseId is { } caseId)
+        {
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, caseId, cancellationToken);
+        }
+
         var entity = await context.AiJobs
             .SingleOrDefaultAsync(item => item.JobId == transition.JobId, cancellationToken)
             ?? throw new KeyNotFoundException("The AI job was not found.");
@@ -261,6 +273,18 @@ public sealed class EfAiJobStore(
         }
 
         return Map(entity, now);
+    }
+
+    /// <summary>The Case a market research job is for, which never changes; null for any other job.</summary>
+    private static Task<Guid?> ResearchedCaseIdAsync(
+        PegasusDbContext context, Guid jobId, CancellationToken cancellationToken)
+    {
+        var research = nameof(AiJobKind.MarketResearch);
+        var onCase = nameof(AiJobSubjectKind.Case);
+        return context.AiJobs.AsNoTracking()
+            .Where(item => item.JobId == jobId && item.Kind == research && item.SubjectKind == onCase)
+            .Select(item => item.SubjectId)
+            .SingleOrDefaultAsync(cancellationToken);
     }
 
     private static void RecordExpiredClaim(

@@ -374,6 +374,9 @@ public sealed record CaseReportGenerationRecord(
 
     public CaseWorkKind WorkKind { get; init; }
 
+    /// <summary>Undo audit retired the work: what was drawn for it stays, and nothing more is drawn.</summary>
+    public bool WorkUndone { get; init; }
+
     /// <summary>
     /// Whether this is a Garage authorisation and invoice Audit's initial
     /// report (<see cref="AssessmentReportSnapshot.InitialReport"/>), stored
@@ -1227,6 +1230,13 @@ public sealed class GenerateCaseReport(
                 return await RecordOutcomeAsync(request, generation, artifact, status, cancellationToken)
                     .ConfigureAwait(false);
             }
+        }
+
+        // A retry finishes a file custody already holds, above, but draws
+        // nothing new for an Audit undone since its report was frozen.
+        if (generation.WorkUndone)
+        {
+            throw new InvalidOperationException("The case report generation is unavailable.");
         }
 
         var rendered = artifactKind == CaseReportArtifactKind.RepairSpecification

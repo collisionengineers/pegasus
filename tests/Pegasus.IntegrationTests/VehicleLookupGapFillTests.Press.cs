@@ -10,13 +10,13 @@ using Pegasus.Infrastructure.Persistence;
 namespace Pegasus.IntegrationTests;
 
 /// <summary>
-/// The Case page's lookup button: a press records the answer and changes
-/// nothing, and only what a person ticks is written.
+/// The Case page's lookup button: a press records the answer and checks the
+/// kept mileage again, and of the answer only what a person ticks is written.
 /// </summary>
 public sealed partial class VehicleLookupGapFillTests
 {
     [Fact]
-    public async Task APressRecordsTheAnswerAndChangesNothingOnTheCase()
+    public async Task APressRecordsTheAnswerAndPutsNoneOfItOnTheCase()
     {
         await using var database = await CreateDatabaseAsync();
         var caseId = await SeedCaseAsync(database);
@@ -176,7 +176,7 @@ public sealed partial class VehicleLookupGapFillTests
             new(caseId, lease.Version, FixtureRegistration, Staff, "ask-once", lease.Token),
             CancellationToken.None);
 
-        Assert.Equal(first.Id, again.Id);
+        Assert.Equal(first.Observation.Id, again.Observation.Id);
         Assert.Equal(1, adapter.Calls);
     }
 
@@ -197,7 +197,7 @@ public sealed partial class VehicleLookupGapFillTests
             scope.ServiceProvider.GetRequiredService<TimeProvider>(),
             new TimedOutAdapter());
 
-        var observation = await press.ExecuteAsync(
+        var (observation, _, _) = await press.ExecuteAsync(
             new(caseId, lease.Version, FixtureRegistration, Staff, "down-press", lease.Token),
             CancellationToken.None);
 
@@ -352,6 +352,10 @@ public sealed partial class VehicleLookupGapFillTests
     {
         await using var database = await CreateDatabaseAsync();
         var caseId = await SeedCaseAsync(database);
+        // A figure the press empties, on a printed report: the press writes
+        // everything it can write.
+        await KeepDocumentMileageAsync(database, caseId, 50_000);
+        var (generationId, _) = await SeedGenerationsAsync(database, caseId);
         var lease = await ClaimPressLeaseAsync(database, caseId, "role-claim");
         TimeProvider clock;
         await using (var scope = database.CreateAsyncScope())
@@ -366,15 +370,19 @@ public sealed partial class VehicleLookupGapFillTests
         await database.AsDatabaseUserAsync("pegasus_test_lookup_web", async connection =>
         {
             var store = new EfVehicleLookupPressStore(new ConnectedContextFactory(connection), clock);
-            var observation = await Press(store, clock).ExecuteAsync(
+            var press = await Press(store, clock).ExecuteAsync(
                 new(caseId, lease.Version, FixtureRegistration, Staff, "role-press", lease.Token),
                 CancellationToken.None);
+            Assert.Equal(lease.Version + 1, press.Version);
             await new ApplyVehicleLookupPicks(store).ExecuteAsync(
-                new(caseId, lease.Version, observation.Id,
+                new(caseId, press.Version, press.Observation.Id,
                     [VehicleLookupPick.Make, VehicleLookupPick.Colour, VehicleLookupPick.Mileage],
-                    Staff, "role-use", lease.Token),
+                    Staff, "role-use", press.SessionLease!.Token),
                 CancellationToken.None);
         });
+
+        Assert.Equal("Stale", await database.ScalarAsync<string>(
+            $"SELECT State FROM CaseReportGenerations WHERE Id = '{generationId:D}'"));
 
         Assert.Equal("RENAULT", await ConfirmedValueAsync(database, caseId, CaseDataFieldNames.VehicleMake));
     }
@@ -444,12 +452,22 @@ public sealed partial class VehicleLookupGapFillTests
         clock);
 
     private static async Task<VehicleLookupObservation> PressAsync(
-        LocalDbTestDatabase database, Guid caseId, PressLease lease, string operationKey, string registration)
+        LocalDbTestDatabase database, Guid caseId, PressLease lease, string operationKey, string registration) =>
+        (await RecordPressAsync(database, caseId, lease, operationKey, registration)).Observation;
+
+    private static async Task<RecordedVehicleLookupPress> RecordPressAsync(
+        LocalDbTestDatabase database,
+        Guid caseId,
+        PressLease lease,
+        string operationKey,
+        string registration = FixtureRegistration,
+        IVehicleLookupAdapter? adapter = null)
     {
         await using var scope = database.CreateAsyncScope();
         var press = Press(
             scope.ServiceProvider.GetRequiredService<IVehicleLookupPressStore>(),
-            scope.ServiceProvider.GetRequiredService<TimeProvider>());
+            scope.ServiceProvider.GetRequiredService<TimeProvider>(),
+            adapter);
         return await press.ExecuteAsync(
             new(caseId, lease.Version, registration, Staff, operationKey, lease.Token), CancellationToken.None);
     }

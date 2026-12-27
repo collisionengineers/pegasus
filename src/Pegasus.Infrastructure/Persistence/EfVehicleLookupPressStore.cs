@@ -19,8 +19,10 @@ internal sealed class EfVehicleLookupPressStore(
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static readonly string PolicyVersion =
         $"{VehicleLookupFillPolicy.PolicyKey}/v{VehicleLookupFillPolicy.PolicyVersion}";
+    private static readonly string[] MileageFields =
+        [CaseDataFieldNames.VehicleMileage, CaseDataFieldNames.VehicleMileageUnit];
 
-    public async Task<VehicleLookupObservation?> PreflightPressAsync(
+    public async Task<RecordedVehicleLookupPress?> PreflightPressAsync(
         PressVehicleLookupCommand command,
         CancellationToken cancellationToken)
     {
@@ -30,7 +32,7 @@ internal sealed class EfVehicleLookupPressStore(
         return check.Replay;
     }
 
-    public Task<VehicleLookupObservation> RecordPressAsync(
+    public Task<RecordedVehicleLookupPress> RecordPressAsync(
         PressVehicleLookupCommand command,
         VehicleLookupProcessedOutcome outcome,
         VehicleLookupWorkState state,
@@ -44,7 +46,7 @@ internal sealed class EfVehicleLookupPressStore(
         StoreConcurrencyRetry.ExecuteAsync(
             token => ApplyPicksOnceAsync(command, token), cancellationToken);
 
-    private async Task<VehicleLookupObservation> RecordPressOnceAsync(
+    private async Task<RecordedVehicleLookupPress> RecordPressOnceAsync(
         PressVehicleLookupCommand command,
         VehicleLookupProcessedOutcome outcome,
         VehicleLookupWorkState state,
@@ -93,8 +95,7 @@ internal sealed class EfVehicleLookupPressStore(
             RequestedByKind = command.Actor.Kind.ToString(),
             RequestedBySubjectId = command.Actor.SubjectId,
             RequestedByRolesJson = EfVehicleWorkflowStore.RolesJson(command.Actor),
-            RequestedAtUtc = now,
-            ResultingCaseVersion = workflow.Version
+            RequestedAtUtc = now
         };
         var observation = EfVehicleLookupWorkStore.NewObservation(
             observationId,
@@ -111,6 +112,9 @@ internal sealed class EfVehicleLookupPressStore(
         context.ExternalWorkItems.Add(workItem);
         context.VehicleLookupRequests.Add(request);
         context.VehicleLookupObservations.Add(observation);
+        var recheck = await RecheckMileageAsync(
+            context, workflow, command, result, observation, fingerprint, now, cancellationToken);
+        request.ResultingCaseVersion = workflow.Version;
         context.ActionHistory.Add(new()
         {
             Id = Guid.NewGuid(),
@@ -124,18 +128,144 @@ internal sealed class EfVehicleLookupPressStore(
             Outcome = state == VehicleLookupWorkState.Completed ? "Succeeded" : "Failed",
             CorrelationId = command.OperationKey,
             Reason = result.Failure?.Code,
-            AfterJson = JsonSerializer.Serialize(
-                new { observationId, workItemId = workItem.Id, command.Registration }, JsonOptions),
+            BeforeJson = recheck is null ? null : JsonSerializer.Serialize(recheck.Before, JsonOptions),
+            AfterJson = recheck is null
+                ? JsonSerializer.Serialize(
+                    new { observationId, workItemId = workItem.Id, command.Registration }, JsonOptions)
+                : JsonSerializer.Serialize(
+                    new
+                    {
+                        observationId,
+                        workItemId = workItem.Id,
+                        command.Registration,
+                        recheck.After.Mileage,
+                        recheck.After.Unit
+                    },
+                    JsonOptions),
             PolicyVersion = PolicyVersion
         });
 
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
-        return EfVehicleLookupWorkStore.MapObservation(observation);
+        return new(
+            EfVehicleLookupWorkStore.MapObservation(observation),
+            workflow.Version,
+            // With nothing changed the lease the press proved still stands.
+            recheck is null
+                ? new(command.EditLeaseToken, workflow.EditLeaseExpiresAtUtc!.Value)
+                : recheck.SessionLease);
+    }
+
+    private sealed record MileageValue(string? Mileage, string? Unit)
+    {
+        public static MileageValue Of(IReadOnlyList<CaseDataFieldEntity> fields) => new(
+            CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileage),
+            CaseDataFieldValues.Accepted(fields, CaseDataFieldNames.VehicleMileageUnit));
+    }
+
+    private sealed record MileageRecheck(MileageValue Before, MileageValue After, CaseSessionLease? SessionLease);
+
+    /// <summary>
+    /// Checks the kept mileage figures against the answer, as the Worker does
+    /// when an automatic one arrives (<see cref="WorkMileageRejudge"/>). The
+    /// answer's own MOT figure is not offered: the person ticks it. When the
+    /// mileage changes, so do the Case's version, its readiness and the report
+    /// that printed it, and the edit session goes on with its next lease. Null
+    /// when the Case holds what it held.
+    /// </summary>
+    private static async Task<MileageRecheck?> RecheckMileageAsync(
+        PegasusDbContext context,
+        CaseWorkflowEntity workflow,
+        PressVehicleLookupCommand command,
+        VehicleLookupResult result,
+        VehicleLookupObservationEntity observation,
+        string fingerprint,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        var workId = await CaseWorkScope.CurrentIdAsync(context, command.CaseId, cancellationToken);
+        var snapshot = await EfCaseDataStore.SnapshotQuery(context, tracking: true)
+            .SingleOrDefaultAsync(item => item.WorkId == workId, cancellationToken)
+            ?? throw new InvalidDataException(
+                "The accepted case has no typed data snapshot for its current work.");
+        var before = MileageValue.Of(snapshot.Fields);
+        var beforeVehicle = EfVehicleLookupWorkStore.ReportVehicleDependencies(snapshot.Fields);
+        var vehicleBefore = AwaitedVehicle(workflow, snapshot);
+
+        await WorkMileageRejudge.ApplyAsync(
+            context, command.CaseId, workId, snapshot.Fields, result, observation.Id, now, cancellationToken);
+        // The same figure from another source is a change too.
+        if (!context.ChangeTracker.Entries<CaseDataFieldEntity>()
+            .Any(entry => entry.State is EntityState.Added or EntityState.Modified))
+        {
+            return null;
+        }
+
+        await ApplyReadinessAsync(context, workflow, snapshot, vehicleBefore, now, cancellationToken);
+        var beforeVersion = workflow.Version;
+        var sessionLease = CaseMutationGuard.CompleteSessionWrite(workflow, continuesSession: true, now);
+        context.CaseWorkflowEvents.Add(new()
+        {
+            Id = Guid.NewGuid(),
+            CaseId = command.CaseId,
+            EventType = $"vehicle_lookup_{observation.Outcome}",
+            OperationKey = command.OperationKey,
+            RequestHash = fingerprint,
+            ActorKind = command.Actor.Kind.ToString(),
+            ViaConnector = command.Actor.ViaConnector,
+            ActorSubjectId = command.Actor.SubjectId,
+            ActorRolesJson = EfVehicleWorkflowStore.RolesJson(command.Actor),
+            Reason = EfVehicleLookupWorkStore.OutcomeReason(result.Failure?.Code),
+            OccurredAtUtc = now,
+            BeforeVersion = beforeVersion,
+            AfterVersion = workflow.Version,
+            // Names the fields the check wrote, so a save from an older page
+            // keeps them (EfVehicleLookupWorkStore.FilledCaseDataSinceAsync).
+            ResultJson = JsonSerializer.Serialize(
+                new { observationId = observation.Id, workItemId = observation.WorkItemId, facts = MileageFields },
+                JsonOptions)
+        });
+        var freshness = CaseReportFreshness.ClassifyVehicle(
+            beforeVehicle, EfVehicleLookupWorkStore.ReportVehicleDependencies(snapshot.Fields));
+        if (freshness.IsStale)
+        {
+            await EfCaseReportGenerationStore.MarkWorkStaleAsync(
+                context, command.CaseId, workId, freshness.ReasonCode!, now, cancellationToken);
+        }
+        return new(before, MileageValue.Of(snapshot.Fields), sessionLease);
+    }
+
+    /// <summary>
+    /// The vehicle gate a Not ready Case waits at, else null. Readiness belongs
+    /// to the Case's own work and moves only while it has no Audit (decision M).
+    /// </summary>
+    private static CaseVehicleGate? AwaitedVehicle(CaseWorkflowEntity workflow, CaseDataSnapshotEntity snapshot) =>
+        snapshot.WorkId == workflow.CaseId && workflow.State == nameof(CaseLifecycleState.NotReady)
+            ? CaseInstructionCompleteness.VehicleGate(snapshot, CaseLifecycleState.NotReady, CaseGarageFacts.None)
+            : null;
+
+    /// <summary>Moves the Case on when a written value supplied what it waited for.</summary>
+    private static async Task ApplyReadinessAsync(
+        PegasusDbContext context,
+        CaseWorkflowEntity workflow,
+        CaseDataSnapshotEntity snapshot,
+        CaseVehicleGate? vehicleBefore,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        if (snapshot.WorkId == workflow.CaseId
+            && (CaseInstructionCompleteness.CompleteIfPresent(snapshot)
+                || (vehicleBefore is { IsOpen: false }
+                    && CaseInstructionCompleteness.VehicleGate(
+                        snapshot, CaseLifecycleState.NotReady, CaseGarageFacts.None).IsOpen)))
+        {
+            await CaseInstructionCompleteness.ApplyReadinessAsync(
+                context, workflow, snapshot, now, cancellationToken);
+        }
     }
 
     private sealed record PressCheck(
-        VehicleLookupObservation? Replay,
+        RecordedVehicleLookupPress? Replay,
         CaseWorkflowEntity? Workflow,
         string Fingerprint);
 
@@ -164,9 +294,21 @@ internal sealed class EfVehicleLookupPressStore(
             .FirstOrDefaultAsync(cancellationToken);
         if (replay is not null)
         {
-            return replay.Request.RequestFingerprint == fingerprint
-                ? new(EfVehicleLookupWorkStore.MapObservation(replay), null, fingerprint)
-                : throw new VehicleOperationConflictException(command.CaseId, command.OperationKey);
+            if (replay.Request.RequestFingerprint != fingerprint)
+            {
+                throw new VehicleOperationConflictException(command.CaseId, command.OperationKey);
+            }
+
+            // The first press may have moved the session to its next lease.
+            var current = await context.CaseWorkflows.AsNoTracking()
+                .SingleAsync(item => item.CaseId == command.CaseId, cancellationToken);
+            return new(
+                new(
+                    EfVehicleLookupWorkStore.MapObservation(replay),
+                    replay.Request.ResultingCaseVersion,
+                    CaseMutationGuard.RetainedSessionLease(current, command.Actor, now)),
+                null,
+                fingerprint);
         }
         if (await EfVehicleWorkflowStore.OperationKeyExistsAsync(
             context, command.CaseId, command.OperationKey, cancellationToken))
@@ -264,13 +406,7 @@ internal sealed class EfVehicleLookupPressStore(
         var beforeMileageOrigin = beforeMileageField is null
             ? null
             : EfCaseDataStore.Source(beforeMileageField);
-        // Readiness belongs to the Case's own work and moves only while it has
-        // no Audit (decision M).
-        var movesCase = workId == command.CaseId;
-        var awaitsVehicle = movesCase && workflow.State == nameof(CaseLifecycleState.NotReady);
-        var vehicleBefore = awaitsVehicle
-            ? CaseInstructionCompleteness.VehicleGate(snapshot, CaseLifecycleState.NotReady, CaseGarageFacts.None)
-            : CaseVehicleGate.Open;
+        var vehicleBefore = AwaitedVehicle(workflow, snapshot);
         var changed = false;
 
         foreach (var (pick, fieldName) in new[]
@@ -369,16 +505,7 @@ internal sealed class EfVehicleLookupPressStore(
             return new(workflow.Version, null);
         }
 
-        if (movesCase
-            && (CaseInstructionCompleteness.CompleteIfPresent(snapshot)
-                || (awaitsVehicle
-                    && !vehicleBefore.IsOpen
-                    && CaseInstructionCompleteness.VehicleGate(
-                        snapshot, CaseLifecycleState.NotReady, CaseGarageFacts.None).IsOpen)))
-        {
-            await CaseInstructionCompleteness.ApplyReadinessAsync(
-                context, workflow, snapshot, now, cancellationToken);
-        }
+        await ApplyReadinessAsync(context, workflow, snapshot, vehicleBefore, now, cancellationToken);
 
         var afterData = CaseDataFieldWriter.ReadEditable(snapshot);
         var freshness = CaseReportFreshness.ClassifyVehicle(

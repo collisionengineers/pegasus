@@ -1,0 +1,160 @@
+@model IReadOnlyList<Pegasus.Web.Presentation.MailConversationRow>
+@using Pegasus.Web.Presentation
+@* A conversation as one stack in time order, the opened message unfolded
+   (v54 D1). Every message is in the response and folds natively, so unfolding
+   one fetches nothing and needs no script. The message dialog, the /Inbox/{id}
+   page and a composer that answers a message all draw it, so they cannot
+   drift. It holds no form and posts nothing. The page needs inbox.css. *@
+<div class="mail-stack" data-mail-stack>
+    @foreach (var row in Model)
+    {
+        <details class="mail-msg@(row.IsOpened ? " mail-msg--opened" : null)" data-mail-msg="@row.Key" data-mail-dir="@row.DirectionCode"
+                 open="@row.IsOpened" @(row.IsOpened ? Html.Raw("data-mail-opened") : null)>
+            <summary class="mail-msg-row">
+                <svg class="icon mail-msg-chevron" aria-hidden="true"><use href="@IconSprite.Href("icon-chevron-right")" /></svg>
+                <strong>@row.Who</strong>
+                <span class="mail-dir mail-dir--@row.DirectionCode">@row.DirectionLabel</span>
+                @* The address shows while the message is open, its first words while it is folded. *@
+                <span class="mail-msg-address">@row.Address</span>
+                <span class="mail-msg-excerpt">@row.Excerpt</span>
+                @if (row.Files.Count > 0)
+                {
+                    <span class="mail-att-pill" title="@OperatorLabels.Inbox.AttachmentCount(row.Files.Count)">
+                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-file")" /></svg>
+                        <span>@row.Files.Count</span><span class="sr-only"> @OperatorLabels.Inbox.AttachmentCount(row.Files.Count)</span>
+                    </span>
+                }
+                else
+                {
+                    <span class="mail-msg-nofiles"></span>
+                }
+                @if (row.TimeAttribute is { } timeAttribute)
+                {
+                    <time class="mail-msg-time" datetime="@timeAttribute">@row.TimeText</time>
+                }
+                else
+                {
+                    <span class="mail-msg-time">@row.TimeText</span>
+                }
+            </summary>
+            <div class="mail-msg-main">
+                @if (row.AsSentId is not null)
+                {
+                    @* The recipients line shares its line with the small switch between
+                       as sent and plain text (v54 D5). It stays hidden until
+                       the script has shown the message as sent; its title names the view it
+                       switches to. *@
+                    <div class="mail-msg-meta">
+                        @if (row.RouteParts.Count > 0)
+                        {
+                            <p class="mail-to">@string.Join(" · ", row.RouteParts)</p>
+                        }
+                        <button type="button" class="icon-button mail-format" data-mail-format
+                                aria-label="@OperatorLabels.Inbox.PlainText" aria-pressed="false"
+                                title="@OperatorLabels.Inbox.PlainText"
+                                data-mail-format-plain="@OperatorLabels.Inbox.PlainText"
+                                data-mail-format-as-sent="@OperatorLabels.Inbox.AsSent" hidden>
+                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-text")" /></svg>
+                        </button>
+                    </div>
+                }
+                else if (row.RouteParts.Count > 0)
+                {
+                    <p class="mail-to">@string.Join(" · ", row.RouteParts)</p>
+                }
+                <div class="mail-text" data-mail-text>
+                    @if (row.Body is not { } body)
+                    {
+                        <p class="muted">This message has no readable text body.</p>
+                    }
+                    else
+                    {
+                        @foreach (var line in body.QuotedHeader)
+                        {
+                            <p class="muted">@line</p>
+                        }
+                        @foreach (var paragraph in body.Paragraphs)
+                        {
+                            <p>@for (var index = 0; index < paragraph.Count; index++)
+                            {
+                                if (index > 0)
+                                {
+                                    <br />
+                                }
+                                @paragraph[index]
+                            }</p>
+                        }
+                    }
+                </div>
+                @if (row.AsSentId is { } asSentId)
+                {
+                    @* The message as sent (v54 D5 to D8): the script frames it here and
+                       hides the plain text above once it shows; without script, or where
+                       it cannot be shown, the plain text stays. *@
+                    <div class="mail-sent" data-mail-sent
+                         data-mail-sent-src="@(Url.Page("/Mail/AsSent", new { id = asSentId, v = row.AsSentVersion }))"
+                         data-mail-sent-title="@OperatorLabels.Inbox.AsSent" hidden></div>
+                }
+                @if (row.Files.Count > 0)
+                {
+                    @* One message's files are one set (v54 D10, D11):
+                       View opens the page's viewer, whose Previous and Next move
+                       among them and pass over one it cannot show; a Word file Box
+                       holds is viewed as its PDF rendering; Download is the file.
+                       A file with no retained asset is a plain row. *@
+                    <div class="mail-files" data-mail-files data-evidence-set>
+                        @foreach (var messageFile in row.Files)
+                        {
+                            var fileName = messageFile.Attachment.FileName;
+                            var size = OperatorLabels.FileSize(messageFile.Attachment.ContentLength);
+                            <div class="mail-file" data-mail-file>
+                                <svg class="icon mail-file-glyph" aria-hidden="true"><use href="@IconSprite.Href(messageFile.Glyph)" /></svg>
+                                <span class="mail-file-main">
+                                    <span class="mail-file-name">@fileName</span>
+                                    <span class="mail-file-meta">@(messageFile.TypeLabel is { } typeLabel ? $"{typeLabel} · {size}" : size)</span>
+                                </span>
+                                @if (messageFile.DownloadHref is { } downloadHref)
+                                {
+                                    <span class="mail-file-actions">
+                                        @if (messageFile.ViewHref is { } viewHref)
+                                        {
+                                            <a class="btn btn--small" href="@viewHref"
+                                               data-evidence-item
+                                               data-media-type="@messageFile.ViewMediaType"
+                                               data-file-name="@fileName"
+                                               data-download-href="@downloadHref">
+                                                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-eye")" /></svg>
+                                                <span>@CaseWorkspaceLabels.Files.View</span>
+                                            </a>
+                                        }
+                                        else if (messageFile.PdfHref is { } pdfHref)
+                                        {
+                                            @* The viewer fetches the rendering first, so the wait for
+                                               one still being made shows on this button. *@
+                                            <a class="btn btn--small" href="@pdfHref"
+                                               data-document-preview data-busy-label="@OperatorLabels.Busy.Loading" data-no-inplace
+                                               data-download-href="@downloadHref"
+                                               data-file-name="@fileName">
+                                                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-eye")" /></svg>
+                                                <span>@CaseWorkspaceLabels.Files.View</span>
+                                            </a>
+                                        }
+                                        else
+                                        {
+                                            <span class="muted" data-mail-unavailable>@OperatorLabels.Inbox.PreviewUnavailable</span>
+                                        }
+                                        <a class="icon-button" href="@downloadHref" download
+                                           title="@($"{CaseWorkspaceLabels.Viewer.Download} {fileName}")"
+                                           aria-label="@($"{CaseWorkspaceLabels.Viewer.Download} {fileName}")">
+                                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-download")" /></svg>
+                                        </a>
+                                    </span>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        </details>
+    }
+</div>

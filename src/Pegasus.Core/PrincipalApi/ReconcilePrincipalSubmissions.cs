@@ -1,5 +1,6 @@
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Support;
 
 namespace Pegasus.Core.PrincipalApi;
 
@@ -96,7 +97,7 @@ public sealed class ReconcilePrincipalSubmissions(
             catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
             {
                 failures++;
-                firstFailure ??= $"{exception.GetType().Name}: {exception.Message}";
+                firstFailure ??= ExceptionLogText.Describe(exception);
             }
         }
 

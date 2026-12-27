@@ -688,7 +688,7 @@ public sealed class PollApprovedInboxTests
 
     /// <summary>
     /// The rule keys on the receiving mailbox alone: a message one approved
-    /// mailbox sends into another is still intake.
+    /// mailbox sends into another, the staff forward, is still intake.
     /// </summary>
     [Fact]
     public async Task AMessageFromOneApprovedMailboxIntoAnotherIsStillIntake()

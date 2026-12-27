@@ -1443,6 +1443,98 @@ public sealed class AutomationAssessmentIngressTests
     }
 
     /// <summary>
+    /// A one-command write at a version the Case has moved past is refused as changed, writes
+    /// nothing and leaves no lease (operator, 24 December 2026). The current version is accepted,
+    /// a repeat of a recorded write is still answered, a token from pegasus_edit_begin carries a
+    /// write past system work, and a staff page behind the Case still enters edit mode.
+    /// </summary>
+    [Fact]
+    public async Task AOneCommandWriteAtAnOlderCaseVersionIsRefusedAndAHeldLeaseIsNot()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        // Stands in for system work: the version moves and no lease is touched.
+        async Task MoveCaseOnAsync() => await (await factory.DatabaseAsync).ExecuteAsync(
+            $"UPDATE CaseWorkflows SET Version = Version + 1 WHERE CaseId = '{caseId:D}'");
+        async Task AssertNoLeaseAsync() => Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseWorkflows WHERE CaseId = '{caseId:D}' AND EditLeaseHolderKind IS NULL"));
+        string AddDocument(int id, string name, long version, string? editLeaseToken = null) =>
+            ToolCallPayload(id, "pegasus_document_add", new
+            {
+                caseId,
+                fileName = name + ".txt",
+                mediaType = "text/plain",
+                contentBase64 = Convert.ToBase64String(Encoding.UTF8.GetBytes(name)),
+                semanticRole = "Other",
+                expectedCaseVersion = version,
+                operationKey = "mcp:" + name,
+                editLeaseToken
+            });
+
+        var read = await GetWorkflowVersionAsync(mcpFactory, caseId);
+        await MoveCaseOnAsync();
+        using (var stale = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_case_update_details", new
+        {
+            caseId,
+            expectedVersion = read,
+            operationKey = "mcp:older-version-details",
+            reason = "Automation corrected the claimant.",
+            claimantName = "Should not be recorded"
+        })))
+        {
+            Assert.Contains(
+                $"the case changed since it was read. The case is at version {read + 1}, not {read};",
+                await ReadErrorTextAsync(stale),
+                StringComparison.Ordinal);
+        }
+        using (var stale = await PostMcpAsync(client, token, AddDocument(2, "older-version-document", read)))
+        {
+            Assert.Contains("the case changed since it was read", await ReadErrorTextAsync(stale), StringComparison.Ordinal);
+        }
+        Assert.Equal(read + 1, await GetWorkflowVersionAsync(mcpFactory, caseId));
+        Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseDataFields WHERE WorkId = '{caseId:D}' AND Value = N'Should not be recorded'"));
+        Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM DocumentOccurrences WHERE CaseId = '{caseId:D}' AND OperationKey = N'mcp:older-version-document'"));
+        await AssertNoLeaseAsync();
+
+        // The current version is accepted, and the same call again is answered from the record
+        // though the first moved the Case on.
+        read = await GetWorkflowVersionAsync(mcpFactory, caseId);
+        foreach (var isReplay in new[] { false, true })
+        {
+            using var added = await PostMcpAsync(client, token, AddDocument(3, "current-version-document", read));
+            Assert.Equal(isReplay, (await ReadStructuredContentAsync(added)).GetProperty("isReplay").GetBoolean());
+        }
+        Assert.True(await GetWorkflowVersionAsync(mcpFactory, caseId) > read);
+        await AssertNoLeaseAsync();
+
+        // A lease from pegasus_edit_begin is not a fresh claim.
+        read = await GetWorkflowVersionAsync(mcpFactory, caseId);
+        var (_, leaseToken) = await BeginEditAsync(client, token, caseId, read, rpcId: 4);
+        await MoveCaseOnAsync();
+        using (var held = await PostMcpAsync(client, token, AddDocument(5, "held-lease-document", read, leaseToken)))
+        {
+            Assert.False((await ReadStructuredContentAsync(held)).GetProperty("isReplay").GetBoolean());
+        }
+        using (var ended = await PostMcpAsync(client, token, ToolCallPayload(6, "pegasus_edit_end", new
+        {
+            recordKind = "Case", recordId = caseId, editLeaseToken = leaseToken, operationKey = "mcp:older-version-end"
+        })))
+        {
+            _ = await ReadStructuredContentAsync(ended);
+        }
+
+        var current = await GetWorkflowVersionAsync(mcpFactory, caseId);
+        var page = await ClaimAsStaffAsync(
+            mcpFactory, caseId, ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]), current - 1);
+        Assert.Equal(current, page.Version);
+    }
+
+    /// <summary>
     /// pegasus_case_update_details is the staff Case save with the caller's changes over the
     /// Case's current values (operator, 7 October 2026): the one fact it names changes, and
     /// every fact it does not name — the repairer, the notes, the vehicle, the inspection and

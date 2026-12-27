@@ -494,8 +494,16 @@ public sealed class CaseDetailsWebTests
         Assert.Equal(1, Occurrences(actions, "data-case-actions"));
         Assert.DoesNotContain("You are editing this case", html, StringComparison.Ordinal);
 
-        // The second row is the section nav.
+        // The second row is the section nav, and a phone's button for it: hidden
+        // until the script shows it, naming the section in view.
         Assert.Equal(1, Occurrences(html, "data-section-nav"));
+        var sectionButton = Regex.Match(html, "<button[^>]*data-section-menu hidden>.*?</button>", RegexOptions.Singleline);
+        Assert.True(sectionButton.Success, "The section button is not rendered hidden.");
+        Assert.Contains("aria-expanded=\"false\" aria-controls=\"case-section-nav\"", sectionButton.Value, StringComparison.Ordinal);
+        Assert.Contains($"<span class=\"sr-only\">{OperatorLabels.CaseWorkspace.SectionNav}</span>", sectionButton.Value, StringComparison.Ordinal);
+        var currentLabel = OperatorLabels.CaseWorkspace.Sections.Single(section => section.Key == CurrentSectionKey(html)).Label;
+        Assert.Contains($"<span data-section-menu-name>{currentLabel}</span>", sectionButton.Value, StringComparison.Ordinal);
+        Assert.Contains("id=\"case-section-nav\"", JumpNav(html), StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -643,9 +651,48 @@ public sealed class CaseDetailsWebTests
         return html[start..end];
     }
 
-    private sealed class CountingAssessmentWorkspace(AssessmentWorkspace workspace) : IGetAssessmentWorkspace
+    /// <summary>
+    /// A workspace read before a write that the frame already shows is read
+    /// again, so the page never offers the old values at the new version.
+    /// </summary>
+    [Fact]
+    public async Task AWorkspaceReadBehindTheFrameIsReadAgain()
     {
-        public AssessmentWorkspace Workspace { get; } = workspace;
+        var store = new RecordingCaseDetailsStore { State = CaseLifecycleState.Held };
+        var current = Workspace(store.CaseVersion);
+        var reads = new CountingAssessmentWorkspace(Workspace(store.CaseVersion - 1), current);
+        using var baseFactory = new IntakeWebApplicationFactory();
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services =>
+            {
+                Substitute<IGetCaseEditBasis>(services, store);
+                Substitute<IGetCasePageFrame>(services, store);
+                Substitute<IGetCaseVehicleSection>(services, store);
+                Substitute<IGetCaseValuationSection>(services, store);
+                Substitute<IGetCaseNotesSection>(services, store);
+                Substitute<IGetCaseFilesSection>(services, store);
+                Substitute<IGetAssessmentWorkspace>(services, reads);
+            }));
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+            BaseAddress = new Uri("https://localhost")
+        });
+
+        await GetHtmlAsync(client, $"/Cases/{store.CaseId:D}?section=vehicle");
+
+        Assert.Equal(2, reads.ReadCount);
+        Assert.Same(current, Assert.Single(store.VehicleSectionQueries).AssessmentWorkspace);
+
+        AssessmentWorkspace Workspace(long version) => AssessmentWorkspaceTestData.Create(new CaseAssessmentProjection(
+            store.CaseId, "QDOS3100042", version, store.State, null, [], [],
+            new("AB12CDE", null, null, null, null, null, "tbc", null, new DateOnly(2026, 8, 2), null, null, null, null)));
+    }
+
+    /// <summary>A workspace read that counts its starts and gives each answer in turn, then the last again.</summary>
+    private sealed class CountingAssessmentWorkspace(params AssessmentWorkspace[] answers) : IGetAssessmentWorkspace
+    {
+        public AssessmentWorkspace Workspace => answers[^1];
         public int ReadCount { get; private set; }
 
         public Task<AssessmentWorkspace?> ExecuteAsync(
@@ -653,7 +700,7 @@ public sealed class CaseDetailsWebTests
             CancellationToken cancellationToken)
         {
             ReadCount++;
-            return Task.FromResult<AssessmentWorkspace?>(Workspace);
+            return Task.FromResult<AssessmentWorkspace?>(answers[Math.Min(ReadCount, answers.Length) - 1]);
         }
 
         public void Reset() => ReadCount = 0;

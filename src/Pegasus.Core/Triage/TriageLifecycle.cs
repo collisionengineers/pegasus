@@ -5,6 +5,7 @@ using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Operations;
+using Pegasus.Core.Support;
 using Pegasus.Core.Workflow;
 
 namespace Pegasus.Core.Triage;
@@ -77,7 +78,7 @@ public sealed class TriageCasePairing(ITriageStore store) : ITriageCasePairing
         }
         catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
         {
-            return new(0, 0, 1, exception.GetType().Name);
+            return new(0, 0, 1, ExceptionLogText.TypeOrSql(exception));
         }
 
         var linked = 0;
@@ -97,7 +98,7 @@ public sealed class TriageCasePairing(ITriageStore store) : ITriageCasePairing
             catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
             {
                 failures++;
-                firstFailure ??= exception.GetType().Name;
+                firstFailure ??= ExceptionLogText.TypeOrSql(exception);
             }
         }
 
@@ -183,19 +184,9 @@ public sealed class AddTriageNote(ITriageStore store)
         return await _store.AddNoteAsync(request, cancellationToken);
     }
 
-    /// <summary>Finds an identical committed note before an ingress claims a lease.</summary>
-    public Task<TriageOperationReplay?> FindReplayAsync(AddTriageNoteRequest request, CancellationToken cancellationToken)
-    {
-        TriageLifecycleRules.ValidateNote(request);
-        return _store.ProbeAddNoteReplayAsync(request, cancellationToken);
-    }
-
     /// <summary>
     /// A note system work writes, a photo link's customer note on a Triage
-    /// Case: no member of staff
-    /// holds an edit scope for it, so the store appends the same note entry
-    /// without one and leaves the Triage's version alone, as a system
-    /// completion does, so a member of staff's open edit is never disturbed.
+    /// Case: the store appends the same note entry.
     /// The operation key replays. A completed or cancelled Triage takes no
     /// note. Answers whether the note was written now.
     /// </summary>

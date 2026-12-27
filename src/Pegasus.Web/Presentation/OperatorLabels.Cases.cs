@@ -85,6 +85,8 @@ public static partial class OperatorLabels
         public const string AllEngineers = "All engineers";
         public const string TypeColumn = "Type";
         public const string CopyCaseReference = "Copy Case/PO";
+        public const string InstructionDateFrom = "Instruction date from";
+        public const string InstructionDateTo = "Instruction date to";
     }
 
     /// <summary>Management Reports' tabs (v41 A26); the Case list tab reads <see cref="CaseList.Title"/>.</summary>
