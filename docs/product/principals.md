@@ -241,20 +241,27 @@ API."
   linked to. An intermediary is never a direct identity.
 - A sender that matches both a direct identity and an intermediary fails
   closed for staff.
-- A Case made from intermediary mail takes that Claim Source
-  ([contacts-and-access](contacts-and-access.md)).
+- A Case made from intermediary mail takes that Claim Source, unless the
+  instruction itself names an active one
+  ([contacts-and-access](contacts-and-access.md#filled-when-a-case-is-made)).
 
 ### Senders tied to several Principals
 
 - Mail from accidentspecialist.co.uk (ACSP), claimsspecialists.co.uk (CS) and
-  sixwaysclaims.co.uk (SIX) has no route: the same sender brings its own work
-  and RJS or FW work, so whose work it is is decided from the instruction, by
-  the mail classifier or staff.
+  sixwaysclaims.co.uk (SIX) has no route: the same sender brings RJS or FW
+  work and, except Claim Specialists, its own, so whose work it is is decided
+  from the instruction, by the mail classifier or staff. From the classifier,
+  Accident Specialists' own Principal is accepted only when the e-mail's own
+  text (not the history quoted beneath) asks for a "private report", and Claim
+  Specialists' own Principal is never accepted from an e-mail, because its
+  work does not arrive by e-mail.
 - For a sender the Contacts directory ties to more than one Principal (its
   own, and those it is a Claim Source for), the classifier may name one of
   exactly those when the instruction says whose work it is; Core checks the
-  choice is in that set, and otherwise the e-mail waits for staff. A sender
-  tied to exactly one Principal is named by Core. The classifier itself is
+  choice is in that set, and otherwise the e-mail waits for staff. Core names
+  the one active Principal contact the sender belongs to, unless the sender
+  is also a Claim Source linked to another Principal
+  ([intake](intake.md)). The classifier itself is
   [automation](automation.md)'s.
 
 ### Principals without a route
@@ -264,7 +271,8 @@ API."
   names FRZ for his mail.
 - SWADE is an inactive Principal and also a Claim Source linked to FRZ;
   existing SWADE Cases keep SWADE as their Principal.
-- CAN and HVL instruct andrew@, HALO and NORTHONE ben@, and WATERMANS andrew@,
+- CAN and HVL instruct andrew@, HALO and NORTHONE ben@ (NORTHONE also has a
+  [direct route](#direct-routes)), and WATERMANS andrew@,
   engineers@ or desk@. Staff forward these instructions to engineers@, which
   stays an accepted practice. The report on a staff-forwarded instruction goes
   To its original sender, so none of them has a Send to rule.
