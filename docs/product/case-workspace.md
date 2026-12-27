@@ -275,8 +275,7 @@ report's own, a Held Case included; otherwise the first that applies:
   prompt, and the lease lapses by server time.
 - A Case save needs no reason; holds, releases, corrections and a return to
   engineering record one. A session leaves one History entry naming every
-  field it changed; a save that changes the registration, and a save after
-  anything else was written to the Case, start a new one.
+  field it changed.
 - A document action (tag, New tag, In report) posts in place and redraws its
   tile; the other sections follow as after a save.
 
