@@ -102,7 +102,7 @@ that already has one.
 
 ### 4. Simplify, then commit
 
-Run the repo's simplification lenses over `git diff origin/<base>` (reuse,
+Run a simplification pass over `git diff origin/<base>` (reuse,
 simplification, efficiency, altitude). Apply what holds, note the rest for
 the PR body. Then commit with a conventional subject and a body that says
 what and why, ending with the attribution line the environment specifies:
@@ -121,15 +121,15 @@ gh issue comment <N> --body "PR #<M> opened at <head sha>: <url>"
 ```
 
 Body from `references/pr-body-template.md`. `Closes #N` on its own line is
-what links the issue for `combine-prs` to close at landing. Honour the repo's
-PR template headings.
+what `combine-prs` reads from the body to close the issue at landing. Honour
+the repo's PR template headings.
 
 ### 6. Watch CI, fix the first failure
 
 ```bash
 gh pr view <M> --json mergeable,mergeStateStatus       # CONFLICTING = no CI will run
-python <skill>/scripts/watch_checks.py <M> --once      # see real output first
-python <skill>/scripts/watch_checks.py <M>             # then in the background
+python3 <skill>/scripts/watch_checks.py <M> --once      # see real output first
+python3 <skill>/scripts/watch_checks.py <M>             # then in the background
 ```
 
 On a failure: read the job log (`gh api repos/{owner}/{repo}/actions/jobs/<id>/logs`,
@@ -147,7 +147,7 @@ When every check is green on the current head:
 
 ```bash
 cd <main checkout>
-python <skill>/scripts/cleanup_worktree.py --pr <M> --worktree ../<repo>-worktrees/<slug>
+python3 <skill>/scripts/cleanup_worktree.py --pr <M> --worktree ../<repo>-worktrees/<slug>
 ```
 
 It refuses if the PR head and worktree HEAD differ or the tree is dirty.
