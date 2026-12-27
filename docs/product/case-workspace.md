@@ -214,7 +214,7 @@ report's own, a Held Case included; otherwise the first that applies:
 | Export case | Always; no lease ([documents](documents.md)) | |
 | Tasks | Always | |
 | Case alerts | Not closed or archived, and no colleague editing; no lease ([Case alerts](#case-alerts)) | Alert text |
-| Mark report sent | With Engineer, assigned Engineer and a current report stored or storing; either the current or primary report view | Channel; approved sending mailbox for E-mail; choose among matching detected e-mails when several exist |
+| Mark report sent | With Engineer, assigned Engineer and a current report, not an initial one, stored or storing; either the current or primary report view | Channel; approved sending mailbox for E-mail; choose among matching detected e-mails when several exist |
 | Log query | Report sent | Channel (E-mail, Phone, WhatsApp, Other), Category (TPI Query: PAV, Salvage, Repair Costs, Consistency; Client Query: PAV, Salvage, Repair Costs; Miscellaneous), details |
 | Return to Review | With Engineer, Report sent | Reason |
 | Return to Engineer | Report sent | Reason |
@@ -225,7 +225,7 @@ report's own, a Held Case included; otherwise the first that applies:
 | Remove report sent mark | With Engineer after Return to Engineer, where the work has an active mark | Reason |
 | Send chaser | Not closed or archived, staff mail available; no lease ([reports-and-sending](reports-and-sending.md)) | |
 | Record chase | While editing, with a chase scheduled ([cases](cases.md)); recording it ends the edit session | Recipient, channel, content, outcome |
-| Place on Hold / Release Hold | Not closed | Reason; optional Review on date |
+| Place on Hold / Release Hold | Place on Hold: Not ready, Review or With Engineer; Release Hold: Held | Reason; optional Review on date |
 | Correct principal | Not closed, where the Case's origin allows | |
 | Create audit | Inspection + Audit or Audit Case; lands on the Audit view, or on the first report's Report section when Next action is Generate report and the Principal's grid would change that report. The dialog states the Case/PO, the [Audit reference](cases.md#create-audit) and the Engineer. When it will replace the unsent first report, it says "This replaces the unsent first report." | Nothing |
 | Undo audit | [An Audit whose report is not sent](cases.md#undo-audit), while the Case is open and not Held. Returns to the primary work. When it will replace the unsent first report, it says "This replaces the unsent first report." | Reason |
@@ -275,7 +275,8 @@ report's own, a Held Case included; otherwise the first that applies:
   prompt, and the lease lapses by server time.
 - A Case save needs no reason; holds, releases, corrections and a return to
   engineering record one. A session leaves one History entry naming every
-  field it changed.
+  field it changed; a save that changes the registration, and a save after
+  anything else was written to the Case, start a new one.
 - A document action (tag, New tag, In report) posts in place and redraws its
   tile; the other sections follow as after a save.
 
@@ -294,7 +295,8 @@ report's own, a Held Case included; otherwise the first that applies:
   reason, the contract sum) is a readiness item, never a save refusal.
 - Changed report wording saved while the report cannot be projected refuses
   that whole save and stays on screen; later saves leave it out, so they
-  land, until the Engineer changes it again
+  land, until the Case draws its blocks again and the page sends it once more,
+  or the Engineer changes it again
   ([reports-and-sending](reports-and-sending.md)).
 
 ### Catching up
@@ -402,8 +404,10 @@ Inspection + Audit Cases, Create audit reads it: Hastings withholds the Audit
 - A filed report fills them, read from the file, never the e-mail: at
   acceptance from intake's reading of the retained report; when files reach
   an open Audit listing Original report missing and exactly one is a
-  recognised report (none, several or an unreadable one records nothing);
-  for a scan once its OCR completes; and on Mark as original report.
+  recognised report (none, several or an unreadable one records nothing,
+  except as [documents](documents.md#original-report) says for a scan that
+  held intake back); for a scan once its OCR completes; and on Mark as
+  original report.
 - A fill is tagged Extracted, lands only on a cell nobody recorded on
   purpose and never clears one. A cell stays blank when the report prints
   nothing, two values, or a word its list lacks. Repairable status never
@@ -495,9 +499,10 @@ Inspection + Audit Cases, Create audit reads it: Hastings withholds the Audit
   against the posted version first. A dropped file already in Files, and a
   Documents row's Import as repair spec, import the stored file with no
   second copy.
-- Glass's opens its window only after any unsent change has landed; a
-  refused or lost save makes no provider request.
-- Send to AI creates an Estimate job; it is disabled without an Engineer's
+- Glass's opens its window on the press, on its waiting card, and posts the
+  launch into it only after any unsent change has landed; a refused or lost
+  save makes no provider request.
+- Send to AI creates an Estimate job; it is not shown without an Engineer's
   Value.
 
 ### Report
@@ -777,9 +782,10 @@ Inspection, or a standalone Audit Case's first Audit.
   enters edit, redrawn; only a claim expecting a newer version is refused.
 - It lasts five minutes; the open page heartbeats every minute. A heartbeat
   or save finding the holder's lease lapsed, nobody having claimed it,
-  carries on with the same token. Only heartbeats keep a lease; there is no
-  Renew and no token rotation, and the Automation renew tool is a heartbeat
-  returning the same token. Others see who holds it, never a time.
+  carries on with the same token. Heartbeats keep a lease, as does a Case save
+  from the holder's session (below); there is no Renew, and the Automation
+  renew tool is a heartbeat returning the same token. Others see who holds it,
+  never a time.
 - The lease is the person's, not the window's: opening the Case again or
   pressing Edit resumes it, same token, nothing recorded. Nobody takes over
   their own lease.
@@ -851,7 +857,8 @@ Inspection, or a standalone Audit Case's first Audit.
   it is ended or lapses, which ends the person's own window's edit too.
   That window, when it read the Case before the last such write, is refused
   as changed and reloads; a write from the person's own page still ends the
-  lease. A refused command leaves a resumed lease as it was. Stopping the
+  lease, except a Case save, which keeps it and issues its next token. A
+  refused command leaves a resumed lease as it was. Stopping the
   automation client refuses the connector and leaves its person's leases
   alone; it leaves a Desktop sign-in's leases alone.
 
