@@ -1142,11 +1142,10 @@ public sealed class TriageQueuesWebTests
     }
 
     /// <summary>
-    /// The row list renders newest received first (the queue filters' default order,
-    /// kept by the workflow rail's single order).
+    /// The Not ready queue opens with the newest created Case first.
     /// </summary>
     [Fact]
-    public async Task NotReadyRowsRenderNewestReceivedFirst()
+    public async Task NotReadyRowsRenderNewestCreatedFirst()
     {
         using var factory = new IntakeWebApplicationFactory();
         using var client = IntakeWebDriver.CreateClient(factory);
@@ -1167,15 +1166,19 @@ public sealed class TriageQueuesWebTests
                 $"UPDATE IntakeReceipts SET ReceivedAtUtc = {new DateTimeOffset(2031, 5, 1, 9, 0, 0, TimeSpan.Zero)} WHERE Id = {olderReceiptId}");
             await context.Database.ExecuteSqlInterpolatedAsync(
                 $"UPDATE IntakeReceipts SET ReceivedAtUtc = {new DateTimeOffset(2031, 5, 6, 9, 0, 0, TimeSpan.Zero)} WHERE Id = {newerReceiptId}");
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE Cases SET CreatedAtUtc = {new DateTimeOffset(2031, 5, 6, 9, 0, 0, TimeSpan.Zero)} WHERE Reference = {olderReference}");
+            await context.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE Cases SET CreatedAtUtc = {new DateTimeOffset(2031, 5, 1, 9, 0, 0, TimeSpan.Zero)} WHERE Reference = {newerReference}");
         }
 
         using var response = await client.GetAsync("/Cases?tab=not_ready");
         var html = await response.Content.ReadAsStringAsync();
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.True(
-            html.IndexOf($">{newerReference}</a>", StringComparison.Ordinal)
-                < html.IndexOf($">{olderReference}</a>", StringComparison.Ordinal),
-            "The row order must put the newest received case first.");
+        var first = html.IndexOf($">{olderReference}</a>", StringComparison.Ordinal);
+        var second = html.IndexOf($">{newerReference}</a>", StringComparison.Ordinal);
+        Assert.True(first >= 0 && second >= 0 && first < second,
+            "The row order must put the newest created Case first.");
     }
 
     private static readonly byte[] TinyPng = Convert.FromBase64String(
