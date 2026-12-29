@@ -83,6 +83,39 @@ public sealed class SsInstructionExtractionPolicyTests
             Assert.Single(Field(result, "Claim reference").Candidates).Locator!.Kind);
     }
 
+    [Fact]
+    public void AScannedSheetReadsTheCellsOcrFound()
+    {
+        var typed = Sheet("SA/TM/BKE/10004/Example", "Mr Ainsley Example", "11/02/2031", "Ford", "Transit", "AB12 CDE");
+        var cells = typed.Skip(1)
+            .Select(cell => new IntakeOcrCell(cell.Locator!.Row!.Value, cell.Locator.Column!.Value, cell.Text, null))
+            .ToArray();
+        var scan = OcrScan.Page(string.Join('\n', cells.Select(cell => cell.Text)), cells);
+
+        var (selection, result) = SelectAndExtract(Read(scan));
+
+        Assert.Equal(SsInstructionExtractionPolicy.SheetVariantKey, Assert.Single(selection.MatchedVariantKeys));
+        Assert.Equal(SelectAndExtract(Read(typed)).Result.InstructionDraft, result.InstructionDraft);
+        Assert.Empty(result.MissingFields);
+    }
+
+    /// <summary>The letter's labelled lines can scan as a table; its fields still come from the lines.</summary>
+    [Fact]
+    public void AScannedLetterIsReadFromItsLinesNotFromATableOcrFound()
+    {
+        var scan = OcrScan.Page(
+            SampleLetter(),
+            [
+                new(1, 1, "Our Client :", null), new(1, 2, "Ms Ainsley Example", null),
+                new(2, 1, "Telephone Numbers:", null), new(2, 2, "07000 000 000", null)
+            ]);
+
+        var (_, result) = SelectAndExtract(Read(scan));
+
+        Assert.Equal(SelectAndExtract(Read(SampleLetter())).Result.InstructionDraft, result.InstructionDraft);
+        Assert.Equal("Ms Ainsley Example", result.InstructionDraft?.ClaimantName);
+    }
+
     [Theory]
     [InlineData("savasandsavage.co.uk")]
     [InlineData("Our Client")]

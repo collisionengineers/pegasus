@@ -100,10 +100,11 @@ public sealed class AzureDocumentIntelligenceOcrTests
 
         var table = Assert.Single(page.Tables);
         Assert.Equal(2, table.RowCount);
-        Assert.Equal(2, table.ColumnCount);
+        Assert.Equal(3, table.ColumnCount);
         // The provider indexes cells from zero; the intake locator counts from
         // one, as a person does.
         Assert.Equal([(1, 1), (1, 2)], table.Cells.Select(cell => (cell.Row, cell.Column)));
+        Assert.Equal([1, 2], table.Cells.Select(cell => cell.ColumnSpan));
         // A cell keeps its own rectangle, in the unit of the page its bounding
         // region names, so a value can be shown where it was printed.
         var cellBounds = table.Cells[0].Bounds!;
@@ -412,7 +413,7 @@ public sealed class AzureDocumentIntelligenceOcrTests
                 tables = pages.Select(page => new
                 {
                     rowCount = 2,
-                    columnCount = 2,
+                    columnCount = 3,
                     boundingRegions = new[] { new { pageNumber = page } },
                     cells = new[]
                     {
@@ -420,6 +421,7 @@ public sealed class AzureDocumentIntelligenceOcrTests
                         {
                             rowIndex = 0,
                             columnIndex = 0,
+                            columnSpan = 1,
                             content = "LABEL",
                             boundingRegions = new[]
                             {
@@ -430,6 +432,7 @@ public sealed class AzureDocumentIntelligenceOcrTests
                         {
                             rowIndex = 0,
                             columnIndex = 1,
+                            columnSpan = 2,
                             content = "VALUE",
                             boundingRegions = new[]
                             {

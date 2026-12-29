@@ -238,7 +238,8 @@ API."
   does.
 - Intermediary mail is accepted only when exactly one instruction profile is
   selected from its document and that profile is a Principal the sender is
-  linked to. An intermediary is never a direct identity.
+  linked to. Where that document is the e-mail's one scan, the e-mail waits
+  for OCR and is then decided. An intermediary is never a direct identity.
 - A sender that matches both a direct identity and an intermediary fails
   closed for staff.
 - A Case made from intermediary mail takes that Claim Source, unless the
@@ -690,4 +691,5 @@ facts are fixed for particular Principals:
 - No per-Principal report route and no integration with an external
   engineering system.
 - No numeric confidence score, threshold or display anywhere in routing,
-  classification or matching.
+  classification or matching. How well OCR read a word is settled before any
+  of them ([scanned pages and OCR](documents.md#scanned-pages-and-ocr)).

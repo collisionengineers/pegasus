@@ -1,5 +1,6 @@
 ﻿using System.Text.Json;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
@@ -12,6 +13,10 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
     : IIntakeReceiptStore, IIntakeReceiptQueries
 {
     private const int JsonVersion = 1;
+
+    /// <summary>The receipt's marker of an evaluation that is queued and not yet applied.</summary>
+    internal const string ReevaluationPendingCode = "reevaluation_pending";
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public Task<IntakeReceipt> StoreAsync(
@@ -65,6 +70,21 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
             ?? throw new InvalidDataException(
                 "The intake receipt selected for re-evaluation does not exist.");
         EnsureMatchingContent(receipt.SourceHash, draft.SourceHash);
+        if (await IsOcrEvaluationSupersededAsync(context, receipt, cancellationToken))
+        {
+            // The request's marker goes and a receipt still waiting says so
+            // again; nothing else on it moves.
+            if (receipt.FailureCode == ReevaluationPendingCode)
+            {
+                receipt.FailureCode = receipt.Decision == ToCode(IntakeDecision.OcrRequired)
+                    ? "ocr_required"
+                    : null;
+            }
+
+            await context.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+            throw new IntakeOcrEvaluationSupersededException();
+        }
 
         var retainedSource = receipt.Assets
             .Where(item => item.Kind == ToCode(IntakeAssetKind.Source)
@@ -166,6 +186,74 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Map(receipt, false, acceptedCaseId);
+    }
+
+    /// <summary>
+    /// Whether the evaluation being applied is one a completed OCR operation
+    /// queued, for a receipt that has since been settled or changed. Asked
+    /// under the receipt's lock, so no staff change falls between the answer
+    /// and the replacement. Staff's own Re-evaluate, queued after it, is the
+    /// latest request and is never held back.
+    /// </summary>
+    private static async Task<bool> IsOcrEvaluationSupersededAsync(
+        PegasusDbContext context,
+        IntakeReceiptEntity receipt,
+        CancellationToken cancellationToken)
+    {
+        var queued = await context.IntakeMutationHistory
+            .AsNoTracking()
+            .Where(item => item.IntakeReceiptId == receipt.Id && item.EventType == "intake_reevaluation_queued")
+            .OrderByDescending(item => item.AfterIntakeVersion)
+            .Select(item => new { item.OperationKey, item.AfterIntakeVersion, item.OccurredAtUtc })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (queued is null || !IntakeOcrOperations.IsReevaluationKey(queued.OperationKey))
+        {
+            return false;
+        }
+
+        // Each staff change to a receipt leaves its own record: a correction,
+        // link or unlink in the mutation history, a settled inspection address
+        // in the action history, a corrected category on the decision. The
+        // receipt's version alone would not do: an earlier attempt of this same
+        // evaluation, interrupted after its replacement, moved it too.
+        if (receipt.MailClassificationDecision is { Version: > 1 } corrected
+            && corrected.DecidedAtUtc >= queued.OccurredAtUtc)
+        {
+            return true;
+        }
+
+        var receiptId = receipt.Id.ToString("D");
+        return await context.IntakeMutationHistory.AnyAsync(
+                item => item.IntakeReceiptId == receipt.Id
+                    && item.BeforeIntakeVersion >= queued.AfterIntakeVersion
+                    && item.EventType != "intake_ocr_retry_queued",
+                cancellationToken)
+            || await context.Set<ActionHistoryEntity>().AnyAsync(
+                item => item.AggregateType == "intake_receipt"
+                    && item.AggregateId == receiptId
+                    && item.EventKind.StartsWith("inspection_address_")
+                    && item.OccurredAtUtc >= queued.OccurredAtUtc,
+                cancellationToken)
+            // What staff settle elsewhere: a dismissed e-mail, a discarded
+            // upload, a closed Unidentified item, a Triage.
+            || await context.RetainedMailboxMessages.AnyAsync(
+                item => receipt.SourceChannel == "mailbox"
+                    && item.ExternalReceiptToken == receipt.ExternalReceiptToken
+                    && item.DismissedAtUtc != null,
+                cancellationToken)
+            || await context.IntakeSubmissionGroupMembers.AnyAsync(
+                item => item.Group.DiscardedAtUtc != null
+                    && context.IntakeStagedReceipts.Any(staged => staged.Id == item.StagedReceiptId
+                        && staged.SourceChannel == receipt.SourceChannel
+                        && staged.ExternalReceiptToken == receipt.ExternalReceiptToken),
+                cancellationToken)
+            || await context.UnidentifiedItems.AnyAsync(
+                item => item.OriginKind == nameof(UnidentifiedOriginKind.Receipt)
+                    && item.OriginId == receipt.Id
+                    && item.State == nameof(UnidentifiedState.Resolved),
+                cancellationToken)
+            || !await CurrentIntakeAssociations.ReceiptsHoldingNoCase(context)
+                .AnyAsync(item => item.Id == receipt.Id, cancellationToken);
     }
 
     /// <summary>
@@ -600,7 +688,7 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
             entity.ExtractionPolicyKey,
             entity.ExtractionPolicyVersion,
             entity.Assets.OrderBy(asset => asset.Id).Select(MapAsset).ToArray(),
-            DeserializeEnvelope<IReadOnlyList<ScannedPdfOcrCandidate>>(entity.OcrCandidatesJson) ?? [],
+            DeserializeScannedPages(entity.OcrCandidatesJson),
             entity.MailRouteDecision is null ? null : MapMailRouteDecision(entity.MailRouteDecision),
             entity.Version,
             acceptedCaseId,
@@ -1159,6 +1247,9 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
             item.MatcherVersion))
         .ToArray();
 
+    internal static IReadOnlyList<ScannedPdfOcrCandidate> DeserializeScannedPages(string json) =>
+        DeserializeEnvelope<IReadOnlyList<ScannedPdfOcrCandidate>>(json) ?? [];
+
     internal static string SerializeFields(IReadOnlyList<InstructionReviewField> fields) =>
         SerializeEnvelope<IReadOnlyList<PersistedField>>(fields.Select(field => new PersistedField(
             field.Name,
@@ -1171,7 +1262,8 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
                 candidate.RawValue)).ToArray(),
             field.IsDefaulted,
             field.HasConflict,
-            field.PickedCandidate)).ToArray());
+            field.PickedCandidate,
+            field.IsUnsure)).ToArray());
 
     internal static InstructionReviewField[] DeserializeFields(string json) =>
         (DeserializeEnvelope<IReadOnlyList<PersistedField>>(json) ?? [])
@@ -1186,7 +1278,8 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
                 candidate.RawValue)).ToArray(),
             field.IsDefaulted,
             field.HasConflict,
-            field.PickedCandidate))
+            field.PickedCandidate,
+            field.IsUnsure))
         .ToArray();
 
     internal static string SerializeEnvelope<T>(T data) =>
@@ -1420,7 +1513,7 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
         string Detail,
         string? MatcherKey = null,
         int? MatcherVersion = null);
-    // A field nobody picked a reading on is written as before.
+    // A field nobody picked a reading on, or OCR read surely, is written as before.
     private sealed record PersistedField(
         string Name,
         string? SuggestedValue,
@@ -1429,7 +1522,10 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
         bool HasConflict,
         [property: System.Text.Json.Serialization.JsonIgnore(
             Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-        int? PickedCandidate = null);
+        int? PickedCandidate = null,
+        [property: System.Text.Json.Serialization.JsonIgnore(
+            Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+        bool IsUnsure = false);
     private sealed record PersistedFieldCandidate(
         string Value,
         string Source,

@@ -228,7 +228,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
             {
                 result.OcrCandidates.Add(new(sourceLabel, page.Number));
                 result.Issues.Add(new(
-                    "scanned-pdf-page",
+                    IntakeOcrText.ScannedPageIssueCode,
                     $"{sourceLabel}, page {page.Number} has little embedded text and a dominant raster image, so that page requires text review.",
                     IntakeEvidenceSource.PdfContent));
             }

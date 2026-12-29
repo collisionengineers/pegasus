@@ -83,7 +83,7 @@ public sealed partial class OakInstructionExtractionPolicy
             Definitions,
             Cache,
             timing);
-        var header = AssertAlignedHeader(readResult.Content);
+        var header = AssertAlignedHeader(IntakeOcrText.WithTableCells(readResult.Content));
         var fields = extracted.Where(field => field.Name != HeaderAlignmentField).Select(RestoreApostrophe).ToList();
         fields.Add(HeaderField("Claim reference", header.Reference, header.Candidate));
         var missing = engineMissing.Where(name => name != HeaderAlignmentField).ToList();
@@ -215,7 +215,9 @@ public sealed partial class OakInstructionExtractionPolicy
         if (!match.Success)
             return (null, candidate);
         var reference = Clean(match.Groups["reference"].Value);
-        return (reference.Length == 0 ? null : reference, candidate);
+        if (reference.Length == 0 || IntakeOcrText.Accepted(candidate with { Value = reference }) is not { } accepted)
+            return (null, candidate);
+        return (reference, candidate with { Locator = accepted.Locator });
     }
 
     private static string HeaderCellText(string value) =>

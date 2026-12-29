@@ -492,11 +492,13 @@ internal static partial class InstructionFieldEngine
             // form field, that binding IS the reading, and the line scan's guess
             // at the same flattened row is not offered beside it. This is what
             // stops a neighbouring column's value being read as this field's.
-            var structured = structure
-                .Bind(definition)
-                .DistinctBy(entry => entry.Candidate.Value, StringComparer.OrdinalIgnoreCase)
-                .ToArray();
-            var discovered = structured.Length > 0
+            //
+            // A value from an OCR page counts only when OCR was sure of its
+            // words. One it was unsure of is no value, yet the document prints
+            // it here: it still outranks every weaker source, and it still
+            // disputes another value read for this field.
+            var structured = structure.Bind(definition).ToArray();
+            var printed = structured.Length > 0
                 ? structured
                 : fragments
                     .SelectMany((fragment, rank) => IsLineScanned(fragment)
@@ -508,13 +510,39 @@ internal static partial class InstructionFieldEngine
                                 regexCache)
                             .Select(candidate => (Candidate: candidate, FragmentRank: rank))
                         : Enumerable.Empty<(InstructionFieldCandidate Candidate, int FragmentRank)>())
-                    .DistinctBy(entry => entry.Candidate.Value, StringComparer.OrdinalIgnoreCase)
                     .ToArray();
+            var sure = new List<(InstructionFieldCandidate Candidate, int FragmentRank)>();
+            var unsure = new List<string>();
+            foreach (var (candidate, rank) in printed)
+            {
+                if (IntakeOcrText.Accepted(candidate) is { } accepted)
+                {
+                    sure.Add((accepted, rank));
+                }
+                else
+                {
+                    unsure.Add(candidate.Value);
+                }
+            }
+
+            var discovered = sure
+                .DistinctBy(entry => entry.Candidate.Value, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
             var candidates = discovered
                 .Select(entry => entry.Candidate)
                 .ToArray();
+            var resolved = candidates.Length switch
+            {
+                0 => null,
+                1 => candidates[0],
+                _ => ResolveConflictingCandidates(definition, discovered)
+            };
+            var isUnsure = unsure.Count > 0
+                && (candidates.Length == 0
+                    || resolved is not null
+                        && unsure.Any(value => !IsSameReading(definition, value, resolved.Value)));
 
-            if (candidates.Length == 0 && definition.DefaultsTo is { } defaultSource)
+            if (!isUnsure && candidates.Length == 0 && definition.DefaultsTo is { } defaultSource)
             {
                 var defaultDate = defaultSource switch
                 {
@@ -539,7 +567,7 @@ internal static partial class InstructionFieldEngine
                 continue;
             }
 
-            if (candidates.Length == 0 && definition.AllowsSoleUnlabelledRegistration)
+            if (!isUnsure && candidates.Length == 0 && definition.AllowsSoleUnlabelledRegistration)
             {
                 var soleRegistration = FindSoleUnlabelledRegistration(fragments);
                 if (soleRegistration is not null)
@@ -555,9 +583,9 @@ internal static partial class InstructionFieldEngine
                 }
             }
 
-            if (candidates.Length == 0)
+            if (isUnsure || candidates.Length == 0)
             {
-                fields.Add(new(definition.Name, null, [], false, false));
+                fields.Add(new(definition.Name, null, [], false, false, IsUnsure: isUnsure));
                 if (definition.IsRequired)
                 {
                     missing.Add(definition.Name);
@@ -573,7 +601,6 @@ internal static partial class InstructionFieldEngine
 
             if (candidates.Length > 1)
             {
-                var resolved = ResolveConflictingCandidates(definition, discovered);
                 if (resolved is null)
                 {
                     fields.Add(new(definition.Name, null, candidates, false, true));
@@ -606,6 +633,31 @@ internal static partial class InstructionFieldEngine
         }
 
         return (fields, missing, evidence);
+    }
+
+    /// <summary>
+    /// Whether a value OCR was unsure of reads as the field's value does: the
+    /// same words, another spelling of the same typed value, or that value cut
+    /// short where its line wrapped.
+    /// </summary>
+    private static bool IsSameReading(FieldDefinition definition, string unsure, string value) =>
+        string.Equals(unsure, value, StringComparison.OrdinalIgnoreCase)
+        || value.StartsWith(unsure + " ", StringComparison.OrdinalIgnoreCase)
+        || (definition.CanonicalValue?.Invoke(unsure) is { } canonical
+            && string.Equals(canonical, definition.CanonicalValue(value), StringComparison.Ordinal));
+
+    /// <summary>
+    /// The claimant's telephone number: the mobile, or the home number of a
+    /// letter that states no mobile. A mobile OCR was unsure of is stated, so
+    /// the home number does not stand in for it.
+    /// </summary>
+    internal static string? ClaimantContactNumber(IReadOnlyList<InstructionReviewField> fields)
+    {
+        var mobile = fields.First(field => field.Name == "Claimant mobile telephone");
+        return mobile.IsUnsure
+            ? null
+            : TypedString(mobile.SuggestedValue, 100)
+                ?? TypedString(fields.First(field => field.Name == "Claimant home telephone").SuggestedValue, 100);
     }
 
     /// <summary>
@@ -796,7 +848,8 @@ internal static partial class InstructionFieldEngine
     /// Finds the document's only registration-shaped value (current-format UK
     /// registration, uppercase) across every fragment. Returns null when none or
     /// more than one distinct registration appears — an ambiguous read is withheld
-    /// rather than guessed.
+    /// rather than guessed. One only read by OCR from words it was unsure of is
+    /// withheld too, and still counts as a second registration beside another.
     /// </summary>
     private static InstructionFieldCandidate? FindSoleUnlabelledRegistration(
         IReadOnlyList<IntakeContentFragment> fragments)
@@ -808,14 +861,15 @@ internal static partial class InstructionFieldEngine
             foreach (Match match in UnlabelledRegistrationRegex().Matches(fragment.Text))
             {
                 var value = match.Value.Replace(" ", string.Empty, StringComparison.Ordinal);
-                if (normalized is null)
-                {
-                    normalized = value;
-                    candidate = new(match.Value, fragment.Source, fragment.SourceLabel);
-                }
-                else if (!string.Equals(normalized, value, StringComparison.Ordinal))
+                normalized ??= value;
+                if (!string.Equals(normalized, value, StringComparison.Ordinal))
                 {
                     return null;
+                }
+
+                if (candidate is null && IntakeOcrText.IsSure(fragment.Locator, match.Value))
+                {
+                    candidate = new(match.Value, fragment.Source, fragment.SourceLabel);
                 }
             }
         }

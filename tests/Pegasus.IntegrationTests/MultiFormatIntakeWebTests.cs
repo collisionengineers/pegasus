@@ -1984,6 +1984,10 @@ public sealed partial class MultiFormatIntakeWebTests
         return Encoding.ASCII.GetBytes(operators.ToString());
     }
 
+    /// <summary>One paper-white page with no text on it: the page intake sends to OCR.</summary>
+    internal static byte[] CreateScannedPagePdf() =>
+        CreateImagePdf(new PdfImagePlacement(0, 0, 612, 792, 0xff, 0xff, 0xff));
+
     private static byte[] CreateImagePdf(params PdfImagePlacement[] images)
         => CreateImagePdf(612, 792, images);
 

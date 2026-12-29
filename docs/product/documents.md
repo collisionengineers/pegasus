@@ -160,7 +160,7 @@ recorded on the receipt.
   and its page numbers. The provider operation, pinned API and model,
   response hash, page coordinates and confidence are kept. A blank page is a
   page, not a failure.
-- OCR, and the instruction reading that follows it, read the copy intake
+- OCR, and the evaluation that follows it, read the copy intake
   retained while the file's Box custody is still pending, checked against its
   recorded hash and length, so a scan is read without waiting for Box.
   What staff open is unchanged: see [viewing and
@@ -171,14 +171,36 @@ recorded on the receipt.
 - The operation and its output are kept before any reading runs. A failed
   reading or a receipt version conflict retries against the kept output
   without resubmitting pages. Completion is acknowledged only after the
-  readings are recorded. When retries run out the failure stays visible and
-  the output stays kept.
+  report reading is recorded and any evaluation it calls for is queued. When
+  retries run out the failure stays visible and the output stays kept.
 - The OCR text is always read by the third-party report reader, document by
-  document, so a scanned engineer report can fill an Audit. The instruction
-  reader reads it only when the receipt still needs a Principal, and
-  instruction validation still runs afterwards. OCR output never allocates a
-  Case on its own, and low confidence never silently becomes an accepted
-  field.
+  document, so a scanned engineer report can fill an Audit.
+- A scanned letter works like a readable one. When OCR completes for a file
+  still waiting for it, the file is evaluated again with the OCR text in the
+  place of the scan: the same letter readers, the same rules for making,
+  joining or holding a Case, and the same reasons shown. A scan that matches
+  no letter reader ends with the reason a readable page would. The readers
+  that read a Word letter by its table cells (OAK, ALS and the SS request
+  sheet) read a scan by the cells OCR found. The file is
+  evaluated once for each completed OCR operation, and a file that already
+  has a Case is not evaluated again.
+- An e-mail or upload that staff have settled or changed after OCR completed
+  and before its evaluation ran is not evaluated by it: one corrected, linked
+  to a Case, dismissed, discarded or closed stays as staff left it. One staff
+  linked and then unlinked is not evaluated by OCR completing either. Staff's
+  Re-evaluate reads the OCR text all the same.
+- A word OCR read with less than 80% confidence, or with no confidence
+  stated, is an unsure word. The figure is OCR's own statement of how well it
+  read the word; it scores no route, classification or match. A value that
+  needs an unsure word, on whichever page the word stands, is left empty, like
+  a field a readable letter leaves blank, and is no key to a Case.
+- A value left empty that way is still printed in the letter, so nothing
+  weaker takes its place: not an unlabelled registration, a default, another
+  telephone number, the sender or the letter's text. Where the letter prints
+  the same field twice and one reading is unsure, a different sure one is not
+  taken either.
+- The text read for a Claim Source's or Repairer's name leaves unsure words
+  out. Search finds the page as OCR read it.
 - OCR output from separate sources is never combined into one
   identification; such an instruction needs staff review.
 - Estimates are never OCR'd. See [estimates](estimates.md).
@@ -749,7 +771,7 @@ exact version are checked whatever the physical source.
   version's SHA-256 and length, with no cache entry ([reports and
   sending](reports-and-sending.md)). The same document in Files shows its
   usual placeholder until Box confirms it. OCR and
-  the instruction reading after it, which show nothing, also read the
+  the evaluation after it, which show nothing, also read the
   retained copy before custody ([scanned pages and
   OCR](#scanned-pages-and-ocr)).
 - A gallery never hides an image whose custody is pending or failed: it shows

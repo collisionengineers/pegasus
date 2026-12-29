@@ -82,6 +82,41 @@ public sealed class KbsInstructionExtractionPolicyTests
         Assert.Equal(2, Assert.Single(Field(result, "Inspection contact").Candidates).Locator?.Page);
     }
 
+    /// <summary>
+    /// A value that runs onto the next page is judged by both pages' words: one
+    /// OCR was unsure of on the second page leaves the field empty.
+    /// </summary>
+    [Theory]
+    [InlineData(null, "1 Example Road, Testtown, ZZ1 1ZZ")]
+    [InlineData("Testtown,", null)]
+    [InlineData("Road,", null)]
+    public void AScannedValueThatRunsOntoTheNextPageNeedsEveryWordSure(string? unsureWord, string? expected)
+    {
+        var result = Extract(new IntakeSourceReadResult(
+            IntakeSourceReadStatus.Readable,
+            [
+                OcrScan.TextPage(
+                    "Our Ref: AA.900004\nDear Sirs,\nOur Client : Mr Test Person\nRegistration : AB12CDE\n"
+                    + "The vehicle is currently located at: 1 Example Road,",
+                    unsureWord, "letter.pdf", 1),
+                OcrScan.TextPage(
+                    "Testtown, ZZ1 1ZZ\nPlease contact the following number to arrange inspection: 07000 000 000\n"
+                    + "Yours faithfully\nKNIGHTSBRIDGE SOLICITORS",
+                    unsureWord, "letter.pdf", 2)
+            ],
+            [], [], RequiresOcr: false));
+
+        var draft = Assert.IsType<InstructionDraft>(result.InstructionDraft);
+        Assert.Equal(expected, draft.InspectionAddress);
+        Assert.Equal(expected is null, Field(result, "Inspection address").IsUnsure);
+        Assert.Equal("AB12CDE", draft.VehicleRegistration);
+        Assert.Equal("07000 000 000", Field(result, "Inspection contact").SuggestedValue);
+        if (expected is not null)
+        {
+            Assert.Equal(1, Assert.Single(Field(result, "Inspection address").Candidates).Locator?.Page);
+        }
+    }
+
     [Theory]
     [InlineData("KNIGHTSBRIDGE SOLICITORS")]
     [InlineData("Our Ref: COVER\nKNIGHTSBRIDGE SOLICITORS")]

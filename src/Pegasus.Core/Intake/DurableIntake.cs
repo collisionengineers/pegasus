@@ -1297,6 +1297,17 @@ public sealed class ProcessQueuedIntake(
                 timeProvider.GetUtcNow(),
                 cancellationToken);
         }
+        catch (IntakeOcrEvaluationSupersededException)
+        {
+            // The receipt keeps what it holds: no evaluation is recorded, and
+            // no Case, link, Triage or holding step follows.
+            await workStore.CompleteProcessingAsync(
+                workItem.Id,
+                workItem.LeaseToken,
+                timeProvider.GetUtcNow(),
+                cancellationToken);
+            return new(QueuedIntakeProcessingOutcome.NoOp);
+        }
         catch (Exception exception) when (TerminalInputFailureCode(exception) is { } failureCode)
         {
             await FailProcessingAsync(workItem, terminal: true, failureCode, cancellationToken);

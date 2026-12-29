@@ -1,4 +1,6 @@
+using Pegasus.Core.Cases;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Tests.Support;
 
 namespace Pegasus.Core.Tests.Intake;
 
@@ -32,6 +34,7 @@ public sealed class IntakeOcrTextTests
             {
                 Assert.Equal("uploaded mail.eml, attachment 2: report.pdf, page 1", first.SourceLabel);
                 Assert.Equal("Page one", first.Text);
+                Assert.Equal(IntakeEvidenceSource.PdfContent, first.Source);
                 Assert.Equal(1, first.Locator!.Page);
                 Assert.Equal(IntakeOcrText.DocumentRole, first.Locator.DocumentRole);
                 Assert.Equal(SourceHash, first.Locator.Sha256);
@@ -111,15 +114,123 @@ public sealed class IntakeOcrTextTests
             IntakeSourceReadStatus.Readable,
             [],
             [],
-            [],
+            [
+                new(IntakeOcrText.ScannedPageIssueCode, "Page 1 is a scan.", IntakeEvidenceSource.PdfContent),
+                new("another-issue", "Kept.", IntakeEvidenceSource.PdfContent)
+            ],
             true,
-            OcrCandidates: [new("uploaded scan.pdf", 1)]);
+            OcrCandidates: [new("uploaded scan.pdf", 1)],
+            Pdfs: [new("uploaded scan.pdf", IsRoot: true, PageCount: 1, HasTextLayer: false)]);
 
         var merged = IntakeOcrText.Merge(ordinary, "uploaded scan.pdf", SourceHash, [1], Result(new IntakeOcrPage(1, "Text", [], [])));
 
         Assert.False(merged.RequiresOcr);
         Assert.Empty(merged.ScannedPdfPages);
         Assert.Single(merged.Content);
+        // It is a readable document now, and no page is reported as a scan.
+        Assert.True(Assert.Single(merged.PdfReadings).HasTextLayer);
+        Assert.Equal("another-issue", Assert.Single(merged.Issues).Code);
+    }
+
+    /// <summary>A word at the bar is sure; one below it, or with no confidence stated, is not.</summary>
+    [Fact]
+    public void AValueIsSureOnlyWhenEveryWordMakingItUpReachesTheBar()
+    {
+        Assert.True(IntakeOcrText.IsSure(Words(("AB12", 0.99), ("CDE", IntakeOcrText.MinimumWordConfidence)), "AB12 CDE"));
+        Assert.False(IntakeOcrText.IsSure(Words(("AB12", 0.99), ("CDE", IntakeOcrText.MinimumWordConfidence - 0.01)), "AB12 CDE"));
+        Assert.False(IntakeOcrText.IsSure(Words(("AB12", 0.99), ("CDE", null)), "AB12 CDE"));
+    }
+
+    [Fact]
+    public void AnUnsureWordElsewhereOnThePageLeavesOtherValuesSure()
+    {
+        var page = Words(("Registration:", 0.4), ("AB12", 0.99), ("CDE", 0.99), ("Smith", 0.4));
+
+        Assert.True(IntakeOcrText.IsSure(page, "AB12 CDE"));
+        Assert.False(IntakeOcrText.IsSure(page, "Smith"));
+    }
+
+    [Fact]
+    public void AValuePrintedTwiceIsSureWhenOnePrintingIs()
+    {
+        Assert.True(IntakeOcrText.IsSure(
+            Words(("AB12", 0.4), ("CDE", 0.99), ("again", 0.99), ("AB12", 0.99), ("CDE", 0.99)), "AB12 CDE"));
+    }
+
+    /// <summary>A value the reader reworded is sure only when no unsure word shares its text.</summary>
+    [Fact]
+    public void ARewordedValueIsUnsureWhenAnUnsureWordSharesItsText()
+    {
+        Assert.False(IntakeOcrText.IsSure(Words(("Dated", 0.99), ("01/02/2026", 0.4)), "2026-02-01"));
+        Assert.True(IntakeOcrText.IsSure(Words(("Smith", 0.4), ("01/02/2026", 0.99)), "2026-02-01"));
+    }
+
+    /// <summary>
+    /// A cell's column is its place among its row's cells, as in a Word table:
+    /// one running across two columns takes one place, one running down from
+    /// the row above keeps its place, and a blank one yields nothing.
+    /// </summary>
+    [Fact]
+    public void TableCellsFollowTheirPageAndArePlacedAsTheWordReaderPlacesThem()
+    {
+        var page = Assert.Single(OcrScan.Page(
+            "Heading Other\nBeside",
+            [
+                new(1, 1, "Heading", null, ColumnSpan: 2),
+                new(1, 3, "Other", null),
+                new(2, 2, "Beside", null),
+                new(2, 3, " ", null)
+            ]));
+
+        var content = IntakeOcrText.WithTableCells([page]);
+
+        Assert.Same(page, content[0]);
+        Assert.Equal(
+            [("T1R1C1", "Heading"), ("T1R1C2", "Other"), ("T1R2C2", "Beside")],
+            content.Skip(1).Select(cell => (cell.Locator!.Cell, cell.Text)));
+        Assert.Equal("uploaded scan.pdf, page 1, table 1 row 1 column 2", content[2].SourceLabel);
+        Assert.All(content, fragment => Assert.Equal(1, fragment.Locator!.Page));
+    }
+
+    [Fact]
+    public void EmbeddedTextGainsNoTableCells()
+    {
+        IntakeContentFragment[] typed =
+            [new(IntakeEvidenceSource.PdfContent, "uploaded letter.pdf, page 1", "Text", IntakeSourceLocator.ForPage(1))];
+
+        Assert.Equal(typed, IntakeOcrText.WithTableCells(typed));
+    }
+
+    [Fact]
+    public void EmbeddedTextIsAlwaysSure()
+    {
+        Assert.True(IntakeOcrText.IsSure(IntakeSourceLocator.ForPage(1), "AB12 CDE"));
+        Assert.True(IntakeOcrText.IsSure(null, "AB12 CDE"));
+    }
+
+    /// <summary>
+    /// A name with an unsure word is not in the text the name rules read, and
+    /// the words around an unsure one never close up into another name.
+    /// </summary>
+    [Fact]
+    public void TextReadForNamesLeavesUnsureWordsOut()
+    {
+        const string page = "Repairs at Harbour Body Repairs\nfor Quayside Motors";
+        const string text = "Please see attached.\n" + page;
+
+        var sure = IntakeOcrText.WithoutUnsureWords(text, OcrScan.Result(1, page, null, []));
+        var unsure = IntakeOcrText.WithoutUnsureWords(text, OcrScan.Result(1, page, "Body", []));
+
+        Assert.Equal(text, sure);
+        Assert.StartsWith("Please see attached.\n", unsure, StringComparison.Ordinal);
+        Func<string, string>[] keys = [NamedInText.Compact, NamedInText.NameKey];
+        Assert.All(keys, key =>
+        {
+            Assert.True(NamedInText.Names(key(sure), "Harbour Body Repairs", key));
+            Assert.False(NamedInText.Names(key(unsure), "Harbour Body Repairs", key));
+            Assert.False(NamedInText.Names(key(unsure), "Harbour Repairs", key));
+            Assert.True(NamedInText.Names(key(unsure), "Quayside Motors", key));
+        });
     }
 
     [Fact]
@@ -133,6 +244,14 @@ public sealed class IntakeOcrTextTests
             Pages: [new(1, "Text", [], [])]);
 
         Assert.Throws<ArgumentException>(() => IntakeOcrText.ReadResult("uploaded scan.pdf", SourceHash, result));
+    }
+
+    /// <summary>The locator of an OCR page that carries these words on one line.</summary>
+    private static IntakeSourceLocator? Words(params (string Text, double? Confidence)[] words)
+    {
+        var text = string.Join(' ', words.Select(word => word.Text));
+        IntakeOcrLine line = new(text, null, [.. words.Select(word => new IntakeOcrWord(word.Text, word.Confidence, null))]);
+        return Assert.Single(IntakeOcrText.Fragments("uploaded scan.pdf", SourceHash, Result(new IntakeOcrPage(1, text, [line], [])))).Locator;
     }
 
     private static IntakeOcrResult Result(params IntakeOcrPage[] pages) =>

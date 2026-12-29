@@ -312,7 +312,7 @@ public sealed class EfIntakeWorkStore(
         var mapped = Map(item);
         if (item.ProcessedReceiptId is { } receiptId
             && await context.IntakeReceipts.AnyAsync(receipt => receipt.Id == receiptId
-                && receipt.FailureCode == "reevaluation_pending", cancellationToken))
+                && receipt.FailureCode == EfIntakeReceiptStore.ReevaluationPendingCode, cancellationToken))
         {
             mapped = mapped with { IsReevaluation = true, HasPendingEvaluation = false };
         }

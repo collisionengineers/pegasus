@@ -205,7 +205,8 @@ no Principal code recorded stays without one.
 
 ## Matching
 
-Matching uses only evidence it can explain, with no numeric confidence;
+Matching uses only evidence it can explain, with no numeric confidence of its
+own ([scanned words](documents.md#scanned-pages-and-ocr) are read before it);
 arrival-time proximity never associates anything, and a weak, ambiguous or
 contradictory signal never attaches material to a Case.
 
@@ -833,7 +834,9 @@ each with a reason and offered only where it applies:
 - **Retry OCR** when the last OCR attempt definitely failed: the Worker runs
   it once more with a fresh attempt budget;
 - **Re-evaluate** a processed file under the current policy, while it has not
-  become a Case and its Unidentified item is not closed.
+  become a Case and its Unidentified item is not closed. A scan OCR has read
+  is evaluated by its OCR text ([scanned pages and
+  OCR](documents.md#scanned-pages-and-ocr)).
 
 Each records actor, reason, time and before and after state, and replays by
 operation key. The Automation Actor accepts an item as a Case, settles its

@@ -86,9 +86,18 @@ public InstructionExtractionResult Extract(IntakeSourceReadResult readResult, In
         }
         if (!signature.Success) yield break;
         var header = text[..dear.Index]; var body = text[dear.Index..signature.Index];
-        // A value's source stays the page it is printed on.
-        IntakeContentFragment InBody(Match match, string label, string value) =>
-            Label(starts.Last(start => start.Index <= dear.Index + match.Groups["value"].Index).Page, label, value);
+        // A value's source stays the page it is printed on, the first one when
+        // it runs onto the next.
+        IntakeContentFragment InBody(Match match, string label, string value)
+        {
+            var from = dear.Index + match.Groups["value"].Index;
+            var to = from + match.Groups["value"].Length;
+            var page = starts.FindLastIndex(start => start.Index <= from);
+            return Label(
+                IntakeOcrText.Across([.. starts.Skip(page).TakeWhile(start => start.Index < to).Select(start => start.Page)]),
+                label,
+                value);
+        }
         foreach (Match match in ReferenceRegex().Matches(header)) yield return Label(pages[first], "Our Ref", ProtectLeadingHyphen(match.Groups["value"].Value));
         foreach (var (regex, label) in LineFields) foreach (Match match in regex.Matches(body)) yield return InBody(match, label, match.Groups["value"].Value);
         foreach (Match match in CircumstancesRegex().Matches(body)) yield return InBody(match, "Accident circumstances", match.Groups["value"].Value);
