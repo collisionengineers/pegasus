@@ -674,7 +674,7 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
             entity.ExtractionPolicyKey,
             entity.ExtractionPolicyVersion,
             entity.Assets.OrderBy(asset => asset.Id).Select(MapAsset).ToArray(),
-            DeserializeScannedPages(entity.OcrCandidatesJson),
+            DeserializeEnvelope<IReadOnlyList<ScannedPdfOcrCandidate>>(entity.OcrCandidatesJson) ?? [],
             entity.MailRouteDecision is null ? null : MapMailRouteDecision(entity.MailRouteDecision),
             entity.Version,
             acceptedCaseId,
@@ -1233,9 +1233,6 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
             item.MatcherVersion))
         .ToArray();
 
-    internal static IReadOnlyList<ScannedPdfOcrCandidate> DeserializeScannedPages(string json) =>
-        DeserializeEnvelope<IReadOnlyList<ScannedPdfOcrCandidate>>(json) ?? [];
-
     internal static string SerializeFields(IReadOnlyList<InstructionReviewField> fields) =>
         SerializeEnvelope<IReadOnlyList<PersistedField>>(fields.Select(field => new PersistedField(
             field.Name,
@@ -1248,8 +1245,7 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
                 candidate.RawValue)).ToArray(),
             field.IsDefaulted,
             field.HasConflict,
-            field.PickedCandidate,
-            field.IsUnsure)).ToArray());
+            field.PickedCandidate)).ToArray());
 
     internal static InstructionReviewField[] DeserializeFields(string json) =>
         (DeserializeEnvelope<IReadOnlyList<PersistedField>>(json) ?? [])
@@ -1264,8 +1260,7 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
                 candidate.RawValue)).ToArray(),
             field.IsDefaulted,
             field.HasConflict,
-            field.PickedCandidate,
-            field.IsUnsure))
+            field.PickedCandidate))
         .ToArray();
 
     internal static string SerializeEnvelope<T>(T data) =>
@@ -1499,7 +1494,7 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
         string Detail,
         string? MatcherKey = null,
         int? MatcherVersion = null);
-    // A field nobody picked a reading on, or OCR read surely, is written as before.
+    // A field nobody picked a reading on is written as before.
     private sealed record PersistedField(
         string Name,
         string? SuggestedValue,
@@ -1508,10 +1503,7 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
         bool HasConflict,
         [property: System.Text.Json.Serialization.JsonIgnore(
             Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-        int? PickedCandidate = null,
-        [property: System.Text.Json.Serialization.JsonIgnore(
-            Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-        bool IsUnsure = false);
+        int? PickedCandidate = null);
     private sealed record PersistedFieldCandidate(
         string Value,
         string Source,

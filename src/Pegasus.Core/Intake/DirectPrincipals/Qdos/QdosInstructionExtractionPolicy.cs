@@ -524,8 +524,7 @@ public sealed partial class QdosInstructionExtractionPolicy
                     yield return new(
                         fragment.Source,
                         fragment.SourceLabel,
-                        $"Our Client's Vehicle: {value}",
-                        IntakeOcrText.OcrLocator(fragment));
+                        $"Our Client's Vehicle: {value}");
                 }
             }
 
@@ -536,8 +535,7 @@ public sealed partial class QdosInstructionExtractionPolicy
                 yield return new(
                     fragment.Source,
                     fragment.SourceLabel,
-                    $"Vehicle Mileage: {mileage}",
-                    IntakeOcrText.OcrLocator(fragment));
+                    $"Vehicle Mileage: {mileage}");
             }
 
             // The registration column has the same problem the mileage one
@@ -553,8 +551,7 @@ public sealed partial class QdosInstructionExtractionPolicy
                     yield return new(
                         fragment.Source,
                         fragment.SourceLabel,
-                        $"Vehicle Registration: {value}",
-                        IntakeOcrText.OcrLocator(fragment));
+                        $"Vehicle Registration: {value}");
                 }
             }
         }
@@ -623,8 +620,7 @@ public sealed partial class QdosInstructionExtractionPolicy
             : new(
                 fragment.Source,
                 fragment.SourceLabel,
-                $"Accident Circumstances: {string.Join(' ', paragraph)}",
-                IntakeOcrText.OcrLocator(fragment));
+                $"Accident Circumstances: {string.Join(' ', paragraph)}");
     }
 
     private static string[] SplitLines(string text) => text
@@ -1085,7 +1081,6 @@ public sealed partial class QdosInstructionExtractionPolicy
         var index = updated.FindIndex(field => field.Name == "Vehicle registration");
         if (index < 0
             || updated[index].HasConflict
-            || updated[index].IsUnsure
             || !string.IsNullOrWhiteSpace(updated[index].SuggestedValue))
         {
             return fields;
@@ -1105,18 +1100,12 @@ public sealed partial class QdosInstructionExtractionPolicy
     /// names it, as a recognised name (<see cref="Cases.ThirdPartyInsurers"/>).
     /// Only the current PDF named as that letter is read: where there is none,
     /// no other document or e-mail text stands in for it. No row is added when
-    /// no insurer is read, so the field is never reported missing. A place OCR
-    /// was unsure of names none, and no later place answers for it.
+    /// no insurer is read, so the field is never reported missing.
     /// </summary>
     private static IReadOnlyList<InstructionReviewField> DeriveThirdPartyInsurer(
         IReadOnlyList<InstructionReviewField> fields,
         IntakeSourceReadResult readResult)
     {
-        if (fields.Any(field => field.Name == ThirdPartyRepresentativeField && field.IsUnsure))
-        {
-            return fields;
-        }
-
         IntakeContentFragment[] letter =
         [
             .. PrincipalMailRoutePolicy.CurrentInstructionContent(readResult)
@@ -1126,16 +1115,10 @@ public sealed partial class QdosInstructionExtractionPolicy
         ];
         // Every place that names the insurer; another one is added here. The
         // first one read is the value's recorded source.
-        InstructionFieldCandidate[] places =
-            [.. RepresentativeRowInsurer(fields, letter), .. HastingsNoteInsurer(letter)];
         InstructionFieldCandidate[] readings =
         [
-            .. places
-                .Where(reading => reading.Value == places[0].Value
-                    && IntakeOcrText.IsSure(reading.Locator, reading.SourceValue))
-                .Select(reading => reading.Locator is { DocumentRole: IntakeOcrText.DocumentRole } page
-                    ? reading with { Locator = page with { Region = null } }
-                    : reading)
+            .. RepresentativeRowInsurer(fields, letter)
+                .Concat(HastingsNoteInsurer(letter))
                 .Take(1)
         ];
         if (readings is not [var first, ..])
@@ -1241,6 +1224,7 @@ public sealed partial class QdosInstructionExtractionPolicy
             InstructionFieldEngine.TypedString(values["Inspection address"], 1000),
             InstructionFieldEngine.ParseDate(values["Inspection date"]),
             ClaimantAddress: InstructionFieldEngine.TypedString(values[ClaimantAddressField], 1000),
-            ClaimantContactNumber: InstructionFieldEngine.ClaimantContactNumber(fields));
+            ClaimantContactNumber: InstructionFieldEngine.TypedString(values["Claimant mobile telephone"], 100)
+                ?? InstructionFieldEngine.TypedString(values["Claimant home telephone"], 100));
     }
 }

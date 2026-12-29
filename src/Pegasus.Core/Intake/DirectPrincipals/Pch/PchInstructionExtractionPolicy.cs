@@ -532,7 +532,8 @@ public sealed partial class PchInstructionExtractionPolicy
             null,
             InstructionFieldEngine.TypedString(values["VAT status"], 100),
             InstructionFieldEngine.TypedString(values[ClaimantAddressField], 1000),
-            InstructionFieldEngine.ClaimantContactNumber(fields));
+            InstructionFieldEngine.TypedString(values["Claimant mobile telephone"], 100)
+                ?? InstructionFieldEngine.TypedString(values["Claimant home telephone"], 100));
     }
 
     [GeneratedRegex(

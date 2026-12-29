@@ -627,44 +627,6 @@ public sealed class OcrIntakeRecoveryTests
         Assert.Equal(1, await scan.CountAsync("Cases"));
     }
 
-    /// <summary>
-    /// The text the Claim Source and Repairer are named in leaves out a word
-    /// OCR was unsure of; the text staff search keeps the page as OCR read it.
-    /// </summary>
-    [Fact]
-    public async Task TheTextReadForContactsLeavesOutAWordOcrWasUnsureOf()
-    {
-        await using var scan = await ScannedMail.CreateAsync();
-        await scan.CompleteOcrAsync(ScannedMail.Letter + "\nHeld at Harbour Bodyworks Yard", unsureWord: "Bodyworks");
-        await scan.DrainAsync();
-
-        var (searched, named) = await scan.ReadTextsAsync();
-
-        Assert.Contains("Held at Harbour Bodyworks Yard", searched, StringComparison.Ordinal);
-        Assert.Contains("Held at Harbour", named, StringComparison.Ordinal);
-        Assert.Contains("Yard", named, StringComparison.Ordinal);
-        Assert.DoesNotContain("Bodyworks", named, StringComparison.Ordinal);
-    }
-
-    /// <summary>
-    /// A Case is made from the stored fields, so the mark that a value was
-    /// printed but unsure is stored with them; every other field's is not written.
-    /// </summary>
-    [Fact]
-    public void AnUnsureFieldIsStoredAsOne()
-    {
-        InstructionReviewField[] fields =
-        [
-            new("Repairer name", null, [], false, false, IsUnsure: true),
-            new("Introducer", null, [], false, false)
-        ];
-
-        var json = EfIntakeReceiptStore.SerializeFields(fields);
-
-        Assert.Equal([true, false], EfIntakeReceiptStore.DeserializeFields(json).Select(field => field.IsUnsure));
-        Assert.Single(json.Split("isUnsure", StringSplitOptions.None).Skip(1));
-    }
-
     public enum StaffChange
     {
         Corrected,
@@ -717,9 +679,9 @@ public sealed class OcrIntakeRecoveryTests
         }
 
         /// <summary>Runs the Worker's OCR for the scan; the provider reads this text on it.</summary>
-        public async Task CompleteOcrAsync(string text, string? unsureWord = null)
+        public async Task CompleteOcrAsync(string text)
         {
-            Provider.OnAnalyze = () => Result(text, unsureWord);
+            Provider.OnAnalyze = () => Result(text);
             await using var scope = this.factory.Services.CreateAsyncScope();
             var services = scope.ServiceProvider;
             await new ProcessIntakeOcr(
@@ -932,23 +894,6 @@ public sealed class OcrIntakeRecoveryTests
                 replaceExisting: true);
         }
 
-        /// <summary>The receipt's stored search text, and the text its contacts are named in.</summary>
-        public async Task<(string Searched, string Named)> ReadTextsAsync()
-        {
-            await using var scope = this.factory.Services.CreateAsyncScope();
-            await using var context = await scope.ServiceProvider
-                .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
-            var searched = await context.IntakeSearchDocuments.AsNoTracking()
-                .Where(item => item.IntakeReceiptId == this.receiptId && item.Text != null)
-                .Select(item => item.Text!)
-                .ToListAsync();
-            var receipt = await context.IntakeReceipts.AsNoTracking().SingleAsync(item => item.Id == this.receiptId);
-            return (
-                string.Join('\n', searched),
-                Assert.IsType<string>(await CaseDataSnapshotFactory.ReadInstructionTextAsync(
-                    context, receipt, CancellationToken.None)));
-        }
-
         /// <summary>Runs whatever evaluation of the receipt is queued.</summary>
         public async Task DrainAsync()
         {
@@ -982,7 +927,7 @@ public sealed class OcrIntakeRecoveryTests
         private static EfIntakeOcrOperationStore Store(IServiceProvider services) =>
             new(services.GetRequiredService<IDbContextFactory<PegasusDbContext>>());
 
-        private static IntakeOcrResult Result(string text, string? unsureWord = null) => new(
+        private static IntakeOcrResult Result(string text) => new(
             IntakeOcrState.Completed,
             IntakeOcrProviderIdentity.Provider,
             IntakeOcrProviderIdentity.ModelId,
@@ -996,7 +941,7 @@ public sealed class OcrIntakeRecoveryTests
                     [.. text.Split('\n').Select(line => new IntakeOcrLine(
                         line,
                         null,
-                        [.. line.Split(' ').Select(word => new IntakeOcrWord(word, word == unsureWord ? 0.4 : 0.99, null))]))],
+                        [.. line.Split(' ').Select(word => new IntakeOcrWord(word, 0.99, null))]))],
                     [])
             ]);
     }

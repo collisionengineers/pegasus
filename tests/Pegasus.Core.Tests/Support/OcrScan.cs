@@ -5,19 +5,18 @@ namespace Pegasus.Core.Tests.Support;
 /// <summary>A scanned page as its completed OCR output gives it to a letter reader: the page's lines and any table.</summary>
 internal static class OcrScan
 {
-    /// <summary>The page's content with one table; every word is sure but the one named.</summary>
-    public static IntakeContentFragment[] Page(string text, IntakeOcrCell[] cells, string? unsureWord = null) =>
+    /// <summary>The page's content with one table.</summary>
+    public static IntakeContentFragment[] Page(string text, IntakeOcrCell[] cells) =>
         Fragments(
             "uploaded scan.pdf",
-            Result(1, text, unsureWord,
+            Result(1, text,
                 [new(1, cells.Max(cell => cell.Row), cells.Max(cell => cell.Column + cell.ColumnSpan - 1), cells)]));
 
-    /// <summary>One page of a document's plain text; every word is sure but the one named.</summary>
-    public static IntakeContentFragment TextPage(
-        string text, string? unsureWord = null, string document = "uploaded scan.pdf", int number = 1) =>
-        Fragments(document, Result(number, text, unsureWord, []))[0];
+    /// <summary>One page of a document's plain text.</summary>
+    public static IntakeContentFragment TextPage(string text, string document, int number) =>
+        Fragments(document, Result(number, text, []))[0];
 
-    public static IntakeOcrResult Result(int number, string text, string? unsureWord, IReadOnlyList<IntakeOcrTable> tables) =>
+    private static IntakeOcrResult Result(int number, string text, IReadOnlyList<IntakeOcrTable> tables) =>
         new(
             IntakeOcrState.Completed,
             IntakeOcrProviderIdentity.Provider,
@@ -33,7 +32,7 @@ internal static class OcrScan
                         line,
                         null,
                         [.. line.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
-                            .Select(word => new IntakeOcrWord(word, word == unsureWord ? 0.4 : 0.99, null))]))],
+                            .Select(word => new IntakeOcrWord(word, 0.99, null))]))],
                     tables)
             ]);
 

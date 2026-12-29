@@ -40,9 +40,7 @@ public sealed record EstablishedClaimSource(
 /// spaces, punctuation, "&amp;"/"and" and Ltd/Limited
 /// (<see cref="NamedInText.NameKey"/>).
 /// Two or more matches, or none, establish nothing, and a name that is not a
-/// Claim Source never becomes one. A name the instruction prints and OCR was
-/// unsure of establishes nothing, and neither the sender nor the text answers
-/// for it.
+/// Claim Source never becomes one.
 /// </summary>
 public static class EstablishedIntakeClaimSource
 {
@@ -100,11 +98,6 @@ public static class EstablishedIntakeClaimSource
         string? instructionText = null)
     {
         ArgumentNullException.ThrowIfNull(activeClaimSources);
-        if (fields.Any(item => item.IsUnsure && item.Name is ClaimSourceField or IntroducerField))
-        {
-            return null;
-        }
-
         if (NamedIn(fields) is { } field
             && NamedInText.NameKey(field.SuggestedValue!) is { Length: > 0 } name)
         {

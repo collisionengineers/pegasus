@@ -483,10 +483,10 @@ public static class IntakeOcrPolicy
     ///
     /// A response is refused when it names a page nobody asked for, omits a page
     /// that was asked for, or carries no response hash — each of those means the
-    /// output cannot be attributed to the pages it claims to describe. A page is
-    /// never discarded here because a confidence was low: which words may be a
-    /// field's value is decided where the fields are read
-    /// (<see cref="IntakeOcrText.IsSure"/>).
+    /// output cannot be attributed to the pages it claims to describe. Nothing
+    /// here judges a value BY ITS CONFIDENCE: a field is never accepted because
+    /// a number was high, and a page is never discarded because a number was
+    /// low.
     /// </summary>
     public static IntakeOcrFailure? Validate(IntakeOcrRequest request, IntakeOcrResult result)
     {

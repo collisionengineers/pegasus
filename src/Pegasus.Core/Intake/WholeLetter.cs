@@ -8,8 +8,7 @@ namespace Pegasus.Core.Intake;
 /// letter whose closing line falls past its own page runs on through the next
 /// pages of the same PDF, in page order. Two or more opening lines that a later
 /// page repeats from the first are its letterhead and are not read. A value's
-/// source stays the page it is printed on, and a value from a scan is judged by
-/// the words of exactly the pages it stands on, without those opening lines.
+/// source stays the page it is printed on.
 /// </summary>
 internal sealed class WholeLetter
 {
@@ -35,25 +34,13 @@ internal sealed class WholeLetter
 
     public string Footer => text[closingIndex..];
 
-    /// <summary>
-    /// The page a value found in <see cref="Body"/> is printed on, the first one
-    /// when it runs onto the next, with the words of every page it stands on.
-    /// </summary>
-    public IntakeContentFragment PageInBody(Capture value) => PageAt(salutationIndex + value.Index, value.Length);
+    /// <summary>The page a value found in <see cref="Body"/> is printed on.</summary>
+    public IntakeContentFragment PageInBody(Capture value) => PageAt(salutationIndex + value.Index);
 
-    /// <summary>The page a value found in <see cref="Footer"/> is printed on, as <see cref="PageInBody"/> gives it.</summary>
-    public IntakeContentFragment PageInFooter(Capture value) => PageAt(closingIndex + value.Index, value.Length);
+    /// <summary>The page a value found in <see cref="Footer"/> is printed on.</summary>
+    public IntakeContentFragment PageInFooter(Capture value) => PageAt(closingIndex + value.Index);
 
-    private IntakeContentFragment PageAt(int start, int length)
-    {
-        var first = pages.FindLastIndex(page => page.Start <= start);
-        return IntakeOcrText.Across(
-        [
-            .. pages.Skip(first)
-                .TakeWhile((page, index) => index == 0 || page.Start < start + length)
-                .Select(page => page.Page)
-        ]);
-    }
+    private IntakeContentFragment PageAt(int index) => pages.Last(page => page.Start <= index).Page;
 
     /// <summary>The whole letters in <paramref name="content"/>, in content order.</summary>
     /// <param name="closingFollowsSalutation">
@@ -90,9 +77,8 @@ internal sealed class WholeLetter
                     var next = Lines(page.Text);
                     // A page with its own salutation starts another letter.
                     if (salutation.IsMatch(next)) break;
-                    var read = WithoutRepeatedOpening(page with { Text = next }, opening);
-                    pages.Add((text.Length + 1, read));
-                    text = $"{text}\n{read.Text}";
+                    pages.Add((text.Length + 1, page));
+                    text = $"{text}\n{WithoutRepeatedOpening(next, opening)}";
                     end = closing.Match(text, from);
                 }
             }
@@ -105,25 +91,21 @@ internal sealed class WholeLetter
     // A letterhead printed on every page would otherwise close the letter with
     // the firm's name, or put the firm's address inside a value that crosses
     // the page break. One repeated line is read: it can be the sign-off.
-    // An OCR page loses those lines' words with them: a letterhead word is no
-    // part of a value, and does not vouch for the same word printed below it.
-    private static IntakeContentFragment WithoutRepeatedOpening(IntakeContentFragment page, string[] firstPage)
+    private static string WithoutRepeatedOpening(string page, string[] firstPage)
     {
-        var lines = page.Text.Split('\n');
+        var lines = page.Split('\n');
         var repeated = 0;
-        var openingLines = 0;
         for (var index = 0; index < lines.Length && repeated < firstPage.Length; index++)
         {
             var line = lines[index].Trim();
             if (line.Length == 0) continue;
             if (!string.Equals(line, firstPage[repeated], StringComparison.Ordinal)) break;
             lines[index] = string.Empty;
-            openingLines = index + 1;
             repeated++;
         }
 
         if (repeated < 2) return page;
-        return IntakeOcrText.WithoutOpeningLines(page with { Text = string.Join('\n', lines) }, openingLines);
+        return string.Join('\n', lines);
     }
 
     private static bool IsPage(IntakeContentFragment fragment) => fragment.Locator is { Kind: IntakeLocatorKind.Page };

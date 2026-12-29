@@ -42,9 +42,7 @@ internal static class CaseDataSnapshotFactory
     /// e-mail's subject, as its reader recorded it, then the message body and
     /// each attachment's text, as the search projection holds them. Null when
     /// the item holds none, as an upload, a Principal API instruction or an
-    /// image does not. For an item with scanned pages their OCR output is
-    /// read as well, and the words OCR was unsure of are left out: the
-    /// text is read for the contacts it names.
+    /// image does not.
     /// </summary>
     public static async Task<string?> ReadInstructionTextAsync(
         PegasusDbContext context,
@@ -60,14 +58,6 @@ internal static class CaseDataSnapshotFactory
             .ToListAsync(cancellationToken);
         string?[] parts = [EfIntakeReceiptStore.ReadSubject(receipt.EvidenceJson), .. documents];
         var text = string.Join('\n', parts.Where(part => !string.IsNullOrWhiteSpace(part)));
-        if (documents.Count > 0 && EfIntakeReceiptStore.DeserializeScannedPages(receipt.OcrCandidatesJson).Count > 0)
-        {
-            foreach (var scan in await EfIntakeOcrOperationStore.ReadKeptResultsAsync(context, receipt.Id, cancellationToken))
-            {
-                text = IntakeOcrText.WithoutUnsureWords(text, scan);
-            }
-        }
-
         return text.Length == 0 ? null : text;
     }
 

@@ -215,9 +215,7 @@ public sealed partial class OakInstructionExtractionPolicy
         if (!match.Success)
             return (null, candidate);
         var reference = Clean(match.Groups["reference"].Value);
-        if (reference.Length == 0 || IntakeOcrText.Accepted(candidate with { Value = reference }) is not { } accepted)
-            return (null, candidate);
-        return (reference, candidate with { Locator = accepted.Locator });
+        return (reference.Length == 0 ? null : reference, candidate);
     }
 
     private static string HeaderCellText(string value) =>

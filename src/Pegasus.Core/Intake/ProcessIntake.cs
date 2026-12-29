@@ -1427,7 +1427,7 @@ public sealed class ProcessIntake(
             decision,
             reason,
             evidence,
-            policyResult.Fields,
+            IntakeOcrText.WithoutPageOutput(policyResult.Fields),
             policyResult.InstructionDraft,
             policyResult.MissingFields,
             failureCode,

@@ -24,9 +24,7 @@ public sealed record EstablishedRepairer(ContactChoice Repairer, InstructionRevi
 /// instruction names always wins, in Contacts or not (operator, 24 December
 /// 2026): the introducer or the text then only answers when it names that same
 /// repairer, compared by name key. Two or more matches, or none, establish
-/// nothing, and a name that is not a Repairer never becomes one. A name the
-/// instruction prints and OCR was unsure of establishes nothing, and nothing
-/// after it in this order answers for it.
+/// nothing, and a name that is not a Repairer never becomes one.
 /// </summary>
 public static class EstablishedIntakeRepairer
 {
@@ -69,11 +67,6 @@ public static class EstablishedIntakeRepairer
         string? instructionText = null)
     {
         ArgumentNullException.ThrowIfNull(activeRepairers);
-        if (fields.Any(field => field.IsUnsure && field.ToCaseDataFieldName() == CaseDataFieldNames.RepairerName))
-        {
-            return null;
-        }
-
         string? namedKey = null;
         if (NamedIn(fields) is { } field)
         {
@@ -88,12 +81,6 @@ public static class EstablishedIntakeRepairer
             }
 
             namedKey = NamedInText.NameKey(name);
-        }
-
-        if (namedKey is null
-            && fields.Any(field => field.IsUnsure && field.Name == EstablishedIntakeClaimSource.IntroducerField))
-        {
-            return null;
         }
 
         // An introducer that is a garage held as a Repairer is the Case's

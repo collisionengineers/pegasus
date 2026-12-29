@@ -1,4 +1,3 @@
-using Pegasus.Core.Cases;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Tests.Support;
 
@@ -132,54 +131,6 @@ public sealed class IntakeOcrTextTests
         Assert.Equal("another-issue", Assert.Single(merged.Issues).Code);
     }
 
-    /// <summary>A word at the bar is sure; one below it, or with no confidence stated, is not.</summary>
-    [Fact]
-    public void AValueIsSureOnlyWhenEveryWordMakingItUpReachesTheBar()
-    {
-        Assert.True(IntakeOcrText.IsSure(Words(("AB12", 0.99), ("CDE", IntakeOcrText.MinimumWordConfidence)), "AB12 CDE"));
-        Assert.False(IntakeOcrText.IsSure(Words(("AB12", 0.99), ("CDE", IntakeOcrText.MinimumWordConfidence - 0.01)), "AB12 CDE"));
-        Assert.False(IntakeOcrText.IsSure(Words(("AB12", 0.99), ("CDE", null)), "AB12 CDE"));
-    }
-
-    [Fact]
-    public void AnUnsureWordElsewhereOnThePageLeavesOtherValuesSure()
-    {
-        var page = Words(("Registration:", 0.4), ("AB12", 0.99), ("CDE", 0.99), ("Smith", 0.4));
-
-        Assert.True(IntakeOcrText.IsSure(page, "AB12 CDE"));
-        Assert.False(IntakeOcrText.IsSure(page, "Smith"));
-    }
-
-    [Fact]
-    public void AValuePrintedTwiceIsSureWhenOnePrintingIs()
-    {
-        Assert.True(IntakeOcrText.IsSure(
-            Words(("AB12", 0.4), ("CDE", 0.99), ("again", 0.99), ("AB12", 0.99), ("CDE", 0.99)), "AB12 CDE"));
-    }
-
-    /// <summary>A value the reader reworded is sure only when no unsure word shares its text.</summary>
-    [Fact]
-    public void ARewordedValueIsUnsureWhenAnUnsureWordSharesItsText()
-    {
-        Assert.False(IntakeOcrText.IsSure(Words(("Dated", 0.99), ("01/02/2026", 0.4)), "2026-02-01"));
-        Assert.True(IntakeOcrText.IsSure(Words(("Smith", 0.4), ("01/02/2026", 0.99)), "2026-02-01"));
-    }
-
-    /// <summary>
-    /// An unsure word of one or two characters, such as a logo read as "I",
-    /// shares a value's text only as a whole word of it.
-    /// </summary>
-    [Theory]
-    [InlineData("I", true)]
-    [InlineData("L1", false)]
-    [InlineData("LIVER", false)]
-    public void AShortUnsureWordInsideAnotherIsNotItsText(string unsureWord, bool isSure)
-    {
-        var page = Words((unsureWord, 0.4), ("1", 0.99), ("Test", 0.99), ("Street", 0.99), ("LIVERPOOL", 0.99));
-
-        Assert.Equal(isSure, IntakeOcrText.IsSure(page, "Test Street, L1 LIVERPOOL"));
-    }
-
     /// <summary>
     /// A cell's column is its place among its row's cells, as in a Word table:
     /// one running across two columns takes one place, one running down from
@@ -217,38 +168,6 @@ public sealed class IntakeOcrTextTests
     }
 
     [Fact]
-    public void EmbeddedTextIsAlwaysSure()
-    {
-        Assert.True(IntakeOcrText.IsSure(IntakeSourceLocator.ForPage(1), "AB12 CDE"));
-        Assert.True(IntakeOcrText.IsSure(null, "AB12 CDE"));
-    }
-
-    /// <summary>
-    /// A name with an unsure word is not in the text the name rules read, and
-    /// the words around an unsure one never close up into another name.
-    /// </summary>
-    [Fact]
-    public void TextReadForNamesLeavesUnsureWordsOut()
-    {
-        const string page = "Repairs at Harbour Body Repairs\nfor Quayside Motors";
-        const string text = "Please see attached.\n" + page;
-
-        var sure = IntakeOcrText.WithoutUnsureWords(text, OcrScan.Result(1, page, null, []));
-        var unsure = IntakeOcrText.WithoutUnsureWords(text, OcrScan.Result(1, page, "Body", []));
-
-        Assert.Equal(text, sure);
-        Assert.StartsWith("Please see attached.\n", unsure, StringComparison.Ordinal);
-        Func<string, string>[] keys = [NamedInText.Compact, NamedInText.NameKey];
-        Assert.All(keys, key =>
-        {
-            Assert.True(NamedInText.Names(key(sure), "Harbour Body Repairs", key));
-            Assert.False(NamedInText.Names(key(unsure), "Harbour Body Repairs", key));
-            Assert.False(NamedInText.Names(key(unsure), "Harbour Repairs", key));
-            Assert.True(NamedInText.Names(key(unsure), "Quayside Motors", key));
-        });
-    }
-
-    [Fact]
     public void AResultWithoutItsResponseHashIsRefused()
     {
         var result = new IntakeOcrResult(
@@ -259,14 +178,6 @@ public sealed class IntakeOcrTextTests
             Pages: [new(1, "Text", [], [])]);
 
         Assert.Throws<ArgumentException>(() => IntakeOcrText.ReadResult("uploaded scan.pdf", SourceHash, result));
-    }
-
-    /// <summary>The locator of an OCR page that carries these words on one line.</summary>
-    private static IntakeSourceLocator? Words(params (string Text, double? Confidence)[] words)
-    {
-        var text = string.Join(' ', words.Select(word => word.Text));
-        IntakeOcrLine line = new(text, null, [.. words.Select(word => new IntakeOcrWord(word.Text, word.Confidence, null))]);
-        return Assert.Single(IntakeOcrText.Fragments("uploaded scan.pdf", SourceHash, Result(new IntakeOcrPage(1, text, [line], [])))).Locator;
     }
 
     private static IntakeOcrResult Result(params IntakeOcrPage[] pages) =>

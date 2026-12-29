@@ -20,21 +20,6 @@ public static class IntakeOcrText
     /// <summary>The reader's issue for a page that needs OCR.</summary>
     public const string ScannedPageIssueCode = "scanned-pdf-page";
 
-    /// <summary>
-    /// The confidence a word must reach to be part of a field's value. Below
-    /// it, or with no confidence stated, OCR was unsure of the word, and a
-    /// value that needs it is not read: the field is empty, as it is in a
-    /// readable letter that does not state it.
-    /// </summary>
-    public const double MinimumWordConfidence = 0.80;
-
-    /// <summary>
-    /// What stands for an unsure word in text searched for names: a letter no
-    /// name is written with, so the words on either side of it never close up
-    /// into a name, whatever spaces and punctuation the search ignores.
-    /// </summary>
-    private const string UnsureWordMark = "\u16A0";
-
     private static readonly JsonSerializerOptions ProvenanceJsonOptions = new()
     {
         Converters = { new JsonStringEnumConverter() }
@@ -160,8 +145,7 @@ public static class IntakeOcrText
     /// The content with each OCR page followed by the cells of its tables, for
     /// a letter whose values can only be told apart by the cell they stand in.
     /// A cell is placed as the Word reader places it: by its table, its row and
-    /// its place among the row's cells. It keeps its page's words, so
-    /// <see cref="IsSure"/> holds for its text as for the page's.
+    /// its place among the row's cells.
     /// </summary>
     internal static IReadOnlyList<IntakeContentFragment> WithTableCells(
         IReadOnlyList<IntakeContentFragment> content) =>
@@ -210,178 +194,20 @@ public static class IntakeOcrText
     }
 
     /// <summary>
-    /// The place of a value that stands on these pages, one after the other: its
-    /// first page, carrying the words of all of them, so
-    /// <see cref="IsSure"/> judges each word of the value as its own page
-    /// printed it. Pass only the pages the value stands on.
+    /// The fields as a receipt records them. A value read from an OCR page names
+    /// its page and place, and leaves the page's whole output behind: the OCR
+    /// operation keeps that.
     /// </summary>
-    internal static IntakeContentFragment Across(IReadOnlyList<IntakeContentFragment> pages)
-    {
-        var first = pages[0];
-        if (pages.Count == 1
-            || pages.FirstOrDefault(page => IsOcr(page.Locator) && page.Locator!.Region is not null) is not { } scanned)
-        {
-            return first;
-        }
-
-        return first with
-        {
-            Locator = (first.Locator ?? scanned.Locator!) with
+    internal static IReadOnlyList<InstructionReviewField> WithoutPageOutput(
+        IReadOnlyList<InstructionReviewField> fields) =>
+        [.. fields.Select(field => field.Candidates.Any(candidate => IsOcr(candidate.Locator))
+            ? field with
             {
-                DocumentRole = DocumentRole,
-                Region = JsonSerializer.Serialize(
-                    new OcrPageProvenance(
-                        [.. pages.SelectMany(PageLines)],
-                        [],
-                        Provenance(scanned.Locator!.Region!).ResponseSha256),
-                    ProvenanceJsonOptions)
+                Candidates = [.. field.Candidates.Select(candidate => IsOcr(candidate.Locator)
+                    ? candidate with { Locator = candidate.Locator! with { Region = null } }
+                    : candidate)]
             }
-        };
-    }
-
-    /// <summary>
-    /// The page without the words of its first <paramref name="count"/> lines,
-    /// for a reader that leaves those lines out of the page's text. A line of an
-    /// OCR page's text is a line OCR read, in the same order. Every other word
-    /// stays; a page that was not read by OCR is unchanged.
-    /// </summary>
-    internal static IntakeContentFragment WithoutOpeningLines(IntakeContentFragment page, int count)
-    {
-        if (!IsOcr(page.Locator) || page.Locator is not { Region: { } region } locator)
-        {
-            return page;
-        }
-
-        var provenance = Provenance(region);
-        return page with
-        {
-            Locator = locator with
-            {
-                Region = JsonSerializer.Serialize(
-                    provenance with { Lines = [.. provenance.Lines.Skip(count)] },
-                    ProvenanceJsonOptions)
-            }
-        };
-    }
-
-    /// <summary>A page's lines and words; every word of a page that was not read by OCR is sure.</summary>
-    private static IReadOnlyList<IntakeOcrLine> PageLines(IntakeContentFragment page) =>
-        IsOcr(page.Locator) && page.Locator!.Region is { } region
-            ? Provenance(region).Lines
-            : [new(page.Text, null, [new(page.Text, 1, null)])];
-
-    /// <summary>
-    /// Text that holds this result's pages, with every word OCR was unsure of
-    /// left out of them, for a rule that looks for a name in the text.
-    /// </summary>
-    public static string WithoutUnsureWords(string text, IntakeOcrResult result)
-    {
-        ArgumentNullException.ThrowIfNull(text);
-        ArgumentNullException.ThrowIfNull(result);
-        foreach (var page in result.PageResults)
-        {
-            var printed = page.Text.Trim();
-            if (printed.Length > 0 && page.Lines.SelectMany(line => line.Words).Any(word => !IsSure(word)))
-            {
-                text = text.Replace(
-                    printed,
-                    string.Join('\n', page.Lines.Select(line => string.Join(
-                        ' ', line.Words.Select(word => IsSure(word) ? word.Text : UnsureWordMark)))),
-                    StringComparison.Ordinal);
-            }
-        }
-
-        return text;
-    }
-
-    private static bool IsSure(IntakeOcrWord word) => word.Confidence >= MinimumWordConfidence;
-
-    /// <summary>The fragment's locator when it is an OCR page, for text rewritten from that page; otherwise null.</summary>
-    internal static IntakeSourceLocator? OcrLocator(IntakeContentFragment fragment) =>
-        IsOcr(fragment.Locator) ? fragment.Locator : null;
-
-    /// <summary>
-    /// The candidate a reader may use: any value from embedded text as it is,
-    /// and a value from an OCR page only when <see cref="IsSure"/>. Null
-    /// otherwise. The accepted candidate names its page and leaves the page's
-    /// words behind; the OCR operation retains them.
-    /// </summary>
-    internal static InstructionFieldCandidate? Accepted(InstructionFieldCandidate candidate)
-    {
-        if (!IsOcr(candidate.Locator))
-        {
-            return candidate;
-        }
-
-        return IsSure(candidate.Locator, candidate.Value)
-            ? candidate with { Locator = candidate.Locator! with { Region = null } }
-            : null;
-    }
-
-    /// <summary>
-    /// Whether every word that makes up a value read from this place was read
-    /// surely. Text that did not come from OCR always is. A value printed more
-    /// than once on its page is sure when one printing is. A value a reader
-    /// reworded, so that it no longer stands on the page as printed, is sure
-    /// only when it shares no text with a word OCR was unsure of.
-    /// </summary>
-    internal static bool IsSure(IntakeSourceLocator? locator, string value)
-    {
-        if (!IsOcr(locator) || locator!.Region is not { } region)
-        {
-            return true;
-        }
-
-        var printed = Provenance(region).Lines
-            .SelectMany(line => line.Words)
-            .SelectMany(word => Tokens(word.Text)
-                .Select(token => (Token: token, Sure: IsSure(word))))
-            .ToArray();
-        if (printed.All(word => word.Sure))
-        {
-            return true;
-        }
-
-        var wanted = Tokens(value);
-        if (wanted.Length == 0)
-        {
-            return true;
-        }
-
-        var isPrinted = false;
-        for (var start = 0; start <= printed.Length - wanted.Length; start++)
-        {
-            var place = printed.AsSpan(start, wanted.Length);
-            var matches = true;
-            var sure = true;
-            for (var index = 0; index < wanted.Length && matches; index++)
-            {
-                matches = string.Equals(place[index].Token, wanted[index], StringComparison.Ordinal);
-                sure &= place[index].Sure;
-            }
-
-            if (matches && sure)
-            {
-                return true;
-            }
-
-            isPrinted |= matches;
-        }
-
-        return !isPrinted
-            && !printed.Any(word => !word.Sure
-                && wanted.Any(token => SharesText(word.Token, token)));
-    }
-
-    /// <summary>
-    /// Whether two words are the same, or one holds the other. One or two
-    /// characters stand inside too many words to say anything.
-    /// </summary>
-    private static bool SharesText(string first, string second) =>
-        string.Equals(first, second, StringComparison.Ordinal)
-        || Math.Min(first.Length, second.Length) >= 3
-            && (first.Contains(second, StringComparison.Ordinal)
-                || second.Contains(first, StringComparison.Ordinal));
+            : field)];
 
     private static OcrPageProvenance Provenance(string region) =>
         JsonSerializer.Deserialize<OcrPageProvenance>(region, ProvenanceJsonOptions)
@@ -389,27 +215,6 @@ public static class IntakeOcrText
 
     private static bool IsOcr(IntakeSourceLocator? locator) =>
         string.Equals(locator?.DocumentRole, DocumentRole, StringComparison.Ordinal);
-
-    /// <summary>The runs of letters and digits in a text, so punctuation and spacing never decide a match.</summary>
-    private static string[] Tokens(string text)
-    {
-        var tokens = new List<string>();
-        var start = -1;
-        for (var index = 0; index <= text.Length; index++)
-        {
-            if (index < text.Length && char.IsLetterOrDigit(text[index]))
-            {
-                start = start < 0 ? index : start;
-            }
-            else if (start >= 0)
-            {
-                tokens.Add(text[start..index].ToUpperInvariant());
-                start = -1;
-            }
-        }
-
-        return [.. tokens];
-    }
 
     /// <summary>
     /// What the locator's region carries for an OCR page: the provider's lines

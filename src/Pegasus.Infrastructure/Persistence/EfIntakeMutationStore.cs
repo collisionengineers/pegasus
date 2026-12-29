@@ -1791,7 +1791,7 @@ internal sealed class EfIntakeMutationStore(
             }
 
             // Each correction decides the pick afresh: only a pick sets it.
-            var field = fields[index] with { PickedCandidate = null, IsUnsure = false };
+            var field = fields[index] with { PickedCandidate = null };
             if (string.IsNullOrWhiteSpace(value))
             {
                 fields[index] = field with { SuggestedValue = value };

@@ -369,29 +369,6 @@ public sealed class EfIntakeOcrOperationStore(
         return Map(entity);
     }
 
-    /// <summary>
-    /// The kept OCR output of a receipt's files, found by their content as
-    /// <see cref="FindCompletedBySourceAsync"/> finds one: the same file may
-    /// have been read for an earlier receipt.
-    /// </summary>
-    internal static async Task<IReadOnlyList<IntakeOcrResult>> ReadKeptResultsAsync(
-        PegasusDbContext context,
-        Guid receiptId,
-        CancellationToken cancellationToken)
-    {
-        var hashes = await context.Set<IntakeAssetEntity>().AsNoTracking()
-            .Where(asset => asset.IntakeReceiptId == receiptId)
-            .Select(asset => asset.ContentHash)
-            .ToListAsync(cancellationToken);
-        List<string> spellings =
-            [.. hashes.Select(hash => hash.ToUpperInvariant()), .. hashes.Select(hash => hash.ToLowerInvariant())];
-        var operations = await context.Set<IntakeOcrOperationEntity>().AsNoTracking()
-            .Where(item => item.ResultJson != null && spellings.Contains(item.SourceSha256))
-            .OrderBy(item => item.Id)
-            .ToListAsync(cancellationToken);
-        return [.. operations.Select(operation => Map(operation).Result).OfType<IntakeOcrResult>()];
-    }
-
     private static IntakeOcrOperation Map(IntakeOcrOperationEntity entity)
     {
         var envelope = Envelope(entity.QualifiedPagesJson);

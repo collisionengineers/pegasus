@@ -691,5 +691,4 @@ facts are fixed for particular Principals:
 - No per-Principal report route and no integration with an external
   engineering system.
 - No numeric confidence score, threshold or display anywhere in routing,
-  classification or matching. How well OCR read a word is settled before any
-  of them ([scanned pages and OCR](documents.md#scanned-pages-and-ocr)).
+  classification or matching.

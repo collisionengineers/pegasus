@@ -766,6 +766,10 @@ public sealed class ProcessIntakeTests
         Assert.Equal(IntakeDecision.CaseCreated, typed.Decision);
         Assert.Equal("AB12CDE", typed.InstructionDraft?.VehicleRegistration);
         AssertDecidedAlike(typed, read);
+        // Its values name their page, without the page's whole OCR output.
+        var place = Assert.Single(Assert.Single(read.Fields, field => field.Name == "Claim number").Candidates).Locator;
+        Assert.Equal(1, place?.Page);
+        Assert.Null(place?.Region);
         Assert.DoesNotContain(read.Evidence, item => item.Signal == "additional-scanned-content");
         Assert.DoesNotContain(read.Evidence, item => item.Signal == IntakeOcrText.ScannedPageIssueCode);
     }
@@ -806,26 +810,6 @@ public sealed class ProcessIntakeTests
         Assert.Null(read.FailureCode);
         Assert.Null(read.FailureReason);
         AssertDecidedAlike(typed, read);
-    }
-
-    /// <summary>A word OCR was unsure of leaves its field as the typed letter with that field blank leaves it.</summary>
-    [Fact]
-    public async Task AWordOcrWasUnsureOfLeavesItsFieldEmpty()
-    {
-        var blank = await CreateSut(
-            new StubReader(TypedPage(ScannedLetter.Replace("AB12 CDE", string.Empty, StringComparison.Ordinal))),
-            new RecordingStore()).ExecuteAsync(CreateSource());
-        var sut = CreateSut(
-            new StubReader(Scan(ScannedLabel)),
-            new RecordingStore(),
-            ocrOperations: new CompletedOcr(OcrPage(ScannedLetter, unsureWord: "CDE")));
-
-        await sut.ExecuteAsync(CreateSource());
-        var read = await sut.ExecuteRetainedAsync(CreateSource(), "retained-storage-key", replaceExisting: true);
-
-        Assert.Null(read.InstructionDraft?.VehicleRegistration);
-        Assert.Equal("Review Claimant", read.InstructionDraft?.ClaimantName);
-        AssertDecidedAlike(blank, read);
     }
 
     /// <summary>
@@ -950,8 +934,8 @@ public sealed class ProcessIntakeTests
         Issues = [new(IntakeOcrText.ScannedPageIssueCode, "Page 1 is a scan.", IntakeEvidenceSource.PdfContent)]
     };
 
-    /// <summary>The completed reading of the source's one page; every word sure but the one named.</summary>
-    private static IntakeOcrOperation OcrPage(string text, string? unsureWord = null)
+    /// <summary>The completed reading of the source's one page.</summary>
+    private static IntakeOcrOperation OcrPage(string text)
     {
         IntakeOcrPage page = new(
             1,
@@ -959,7 +943,7 @@ public sealed class ProcessIntakeTests
             [.. text.Split('\n').Select(line => new IntakeOcrLine(
                 line,
                 null,
-                [.. line.Split(' ').Select(word => new IntakeOcrWord(word, word == unsureWord ? 0.4 : 0.99, null))]))],
+                [.. line.Split(' ').Select(word => new IntakeOcrWord(word, 0.99, null))]))],
             []);
         return new(
             Guid.NewGuid(),

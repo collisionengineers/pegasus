@@ -269,21 +269,9 @@ public sealed partial class OakInstructionExtractionPolicyTests
         var locator = Assert.Single(Field(result, "Claim reference").Candidates).Locator!;
         Assert.Equal("T1R1C3", locator.Cell);
         Assert.Equal(1, locator.Page);
-        Assert.Null(locator.Region);
     }
 
-    [Fact]
-    public void AScannedReferenceOcrWasUnsureOfIsLeftEmpty()
-    {
-        var result = Extract(ScannedRead(unsureWord: "ABC/EXAMPLE/S500000.001"));
-
-        var draft = Assert.IsType<InstructionDraft>(result.InstructionDraft);
-        Assert.Null(draft.ClaimNumber);
-        Assert.Contains("Claim reference", result.MissingFields);
-        Assert.Equal("Mr Ainsley Example", draft.ClaimantName);
-    }
-
-    private static IntakeSourceReadResult ScannedRead(string? unsureWord = null) => new(
+    private static IntakeSourceReadResult ScannedRead() => new(
         IntakeSourceReadStatus.Readable,
         OcrScan.Page(
             ScannedHeaderLetter,
@@ -291,8 +279,7 @@ public sealed partial class OakInstructionExtractionPolicyTests
                 new(1, 1, "Collision Engineers", null),
                 new(1, 2, "Our Ref:\nYour Ref:\nDate:", null),
                 new(1, 3, "ABC/EXAMPLE/S500000.001\n09/11/26", null)
-            ],
-            unsureWord),
+            ]),
         [],
         [],
         RequiresOcr: false);

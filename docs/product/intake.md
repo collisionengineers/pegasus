@@ -205,8 +205,7 @@ no Principal code recorded stays without one.
 
 ## Matching
 
-Matching uses only evidence it can explain, with no numeric confidence of its
-own ([scanned words](documents.md#scanned-pages-and-ocr) are read before it);
+Matching uses only evidence it can explain, with no numeric confidence;
 arrival-time proximity never associates anything, and a weak, ambiguous or
 contradictory signal never attaches material to a Case.
 

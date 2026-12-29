@@ -61,27 +61,6 @@ public sealed class EstablishedIntakeRepairerTests
         Assert.Null(EstablishedIntakeRepairer.For([conflicted], [Named]));
     }
 
-    /// <summary>A name OCR was unsure of is printed all the same: nothing after it in the order answers for it.</summary>
-    [Theory]
-    [InlineData(RepairerNameField)]
-    [InlineData(IntroducerField)]
-    public void AnUnsureNameIsNotAnsweredForByTheText(string fieldName)
-    {
-        const string text = "The vehicle is at Pro Paint Bodyshop.";
-        var unsure = new InstructionReviewField(fieldName, null, [], false, false, IsUnsure: true);
-
-        Assert.Same(ProPaint, EstablishedIntakeRepairer.For([], [ProPaint], "AX", text)?.Repairer);
-        Assert.Null(EstablishedIntakeRepairer.For([unsure], [ProPaint], "AX", text));
-    }
-
-    [Fact]
-    public void AnUnsureRepairerIsNotAnsweredForByTheIntroducer()
-    {
-        var unsure = new InstructionReviewField(RepairerNameField, null, [], false, false, IsUnsure: true);
-
-        Assert.Null(EstablishedIntakeRepairer.For([unsure, Field(IntroducerField, "M A Bodyshop")], [Bodyshop]));
-    }
-
     [Fact]
     public void AnotherFieldIsNotTheRepairer()
     {

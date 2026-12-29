@@ -68,19 +68,6 @@ public sealed class EstablishedIntakeClaimSourceTests
         Assert.Null(established.Field);
     }
 
-    /// <summary>A name OCR was unsure of is printed all the same: neither the sender nor the text answers for it.</summary>
-    [Theory]
-    [InlineData(EstablishedIntakeClaimSource.ClaimSourceField)]
-    [InlineData(EstablishedIntakeClaimSource.IntroducerField)]
-    public void AnUnsureNameIsNotAnsweredForByTheSenderOrTheText(string fieldName)
-    {
-        var unsure = new InstructionReviewField(fieldName, null, [], false, false, IsUnsure: true);
-
-        Assert.Null(EstablishedIntakeClaimSource.For([unsure], "PCH", "reports@claims-route.example", [Sender]));
-        Assert.Null(EstablishedIntakeClaimSource.For(
-            [unsure], null, null, [HireRoute], "AX", "Introduced by Hire Route Partners."));
-    }
-
     [Fact]
     public void ANameThatIsNoClaimSourceAndNoIntermediaryEstablishNothing()
     {

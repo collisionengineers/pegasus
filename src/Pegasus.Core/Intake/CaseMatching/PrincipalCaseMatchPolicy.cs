@@ -12,9 +12,7 @@ namespace Pegasus.Core.Intake;
 /// claim identity is the NNNNN/N tail, so 'ABC/DEF/12345/1' and a bare '12345/1' hit
 /// the same claim; qdoslaw.co.uk references keep their own letters-only grammar under
 /// the same Principal. Only the client vehicle is a key: TP-prefixed labels are skipped,
-/// which keeps two claimants from one accident apart. A value OCR was unsure of is
-/// no key (<see cref="IntakeOcrText.IsSure"/>), and one that differs from the
-/// value read surely leaves no key.
+/// which keeps two claimants from one accident apart.
 /// </summary>
 public sealed partial class PrincipalCaseMatchPolicy(
     IInstructionExtractionPolicy extractionPolicy) : IPrincipalCaseMatchPolicy
@@ -50,72 +48,59 @@ public sealed partial class PrincipalCaseMatchPolicy(
                 fragment.Source is IntakeEvidenceSource.EmailBody
                     or IntakeEvidenceSource.DocumentContent
                     or IntakeEvidenceSource.PdfContent)
-            .Select(fragment => (fragment.Text, fragment.Locator))
-            .Prepend<(string Text, IntakeSourceLocator? Locator)>((subject, null))
+            .Select(fragment => fragment.Text)
+            .Prepend(subject)
             .ToArray();
 
-        var claims = Labelled(ClaimLabelRegex());
-        var registrations = Labelled(VrmLabelRegex());
-        var claimants = Labelled(NameLabelRegex());
-        var incidentDates = Labelled(DateLabelRegex());
+        var claimTokens = new List<string>();
+        foreach (var text in texts)
+        {
+            claimTokens.AddRange(
+                ClaimLabelRegex().Matches(text)
+                    .Select(match => NormalizeClaimReference(match.Groups["value"].Value))
+                    .OfType<string>());
+        }
 
-        var claimToken = Undisputed(
-            SingleDistinct([
-                .. claims.Sure.Select(NormalizeClaimReference).OfType<string>(),
-                .. BareClaimTokenRegex().Matches(subject)
-                    .Select(match => WhitespaceRegex().Replace(match.Value, string.Empty))
-            ]),
-            claims.Unsure,
-            NormalizeClaimReference);
-        var vrm = Undisputed(
-            SingleDistinct([.. registrations.Sure.Select(NormalizeVrm).OfType<string>()]),
-            registrations.Unsure,
-            NormalizeVrm);
-        var name = Undisputed(
-            SingleDistinctName([.. claimants.Sure.Select(NormalizeName).OfType<(string, string)>()]),
-            claimants.Unsure,
-            NormalizeName);
-        var date = Undisputed(
-            SingleDistinctDate([
-                .. incidentDates.Sure.Select(value => InstructionFieldEngine.ParseDate(value.Trim())).OfType<DateOnly>(),
-                .. SubjectIncidentDateRegex().Matches(subject)
-                    .Select(match => InstructionFieldEngine.ParseDate(match.Groups["value"].Value))
-                    .OfType<DateOnly>()
-            ]),
-            incidentDates.Unsure,
-            value => InstructionFieldEngine.ParseDate(value.Trim()));
+        claimTokens.AddRange(
+            BareClaimTokenRegex().Matches(subject)
+                .Select(match => WhitespaceRegex().Replace(match.Value, string.Empty)));
+
+        var vrms = new List<string>();
+        var names = new List<(string Surname, string Initial)>();
+        var dates = new List<DateOnly>();
+        foreach (var text in texts)
+        {
+            vrms.AddRange(
+                VrmLabelRegex().Matches(text)
+                    .Where(match => !match.Groups["tp"].Success)
+                    .Select(match => NormalizeVrm(match.Groups["value"].Value))
+                    .OfType<string>());
+            names.AddRange(
+                NameLabelRegex().Matches(text)
+                    .Select(match => NormalizeName(match.Groups["value"].Value))
+                    .OfType<(string, string)>());
+            dates.AddRange(
+                DateLabelRegex().Matches(text)
+                    .Select(match => InstructionFieldEngine.ParseDate(match.Groups["value"].Value.Trim()))
+                    .OfType<DateOnly>());
+        }
+
+        dates.AddRange(
+            SubjectIncidentDateRegex().Matches(subject)
+                .Select(match => InstructionFieldEngine.ParseDate(match.Groups["value"].Value))
+                .OfType<DateOnly>());
+
+        var claimToken = SingleDistinct(claimTokens);
+        var vrm = SingleDistinct(vrms);
+        var name = SingleDistinctName(names);
+        var date = SingleDistinctDate(dates);
         return new(
             claimToken,
             vrm,
             name?.Surname,
             name?.Initial,
             date);
-
-        // The values printed beside this label, apart from a third party's.
-        (string[] Sure, string[] Unsure) Labelled(Regex label)
-        {
-            var readings = texts
-                .SelectMany(item => label.Matches(item.Text)
-                    .Where(match => !match.Groups["tp"].Success)
-                    .Select(match => match.Groups["value"].Value)
-                    .Select(value => (Value: value, IsSure: IntakeOcrText.IsSure(item.Locator, value))))
-                .ToLookup(reading => reading.IsSure, reading => reading.Value);
-            return ([.. readings[true]], [.. readings[false]]);
-        }
     }
-
-    /// <summary>
-    /// The key, unless a reading OCR was unsure of gives anything else: the two
-    /// readings are then two values, and two values are no key. Words that make
-    /// no key and hold no digit ("Please quote") are no second value; with a
-    /// digit they may be a misread one ("l2345/7").
-    /// </summary>
-    private static T? Undisputed<T>(T? key, IEnumerable<string> unsure, Func<string, T?> normalize) =>
-        unsure.All(printed => normalize(printed) is { } reading
-            ? EqualityComparer<T?>.Default.Equals(reading, key)
-            : !printed.Any(char.IsAsciiDigit))
-            ? key
-            : default;
 
     public CaseMatchIndexKeys DeriveIndexKeys(CaseMatchSourceData caseData) =>
         DeriveIndexKeys(PrincipalCode, caseData);

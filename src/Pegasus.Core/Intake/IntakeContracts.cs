@@ -813,18 +813,13 @@ public sealed record InstructionFieldCandidate(
 /// from Create Case's Mileage source list, so the new Case records the pick
 /// as staff's over that reading's provenance. Null when nothing was picked.
 /// </param>
-/// <param name="IsUnsure">
-/// Whether the source prints a value here that OCR could not read surely. The
-/// field is empty, and no other place a value could be taken from fills it.
-/// </param>
 public sealed record InstructionReviewField(
     string Name,
     string? SuggestedValue,
     IReadOnlyList<InstructionFieldCandidate> Candidates,
     bool IsDefaulted,
     bool HasConflict,
-    int? PickedCandidate = null,
-    bool IsUnsure = false)
+    int? PickedCandidate = null)
 {
     /// <summary>
     /// The existing case field this profile binds to its typed instruction
