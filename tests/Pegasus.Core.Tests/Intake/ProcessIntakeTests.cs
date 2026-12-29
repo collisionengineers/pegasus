@@ -738,6 +738,284 @@ public sealed class ProcessIntakeTests
         Assert.NotSame(correction, store.Drafts[^1].MailClassificationDecision);
     }
 
+    private const string ScannedLabel = "uploaded selected.pdf";
+
+    private const string ScannedLetter =
+        "ENGINEER NOTIFICATION\nQDOS\nOur Client’s Vehicle: Ford Focus\nRegistration: AB12 CDE\n"
+        + "Claimant Name: Review Claimant\nClaim Number: SCAN-001\nDate of Incident: 04/03/2031";
+
+    /// <summary>
+    /// A scanned letter waits for OCR. Once OCR has read it, evaluating the
+    /// receipt again decides exactly what the same letter typed decides, and
+    /// nothing on it says a page needs review.
+    /// </summary>
+    [Fact]
+    public async Task AScannedLetterIsDecidedAsTheTypedLetterOnceItsOcrHasFinished()
+    {
+        var typed = await CreateSut(new StubReader(TypedPage(ScannedLetter)), new RecordingStore())
+            .ExecuteAsync(CreateSource());
+        var ocr = new CompletedOcr(OcrPage(ScannedLetter));
+        var sut = CreateSut(new StubReader(Scan(ScannedLabel)), new RecordingStore(), ocrOperations: ocr);
+
+        var waiting = await sut.ExecuteAsync(CreateSource());
+        Assert.Equal(IntakeDecision.OcrRequired, waiting.Decision);
+        Assert.Empty(ocr.Asked);
+
+        var read = await sut.ExecuteRetainedAsync(CreateSource(), "retained-storage-key", replaceExisting: true);
+
+        Assert.Equal(IntakeDecision.CaseCreated, typed.Decision);
+        Assert.Equal("AB12CDE", typed.InstructionDraft?.VehicleRegistration);
+        AssertDecidedAlike(typed, read);
+        // Its values name their page, without the page's whole OCR output.
+        var place = Assert.Single(Assert.Single(read.Fields, field => field.Name == "Claim number").Candidates).Locator;
+        Assert.Equal(1, place?.Page);
+        Assert.Null(place?.Region);
+        Assert.DoesNotContain(read.Evidence, item => item.Signal == "additional-scanned-content");
+        Assert.DoesNotContain(read.Evidence, item => item.Signal == IntakeOcrText.ScannedPageIssueCode);
+    }
+
+    /// <summary>
+    /// "Requires OCR" shows only until OCR has finished. A scan no letter
+    /// reader recognises then ends with the reason a typed page gets.
+    /// </summary>
+    [Fact]
+    public async Task AScanMatchingNoLetterEndsWithTheOrdinaryReasonOnceItsOcrHasFinished()
+    {
+        const string pageText = "Please could you call me about this vehicle.";
+        IntakeTransportEvidence[] fairway =
+        [
+            new(IntakeEvidenceSource.Sender, "info@fairwaylegal.co.uk", IntakeSenderIdentityKind.Transport, "outer message")
+        ];
+        var typed = await CreateSut(
+            new StubReader(TypedPage(pageText) with { TransportEvidence = fairway }),
+            new RecordingStore(),
+            extractionPolicy: new FwInstructionExtractionPolicy()).ExecuteAsync(CreateSource());
+        var ocr = new CompletedOcr(null);
+        var sut = CreateSut(
+            new StubReader(Scan(ScannedLabel) with { TransportEvidence = fairway }),
+            new RecordingStore(),
+            extractionPolicy: new FwInstructionExtractionPolicy(),
+            ocrOperations: ocr);
+
+        var waiting = await sut.ExecuteAsync(CreateSource());
+        var stillWaiting = await sut.ExecuteRetainedAsync(CreateSource(), "retained-storage-key", replaceExisting: true);
+        ocr.Operation = OcrPage(pageText);
+        var read = await sut.ExecuteRetainedAsync(CreateSource(), "retained-storage-key", replaceExisting: true);
+
+        Assert.Equal(IntakeDecision.OcrRequired, waiting.Decision);
+        Assert.Equal("Scanned instruction content requires OCR.", waiting.FailureReason);
+        Assert.Equal(IntakeDecision.OcrRequired, stillWaiting.Decision);
+        Assert.Equal("Scanned instruction content requires OCR.", stillWaiting.FailureReason);
+        Assert.Equal(IntakeDecision.NeedsSorting, read.Decision);
+        Assert.Null(read.FailureCode);
+        Assert.Null(read.FailureReason);
+        AssertDecidedAlike(typed, read);
+    }
+
+    /// <summary>
+    /// An intermediary's route is proved by the Principal its letter names, so
+    /// its scan waits for OCR and is then decided as the typed letter is.
+    /// </summary>
+    [Fact]
+    public async Task AScannedLetterFromAnIntermediaryIsDecidedAsTheTypedLetterOnceItsOcrHasFinished()
+    {
+        var form = PchHeadingForm("33 Legal Limited");
+        var linked = new IntermediaryDomains([("desk@connexus.co.uk", "PCH")]);
+        var typed = await PchSut(TypedPage(form), "handler@connexus.co.uk", linked).ExecuteAsync(CreateSource());
+        var sut = PchSut(Scan(ScannedLabel), "handler@connexus.co.uk", linked, new CompletedOcr(OcrPage(form)));
+
+        var waiting = await sut.ExecuteAsync(CreateSource());
+        var read = await sut.ExecuteRetainedAsync(CreateSource(), "retained-storage-key", replaceExisting: true);
+
+        Assert.Equal(IntakeDecision.OcrRequired, waiting.Decision);
+        Assert.Equal("ocr_required", waiting.FailureCode);
+        Assert.Equal(IntakeDecision.CaseCreated, typed.Decision);
+        Assert.Equal(MailRouteKind.Intermediary, read.MailRouteDecision?.SelectedRoute?.Kind);
+        AssertDecidedAlike(typed, read);
+    }
+
+    /// <summary>A sender no route knows is held for that reason whatever its letter says, typed or scanned.</summary>
+    [Fact]
+    public async Task AScannedLetterFromAnUnknownSenderIsHeldAsTheTypedLetterIs()
+    {
+        var form = PchHeadingForm("33 Legal Limited");
+        var typed = await PchSut(TypedPage(form), "handler@connexus.co.uk", IntermediaryDomains.Empty)
+            .ExecuteAsync(CreateSource());
+        var sut = PchSut(
+            Scan(ScannedLabel), "handler@connexus.co.uk", IntermediaryDomains.Empty, new CompletedOcr(OcrPage(form)));
+
+        var held = await sut.ExecuteAsync(CreateSource());
+        var read = await sut.ExecuteRetainedAsync(CreateSource(), "retained-storage-key", replaceExisting: true);
+
+        Assert.Equal(IntakeDecision.NeedsSorting, typed.Decision);
+        AssertDecidedAlike(typed, held);
+        AssertDecidedAlike(typed, read);
+    }
+
+    /// <summary>A readable covering letter beside the scan is kept, and the scan is read as the instruction.</summary>
+    [Fact]
+    public async Task AScannedInstructionUnderATypedCoveringLetterIsDecidedAsTwoTypedDocumentsAre()
+    {
+        var form = PchHeadingForm("33 Legal Limited");
+        IntakeContentFragment cover = new(
+            IntakeEvidenceSource.PdfContent, "uploaded cover.pdf, page 1", "Please see the attached.", IntakeSourceLocator.ForPage(1));
+        var letter = TypedPage(form);
+        var typed = await PchSut(
+                letter with { Content = [cover, .. letter.Content] }, "claims@pch-ltd.com", IntermediaryDomains.Empty)
+            .ExecuteAsync(CreateSource());
+        var sut = PchSut(
+            Scan(ScannedLabel) with { Content = [cover] },
+            "claims@pch-ltd.com",
+            IntermediaryDomains.Empty,
+            new CompletedOcr(OcrPage(form)));
+
+        var waiting = await sut.ExecuteAsync(CreateSource());
+        var read = await sut.ExecuteRetainedAsync(CreateSource(), "retained-storage-key", replaceExisting: true);
+
+        Assert.Equal(IntakeDecision.OcrRequired, waiting.Decision);
+        Assert.Equal(IntakeDecision.CaseCreated, typed.Decision);
+        AssertDecidedAlike(typed, read);
+    }
+
+    private static ProcessIntake PchSut(
+        IntakeSourceReadResult read,
+        string sender,
+        IntermediaryDomains intermediaries,
+        CompletedOcr? ocr = null) =>
+        CreateSut(
+            new StubReader(read with
+            {
+                TransportEvidence =
+                    [new(IntakeEvidenceSource.Sender, sender, IntakeSenderIdentityKind.Transport, "outer message")]
+            }),
+            new RecordingStore(),
+            extractionPolicies: [new PchInstructionExtractionPolicy()],
+            classificationPolicies: [new PrincipalMailClassificationPolicy("PCH")],
+            intermediaryRegistry: new FixedIntermediaryRegistry(intermediaries),
+            ocrOperations: ocr);
+
+    /// <summary>Two scans are two documents: neither one's OCR text is read as the instruction.</summary>
+    [Fact]
+    public async Task SeparateScansAreNotReadAsOneLetterAfterTheirOcr()
+    {
+        var ocr = new CompletedOcr(OcrPage(ScannedLetter));
+        var sut = CreateSut(
+            new StubReader(Scan(ScannedLabel, "uploaded second.pdf")),
+            new RecordingStore(),
+            ocrOperations: ocr);
+
+        await sut.ExecuteAsync(CreateSource());
+        var read = await sut.ExecuteRetainedAsync(CreateSource(), "retained-storage-key", replaceExisting: true);
+
+        Assert.Equal(IntakeDecision.NeedsSorting, read.Decision);
+        Assert.Equal("Instructions with more than one scanned source require staff review.", read.DecisionReason);
+        Assert.Empty(ocr.Asked);
+    }
+
+    private static void AssertDecidedAlike(IntakeReceipt expected, IntakeReceipt actual)
+    {
+        Assert.Equal(expected.Decision, actual.Decision);
+        Assert.Equal(expected.DecisionReason, actual.DecisionReason);
+        Assert.Equal(expected.FailureCode, actual.FailureCode);
+        Assert.Equal(expected.FailureReason, actual.FailureReason);
+        Assert.Equal(expected.InstructionDraft, actual.InstructionDraft);
+        Assert.Equal(expected.MissingFields, actual.MissingFields);
+        Assert.Equal(
+            expected.Fields.Select(field => (field.Name, field.SuggestedValue)),
+            actual.Fields.Select(field => (field.Name, field.SuggestedValue)));
+    }
+
+    private static IntakeSourceReadResult TypedPage(string text) => Readable(
+        content: [new(IntakeEvidenceSource.PdfContent, $"{ScannedLabel}, page 1", text, IntakeSourceLocator.ForPage(1))]);
+
+    private static IntakeSourceReadResult Scan(params string[] labels) => Readable(requiresOcr: true) with
+    {
+        OcrCandidates = [.. labels.Select(label => new ScannedPdfOcrCandidate(label, 1))],
+        Issues = [new(IntakeOcrText.ScannedPageIssueCode, "Page 1 is a scan.", IntakeEvidenceSource.PdfContent)]
+    };
+
+    /// <summary>The completed reading of the source's one page.</summary>
+    private static IntakeOcrOperation OcrPage(string text)
+    {
+        IntakeOcrPage page = new(
+            1,
+            text,
+            [.. text.Split('\n').Select(line => new IntakeOcrLine(
+                line,
+                null,
+                [.. line.Split(' ').Select(word => new IntakeOcrWord(word, 0.99, null))]))],
+            []);
+        return new(
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            Guid.NewGuid(),
+            Convert.ToHexString(SHA256.HashData(CreateSource().Content.Span)),
+            1,
+            [1],
+            "ocr-1",
+            IntakeOcrState.Completed,
+            1,
+            Result: new(
+                IntakeOcrState.Completed,
+                IntakeOcrProviderIdentity.Provider,
+                IntakeOcrProviderIdentity.ModelId,
+                IntakeOcrProviderIdentity.ApiVersion,
+                "provider-op-1",
+                new string('b', 64),
+                [page]));
+    }
+
+    /// <summary>The kept OCR output of one source, or none yet.</summary>
+    private sealed class CompletedOcr(IntakeOcrOperation? operation) : IIntakeOcrOperationStore
+    {
+        public IntakeOcrOperation? Operation { get; set; } = operation;
+
+        public List<string> Asked { get; } = [];
+
+        public Task<IntakeOcrOperation?> FindCompletedBySourceAsync(
+            string sourceSha256, CancellationToken cancellationToken)
+        {
+            Asked.Add(sourceSha256);
+            return Task.FromResult(
+                string.Equals(Operation?.SourceSha256, sourceSha256, StringComparison.OrdinalIgnoreCase)
+                    ? Operation
+                    : null);
+        }
+
+        public Task<IntakeOcrOperation?> FindAsync(Guid operationId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<IntakeOcrOperation?> ResumeRequestedRetryAsync(
+            Guid operationId, long expectedVersion, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<IntakeOcrOperation> BeginAsync(
+            Guid operationId, IntakeOcrRequest request, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<IntakeOcrOperation> RecordSubmitAttemptAsync(
+            Guid operationId, long expectedVersion, DateTimeOffset attemptedAtUtc, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<IntakeOcrOperation> RecordSubmittedAsync(
+            Guid operationId, long expectedVersion, string providerOperationId, DateTimeOffset submittedAtUtc,
+            CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<IntakeOcrOperation> CompleteAsync(
+            Guid operationId, long expectedVersion, IntakeOcrResult result, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<IntakeOcrOperation> CompleteAnalysisAsync(
+            Guid operationId, long expectedVersion, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<IntakeOcrOperation> RecordOutcomeAsync(
+            Guid operationId, long expectedVersion, IntakeOcrState state, IntakeOcrFailure failure,
+            DateTimeOffset? retryAtUtc, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+    }
+
     [Fact]
     public async Task MatchingReceiptReplayDoesNotReadOrRetainSourceAgain()
     {
@@ -1435,6 +1713,52 @@ public sealed class ProcessIntakeTests
         Assert.Equal(IntakeDecision.CaseCreated, result.Decision);
         Assert.Equal("prior@qdoslaw.co.uk", result.MailRouteDecision?.EffectiveSender?.Address);
         Assert.Equal("QDOS", Assert.IsType<InstructionDraft>(result.InstructionDraft).SuggestedPrincipalCode);
+    }
+
+    /// <summary>
+    /// A staff message quoting an instruction is a forward when the mailbox it
+    /// arrived in is in its To, and the quoted instruction is read. Only copied
+    /// there it is our own reply, and the quoted instruction is history.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AQuotedInstructionIsReadOnlyFromAStaffForward(bool arrivalMailboxInTo)
+    {
+        const string mailbox = "instructions@collisionengineers.co.uk";
+        const string desk = "desk@collisionengineers.co.uk";
+        const string handler = "handler@qdosassist.co.uk";
+        const string quoted = "From: " + handler + "\nSent: yesterday\nTo: " + desk + "\nSubject: Request\n\n" + ScannedLetter;
+        var read = Readable(
+            transportEvidence:
+            [
+                new(IntakeEvidenceSource.Sender, desk, IntakeSenderIdentityKind.Transport, "message"),
+                new(IntakeEvidenceSource.Sender, handler, IntakeSenderIdentityKind.InlineForwardedOriginal, "message")
+            ],
+            content:
+            [
+                new(IntakeEvidenceSource.EmailBody, "message, message body", "Thanks, we will call to arrange.",
+                    IntakeSourceLocator.ForMessagePart(IntakeMessagePart.CurrentBody)),
+                new(IntakeEvidenceSource.EmailBody, "message, quoted history", quoted,
+                    IntakeSourceLocator.ForMessagePart(IntakeMessagePart.QuotedHistory))
+            ]) with
+        {
+            RootEmail = new(
+                desk, "Desk", [arrivalMailboxInTo ? mailbox : handler], arrivalMailboxInTo ? [] : [mailbox], [],
+                "RE: Request", quoted, [], null, null)
+        };
+
+        var receipt = await CreateSut(new StubReader(read), new RecordingStore()).ExecuteAsync(CreateSource() with
+        {
+            FileName = "staff-message.eml",
+            MediaType = "message/rfc822",
+            SourceIdentity = new(IntakeSourceChannel.Mailbox, "staff-message"),
+            ArrivedInMailbox = mailbox
+        });
+
+        Assert.Equal(arrivalMailboxInTo ? "Review Claimant" : null, receipt.InstructionDraft?.ClaimantName);
+        Assert.Equal(arrivalMailboxInTo ? handler : desk, receipt.MailRouteDecision?.EffectiveSender?.Address);
+        Assert.Null(receipt.CurrentCaseId);
     }
 
     [Fact]
@@ -2992,7 +3316,8 @@ public sealed class ProcessIntakeTests
         IPrincipalSubmissionBindings? principalSubmissionBindings = null,
         RecordThirdPartyReportReading? recordThirdPartyReportReading = null,
         IIntermediaryRegistry? intermediaryRegistry = null,
-        Pegasus.Core.PhotoCapture.IPhotoCaptureStore? photoCaptures = null) =>
+        Pegasus.Core.PhotoCapture.IPhotoCaptureStore? photoCaptures = null,
+        IIntakeOcrOperationStore? ocrOperations = null) =>
         new(reader, store, artifactStore ?? new RecordingArtifactStore(),
             new InstructionExtractionPolicySelector(
                 extractionPolicies ?? [extractionPolicy ?? new QdosInstructionExtractionPolicy()]),
@@ -3006,7 +3331,8 @@ public sealed class ProcessIntakeTests
             principalSubmissionBindings,
             recordThirdPartyReportReading,
             retainIncomingArtifact: retainIncomingArtifact,
-            photoCaptures: photoCaptures);
+            photoCaptures: photoCaptures,
+            ocrOperations: ocrOperations);
 
     private sealed class FixedIntermediaryRegistry(IntermediaryDomains intermediaries) : IIntermediaryRegistry
     {

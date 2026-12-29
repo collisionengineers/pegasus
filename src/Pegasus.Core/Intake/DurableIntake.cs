@@ -63,7 +63,8 @@ public sealed record IntakeWorkItem(
     string? FailureCode,
     bool IsReevaluation = false,
     bool HasPendingEvaluation = false,
-    long ObservedLinkStamp = 0);
+    long ObservedLinkStamp = 0,
+    bool HasCompleted = false);
 
 public enum StagedArtifactAuthorityState
 {
@@ -1233,24 +1234,35 @@ public sealed class ProcessQueuedIntake(
                     ? await PollApprovedInbox.ArrivalMailboxAsync(
                         approvedMailboxes, stagedReceipt.SourceIdentity.ExternalReceiptToken, cancellationToken)
                     : null;
-                processed = await processIntake.ExecuteRetainedAsync(
-                    new IntakeSource(
-                        stagedReceipt.SourceFileName,
-                        stagedReceipt.MediaType,
-                        content,
-                        stagedReceipt.ReceivedAtUtc,
-                        stagedReceipt.Actor,
-                        stagedReceipt.SourceIdentity,
-                        stagedReceipt.DeclaredCaseId,
-                        stagedReceipt.DeclaredDocumentType)
-                    {
-                        DeclaredRegistration = declaredRegistration,
-                        ArrivedInMailbox = arrivedInMailbox
-                    },
-                    durableStorageKey,
-                    workItem.IsReevaluation,
-                    isFinalAttempt,
-                    cancellationToken);
+                try
+                {
+                    processed = await processIntake.ExecuteRetainedAsync(
+                        new IntakeSource(
+                            stagedReceipt.SourceFileName,
+                            stagedReceipt.MediaType,
+                            content,
+                            stagedReceipt.ReceivedAtUtc,
+                            stagedReceipt.Actor,
+                            stagedReceipt.SourceIdentity,
+                            stagedReceipt.DeclaredCaseId,
+                            stagedReceipt.DeclaredDocumentType)
+                        {
+                            DeclaredRegistration = declaredRegistration,
+                            ArrivedInMailbox = arrivedInMailbox
+                        },
+                        durableStorageKey,
+                        workItem.IsReevaluation,
+                        isFinalAttempt,
+                        cancellationToken);
+                }
+                catch (IntakeOcrEvaluationSupersededException)
+                {
+                    // Handled inside the outer try, so a failed hand-over is
+                    // retried or parked as any other is. The retry is this same
+                    // evaluation and comes here again.
+                    await FinishSupersededEvaluationAsync(workItem, cancellationToken);
+                    return new(QueuedIntakeProcessingOutcome.NoOp);
+                }
             }
             await BeginOcrOperationsAsync(processed, cancellationToken);
             evaluation = await workStore.RecordEvaluationAsync(
@@ -1385,6 +1397,47 @@ public sealed class ProcessQueuedIntake(
         return pendingGroup is null
             ? new(QueuedIntakeProcessingOutcome.Completed)
             : new(QueuedIntakeProcessingOutcome.RetryScheduled, pendingGroup);
+    }
+
+    /// <summary>
+    /// Finishes the work of an evaluation the receipt no longer takes. The
+    /// receipt keeps what it holds, and no Case, link or Triage follows. Where
+    /// an earlier pass stopped short of completing, what that pass still owed
+    /// is done first: its evaluation is on record, and the files are filed on
+    /// the Case staff linked or held.
+    /// </summary>
+    private async Task FinishSupersededEvaluationAsync(
+        IntakeWorkItem workItem,
+        CancellationToken cancellationToken)
+    {
+        if (!workItem.HasCompleted)
+        {
+            var receipt = await receiptQueries.GetAsync(workItem.ProcessedReceiptId!.Value, cancellationToken)
+                ?? throw new InvalidDataException("The pending evaluation receipt is missing.");
+            await workStore.RecordEvaluationAsync(
+                workItem.Id,
+                workItem.LeaseToken!,
+                receipt.Id,
+                timeProvider.GetUtcNow(),
+                isReevaluation: false,
+                cancellationToken);
+            // A discarded upload is held nowhere.
+            if (!await IsDiscardedSubmissionMemberAsync(receipt, cancellationToken))
+            {
+                await HoldAndSynchronizeUnidentifiedAsync(
+                    receipt,
+                    await PromoteAssociatedCaseEvidenceAsync(receipt, cancellationToken),
+                    TriageCreationOutcome.NotQualifying,
+                    new(receipt),
+                    cancellationToken);
+            }
+        }
+
+        await workStore.CompleteProcessingAsync(
+            workItem.Id,
+            workItem.LeaseToken!,
+            timeProvider.GetUtcNow(),
+            cancellationToken);
     }
 
     private async Task BeginOcrOperationsAsync(

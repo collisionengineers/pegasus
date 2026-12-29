@@ -168,7 +168,7 @@ public sealed class EfRetainedInstructionAnalysisStore(
                 NormalizedValue = candidate.NormalizedValue,
                 Unit = candidate.Unit,
                 Currency = candidate.Currency,
-                LocatorJson = AnalyzeRetainedInstruction.LocatorJson(
+                LocatorJson = RetainedInstructionLocator.LocatorJson(
                     candidate.SourceLabel, candidate.Page, candidate.Locator),
                 ReaderKey = candidate.ReaderKey,
                 ReaderVersion = candidate.ReaderVersion,
@@ -207,7 +207,7 @@ public sealed class EfRetainedInstructionAnalysisStore(
 
     private static RetainedInstructionCandidate Map(IntakeSourceCandidateEntity entity)
     {
-        var (sourceLabel, page, locator) = AnalyzeRetainedInstruction.ReadLocator(entity.LocatorJson);
+        var (sourceLabel, page, locator) = RetainedInstructionLocator.ReadLocator(entity.LocatorJson);
         return new(
             entity.Id,
             entity.DocumentRole,

@@ -724,7 +724,7 @@ internal sealed class EfIntakeMutationStore(
                 // custody retry, including when the first holding failed before
                 // any evaluation row existed. The prior decision remains on
                 // the receipt until the Worker replaces it.
-                receipt.FailureCode = "reevaluation_pending";
+                receipt.FailureCode = EfIntakeReceiptStore.ReevaluationPendingCode;
             },
             occurredAtUtc,
             cancellationToken);

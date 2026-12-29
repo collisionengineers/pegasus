@@ -1511,7 +1511,8 @@ internal static class IntakeWorkItemReads
                 e.ProcessedReceiptId,
                 e.FailureCode,
                 e.ProcessedReceiptId is not null && e.CompletedAtUtc is not null,
-                e.ProcessedReceiptId is not null && e.CompletedAtUtc is null);
+                e.ProcessedReceiptId is not null && e.CompletedAtUtc is null,
+                HasCompleted: e.CompletedAtUtc is not null);
     }
 }
 

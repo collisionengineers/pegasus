@@ -82,6 +82,31 @@ public sealed class KbsInstructionExtractionPolicyTests
         Assert.Equal(2, Assert.Single(Field(result, "Inspection contact").Candidates).Locator?.Page);
     }
 
+    /// <summary>A scan is read across its pages as a typed letter is.</summary>
+    [Fact]
+    public void AScannedValueThatRunsOntoTheNextPageIsRead()
+    {
+        var result = Extract(new IntakeSourceReadResult(
+            IntakeSourceReadStatus.Readable,
+            [
+                OcrScan.TextPage(
+                    "Our Ref: AA.900004\nDear Sirs,\nOur Client : Mr Test Person\nRegistration : AB12CDE\n"
+                    + "The vehicle is currently located at: 1 Example Road,",
+                    "letter.pdf", 1),
+                OcrScan.TextPage(
+                    "Testtown, ZZ1 1ZZ\nPlease contact the following number to arrange inspection: 07000 000 000\n"
+                    + "Yours faithfully\nKNIGHTSBRIDGE SOLICITORS",
+                    "letter.pdf", 2)
+            ],
+            [], [], RequiresOcr: false));
+
+        var draft = Assert.IsType<InstructionDraft>(result.InstructionDraft);
+        Assert.Equal("1 Example Road, Testtown, ZZ1 1ZZ", draft.InspectionAddress);
+        Assert.Equal("AB12CDE", draft.VehicleRegistration);
+        Assert.Equal("07000 000 000", Field(result, "Inspection contact").SuggestedValue);
+        Assert.Equal(1, Assert.Single(Field(result, "Inspection address").Candidates).Locator?.Page);
+    }
+
     [Fact]
     public void ASecondPageHoldingOnlyTheSignOffThePageOneHeadingRepeatsIsRead()
     {
