@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Text.Json;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore;
@@ -55,24 +54,9 @@ const string GlassHelpRateLimitPolicy = "GlassHelp";
 const int GlassHelpRequestsPerClientPerMinute = 600;
 const string InitializeDevelopmentArgument = "--initialize-development";
 const string BuildDiagnosticsArgument = "--diagnostics-version";
-var informationalVersion = typeof(Program).Assembly
-    .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
-    .InformationalVersion
-    ?? throw new InvalidOperationException("Assembly informational version is required.");
-var buildMetadataSeparator = informationalVersion.IndexOf('+', StringComparison.Ordinal);
-if (buildMetadataSeparator <= 0 || buildMetadataSeparator == informationalVersion.Length - 1)
-{
-    throw new InvalidOperationException(
-        "Assembly informational version must contain the product version and source SHA.");
-}
-
-var productVersion = informationalVersion[..buildMetadataSeparator];
-var sourceSha = informationalVersion[(buildMetadataSeparator + 1)..].ToLowerInvariant();
-if (sourceSha.Length != 40 || sourceSha.Any(character => !char.IsAsciiHexDigit(character)))
-{
-    throw new InvalidOperationException(
-        "Assembly informational version must contain a 40-character hexadecimal source SHA.");
-}
+var applicationBuild = Pegasus.Core.ReleaseNotes.ApplicationBuild.Of(typeof(Program).Assembly);
+var productVersion = applicationBuild.Version;
+var sourceSha = applicationBuild.SourceSha;
 
 if (args.Contains(BuildDiagnosticsArgument, StringComparer.Ordinal))
 {
@@ -1075,7 +1059,7 @@ if (whatsAppBridge.IsConfigured)
 }
 
 builder.Services.AddScoped<Pegasus.Core.Operations.GetServiceHealth>();
-builder.Services.AddSingleton(new Pegasus.Core.ReleaseNotes.ApplicationBuild(productVersion, sourceSha));
+builder.Services.AddSingleton(applicationBuild);
 builder.Services.AddScoped<Pegasus.Core.ReleaseNotes.ReleaseNoteAdministration>();
 builder.Services.AddScoped<Pegasus.Core.Support.ReportProblem>();
 builder.Services.AddScoped<Pegasus.Core.Support.RetryProblemReport>();

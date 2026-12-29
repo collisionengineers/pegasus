@@ -4,7 +4,8 @@
 Behaviour tests for the release validation scripts, against a fake Azure CLI.
 
 .DESCRIPTION
-Runs Invoke-ProductionSmoke.ps1 -WorkerOnly and Test-AzureDeploymentPlan.ps1
+Runs Invoke-ProductionSmoke.ps1 -WorkerOnly, the full smoke's Function App
+version read-back and Test-AzureDeploymentPlan.ps1
 -Mode PreProvision in a child pwsh with a fake `az` and `azd` first on PATH.
 The fakes record every argument list and answer from fixture files, so the
 tests prove what the scripts refuse before any live read, what they accept,
@@ -534,7 +535,11 @@ function New-FixtureRepository {
     # real script; the post-smoke promotion is then exercised end to end.
     Set-Content -LiteralPath (Join-Path $seed 'scripts/Invoke-ProductionSmoke.ps1') -Encoding ascii -Value @'
 param([Parameter(ValueFromRemainingArguments)][string[]] $Arguments)
-if ($env:PEGASUS_TEST_FULL_SMOKE -eq 'pass' -and $Arguments -contains '-BaseUri') { Write-Host 'fixture: full smoke passed'; exit 0 }
+if ($env:PEGASUS_TEST_FULL_SMOKE -eq 'pass' -and $Arguments -contains '-BaseUri') {
+    Write-Host 'fixture: full smoke passed'
+    Write-Host "fixture: smoke arguments $($Arguments -join ' ')"
+    exit 0
+}
 # -File binds -WorkerOnly and the named values as the real script's parameters;
 # splatting a string array would pass them positionally.
 & pwsh -NoLogo -NoProfile -File $env:PEGASUS_TEST_REAL_SMOKE_PATH @Arguments
@@ -603,7 +608,7 @@ function New-FixtureArtifacts {
     }
     New-FixtureZip -Path (Join-Path $releaseDirectory 'web.zip') -Entries @('Pegasus.Web.dll', 'Pegasus.Web.runtimeconfig.json')
     New-FixtureZip -Path (Join-Path $releaseDirectory 'worker.zip') -Entries @('.azurefunctions/functions.metadata')
-    New-FixtureZip -Path (Join-Path $releaseDirectory 'classifier.zip') -Entries @('host.json', 'package.json', (Get-PegasusClassifierNativeEntry))
+    New-FixtureZip -Path (Join-Path $releaseDirectory 'classifier.zip') -Entries @('host.json', 'package.json', 'dist/build-version.json', (Get-PegasusClassifierNativeEntry))
     $bundle = Get-PegasusMigrationBundle
     $bundlePath = Join-Path $releaseDirectory $bundle.Name
     Set-Content -LiteralPath $bundlePath -Value 'fixture bundle: not executable by design' -Encoding ascii
@@ -847,6 +852,65 @@ function Invoke-WorkerSmoke {
         -KeyVaultWarning $KeyVaultWarning
 }
 
+function Invoke-VersionReadBack {
+    # The full smoke's Function App read-back, alone: the rest of the full smoke
+    # reads SQL and the public origin, which no fake can answer. The probe
+    # replaces the one HTTP read: each app answers in order, the last answer
+    # repeating, and an empty answer is a 503 with an error page.
+    param(
+        [Parameter(Mandatory)][System.Collections.IDictionary] $Answers,
+        [Parameter(Mandatory)][string] $ExpectedSourceRevision,
+        [string] $ClassifierState = 'Running',
+        [int] $TimeoutSeconds = 60,
+        [int] $PollSeconds = 0
+    )
+
+    $probe = Join-Path $root 'read-versions.ps1'
+    $answersPath = Join-Path $root 'version-answers.json'
+    $readsPath = Join-Path $root 'version-reads.txt'
+    Set-Content -LiteralPath $answersPath -Value (ConvertTo-Json -InputObject $Answers -Depth 3) -Encoding ascii
+    Remove-Item -LiteralPath $readsPath -ErrorAction SilentlyContinue
+    Set-Content -LiteralPath $probe -Encoding ascii -Value @'
+param([string] $Platform, [string] $Sha, [int] $TimeoutSeconds, [int] $PollSeconds, [string] $AnswersPath, [string] $ReadsPath)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+. $Platform
+function Read-PegasusVersionEndpoint {
+    param([uri] $Uri, [int] $TimeoutSeconds)
+    $app = if ($Uri.Host.Contains('-worker-')) { 'worker' } else { 'classifier' }
+    Add-Content -LiteralPath $ReadsPath -Value "$app $($Uri.AbsoluteUri) $TimeoutSeconds"
+    $queued = @((Get-Content -Raw -LiteralPath $AnswersPath | ConvertFrom-Json).$app)
+    $asked = @(Get-Content -LiteralPath $ReadsPath | Where-Object { $_.StartsWith("$app ") }).Count
+    $sha = [string]$queued[[Math]::Min($asked, $queued.Count) - 1]
+    if (-not $sha) {
+        return [pscustomobject]@{ Status = 503; Body = "<!DOCTYPE html>`n<title>Unavailable</title>"; Error = '' }
+    }
+    $body = @{ version = '1.1.0'; sourceSha = $sha } | ConvertTo-Json -Compress
+    return [pscustomobject]@{ Status = 200; Body = $body; Error = '' }
+}
+Assert-PegasusFunctionAppVersions -SubscriptionId 'e6076573-23a5-46a8-acef-7e22d264e5db' `
+    -ResourceGroupName 'rg-pegasus-prod' -ExpectedSourceRevision $Sha `
+    -WorkerBaseUri 'https://pegasus-prod-worker-252ow37gij.azurewebsites.net/' `
+    -ClassifierAppName 'pegasus-prod-classifier-252ow37gij' `
+    -ClassifierBaseUri 'https://pegasus-prod-classifier-252ow37gij.azurewebsites.net/' `
+    -TimeoutSeconds $TimeoutSeconds -PollSeconds $PollSeconds
+'@
+    $result = Invoke-Isolated -Script $probe -Settings (New-ExactSettings 'true') -ClassifierState $ClassifierState `
+        -Arguments @(
+            '-Platform', (Join-Path $PSScriptRoot 'PegasusPlatform.ps1'), '-Sha', $ExpectedSourceRevision,
+            '-TimeoutSeconds', "$TimeoutSeconds", '-PollSeconds', "$PollSeconds",
+            '-AnswersPath', $answersPath, '-ReadsPath', $readsPath)
+    $reads = @(if (Test-Path -LiteralPath $readsPath) { Get-Content -LiteralPath $readsPath })
+    $result | Add-Member -NotePropertyName VersionReads -NotePropertyValue $reads
+    return $result
+}
+
+function Get-VersionReadCount {
+    param([Parameter(Mandatory)][object] $Result, [Parameter(Mandatory)][ValidateSet('worker', 'classifier')][string] $App)
+    $url = "https://pegasus-prod-$App-252ow37gij.azurewebsites.net/api/diagnostics/version"
+    return @($Result.VersionReads | Where-Object { $_.StartsWith("$App $url ") }).Count
+}
+
 function Invoke-PreProvision {
     param(
         [Parameter(Mandatory)][System.Collections.IDictionary] $Environment
@@ -993,6 +1057,80 @@ try {
     Assert-True ($result.ExitCode -eq 0) $case 'should pass.' $result.Diagnostic
     Assert-True ($result.Output.Contains('Classifier Function App absent; no state to check.')) $case 'did not report the absent classifier.' $result.Diagnostic
     Assert-True (-not $result.AzureArguments.Contains('resource show')) $case 'read a state for an absent classifier.' $result.Diagnostic
+
+    # --- The Function Apps' version read-back ---------------------------------
+
+    $released = 'b' * 40
+    $stale = 'c' * 40
+
+    $result = Invoke-VersionReadBack -ExpectedSourceRevision $released -Answers @{ worker = @($released); classifier = @($released) }
+    $case = 'Worker and classifier at the release'
+    Assert-True ($result.ExitCode -eq 0) $case 'should pass.' $result.Diagnostic
+    foreach ($app in 'Worker', 'Classifier') {
+        Assert-True ($result.Output.Contains("$app version read-back passed: $released")) $case "did not report the $app." $result.Diagnostic
+    }
+    Assert-True (@($result.VersionReads | Where-Object { $_.EndsWith(' 30') }).Count -eq 2) $case 'did not limit each read to 30 seconds.' $result.Diagnostic
+
+    $result = Invoke-VersionReadBack -ExpectedSourceRevision $released -Answers @{ worker = @($stale, $released); classifier = @('', $released) }
+    $case = 'First answer stale or missing, then the release'
+    Assert-True ($result.ExitCode -eq 0) $case 'should pass.' $result.Diagnostic
+    foreach ($app in 'worker', 'classifier') {
+        Assert-True ((Get-VersionReadCount $result $app) -eq 2) $case "did not read the $app again." $result.Diagnostic
+    }
+
+    $result = Invoke-VersionReadBack -ExpectedSourceRevision $released -TimeoutSeconds 0 -Answers @{ worker = @($stale); classifier = @($released) }
+    $case = 'Stale Worker'
+    Assert-True ($result.ExitCode -ne 0) $case 'should fail.' $result.Diagnostic
+    Assert-True ($result.Output.Contains("The Worker did not report source SHA $released")) $case 'did not name the app and the expected SHA.' $result.Diagnostic
+    Assert-True ($result.Output.Contains("last seen: source SHA $stale")) $case 'did not name the SHA last seen.' $result.Diagnostic
+
+    $result = Invoke-VersionReadBack -ExpectedSourceRevision $released -TimeoutSeconds 2 -PollSeconds 1 -Answers @{ worker = @(''); classifier = @($released) }
+    $case = 'Worker not answering until the bound'
+    Assert-True ($result.ExitCode -ne 0) $case 'should fail.' $result.Diagnostic
+    Assert-True ($result.Output.Contains("The Worker did not report source SHA $released")) $case 'did not name the app and the expected SHA.' $result.Diagnostic
+    Assert-True ($result.Output.Contains('last seen: HTTP status 503 <!DOCTYPE html>.')) $case 'did not name the status and first line last seen.' $result.Diagnostic
+    Assert-True (-not $result.Output.Contains('<title>')) $case 'echoed the whole error page.' $result.Diagnostic
+    Assert-True ((Get-VersionReadCount $result 'worker') -gt 1) $case 'did not keep reading until the bound.' $result.Diagnostic
+
+    $result = Invoke-VersionReadBack -ExpectedSourceRevision $released -TimeoutSeconds 0 -Answers @{ worker = @($released); classifier = @($stale) }
+    $case = 'Stale classifier'
+    Assert-True ($result.ExitCode -ne 0) $case 'should fail.' $result.Diagnostic
+    Assert-True ($result.Output.Contains("The Classifier did not report source SHA $released")) $case 'did not name the app and the expected SHA.' $result.Diagnostic
+    Assert-True ($result.Output.Contains("last seen: source SHA $stale")) $case 'did not name the SHA last seen.' $result.Diagnostic
+
+    $result = Invoke-VersionReadBack -ExpectedSourceRevision $released -ClassifierState '' -Answers @{ worker = @($released) }
+    $case = 'No classifier app to read back'
+    Assert-True ($result.ExitCode -eq 0) $case 'should pass.' $result.Diagnostic
+    Assert-True ($result.Output.Contains('Classifier Function App absent; no version to read.')) $case 'did not report the absent classifier.' $result.Diagnostic
+    Assert-True ((Get-VersionReadCount $result 'classifier') -eq 0) $case 'read a version from an absent classifier.' $result.Diagnostic
+
+    # A listener that accepts the connection and never answers.
+    $case = 'A hung version read'
+    $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+    $listener.Start()
+    try {
+        $waited = [Diagnostics.Stopwatch]::StartNew()
+        $read = Read-PegasusVersionEndpoint -TimeoutSeconds 1 `
+            -Uri "http://127.0.0.1:$($listener.LocalEndpoint.Port)/api/diagnostics/version"
+        Assert-True ($read.Status -eq 0 -and [bool]$read.Error) $case 'should report an error.' "$read"
+        Assert-True ($waited.Elapsed.TotalSeconds -lt 15) $case 'outlasted its time limit.' "$($waited.Elapsed)"
+    }
+    finally { $listener.Stop() }
+
+    # No fake can run the whole full smoke, so this reads its syntax tree: the
+    # read-back is called, after the Web App's version check.
+    $case = 'Full smoke reads the Function App versions'
+    $tokens = $null
+    $parseErrors = $null
+    $smoke = [Management.Automation.Language.Parser]::ParseFile($productionSmoke, [ref]$tokens, [ref]$parseErrors)
+    $calls = @($smoke.FindAll({
+                param($node)
+                $node -is [Management.Automation.Language.CommandAst] -and
+                    $node.GetCommandName() -ceq 'Assert-PegasusFunctionAppVersions'
+            }, $true))
+    $webCheck = $smoke.Extent.Text.IndexOf('The deployed version endpoint does not match', [StringComparison]::Ordinal)
+    Assert-True ($calls.Count -eq 1) $case 'does not call the read-back once.'
+    Assert-True ($webCheck -ge 0 -and $calls[0].Extent.StartOffset -gt $webCheck) $case 'does not call it after the Web App version check.'
 
     # --- Test-AzureDeploymentPlan.ps1 -Mode PreProvision ---------------------
 
@@ -1335,6 +1473,7 @@ try {
         'az rest*/health/ready*',
         'az rest*azurewebsites.net/diagnostics/version*',
         'az functionapp start*--name pegasus-prod-worker-252ow37gij*',
+        'az functionapp deployment source config-zip*--name pegasus-prod-worker-252ow37gij*',
         'az functionapp start*--name pegasus-prod-classifier-252ow37gij*',
         'az functionapp deployment source config-zip*--name pegasus-prod-classifier-252ow37gij*')
     Assert-True ((Get-CallCount $result.Calls 'azd provision*') -eq 1) $case 'provisioned other than once.' $result.Diagnostic
@@ -1501,6 +1640,10 @@ try {
     $case = 'Normal route, smoke passed, clears maintenance after smoke and promotes'
     Assert-True ($result.ExitCode -eq 0) $case 'should pass.' $result.Diagnostic
     Assert-True ($result.Output.Contains('fixture: full smoke passed')) $case 'did not run the full smoke.' $result.Diagnostic
+    foreach ($argument in "-ExpectedSourceRevision $releaseSha", '-WorkerBaseUri https://pegasus-prod-worker-252ow37gij.azurewebsites.net/',
+        '-ClassifierBaseUri https://pegasus-prod-classifier-252ow37gij.azurewebsites.net/') {
+        Assert-True ($result.Output.Contains($argument)) $case "did not give the full smoke $argument." $result.Diagnostic
+    }
     Assert-True ($result.Output.Contains("main and v$releaseVersion read back $releaseSha after the smoke")) $case 'did not promote and tag after the smoke.' $result.Diagnostic
     Assert-True ($result.Output.IndexOf('fixture: full smoke passed') -lt $result.Output.IndexOf("read back $releaseSha after the smoke")) $case 'promoted before the smoke.' $result.Diagnostic
     Assert-True ((& git -C $fixture.Bare rev-parse main).Trim() -eq $releaseSha) $case 'did not move main to the released SHA.' $result.Diagnostic

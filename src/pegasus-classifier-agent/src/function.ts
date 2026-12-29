@@ -1,5 +1,7 @@
 // The only entry point for a sweep is this Functions timer; it never overlaps itself.
+// The one HTTP function answers the running build and nothing else.
 import { app } from "@azure/functions";
+import { answerBuildVersion } from "./build-version.js";
 import { runClassifier } from "./run.js";
 import { BlobSweepMarker, handleTick } from "./sweep-request.js";
 
@@ -20,4 +22,11 @@ app.timer("classify", {
       context.log("run complete", summary);
     }, (message, properties) => context.error(message, properties ?? {}), log);
   },
+});
+
+app.http("version", {
+  methods: ["GET"],
+  authLevel: "anonymous",
+  route: "diagnostics/version",
+  handler: () => answerBuildVersion(),
 });
