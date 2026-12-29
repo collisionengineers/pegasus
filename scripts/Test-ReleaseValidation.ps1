@@ -856,7 +856,8 @@ function Invoke-VersionReadBack {
     # The full smoke's Function App read-back, alone: the rest of the full smoke
     # reads SQL and the public origin, which no fake can answer. The probe
     # replaces the one HTTP read: each app answers in order, the last answer
-    # repeating, and an empty answer is a 503 with an error page.
+    # repeating. An answer is a source SHA, at version 1.1.0 unless another
+    # follows it after a space; an empty one is a 503 with an error page.
     param(
         [Parameter(Mandatory)][System.Collections.IDictionary] $Answers,
         [Parameter(Mandatory)][string] $ExpectedSourceRevision,
@@ -881,15 +882,16 @@ function Read-PegasusVersionEndpoint {
     Add-Content -LiteralPath $ReadsPath -Value "$app $($Uri.AbsoluteUri) $TimeoutSeconds"
     $queued = @((Get-Content -Raw -LiteralPath $AnswersPath | ConvertFrom-Json).$app)
     $asked = @(Get-Content -LiteralPath $ReadsPath | Where-Object { $_.StartsWith("$app ") }).Count
-    $sha = [string]$queued[[Math]::Min($asked, $queued.Count) - 1]
+    $sha, $version = ([string]$queued[[Math]::Min($asked, $queued.Count) - 1]) -split ' ', 2
+    if (-not $version) { $version = '1.1.0' }
     if (-not $sha) {
         return [pscustomobject]@{ Status = 503; Body = "<!DOCTYPE html>`n<title>Unavailable</title>"; Error = '' }
     }
-    $body = @{ version = '1.1.0'; sourceSha = $sha } | ConvertTo-Json -Compress
+    $body = @{ version = $version; sourceSha = $sha } | ConvertTo-Json -Compress
     return [pscustomobject]@{ Status = 200; Body = $body; Error = '' }
 }
 Assert-PegasusFunctionAppVersions -SubscriptionId 'e6076573-23a5-46a8-acef-7e22d264e5db' `
-    -ResourceGroupName 'rg-pegasus-prod' -ExpectedSourceRevision $Sha `
+    -ResourceGroupName 'rg-pegasus-prod' -ExpectedSourceRevision $Sha -ExpectedVersion '1.1.0' `
     -WorkerBaseUri 'https://pegasus-prod-worker-252ow37gij.azurewebsites.net/' `
     -ClassifierAppName 'pegasus-prod-classifier-252ow37gij' `
     -ClassifierBaseUri 'https://pegasus-prod-classifier-252ow37gij.azurewebsites.net/' `
@@ -1081,13 +1083,18 @@ try {
     $result = Invoke-VersionReadBack -ExpectedSourceRevision $released -TimeoutSeconds 0 -Answers @{ worker = @($stale); classifier = @($released) }
     $case = 'Stale Worker'
     Assert-True ($result.ExitCode -ne 0) $case 'should fail.' $result.Diagnostic
-    Assert-True ($result.Output.Contains("The Worker did not report source SHA $released")) $case 'did not name the app and the expected SHA.' $result.Diagnostic
-    Assert-True ($result.Output.Contains("last seen: source SHA $stale")) $case 'did not name the SHA last seen.' $result.Diagnostic
+    Assert-True ($result.Output.Contains("The Worker did not report version 1.1.0 at source SHA $released")) $case 'did not name the app and the expected SHA.' $result.Diagnostic
+    Assert-True ($result.Output.Contains("last seen: version 1.1.0, source SHA $stale")) $case 'did not name the SHA last seen.' $result.Diagnostic
+
+    $result = Invoke-VersionReadBack -ExpectedSourceRevision $released -TimeoutSeconds 0 -Answers @{ worker = @("$released 1.0.0"); classifier = @($released) }
+    $case = 'Worker at the commit under an earlier version'
+    Assert-True ($result.ExitCode -ne 0) $case 'should fail.' $result.Diagnostic
+    Assert-True ($result.Output.Contains("last seen: version 1.0.0, source SHA $released")) $case 'did not name the version last seen.' $result.Diagnostic
 
     $result = Invoke-VersionReadBack -ExpectedSourceRevision $released -TimeoutSeconds 2 -PollSeconds 1 -Answers @{ worker = @(''); classifier = @($released) }
     $case = 'Worker not answering until the bound'
     Assert-True ($result.ExitCode -ne 0) $case 'should fail.' $result.Diagnostic
-    Assert-True ($result.Output.Contains("The Worker did not report source SHA $released")) $case 'did not name the app and the expected SHA.' $result.Diagnostic
+    Assert-True ($result.Output.Contains("The Worker did not report version 1.1.0 at source SHA $released")) $case 'did not name the app and the expected SHA.' $result.Diagnostic
     Assert-True ($result.Output.Contains('last seen: HTTP status 503 <!DOCTYPE html>.')) $case 'did not name the status and first line last seen.' $result.Diagnostic
     Assert-True (-not $result.Output.Contains('<title>')) $case 'echoed the whole error page.' $result.Diagnostic
     Assert-True ((Get-VersionReadCount $result 'worker') -gt 1) $case 'did not keep reading until the bound.' $result.Diagnostic
@@ -1095,8 +1102,8 @@ try {
     $result = Invoke-VersionReadBack -ExpectedSourceRevision $released -TimeoutSeconds 0 -Answers @{ worker = @($released); classifier = @($stale) }
     $case = 'Stale classifier'
     Assert-True ($result.ExitCode -ne 0) $case 'should fail.' $result.Diagnostic
-    Assert-True ($result.Output.Contains("The Classifier did not report source SHA $released")) $case 'did not name the app and the expected SHA.' $result.Diagnostic
-    Assert-True ($result.Output.Contains("last seen: source SHA $stale")) $case 'did not name the SHA last seen.' $result.Diagnostic
+    Assert-True ($result.Output.Contains("The Classifier did not report version 1.1.0 at source SHA $released")) $case 'did not name the app and the expected SHA.' $result.Diagnostic
+    Assert-True ($result.Output.Contains("last seen: version 1.1.0, source SHA $stale")) $case 'did not name the SHA last seen.' $result.Diagnostic
 
     $result = Invoke-VersionReadBack -ExpectedSourceRevision $released -ClassifierState '' -Answers @{ worker = @($released) }
     $case = 'No classifier app to read back'

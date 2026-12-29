@@ -121,10 +121,10 @@ the release skill's.
 Each app answers its running build anonymously: the Web App at
 `/diagnostics/version`, the Worker and the classifier at
 `/api/diagnostics/version`. The full smoke requires the released version and
-source SHA from the Web App, then the released source SHA from the Worker and,
-when the app exists, the classifier. Each Function App has 300 seconds to report
-it (`-FunctionVersionTimeoutSeconds`); the failure names the app, the SHA
-expected and the SHA or error last seen, and `main` does not move.
+source SHA from the Web App, then the same two from the Worker and, when the
+app exists, the classifier. Each Function App has 300 seconds to report them
+(`-FunctionVersionTimeoutSeconds`); the failure names the app, the version and
+SHA expected and what was last seen, and `main` does not move.
 
 Normal and Destructive deployment requires a shutdown
 countdown of 1–15
