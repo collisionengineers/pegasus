@@ -1,13 +1,11 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
-using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pegasus.Core.Assessment;
-using Pegasus.Core.CaseExport;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
@@ -1040,7 +1038,7 @@ public sealed class CaseCustodyWebTests
 
 
     [Fact]
-    public async Task ExportRouteBindsAntiforgeryHumanActorLeaseWorkflowVersionReasonAndKey()
+    public async Task TheCaseEditFormCarriesWorkflowVersionOperationKeyLeaseAndReason()
     {
         using var baseFactory = IntakeWebApplicationFactory.WithoutDatabase();
         // Capture Review with an eligible native handoff. No external action
@@ -1081,96 +1079,7 @@ public sealed class CaseCustodyWebTests
         Assert.Contains("name=\"editLeaseToken\"", html, StringComparison.Ordinal);
         Assert.Contains("name=\"reason\"", html, StringComparison.Ordinal);
         Assert.DoesNotContain(store.CaseId.ToString("D"), VisibleText(html), StringComparison.OrdinalIgnoreCase);
-
-        // The export must post, because it records an action-history row and
-        // a prefetched or refreshed GET must not be able to fire it. The
-        // Actions menu carries the export as a posted form and no link to it
-        // exists anywhere, and the export route answers a GET with a redirect
-        // rather than a package (asserted below).
-        Assert.Contains("Export case", VisibleText(html), StringComparison.Ordinal);
-        Assert.DoesNotContain(
-            $"href=\"/Cases/{store.CaseId:D}/Documents/Export",
-            html,
-            StringComparison.Ordinal);
-
-        using var denied = await client.PostAsync(
-            $"/Cases/{store.CaseId:D}/Documents/Export?handler=Bundle",
-            new FormUrlEncodedContent([]));
-        Assert.Equal(HttpStatusCode.BadRequest, denied.StatusCode);
-
-        // A GET on the export route cannot produce the package: there is no GET
-        // that exports, only one that returns a stale bookmark to the case.
-        using var prefetched = await client.GetAsync(
-            $"/Cases/{store.CaseId:D}/Documents/Export");
-        AssertPrg(prefetched, store.CaseId);
-        Assert.NotEqual(
-            "application/zip",
-            prefetched.Content.Headers.ContentType?.MediaType);
     }
-
-    // The digest header is set from the archive's own SHA-256 before the body
-    // is returned, so a client can check the file it received against it.
-    [Fact]
-    public async Task TheExportAnswersTheArchiveWithItsContentDigest()
-    {
-        var content = "synthetic archive bytes"u8.ToArray();
-        var sha256 = Convert.ToHexStringLower(SHA256.HashData(content));
-        var store = new RecordingCaseDetailsStore();
-        using var workspace = await EnterEditModeAsync(store, services =>
-            Substitute<IExportCaseBundle>(
-                services,
-                new StubExportCaseBundle(new CaseExportBundle(content, sha256, [], sha256, "QDOS26001.zip"))));
-
-        using var response = await workspace.Client.PostAsync(
-            $"/Cases/{store.CaseId:D}/Documents/Export?handler=Bundle",
-            Form(workspace.AntiforgeryToken, ("operationKey", Guid.NewGuid().ToString("N"))));
-
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal("application/zip", response.Content.Headers.ContentType?.MediaType);
-        var body = await response.Content.ReadAsByteArrayAsync();
-        var digest = Assert.Single(response.Headers.GetValues("Content-Digest"));
-        Assert.Equal($"sha-256=:{Convert.ToBase64String(Convert.FromHexString(sha256))}:", digest);
-        Assert.Equal(sha256, Convert.ToHexStringLower(SHA256.HashData(body)));
-    }
-
-    [Fact]
-    public async Task AnExportOfAVersionBoxNoLongerHoldsIsRefusedWithItsSentence()
-    {
-        var store = new RecordingCaseDetailsStore();
-        using var workspace = await EnterEditModeAsync(store, services =>
-            Substitute<IExportCaseBundle>(services, new VersionNotHeldExport()));
-        using var request = new HttpRequestMessage(
-            HttpMethod.Post, $"/Cases/{store.CaseId:D}/Documents/Export?handler=Bundle")
-        {
-            Content = Form(workspace.AntiforgeryToken, ("operationKey", Guid.NewGuid().ToString("N")))
-        };
-        request.Headers.Add("X-Requested-With", "fetch");
-
-        using var response = await workspace.Client.SendAsync(request);
-
-        Assert.Equal(HttpStatusCode.UnprocessableEntity, response.StatusCode);
-        Assert.Equal(
-            "This generation can no longer be opened: Box no longer holds version 3 of this file.",
-            await response.Content.ReadAsStringAsync());
-    }
-
-    private sealed class VersionNotHeldExport : IExportCaseBundle
-    {
-        public Task<ExportCaseBundleResult?> ExecuteAsync(
-            ExportCaseBundleRequest request,
-            CancellationToken cancellationToken = default) =>
-            throw new Pegasus.Core.Documents.RetainedVersionUnavailableException(3);
-    }
-
-    private sealed class StubExportCaseBundle(CaseExportBundle bundle) : IExportCaseBundle
-    {
-        public Task<ExportCaseBundleResult?> ExecuteAsync(
-            ExportCaseBundleRequest request,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult<ExportCaseBundleResult?>(new(bundle, [], []));
-    }
-
-
 
     /// <summary>The Files section's Correspondence tab body (v26): the table of the Case's linked email.</summary>
 

@@ -9,7 +9,6 @@ using Pegasus.Core.Custody;
 using Pegasus.Core.Identity;
 using Pegasus.Worker;
 using Pegasus.Core.Documents;
-using Pegasus.Core.CaseExport;
 using Pegasus.Web.Pages.Cases;
 using Pegasus.Infrastructure;
 using Pegasus.Infrastructure.Custody;
@@ -449,20 +448,14 @@ public sealed class DependencyDirectionTests
     }
 
     [Fact]
-    public void CustodyAndCaseExportPoliciesHaveOneCoreOwnerAndAdaptersRemainAtBoundaries()
+    public void CustodyPolicyHasOneCoreOwnerAndAdaptersRemainAtBoundaries()
     {
-        // The export reaches Core policy directly, so what has to hold is
-        // that the port and the policy are Core's and the store is not.
         Assert.Equal(typeof(IRetryCaseCustody).Assembly, typeof(RetryCaseCustody).Assembly);
-        Assert.Equal(typeof(IExportCaseBundle).Assembly, typeof(CaseExportPolicy).Assembly);
-        Assert.NotEqual(typeof(IExportCaseBundle).Assembly, typeof(EfCaseExportStore).Assembly);
 
-        Assert.Equal(typeof(DependencyInjection).Assembly, typeof(EfCaseExportStore).Assembly);
         var boxAdapter = Assert.Single(
             typeof(DependencyInjection).Assembly.GetTypes(),
             type => type.FullName == "Pegasus.Infrastructure.Custody.BoxCaseCustody");
         Assert.Equal(typeof(DependencyInjection).Assembly, boxAdapter.Assembly);
-        Assert.Contains(typeof(IExportCaseBundle), typeof(EfCaseExportStore).GetInterfaces());
         Assert.Contains(typeof(ICaseCustody), boxAdapter.GetInterfaces());
         Assert.Contains(
             typeof(ICustodyRecoveryPersistence).GetMethod("RetryAsync")!.GetParameters(),
@@ -470,50 +463,15 @@ public sealed class DependencyDirectionTests
         Assert.Empty(typeof(CustodyRetryPolicyAuthority).GetConstructors());
 
         var repositoryRoot = RepositoryRoot.Find();
-        var exportPersistence = File.ReadAllText(Path.Combine(
-            repositoryRoot,
-            "src",
-            "Pegasus.Infrastructure",
-            "Persistence",
-            "EfCaseExportStore.cs"));
-        var exportImageReader = File.ReadAllText(Path.Combine(
-            repositoryRoot,
-            "src",
-            "Pegasus.Infrastructure",
-            "Persistence",
-            "CaseExportImageReader.cs"));
         var custodyPersistence = File.ReadAllText(Path.Combine(
             repositoryRoot,
             "src",
             "Pegasus.Infrastructure",
             "Persistence",
             "EfExternalWorkStore.cs"));
-        // Image eligibility and the field mapping stay Core's; the store
-        // calls them and owns neither.
-        // Image eligibility is selected in exactly one place, and it is the
-        // Core policy that selects it; what must not happen is a second copy
-        // of the rule.
-        Assert.Contains(
-            "CaseExportPolicy.SelectEligibleImages",
-            exportImageReader,
-            StringComparison.Ordinal);
-        Assert.DoesNotContain(
-            "CaseExportPolicy.SelectEligibleImages",
-            exportPersistence,
-            StringComparison.Ordinal);
-        Assert.Contains(
-            "CaseExportMapping.MapForOperatorExport",
-            exportPersistence,
-            StringComparison.Ordinal);
-        // A case's photographs are read one image per call, when the archive
-        // reaches each one, so the set is never held in memory at once.
-        Assert.Contains(
-            "ManagedVersionBytes.ReadAsync",
-            exportImageReader,
-            StringComparison.Ordinal);
         Assert.Contains("policy.Decide", custodyPersistence, StringComparison.Ordinal);
         Assert.DoesNotContain(
-            typeof(EfCaseExportStore).Assembly.GetReferencedAssemblies(),
+            typeof(DependencyInjection).Assembly.GetReferencedAssemblies(),
             reference => reference.Name is "Pegasus.Web" or "Pegasus.Worker");
     }
 

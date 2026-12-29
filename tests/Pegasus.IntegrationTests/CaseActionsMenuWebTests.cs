@@ -65,7 +65,7 @@ public sealed class CaseActionsMenuWebTests
     /// (operator, 29 September 2026), their dialogs posting no lease so the
     /// handler claims one for the action. A colleague's live lease offers
     /// Ask to edit, never an immediate Take over, and
-    /// the menu keeps only Export case and Tasks, which need no lease.
+    /// the menu keeps only Tasks, which needs no lease.
     /// </summary>
     [Fact]
     public async Task OutsideAnEditSessionTheMenuOffersTheStatesItemsAndAColleaguesLeaseOffersOnlyAskToEdit()
@@ -85,7 +85,6 @@ public sealed class CaseActionsMenuWebTests
         var held = new RecordingCaseDetailsStore { LeaseHolder = "colleague-staff-id" };
         var html = await ReadCaseAsync(held);
         var heldBar = RecordBar(html);
-        Assert.Contains("data-case-export", heldBar, StringComparison.Ordinal);
         // Tasks, which reads without a lease, is the one dialog the menu still opens.
         Assert.Equal(1, Occurrences(heldBar, "data-dialog-open"));
         Assert.Contains("data-dialog-open=\"case-tasks-dialog\"", heldBar, StringComparison.Ordinal);
@@ -111,11 +110,11 @@ public sealed class CaseActionsMenuWebTests
 
     /// <summary>
     /// A lease the Automation Actor holds is still offered Take over at once, since nobody can be
-    /// asked: the chip names AI, the menu keeps only Export case and Tasks, and the
+    /// asked: the chip names AI, the menu keeps only Tasks, and the
     /// Actor's grant id appears nowhere on the page.
     /// </summary>
     [Fact]
-    public async Task AnAutomationHeldCaseOffersTakeOverAndKeepsTheMenuToExportAndTasks()
+    public async Task AnAutomationHeldCaseOffersTakeOverAndKeepsTheMenuToTasks()
     {
         var grantId = $"grant:{Guid.NewGuid():N}";
         var html = await ReadCaseAsync(new RecordingCaseDetailsStore
@@ -125,7 +124,6 @@ public sealed class CaseActionsMenuWebTests
         });
         var bar = RecordBar(html);
 
-        Assert.Contains("data-case-export", bar, StringComparison.Ordinal);
         Assert.Equal(1, Occurrences(bar, "data-dialog-open"));
         Assert.Contains("data-dialog-open=\"case-tasks-dialog\"", bar, StringComparison.Ordinal);
         Assert.DoesNotContain("id=\"case-hold-dialog\"", html, StringComparison.Ordinal);
@@ -143,7 +141,7 @@ public sealed class CaseActionsMenuWebTests
     /// A Report sent Case, with or without an open query, is editable like a
     /// With Engineer Case: it offers Edit Case,
     /// and a colleague's lease on it is offered Ask to edit
-    /// while the Actions menu keeps Export case, Tasks and Log query: a
+    /// while the Actions menu keeps Tasks and Log query: a
     /// colleague's lease does not block a query act.
     /// </summary>
     [Theory]
@@ -158,7 +156,6 @@ public sealed class CaseActionsMenuWebTests
         Assert.Contains("data-case-edit-form", reading, StringComparison.Ordinal);
 
         var held = RecordBar(await ReadCaseAsync(new RecordingCaseDetailsStore { State = state, HasOpenQuery = hasOpenQuery, LeaseHolder = "colleague-staff-id" }));
-        Assert.Contains("data-case-export", held, StringComparison.Ordinal);
         Assert.Equal(2, Occurrences(held, "data-dialog-open"));
         Assert.Contains("data-dialog-open=\"case-tasks-dialog\"", held, StringComparison.Ordinal);
         Assert.Contains("data-dialog-open=\"case-log-query-dialog\"", held, StringComparison.Ordinal);

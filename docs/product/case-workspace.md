@@ -205,13 +205,12 @@ report's own, a Held Case included; otherwise the first that applies:
   editing, unless the action closed or archived the Case. Outside one it runs
   under a lease claimed for that action and consumed by it; a refused or
   abandoned action frees it.
-- While a colleague holds the lease only Export case, Tasks, Log query, Send
-  chaser and Send photo link remain.
+- While a colleague holds the lease only Tasks, Log query, Send chaser and
+  Send photo link remain.
 
 | Item | Offered | Asks |
 | --- | --- | --- |
 | Assign Engineer | Review, With Engineer | Eligible enabled staff (the viewer first, "Name (you)") or Unassigned |
-| Export case | Always; no lease ([documents](documents.md)) | |
 | Tasks | Always | |
 | Case alerts | Not closed or archived, and no colleague editing; no lease ([Case alerts](#case-alerts)) | Alert text |
 | Mark report sent | With Engineer, assigned Engineer and a current report, not an initial one, stored or storing; either the current or primary report view | Channel; approved sending mailbox for E-mail; choose among matching detected e-mails when several exist |

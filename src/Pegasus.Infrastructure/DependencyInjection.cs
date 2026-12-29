@@ -4,7 +4,6 @@ using Pegasus.Core.Address;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
-using Pegasus.Core.CaseExport;
 using Pegasus.Core.Identity;
 using Pegasus.Infrastructure.Assessment;
 using Pegasus.Infrastructure.Custody;
@@ -878,11 +877,6 @@ public static class DependencyInjection
                     provider.GetRequiredService<MimeKitPdfPigOpenXmlIntakeSourceReader>()));
             services.AddScoped<ProcessIntake>();
             services.AddScoped<RegisterUnidentifiedSubmissionGroup>();
-
-            services.AddScoped<CaseExportImageReader>();
-            services.AddScoped<EfCaseExportStore>();
-            services.AddScoped<IExportCaseBundle>(provider =>
-                provider.GetRequiredService<EfCaseExportStore>());
 
             services.AddScoped<EfDocumentCustodyStore>();
             services.AddScoped<IAddCaseDocument>(provider =>

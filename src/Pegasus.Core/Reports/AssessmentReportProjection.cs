@@ -22,9 +22,8 @@ namespace Pegasus.Core.Reports;
 /// </para>
 /// <para>
 /// <see cref="Sources"/> are every other confirmed case document (any
-/// semantic role), reported by their own custody name, version and hash —
-/// the same provenance triple the case export's field provenance
-/// already carries. This is the closest real analogue to "accepted source
+/// semantic role), reported by their own custody name, version and hash.
+/// This is the closest real analogue to "accepted source
 /// evidence" the domain has today.
 /// </para>
 /// <para>

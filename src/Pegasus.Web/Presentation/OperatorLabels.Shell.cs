@@ -244,7 +244,6 @@ public static partial class OperatorLabels
         public const string Drafting = "Drafting…";
         public const string Duplicating = "Duplicating…";
         public const string Enabling = "Enabling…";
-        public const string Exporting = "Exporting…";
         public const string Finishing = "Finishing…";
         public const string Generating = "Generating…";
         public const string Importing = "Importing…";
@@ -297,7 +296,6 @@ public static partial class OperatorLabels
             public const string Saved = "Saved";
             public const string Generated = "Generated";
             public const string Downloaded = "Downloaded";
-            public const string Exported = "Exported";
             public const string Valued = "Valuation received";
         }
     }

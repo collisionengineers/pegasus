@@ -20,7 +20,6 @@ public sealed class TriageCaseRouteFilter(IGetCaseKind getCaseKind) : IAsyncPage
         "/Cases/Vehicle",
         "/Cases/Workflow",
         "/Cases/Closure",
-        "/Cases/Documents/Export",
         "/Cases/Images",
     };
 

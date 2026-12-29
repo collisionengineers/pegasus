@@ -45,8 +45,8 @@ _Avoid_: one-off Principal, no Principal
 **Instruction date**:
 The Europe/London date a Case was received: its instruction's receipt, or
 its creation when staff create it directly, unless staff set another on the
-Case. It is the Case's only instruction date: the Case export's
-`Instruction Date` and the date the report says instructions were received.
+Case. It is the Case's only instruction date: the date the report says
+instructions were received.
 _Avoid_: Received date, Instructed date, processed date
 
 **Created date**:
@@ -114,7 +114,7 @@ _Avoid_: folders
 Source evidence of a vehicle other than the Case vehicle, identified from
 reliable image detail and recorded by staff as the Third party image tag; a
 photo link's other-vehicle photos arrive already tagged. It stays in the Case
-but is excluded from Case-vehicle selection and the Case export's images.
+but is excluded from Case-vehicle selection.
 _Avoid_: Wrong image, unrelated evidence
 
 **Audit**:
@@ -271,9 +271,8 @@ _Avoid_: Send to Claude, AI assessment, automatic report
 
 **First sent to Engineer**:
 The Case's first entry into With Engineer, recorded once per Case by its
-first `state_ReportPreparation` workflow event. A Case export is not a
-handoff and records no such event; the event is not delivery or report-sent
-evidence.
+first `state_ReportPreparation` workflow event. The event is not delivery or
+report-sent evidence.
 _Avoid_: Sent to Engineer (the activity count), report sent
 
 **Sent to Engineer today/week**:

@@ -91,7 +91,6 @@ public static class CaseWorkspaceLabels
         public const string UndoAudit = "Undo audit";
         public const string ReplacesUnsentReport = "This replaces the unsent first report.";
         public const string MarkReportSent = "Mark report sent";
-        public const string ExportCase = "Export case";
         public const string LogQuery = "Log query";
         public const string AnswerQuery = "Answer query";
         public const string OpenQuery = "Open query";
