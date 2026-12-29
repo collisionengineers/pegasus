@@ -75,6 +75,7 @@ internal static class AdministrationPolicyModelConfiguration
             entity.Property(item => item.MailboxIdentity).HasMaxLength(100);
             entity.Property(item => item.InboxFolderIdentity).HasMaxLength(200);
             entity.Property(item => item.SentFolderIdentity).HasMaxLength(200);
+            entity.Property(item => item.SubscriptionFailureCode).HasMaxLength(100);
             entity.HasIndex(item => item.Address).IsUnique();
             // A supplied Graph identity is exclusive to one approved mailbox.
             entity.HasIndex(item => item.MailboxIdentity)

@@ -3042,6 +3042,57 @@ public sealed partial class VehicleLookupGapFillTests
         Assert.NotNull(latest.ObservationId);
     }
 
+    /// <summary>
+    /// A photo with no known unit is kept without one until a lookup settles
+    /// it, which updates the kept row: the Web App's lookup press and the
+    /// Worker's lookup must both be allowed to.
+    /// </summary>
+    [Theory]
+    [InlineData("pegasus_web_runtime_role")]
+    [InlineData("pegasus_worker_runtime_role")]
+    public async Task TheRuntimeRoleCanSettleAKeptPhotosUnit(string role)
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        var (receipt, reading) = await SeedDashboardReadingAsync(database, caseId, 125000, true);
+        await using (var scope = database.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<IDashboardMileageCandidateSink>().OfferAsync(
+                receipt with { AcceptedCaseId = caseId }, reading with { Unit = DashboardMileageUnit.Unknown }, default);
+        }
+        var assetIdentity = reading.IntakeAssetId.ToString("D");
+        await using (var before = await database.CreateContextAsync())
+        {
+            Assert.Null((await before.WorkMileageCandidates.SingleAsync(item => item.SourceIdentity == assetIdentity)).Unit);
+        }
+
+        if (role == "pegasus_web_runtime_role")
+        {
+            var lease = await ClaimPressLeaseAsync(database, caseId, "unit-claim");
+            TimeProvider clock;
+            await using (var scope = database.CreateAsyncScope())
+            {
+                clock = scope.ServiceProvider.GetRequiredService<TimeProvider>();
+            }
+            await database.ExecuteAsync("""
+                CREATE USER [pegasus_test_unit_web] WITHOUT LOGIN;
+                ALTER ROLE [pegasus_web_runtime_role] ADD MEMBER [pegasus_test_unit_web];
+                """);
+            await database.AsDatabaseUserAsync("pegasus_test_unit_web", async connection =>
+                await Press(new EfVehicleLookupPressStore(new ConnectedContextFactory(connection), clock), clock).ExecuteAsync(
+                    new(caseId, lease.Version, FixtureRegistration, Staff, "unit-press", lease.Token),
+                    CancellationToken.None));
+        }
+        else
+        {
+            await AsWorkerRuntimeRoleAsync(database, store => RecordLookupAsync(database, caseId, store: store));
+        }
+
+        await using var after = await database.CreateContextAsync();
+        Assert.Equal("Miles",
+            (await after.WorkMileageCandidates.SingleAsync(item => item.SourceIdentity == assetIdentity)).Unit);
+    }
+
     [Theory]
     [InlineData("no-history", false, "CannotCheck", "CannotCheck", "NotAReading", null, null, null)]
     [InlineData("both-fail", true, "Failed", "Failed", "LowerRank", 99000L, 100300L, "100000")]

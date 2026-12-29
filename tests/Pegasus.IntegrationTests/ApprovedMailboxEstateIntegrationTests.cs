@@ -609,6 +609,63 @@ public sealed class ApprovedMailboxEstateIntegrationTests
     }
 
     [Fact]
+    public async Task AFirstFailureIsKeptOnTheMailboxUntilASubscriptionIsMade()
+    {
+        // Before any subscription is made there is no subscription row, so the
+        // Worker keeps the failure on the mailbox. Its user is denied every
+        // other column, so a write that touched one would be refused.
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var mailboxId = TestMailboxId.From("instructions");
+        await database.ExecuteAsync(
+            $"""
+            UPDATE ApprovedMailboxes
+            SET MailboxIdentity = 'instructions', InboxFolderIdentity = 'inbox',
+                ActivatedAtUtc = '2000-01-01T00:00:00+00:00', MailboxGeneration = 1
+            WHERE Id = '{mailboxId:D}';
+            CREATE USER [pegasus_test_subscription_worker] WITHOUT LOGIN;
+            ALTER ROLE [pegasus_worker_runtime_role] ADD MEMBER [pegasus_test_subscription_worker];
+            DENY UPDATE ON OBJECT::[dbo].[ApprovedMailboxes]
+                ([Address], [AllowIncoming], [AllowOutgoing], [MailboxGeneration], [MailboxIdentity],
+                 [InboxFolderIdentity], [SentFolderIdentity], [ActivatedAtUtc], [Version])
+                TO [pegasus_test_subscription_worker];
+            """);
+        await using var scope = database.CreateAsyncScope();
+        var mailboxes = scope.ServiceProvider.GetRequiredService<IApprovedMailboxStore>();
+        async Task<string?> KeptFailureAsync() =>
+            (await mailboxes.ListAsync(CancellationToken.None))
+                .Single(item => item.Id == mailboxId)
+                .SubscriptionFailureCode;
+        var attemptedAtUtc = new DateTimeOffset(2026, 9, 6, 12, 0, 0, TimeSpan.Zero);
+
+        await database.AsDatabaseUserAsync("pegasus_test_subscription_worker", connection =>
+            new EfApprovedMailboxSubscriptionStore(new ConnectedContextFactory(connection))
+                .RecordMaintenanceFailureAsync(
+                    mailboxId,
+                    1,
+                    null,
+                    "graph_subscription_maintenance_failed",
+                    attemptedAtUtc,
+                    CancellationToken.None));
+
+        Assert.Equal("graph_subscription_maintenance_failed", await KeptFailureAsync());
+        await using (var context = await database.CreateContextAsync())
+        {
+            Assert.Equal(
+                attemptedAtUtc,
+                (await context.ApprovedMailboxes.SingleAsync(item => item.Id == mailboxId)).SubscriptionFailedAtUtc);
+            Assert.Empty(await context.ApprovedMailboxSubscriptions.ToListAsync());
+        }
+
+        await database.AsDatabaseUserAsync("pegasus_test_subscription_worker", connection =>
+            new EfApprovedMailboxSubscriptionStore(new ConnectedContextFactory(connection))
+                .SaveAsync(Subscription("first-subscription", 1, null), null, CancellationToken.None));
+
+        Assert.Null(await KeptFailureAsync());
+        await using var after = await database.CreateContextAsync();
+        Assert.Null((await after.ApprovedMailboxes.SingleAsync(item => item.Id == mailboxId)).SubscriptionFailedAtUtc);
+    }
+
+    [Fact]
     public async Task SameGenerationRecreationReplacesTheExpectedPriorSubscription()
     {
         await using var database = await CreateInitialSubscriptionDatabaseAsync();

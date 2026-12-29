@@ -555,6 +555,31 @@ public sealed partial class ApprovedMailboxAdministrationWebTests
         Assert.Contains("<td>Receiving</td>", page, StringComparison.Ordinal);
     }
 
+    /// <summary>A first attempt leaves no subscription row, and its failure still shows.</summary>
+    [Fact]
+    public async Task ThePageShowsAFirstSubscriptionFailureAfterNone()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var mailboxId = TestMailboxId.From("instructions");
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var context = scope.ServiceProvider.GetRequiredService<PegasusDbContext>();
+            var mailbox = await context.ApprovedMailboxes.SingleAsync(item => item.Id == mailboxId);
+            mailbox.SubscriptionFailureCode = "graph_subscription_maintenance_failed";
+            await context.SaveChangesAsync();
+        }
+
+        var page = await GetPageAsync(client);
+        var mailboxIdValue = mailboxId.ToString("D");
+        var editing = await OpenMailboxEditAsync(client, mailboxIdValue, MailboxVersion(page, mailboxIdValue), page);
+
+        Assert.Contains(
+            "<dt>Subscription</dt><dd>None. Last failure: Graph subscription maintenance failed.</dd>",
+            BetweenTagsWhitespaceRegex().Replace(editing, "><"),
+            StringComparison.Ordinal);
+    }
+
     /// <summary>Opening Settings loads the selected mailbox without changing it.</summary>
     [Fact]
     public async Task OpeningMailboxSettingsDoesNotMutateTheMailbox()

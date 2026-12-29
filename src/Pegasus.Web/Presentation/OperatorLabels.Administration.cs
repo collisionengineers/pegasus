@@ -624,11 +624,12 @@ public static partial class OperatorLabels
 
         public static string SubscriptionStatus(
             ApprovedMailboxSubscription? subscription,
-            DateTimeOffset nowUtc)
+            DateTimeOffset nowUtc,
+            string? firstFailureCode = null)
         {
             if (subscription is null)
             {
-                return NoSubscription;
+                return $"{NoSubscription}{LastSubscriptionFailure(firstFailureCode)}";
             }
 
             // A row past its expiry is never shown Active, whatever it was last stored as.
@@ -642,11 +643,12 @@ public static partial class OperatorLabels
             var expires = expired
                 ? activeAndExpired ? $"Expired {when}." : $" Expired {when}."
                 : $" Expires {when}.";
-            var failure = subscription.LastMaintenanceFailureCode is { } code
-                ? $" Last failure: {Humanise(code)}."
-                : string.Empty;
+            var failure = LastSubscriptionFailure(subscription.LastMaintenanceFailureCode);
             return $"{state}{expires}{failure}";
         }
+
+        private static string LastSubscriptionFailure(string? code) =>
+            code is null ? string.Empty : $" Last failure: {Humanise(code)}.";
     }
 
     /// <summary>
