@@ -727,10 +727,10 @@ public sealed class MailWorkspaceWebTests
     }
 
     /// <summary>
-    /// Change linked Case (v41 I9, I13) is the existing Unlink and the existing
-    /// Link to Case in one post with one reason: two history entries, each under
-    /// its own edit authority. A Case / PO that names no Case, or a Case a
-    /// colleague is editing, stops it before anything is unlinked.
+    /// Change linked Case (v41 I9, I13) is an unlink and a link in one write
+    /// with one reason: two history entries, each under its own edit authority.
+    /// A Case / PO that names no Case, or a Case a colleague is editing, stops
+    /// it before anything is written.
     /// </summary>
     [Fact]
     public async Task ChangeLinkedCaseUnlinksAndLinksInOnePostWithOneReasonAndTwoHistoryEntries()
@@ -817,6 +817,140 @@ public sealed class MailWorkspaceWebTests
         await using var context = await contextFactory.CreateDbContextAsync();
         Assert.Null((await context.CaseWorkflows.SingleAsync(item => item.CaseId == firstCaseId)).EditLeaseToken);
         Assert.Null((await context.CaseWorkflows.SingleAsync(item => item.CaseId == newCaseId)).EditLeaseToken);
+    }
+
+    /// <summary>
+    /// A Change whose link is refused leaves the message where it was: still on
+    /// the Case its own acceptance created, which is not cancelled, with no
+    /// unlink entry, and with both edit authorities given back.
+    /// </summary>
+    [Fact]
+    public async Task ARefusedChangeOfLinkedCaseLeavesTheMessageOnItsCase()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var (messageId, receiptId, firstCaseId, newCaseId) = await SeedAcceptedAndOtherCaseAsync(baseFactory, "MAIL36002");
+        var linkRefusals = new ReleaseFailureGate();
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<ILinkIntake>();
+                services.AddScoped<ILinkIntake>(services => new RefusedFirstLinkIntake(
+                    ActivatorUtilities.CreateInstance<LinkIntake>(services), linkRefusals));
+            }));
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var stateBefore = await ReadCaseStateAsync(baseFactory.Services, firstCaseId);
+
+        var change = DialogSubmission(
+            await GetHtmlAsync(client, $"/Inbox/{messageId:D}"),
+            "ChangeLinkedCase",
+            "Moved to the right Case.",
+            "MAIL36002");
+        using var refused = await client.PostAsync(change.Action, new FormUrlEncodedContent(change.Fields));
+
+        Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
+        var page = await refused.Content.ReadAsStringAsync();
+        Assert.Contains(
+            "The message or case changed. Reload it, review the current target, and try again.",
+            page,
+            StringComparison.Ordinal);
+        // Still linked, so the redrawn page offers Change again and not Link to Case.
+        _ = AssociationForm(page, "ChangeLinkedCase");
+        Assert.DoesNotContain("id=\"linkCaseDialog\"", page, StringComparison.Ordinal);
+
+        Assert.Equal(stateBefore, await ReadCaseStateAsync(baseFactory.Services, firstCaseId));
+        Assert.Null(await CaseLeaseTokenAsync(baseFactory, firstCaseId));
+        Assert.Null(await CaseLeaseTokenAsync(baseFactory, newCaseId));
+        await using var scope = baseFactory.Services.CreateAsyncScope();
+        await using var context = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        Assert.Equal(
+            firstCaseId,
+            (await context.IntakeManualAssociations.SingleAsync(item => item.IntakeReceiptId == receiptId && item.IsActive)).CaseId);
+        Assert.False(await context.IntakeMutationHistory.AnyAsync(item =>
+            item.IntakeReceiptId == receiptId && item.EventType == "intake_case_link_reversed"));
+        Assert.False(await context.CaseWorkflowEvents.AnyAsync(item =>
+            item.CaseId == firstCaseId && item.EventType == "intake_case_link_reversed"));
+    }
+
+    /// <summary>
+    /// A refused Change gives back both edit authorities. When the new Case's
+    /// cannot be, the form comes back with that claim's key and a fresh one for
+    /// the claim that was given back, so the same confirmation settles it.
+    /// </summary>
+    [Fact]
+    public async Task ARefusedChangeWhoseReleaseFailsKeepsOnlyTheStandingClaimForItsRetry()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var (messageId, receiptId, firstCaseId, newCaseId) = await SeedAcceptedAndOtherCaseAsync(baseFactory, "MAIL37002");
+        var linkRefusals = new ReleaseFailureGate();
+        var releaseFailures = new ReleaseFailureGate();
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<ILeaseCaseForEdit>();
+                services.AddScoped<ILeaseCaseForEdit>(services => new FailOnceReleaseLeases(
+                    services.GetRequiredService<ICaseWorkflowStore>(), releaseFailures));
+                services.RemoveAll<ILinkIntake>();
+                services.AddScoped<ILinkIntake>(services => new RefusedFirstLinkIntake(
+                    ActivatorUtilities.CreateInstance<LinkIntake>(services), linkRefusals));
+            }));
+        using var client = IntakeWebDriver.CreateClient(factory);
+
+        var change = DialogSubmission(
+            await GetHtmlAsync(client, $"/Inbox/{messageId:D}"),
+            "ChangeLinkedCase",
+            "Moved to the right Case.",
+            "MAIL37002");
+        using var refused = await client.PostAsync(change.Action, new FormUrlEncodedContent(change.Fields));
+        Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
+        var retryPage = await refused.Content.ReadAsStringAsync();
+        Assert.Contains("edit authority could not be released", retryPage, StringComparison.Ordinal);
+        Assert.NotNull(await CaseLeaseTokenAsync(baseFactory, newCaseId));
+        Assert.Null(await CaseLeaseTokenAsync(baseFactory, firstCaseId));
+
+        var retry = DialogSubmission(retryPage, "ChangeLinkedCase", "Moved to the right Case.", "MAIL37002");
+        Assert.Equal(change.Fields["operationKey"], retry.Fields["operationKey"]);
+        Assert.Equal(change.Fields["linkLeaseOperationKey"], retry.Fields["linkLeaseOperationKey"]);
+        Assert.NotEqual(change.Fields["leaseOperationKey"], retry.Fields["leaseOperationKey"]);
+        using var settled = await client.PostAsync(retry.Action, new FormUrlEncodedContent(retry.Fields));
+        Assert.Equal(HttpStatusCode.Redirect, settled.StatusCode);
+
+        // The message moved, which cancels the Case its own acceptance created.
+        await using var scope = baseFactory.Services.CreateAsyncScope();
+        await using var context = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        Assert.Equal(
+            newCaseId,
+            (await context.IntakeManualAssociations.SingleAsync(item => item.IntakeReceiptId == receiptId && item.IsActive)).CaseId);
+        Assert.Equal(CaseLifecycleState.SourceEmailUnlinked, await ReadCaseStateAsync(baseFactory.Services, firstCaseId));
+        Assert.Null(await CaseLeaseTokenAsync(baseFactory, firstCaseId));
+        Assert.Null(await CaseLeaseTokenAsync(baseFactory, newCaseId));
+    }
+
+    /// <summary>A message on the Case its own acceptance created, and another Case it could be changed to.</summary>
+    private static async Task<(Guid MessageId, Guid ReceiptId, Guid FirstCaseId, Guid NewCaseId)> SeedAcceptedAndOtherCaseAsync(
+        IntakeWebApplicationFactory factory,
+        string otherReference)
+    {
+        var messageId = Assert.Single(await SeedAcceptedMessagesAsync(
+            factory, FirstMailboxId, FirstMailboxAddress, count: 1));
+        var receiptId = await ReceiptIdAsync(factory, FirstMailboxId, FirstMailboxId + "-0");
+        _ = Assert.Single(await SeedAsync(
+            factory, SecondMailboxId, SecondMailboxAddress, count: 1));
+        await StoreClassificationAsync(factory, SecondMailboxId, SecondMailboxId + "-0");
+        var newCaseId = await ImageIntakeTestData.SeedCaseAsync(
+            factory.Services,
+            await ReceiptIdAsync(factory, SecondMailboxId, SecondMailboxId + "-0"),
+            otherReference,
+            nameof(CaseLifecycleState.Review));
+        await using var scope = factory.Services.CreateAsyncScope();
+        await using var context = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        var firstCaseId = await context.IntakeManualAssociations
+            .Where(item => item.IntakeReceiptId == receiptId && item.IsActive)
+            .Select(item => item.CaseId)
+            .SingleAsync();
+        return (messageId, receiptId, firstCaseId, newCaseId);
     }
 
     /// <summary>
@@ -922,8 +1056,7 @@ public sealed class MailWorkspaceWebTests
             new(unlink.Fields)
             {
                 ["caseReference"] = "MAIL35002",
-                ["linkLeaseOperationKey"] = Guid.NewGuid().ToString("N"),
-                ["linkOperationKey"] = Guid.NewGuid().ToString("D")
+                ["linkLeaseOperationKey"] = Guid.NewGuid().ToString("N")
             });
         using (var refused = await client.PostAsync(change.Action, new FormUrlEncodedContent(change.Fields)))
         {
@@ -4058,6 +4191,23 @@ public sealed class MailWorkspaceWebTests
                 : inner.ExecuteAsync(request, cancellationToken);
     }
 
+    /// <summary>The real commands, the first of them under an edit authority the new Case's store refuses.</summary>
+    private sealed class RefusedFirstLinkIntake(ILinkIntake inner, ReleaseFailureGate gate) : ILinkIntake
+    {
+        private static readonly string RefusedToken = new('0', 32);
+
+        public Task ExecuteGroupAsync(LinkIntakeGroupRequest request, CancellationToken cancellationToken = default) =>
+            inner.ExecuteGroupAsync(request, cancellationToken);
+
+        public Task ExecuteAsync(LinkIntakeRequest request, CancellationToken cancellationToken = default) =>
+            inner.ExecuteAsync(
+                gate.FailThisAttempt() ? request with { EditLeaseToken = RefusedToken } : request, cancellationToken);
+
+        public Task ChangeAsync(ChangeIntakeLinkRequest request, CancellationToken cancellationToken = default) =>
+            inner.ChangeAsync(
+                gate.FailThisAttempt() ? request with { EditLeaseToken = RefusedToken } : request, cancellationToken);
+    }
+
     /// <summary>The real lease port, whose first release times out.</summary>
     private sealed class FailOnceReleaseLeases(
         ILeaseCaseForEdit leases,
@@ -4655,7 +4805,8 @@ public sealed class MailWorkspaceWebTests
             ActionActor actor,
             string reason,
             DateTimeOffset correctedAtUtc,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            CorrectMailClassificationRequest? keyed = null)
         {
             CorrectionCalls++;
             throw new InvalidOperationException(

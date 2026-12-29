@@ -86,8 +86,8 @@ public static class ImageIntakeLifecycleRules
 
     /// <summary>
     /// Recording, replacing or clearing the known principal is casework, not a
-    /// lifecycle transition, so it takes no operation key and no reason. A
-    /// null principal is the `Not known` state and is accepted; only an empty
+    /// lifecycle transition, so it takes no reason and needs no operation key.
+    /// A null principal is the `Not known` state and is accepted; only an empty
     /// identifier is rejected. Staff and the Automation hold the record's edit
     /// lease; the system worker is the pairing recording the Principal of the
     /// chat the photographs came from, and holds none.
@@ -106,6 +106,7 @@ public static class ImageIntakeLifecycleRules
             throw new ArgumentException("A principal identifier cannot be empty.", nameof(request));
         }
 
+        ValidateOptionalOperation(request.OperationKey);
         ArgumentOutOfRangeException.ThrowIfNegative(request.ExpectedVersion);
     }
 
@@ -121,6 +122,7 @@ public static class ImageIntakeLifecycleRules
         StaffAuthorization.Require(request.Actor, StaffAccessRight.PerformCasework);
         RequireId(request.ImageIntakeId, nameof(request.ImageIntakeId));
         ValidateNormalizedRegistration(request.NormalizedVehicleRegistration);
+        ValidateOptionalOperation(request.OperationKey);
         ArgumentOutOfRangeException.ThrowIfNegative(request.ExpectedVersion);
     }
 
@@ -434,6 +436,14 @@ public static class ImageIntakeLifecycleRules
 
     private static void ValidateOperation(string operationKey) =>
         RequireText(operationKey, "An operation key is required.", 100, nameof(operationKey));
+
+    private static void ValidateOptionalOperation(string? operationKey)
+    {
+        if (operationKey is not null)
+        {
+            ValidateOperation(operationKey);
+        }
+    }
 
     private static void RequireText(string value, string message, int maximumLength, string parameterName)
     {

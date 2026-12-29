@@ -448,6 +448,90 @@ public sealed class AutomationFileContentBatchTests
         Assert.True(Charged(delivery) <= inlineLimit);
     }
 
+    /// <summary>The single download charges a photograph as the batch does: base64 growth and caption included.</summary>
+    [Fact]
+    public async Task ASinglePhotographIsChargedWithItsCaptionAndBase64Growth()
+    {
+        const int inlineLimit = 10_000;
+        var photo = Binary("photo.jpg", "image/jpeg", 50_000);
+        var renderer = new Renderer().RendersToTheBound("photo.jpg");
+
+        var delivery = await SingleAsync(renderer, new Extractor(), photo, inlineLimit);
+
+        Assert.True(delivery.ContentIncluded);
+        Assert.Equal(Bound(inlineLimit, CaptionBytes(delivery)), Assert.Single(renderer.Calls).MaximumBytes);
+        Assert.True(Charged(delivery) <= inlineLimit);
+
+        // 9,000 bytes are within the limit, and 12,000 once encoded are not.
+        var crossing = await SingleAsync(new Renderer().Renders("photo.jpg", 9_000), new Extractor(), photo, inlineLimit);
+
+        Assert.False(crossing.ContentIncluded);
+        Assert.Equal("The image could not be rendered within 10000 bytes; fetch contentUrl with this bearer token.", crossing.Notice);
+    }
+
+    [Fact]
+    public async Task ASingleTextFileIsChargedWithItsSummaryInUtf8Bytes()
+    {
+        var note = Text("note.txt", "Excess £250 agreed – café car park");
+        var limit = Charged(await SingleAsync(new Renderer(), new Extractor(), note, 100_000));
+
+        var exact = await SingleAsync(new Renderer(), new Extractor(), note, limit);
+        Assert.True(exact.ContentIncluded);
+        Assert.Equal(limit, Charged(exact));
+
+        var oneShort = await SingleAsync(new Renderer(), new Extractor(), note, limit - 1);
+        Assert.False(oneShort.ContentIncluded);
+        AssertWholeLine(oneShort, note.Item);
+    }
+
+    /// <summary>
+    /// Page text, a PDF's or a Word rendering's, is charged in UTF-8 bytes with
+    /// its header, headings and notice. The pages that fit whole are returned,
+    /// and a first page that does not fit is left out, never cut.
+    /// </summary>
+    [Fact]
+    public async Task SinglePageTextStopsAtTheLastPageThatFitsWhole()
+    {
+        string[] pages = [new string('é', 200), new string('b', 200), new string('c', 200)];
+        var pdf = Binary("report.pdf", "application/pdf", 5_000);
+        var limit = Charged(await SingleAsync(new Renderer(), Reader(), pdf, 100_000));
+
+        var exact = await SingleAsync(new Renderer(), Reader(), pdf, limit);
+        Assert.Null(exact.Notice);
+        Assert.Equal(4, exact.Blocks.Count);
+
+        var cut = await SingleAsync(new Renderer(), Reader(), pdf, limit - 1);
+        Assert.True(cut.ContentIncluded);
+        Assert.Equal(
+            $"Only 2 of 3 pages fit the inline limit of {limit - 1} bytes; raise maxInlineBytes or fetch contentUrl.",
+            cut.Notice);
+        Assert.Equal(cut.Notice, TextOf(cut.Blocks[^1]));
+        Assert.Equal("Page 2 of 3:\n" + pages[1], TextOf(cut.Blocks[^2]));
+        Assert.True(Charged(cut) < limit);
+
+        // The first page is 200 characters, inside the limit, but 400 bytes.
+        const string none = "Only 0 of 3 pages fit the inline limit of 300 bytes; raise maxInlineBytes or fetch contentUrl.";
+        var withheld = await SingleAsync(new Renderer(), Reader(), pdf, 300);
+        Assert.False(withheld.ContentIncluded);
+        Assert.Equal(none, withheld.Notice);
+        AssertWholeLine(withheld, pdf.Item);
+
+        var word = await AutomationFileContent.DeliverWordRenderingAsync(
+            Reader(),
+            "report.docx",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            4_000,
+            "abc123",
+            pdf.Content,
+            300,
+            "/automation/documents/report",
+            CancellationToken.None);
+        Assert.False(word.ContentIncluded);
+        Assert.Equal(none, word.Notice);
+
+        Extractor Reader() => new Extractor().Reads("report.pdf", pages);
+    }
+
     [Fact]
     public async Task ContentBlocksFollowRequestOrder()
     {
@@ -582,6 +666,19 @@ public sealed class AutomationFileContentBatchTests
             CancellationToken.None);
         return (deliveries, fetch);
     }
+
+    private static Task<AutomationFileDelivery> SingleAsync(Renderer renderer, Extractor extractor, Doc doc, int inlineLimit) =>
+        AutomationFileContent.DeliverAsync(
+            renderer,
+            extractor,
+            doc.Item.FileName,
+            doc.Item.MediaType,
+            doc.Item.ContentLength,
+            doc.Item.Sha256,
+            doc.Content,
+            inlineLimit,
+            doc.Item.ContentUrl,
+            CancellationToken.None);
 
     /// <summary>What a delivery puts in <c>content</c>: UTF-8 text and base64 image data.</summary>
     private static int Charged(AutomationFileDelivery delivery) =>

@@ -1097,7 +1097,8 @@ public sealed class RetainedMailTests
             ActionActor actor,
             string reason,
             DateTimeOffset correctedAtUtc,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            CorrectMailClassificationRequest? keyed = null)
         {
             AppendCount++;
             var packed = MailClassificationActor.Format(actor);

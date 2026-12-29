@@ -1,5 +1,7 @@
 using System.ComponentModel;
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text.Json;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
 using Pegasus.Core;
@@ -109,7 +111,8 @@ internal sealed record EstimateSaveToolResult(
     Guid CaseId,
     long CaseVersion,
     EstimateToolItem Estimate,
-    string OperationKey);
+    string OperationKey,
+    bool IsReplay);
 
 internal sealed record EstimateSnapshotToolItem(
     Guid SnapshotId,
@@ -295,7 +298,7 @@ internal sealed class AssessmentMcpTools(
     public async Task<EstimateSaveToolResult> SaveEstimateAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
-        [Description("Caller idempotency key prefixed 'mcp:'; replaying the same key returns the same result.")] string operationKey,
+        [Description("Caller idempotency key prefixed 'mcp:'; repeating the same call with the same key returns the estimate as it stands, with isReplay true, and the key with other details is refused.")] string operationKey,
         [Description("Why the estimate is being recorded (case history reason, at most 500 characters).")] string reason,
         [Description("Estimate name shown on its tab (at most 100 characters).")] string name,
         [Description("The ordered estimate lines; the whole collection is replaced.")] IReadOnlyList<EstimateLineToolInput> lines,
@@ -333,7 +336,34 @@ internal sealed class AssessmentMcpTools(
                     throw new McpException("Dismiss cannot be combined with ofSnapshotId.");
                 if (supplementary is { Dismiss: false, OfSnapshotId: null })
                     throw new McpException("A supplementary change needs ofSnapshotId.");
-                var saved = await leases.RunCaseAsync(
+                // The save is built below from the estimate as it stands, which the first call
+                // changed, so a repeat is known by what the caller sent and answered before the
+                // version and the lease are looked at.
+                var callerRequestHash = Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(new
+                {
+                    ActorKind = context.Actor.Kind.ToString(),
+                    context.Actor.SubjectId,
+                    expectedVersion,
+                    reason,
+                    name,
+                    lines,
+                    estimateId,
+                    aiJobId,
+                    labourRate,
+                    rateCardId,
+                    rateCardVersion,
+                    otherCosts,
+                    vatPercent,
+                    repairerVatStatus,
+                    vatCategories,
+                    discounts,
+                    regionalUplift,
+                    supplementary,
+                    work
+                })));
+                var replayed = await saveEstimate.FindReplayAsync(
+                    caseId, normalizedKey, callerRequestHash, cancellationToken);
+                var saved = replayed ?? await leases.RunCaseAsync(
                     caseId,
                     expectedVersion,
                     editLeaseToken,
@@ -390,6 +420,7 @@ internal sealed class AssessmentMcpTools(
                                 SelectedRateCardId = rateCardId,
                                 SelectedRateCardVersion = rateCardVersion,
                                 Supplementary = supplement,
+                                CallerRequestHash = callerRequestHash,
                             },
                             cancellationToken);
                     },
@@ -400,7 +431,8 @@ internal sealed class AssessmentMcpTools(
                     caseId,
                     workflow.Version,
                     MapEstimate(saved),
-                    normalizedKey);
+                    normalizedKey,
+                    IsReplay: replayed is not null);
             },
             cancellationToken);
     }

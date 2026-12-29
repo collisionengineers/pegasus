@@ -731,7 +731,35 @@ public sealed class AutomationIntakeRecordIngressTests
             operationKey = "mcp:correct-principal"
         })))
         {
-            Assert.Equal(version + 1, (await ReadStructuredContentAsync(response)).GetProperty("version").GetInt64());
+            var detail = await ReadStructuredContentAsync(response);
+            Assert.Equal(version + 1, detail.GetProperty("version").GetInt64());
+            Assert.False(detail.GetProperty("isReplay").GetBoolean());
+        }
+
+        // The same key repeating the Principal answers the record as it stands;
+        // clearing the Principal under that key is another request.
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(16, "pegasus_image_intake_action", new
+        {
+            imageIntakeId,
+            action = "set_principal",
+            expectedVersion = version,
+            principalId,
+            operationKey = "mcp:correct-principal"
+        })))
+        {
+            var detail = await ReadStructuredContentAsync(response);
+            Assert.True(detail.GetProperty("isReplay").GetBoolean());
+            Assert.Equal(version + 1, detail.GetProperty("version").GetInt64());
+        }
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(17, "pegasus_image_intake_action", new
+        {
+            imageIntakeId,
+            action = "set_principal",
+            expectedVersion = version,
+            operationKey = "mcp:correct-principal"
+        })))
+        {
+            Assert.Contains("with different inputs", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
         }
 
         using (var refused = await PostMcpAsync(client, token, ToolCallPayload(6, "pegasus_image_intake_action", new
@@ -798,12 +826,10 @@ public sealed class AutomationIntakeRecordIngressTests
             Assert.Equal("Automation", correction.GetProperty("image").GetProperty("actor").GetString());
         }
 
-        // Core's correction keeps no operation key (EfImageIntakeStore.CorrectRegistrationAsync):
-        // an exact retry at the version first read is refused as stale, not answered
-        // again, and under a lease still held the same key with another plate and the
-        // next version records a second correction. Both stand as they are until the
-        // replay contract for corrections is settled.
-        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(10, "pegasus_image_intake_action", new
+        // An exact retry at the version first read answers the record as it stands,
+        // and the same key with another registration is refused, the lease still held
+        // or not.
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(10, "pegasus_image_intake_action", new
         {
             imageIntakeId,
             action = "correct_registration",
@@ -813,10 +839,13 @@ public sealed class AutomationIntakeRecordIngressTests
             operationKey = "mcp:correct-registration"
         })))
         {
-            Assert.Contains("not expected version", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+            var detail = await ReadStructuredContentAsync(response);
+            Assert.True(detail.GetProperty("isReplay").GetBoolean());
+            Assert.Equal("AB12CDE", detail.GetProperty("registration").GetString());
+            Assert.Equal(correctedVersion, detail.GetProperty("version").GetInt64());
         }
 
-        using (var response = await PostMcpAsync(client, token, ToolCallPayload(11, "pegasus_image_intake_action", new
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(11, "pegasus_image_intake_action", new
         {
             imageIntakeId,
             action = "correct_registration",
@@ -824,6 +853,19 @@ public sealed class AutomationIntakeRecordIngressTests
             vehicleRegistration = "cd34 efg",
             editLeaseToken = leaseToken,
             operationKey = "mcp:correct-registration"
+        })))
+        {
+            Assert.Contains("with different inputs", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+        }
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(18, "pegasus_image_intake_action", new
+        {
+            imageIntakeId,
+            action = "correct_registration",
+            expectedVersion = correctedVersion,
+            vehicleRegistration = "cd34 efg",
+            editLeaseToken = leaseToken,
+            operationKey = "mcp:correct-registration-again"
         })))
         {
             var detail = await ReadStructuredContentAsync(response);
@@ -859,6 +901,19 @@ public sealed class AutomationIntakeRecordIngressTests
             Assert.Equal("CD34EFG", detail.GetProperty("registration").GetString());
         }
 
+        // A correction that changed nothing keeps its key too.
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(19, "pegasus_image_intake_action", new
+        {
+            imageIntakeId,
+            action = "correct_registration",
+            expectedVersion = currentVersion,
+            vehicleRegistration = "EF56 GHI",
+            operationKey = "mcp:correct-same"
+        })))
+        {
+            Assert.Contains("with different inputs", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+        }
+
         using (var closed = await PostMcpAsync(client, token, ToolCallPayload(14, "pegasus_image_intake_action", new
         {
             imageIntakeId,
@@ -868,7 +923,44 @@ public sealed class AutomationIntakeRecordIngressTests
             operationKey = "mcp:correct-close"
         })))
         {
-            _ = await ReadStructuredContentAsync(closed);
+            Assert.False((await ReadStructuredContentAsync(closed)).GetProperty("isReplay").GetBoolean());
+        }
+
+        // The repeated close answers the closed record; another reason or version is another request.
+        using (var repeated = await PostMcpAsync(client, token, ToolCallPayload(20, "pegasus_image_intake_action", new
+        {
+            imageIntakeId,
+            action = "close",
+            expectedVersion = currentVersion,
+            reason = "The images belong to no instruction.",
+            operationKey = "mcp:correct-close"
+        })))
+        {
+            var detail = await ReadStructuredContentAsync(repeated);
+            Assert.True(detail.GetProperty("isReplay").GetBoolean());
+            Assert.Equal(currentVersion + 1, detail.GetProperty("version").GetInt64());
+        }
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(21, "pegasus_image_intake_action", new
+        {
+            imageIntakeId,
+            action = "close",
+            expectedVersion = currentVersion,
+            reason = "Another reason.",
+            operationKey = "mcp:correct-close"
+        })))
+        {
+            Assert.Contains("with different inputs", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
+        }
+        using (var refused = await PostMcpAsync(client, token, ToolCallPayload(22, "pegasus_image_intake_action", new
+        {
+            imageIntakeId,
+            action = "close",
+            expectedVersion = currentVersion + 1,
+            reason = "The images belong to no instruction.",
+            operationKey = "mcp:correct-close"
+        })))
+        {
+            Assert.Contains("with different inputs", await ReadErrorTextAsync(refused), StringComparison.Ordinal);
         }
 
         using (var refused = await PostMcpAsync(client, token, ToolCallPayload(15, "pegasus_image_intake_action", new

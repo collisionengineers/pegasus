@@ -251,7 +251,7 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
         };
       }
       if (name === "pegasus_whatsapp_media_download") {
-        const notice = "Only 1 of 2 pages fit the inline limit of 102400 characters; raise maxInlineBytes.";
+        const notice = "Only 1 of 2 pages fit the inline limit of 102400 bytes; raise maxInlineBytes.";
         return {
           structuredContent: {
             messageId: msgPdf,

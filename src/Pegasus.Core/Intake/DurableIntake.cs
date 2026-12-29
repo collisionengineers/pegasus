@@ -2234,6 +2234,46 @@ public sealed class LinkIntake(
         return await store.IsLinkRecordedAsync(request, cancellationToken);
     }
 
+    public async Task ChangeAsync(
+        ChangeIntakeLinkRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        RequireChange(request);
+        IntakeCommandValidation.RequireCase(
+            request.CaseId,
+            request.ExpectedCaseVersion,
+            request.EditLeaseToken);
+        IntakeCommandValidation.RequireLease(
+            request.ExpectedLinkedCaseVersion,
+            request.LinkedCaseEditLeaseToken);
+        await IntakeCommandValidation.RequireSortableAsync(
+            receiptQueries, request.ReceiptId, request.Actor, cancellationToken);
+        await RequireMaterialFreeAsync([request.ReceiptId], request.Actor, cancellationToken);
+        await store.ChangeLinkAsync(request, timeProvider.GetUtcNow(), cancellationToken);
+        await NotifyAndPairAsync(request.CaseId, request.ReceiptId, request.Actor, cancellationToken);
+        await ResolveUnidentifiedAsync(request.ReceiptId, cancellationToken);
+        await HandFilingToWorkerAsync(request.ReceiptId, cancellationToken);
+    }
+
+    public async Task<bool> IsChangeRecordedAsync(
+        ChangeIntakeLinkRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        RequireChange(request);
+        return await store.IsLinkChangeRecordedAsync(request, cancellationToken);
+    }
+
+    // A change unlinks, so it needs the reason an unlink does.
+    private static void RequireChange(ChangeIntakeLinkRequest request) =>
+        IntakeCommandValidation.RequireStaffMutation(
+            request.ReceiptId,
+            request.ExpectedIntakeVersion,
+            request.Actor,
+            request.OperationKey,
+            request.Reason);
+
     public async Task ExecuteGroupAsync(
         LinkIntakeGroupRequest request,
         CancellationToken cancellationToken = default)
@@ -2367,6 +2407,20 @@ public sealed class ReverseIntakeLink(
             receiptQueries, request.ReceiptId, request.Actor, cancellationToken);
         await store.ReverseLinkAsync(request, timeProvider.GetUtcNow(), cancellationToken);
     }
+
+    public async Task<bool> IsRecordedAsync(
+        ReverseIntakeLinkRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        IntakeCommandValidation.RequireStaffMutation(
+            request.ReceiptId,
+            request.ExpectedIntakeVersion,
+            request.Actor,
+            request.OperationKey,
+            request.Reason);
+        return await store.IsLinkReversalRecordedAsync(request, cancellationToken);
+    }
 }
 
 internal static class IntakeCommandValidation
@@ -2460,6 +2514,11 @@ internal static class IntakeCommandValidation
         {
             throw new ArgumentException("A case identifier is required.", nameof(caseId));
         }
+        RequireLease(expectedVersion, editLeaseToken);
+    }
+
+    public static void RequireLease(long expectedVersion, string editLeaseToken)
+    {
         ArgumentOutOfRangeException.ThrowIfNegative(expectedVersion);
         ArgumentException.ThrowIfNullOrWhiteSpace(editLeaseToken);
         if (editLeaseToken.Length > CaseEditAuthority.LeaseTokenLength)

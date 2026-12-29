@@ -289,15 +289,16 @@ public sealed class AutomationEstimatePreviewIngressTests
             using var refusal = await ReadJsonRpcAsync(response);
             Assert.Contains("existing supplementary snapshot identifier", refusal.RootElement.ToString(), StringComparison.Ordinal);
         }
-        using (var response = await PostMcpAsync(client, token, ToolCallPayload(20, "pegasus_estimate_save", new
+        object SupplementarySave(string reasonCode) => new
         {
             caseId, expectedVersion = version, editLeaseToken = lease.LeaseToken, estimateId,
             operationKey = "mcp:estimate-preview:supplementary", reason = "Edit the estimate.", name = "Draft",
             rateCardId = cardId, rateCardVersion = cardVersion, regionalUplift = true,
             lines = new object[] { new { type = "new_part", description = "Door", price = 900m, quantity = 1 },
                 new { type = "repair", description = "Repair wing", workUnits = 2m } },
-            supplementary = new { ofSnapshotId = beforeScaling, reason = "dismantle", explainOnReport = true }
-        })))
+            supplementary = new { ofSnapshotId = beforeScaling, reason = reasonCode, explainOnReport = true }
+        };
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(20, "pegasus_estimate_save", SupplementarySave("dismantle"))))
         {
             var estimate = (await ReadStructuredContentAsync(response)).GetProperty("estimate");
             Assert.Equal(cardRate, estimate.GetProperty("baseLabourRate").GetDecimal());
@@ -310,6 +311,21 @@ public sealed class AutomationEstimatePreviewIngressTests
             var expectedGross = expectedNet + decimal.Round(expectedNet * 0.2m, 2, MidpointRounding.AwayFromZero);
             Assert.Contains(RepairSpecificationWording.Money(expectedGross), supplementary.GetProperty("statement").GetString());
         }
+        // The save is priced and its statement composed from the estimate as it was,
+        // so the repeat is known by what the caller sent.
+        var savedVersion = await GetWorkflowVersionAsync(mcpFactory, caseId);
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(28, "pegasus_estimate_save", SupplementarySave("dismantle"))))
+        {
+            var repeated = await ReadStructuredContentAsync(response);
+            Assert.True(repeated.GetProperty("isReplay").GetBoolean());
+            Assert.Equal(savedVersion, repeated.GetProperty("caseVersion").GetInt64());
+            Assert.Equal("dismantle", repeated.GetProperty("estimate").GetProperty("supplementary").GetProperty("reason").GetString());
+        }
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(29, "pegasus_estimate_save", SupplementarySave("inspect"))))
+        {
+            Assert.Contains("with different inputs", await ReadErrorTextAsync(response), StringComparison.Ordinal);
+        }
+        Assert.Equal(savedVersion, await GetWorkflowVersionAsync(mcpFactory, caseId));
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(27, "pegasus_estimate_preview", new
         {
             caseId, action = "scale", fromVersion = new { estimateId }, targetPercentOfValue = 5000m,
@@ -353,6 +369,87 @@ public sealed class AutomationEstimatePreviewIngressTests
             Assert.Equal(90m, estimate.GetProperty("effectiveLabourRate").GetDecimal());
             Assert.False(estimate.GetProperty("regionalUplift").GetBoolean());
         }
+    }
+
+    /// <summary>
+    /// A save priced from a labour-rate card, with no lease of its own, repeated
+    /// after the estimate has been edited: it answers the estimate as it stands,
+    /// makes no second estimate, and the key with other details is refused.
+    /// </summary>
+    [Fact]
+    public async Task ARepeatedSaveWithARateCardAnswersTheEstimateAsItStands()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        Guid cardId;
+        long cardVersion;
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(40, "pegasus_estimate_list", new { caseId })))
+        {
+            var card = (await ReadStructuredContentAsync(response)).GetProperty("rateCards").EnumerateArray().First();
+            cardId = card.GetProperty("id").GetGuid();
+            cardVersion = card.GetProperty("version").GetInt64();
+        }
+
+        var expectedVersion = await GetWorkflowVersionAsync(mcpFactory, caseId);
+        object Create(decimal workUnits) => new
+        {
+            caseId, expectedVersion, operationKey = "mcp:estimate-repeat:create", reason = "Draft an estimate.", name = "Draft",
+            rateCardId = cardId, rateCardVersion = cardVersion,
+            lines = new[] { new { type = "repair", description = "Repair wing", workUnits } }
+        };
+        Guid estimateId;
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(41, "pegasus_estimate_save", Create(2m))))
+        {
+            var created = await ReadStructuredContentAsync(response);
+            Assert.False(created.GetProperty("isReplay").GetBoolean());
+            estimateId = created.GetProperty("estimate").GetProperty("estimateId").GetGuid();
+        }
+
+        long editedVersion;
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(42, "pegasus_estimate_save", new
+        {
+            caseId, expectedVersion = await GetWorkflowVersionAsync(mcpFactory, caseId), estimateId,
+            operationKey = "mcp:estimate-repeat:edit", reason = "Rename the estimate.", name = "Renamed",
+            lines = new[] { new { type = "repair", description = "Repair wing", workUnits = 3m } }
+        })))
+        {
+            editedVersion = (await ReadStructuredContentAsync(response)).GetProperty("caseVersion").GetInt64();
+        }
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(43, "pegasus_estimate_save", Create(2m))))
+        {
+            var repeated = await ReadStructuredContentAsync(response);
+            Assert.True(repeated.GetProperty("isReplay").GetBoolean());
+            Assert.Equal(estimateId, repeated.GetProperty("estimate").GetProperty("estimateId").GetGuid());
+            Assert.Equal("Renamed", repeated.GetProperty("estimate").GetProperty("name").GetString());
+        }
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(44, "pegasus_estimate_save", Create(4m))))
+        {
+            Assert.Contains("with different inputs", await ReadErrorTextAsync(response), StringComparison.Ordinal);
+        }
+        Assert.Equal(editedVersion, await GetWorkflowVersionAsync(mcpFactory, caseId));
+        Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseRepairSpecifications WHERE WorkId = '{caseId:D}'"));
+
+        // Once the estimate is discarded the repeat has nothing to answer with, and makes nothing.
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(45, "pegasus_estimate_act", new
+        {
+            caseId, expectedVersion = editedVersion, estimateId, action = "discard",
+            operationKey = "mcp:estimate-repeat:discard", reason = "Not needed."
+        })))
+        {
+            _ = await ReadStructuredContentAsync(response);
+        }
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(46, "pegasus_estimate_save", Create(2m))))
+        {
+            Assert.Contains(
+                "The estimate was not found on this case.", await ReadErrorTextAsync(response), StringComparison.Ordinal);
+        }
+        Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseRepairSpecifications WHERE WorkId = '{caseId:D}'"));
     }
 
     private static void AssertTextMatchesStructured(JsonElement content, JsonElement structured)

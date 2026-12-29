@@ -6,8 +6,10 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web.Presentation;
 using Pegasus.Web.Mcp;
@@ -467,6 +469,138 @@ public sealed class AutomationMailIngressTests
         }
     }
 
+    /// <summary>
+    /// Two identical corrections at once: the second looked its key up before the
+    /// first was recorded, so it is refused for the version, and the key looked up
+    /// again answers it as the repeat it is.
+    /// </summary>
+    [Fact]
+    public async Task ACorrectionThatLosesToItsOwnRepeatAnswersAsAReplay()
+    {
+        var lookups = new KeyLookupGate();
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory).WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<IRetainedMailClassificationStore>();
+                services.AddScoped<IRetainedMailClassificationStore>(provider => new MissedLookupClassificationStore(
+                    provider.GetRequiredService<EfRetainedMailboxMessageStore>(), lookups));
+            }));
+        var ids = await SeedRetainedAsync(mcpFactory, count: 2);
+        await SeedClassificationAsync(mcpFactory, $"{MailboxId}-1");
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+
+        Assert.False((await CorrectAsync(1)).GetProperty("isReplay").GetBoolean());
+        lookups.MissNext = true;
+        var second = await CorrectAsync(2);
+
+        Assert.False(lookups.MissNext);
+        Assert.True(second.GetProperty("isReplay").GetBoolean());
+        Assert.Equal(2, second.GetProperty("version").GetInt32());
+        Assert.Single(second.GetProperty("history").EnumerateArray());
+
+        async Task<JsonElement> CorrectAsync(int rpcId)
+        {
+            using var response = await PostMcpAsync(
+                client, token, ToolCallPayload(rpcId, "pegasus_mail_correct_classification", new
+                {
+                    messageId = ids[0],
+                    expectedClassificationVersion = 1,
+                    classificationKey = "cancellation",
+                    reason = "The message is a cancellation.",
+                    operationKey = "mcp:mail-correct-twice"
+                }));
+            return await ReadStructuredContentAsync(response);
+        }
+    }
+
+    /// <summary>
+    /// One key recorded on two messages, as two corrections at the same moment can
+    /// leave it, is refused as a key used for another act.
+    /// </summary>
+    [Fact]
+    public async Task AKeyRecordedOnTwoMessagesIsRefused()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var ids = await SeedRetainedAsync(mcpFactory, count: 2);
+        await SeedClassificationAsync(mcpFactory, $"{MailboxId}-1");
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        const string operationKey = "mcp:mail-correct-shared";
+        var arguments = new
+        {
+            messageId = ids[0],
+            expectedClassificationVersion = 1,
+            classificationKey = "cancellation",
+            reason = "The message is a cancellation.",
+            operationKey
+        };
+        using (var response = await PostMcpAsync(
+            client, token, ToolCallPayload(1, "pegasus_mail_correct_classification", arguments)))
+        {
+            Assert.False((await ReadStructuredContentAsync(response)).GetProperty("isReplay").GetBoolean());
+        }
+
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        await using (var context = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
+        {
+            var entry = await context.ActionHistory.AsNoTracking().SingleAsync(
+                item => item.EventKind == "retained_mail_classification_corrected" && item.CorrelationId == operationKey);
+            entry.Id = Guid.NewGuid();
+            entry.AggregateId = ids[1].ToString("D");
+            context.ActionHistory.Add(entry);
+            await context.SaveChangesAsync();
+        }
+
+        using var refused = await PostMcpAsync(
+            client, token, ToolCallPayload(2, "pegasus_mail_correct_classification", arguments));
+        Assert.Contains(
+            "The operation key was already used for a different act on a message.",
+            await ReadErrorTextAsync(refused),
+            StringComparison.Ordinal);
+    }
+
+    private sealed class KeyLookupGate
+    {
+        public bool MissNext { get; set; }
+    }
+
+    /// <summary>The real store, whose next key lookup answers as it would have before the key was recorded.</summary>
+    private sealed class MissedLookupClassificationStore(
+        IRetainedMailClassificationStore inner, KeyLookupGate gate) : IRetainedMailClassificationStore
+    {
+        public Task<MailClassificationDossier?> GetClassificationAsync(Guid messageId, CancellationToken cancellationToken) =>
+            inner.GetClassificationAsync(messageId, cancellationToken);
+
+        public Task<MailClassificationCorrectionResult> AppendCorrectionAsync(
+            Guid messageId,
+            int expectedVersion,
+            MailClassificationResult before,
+            MailClassificationResult after,
+            ActionActor actor,
+            string reason,
+            DateTimeOffset correctedAtUtc,
+            CancellationToken cancellationToken,
+            CorrectMailClassificationRequest? keyed = null) =>
+            inner.AppendCorrectionAsync(
+                messageId, expectedVersion, before, after, actor, reason, correctedAtUtc, cancellationToken, keyed);
+
+        public Task<bool> IsCorrectionRecordedAsync(
+            ActionActor actor, CorrectMailClassificationRequest request, CancellationToken cancellationToken)
+        {
+            if (!gate.MissNext)
+            {
+                return inner.IsCorrectionRecordedAsync(actor, request, cancellationToken);
+            }
+
+            gate.MissNext = false;
+            return Task.FromResult(false);
+        }
+    }
+
     [Fact]
     public async Task ClassificationCorrectionIsVersionedReplaySafeAndAttributed()
     {
@@ -508,6 +642,49 @@ public sealed class AutomationMailIngressTests
             Assert.Equal(
                 "new-instruction",
                 history[0].GetProperty("before").GetProperty("category").GetString());
+        }
+
+        // The same key repeating the correction answers the classification as it
+        // stands, though its version has moved on; with another reason it is refused.
+        using (var repeated = await PostMcpAsync(
+            client,
+            token,
+            ToolCallPayload(
+                17,
+                "pegasus_mail_correct_classification",
+                new
+                {
+                    messageId = ids[0],
+                    expectedClassificationVersion = 1,
+                    classificationKey = "cancellation",
+                    reason = "The message is a cancellation, not a new instruction.",
+                    operationKey
+                })))
+        {
+            var structured = await ReadStructuredContentAsync(repeated);
+            Assert.True(structured.GetProperty("isReplay").GetBoolean());
+            Assert.Equal(2, structured.GetProperty("version").GetInt32());
+            Assert.Single(structured.GetProperty("history").EnumerateArray());
+        }
+        using (var changed = await PostMcpAsync(
+            client,
+            token,
+            ToolCallPayload(
+                18,
+                "pegasus_mail_correct_classification",
+                new
+                {
+                    messageId = ids[0],
+                    expectedClassificationVersion = 1,
+                    classificationKey = "cancellation",
+                    reason = "Another reason.",
+                    operationKey
+                })))
+        {
+            Assert.Contains(
+                "The operation key was already used for a different act on a message.",
+                await ReadErrorTextAsync(changed),
+                StringComparison.Ordinal);
         }
 
         // A stale expected version is refused with the reload guidance, and
@@ -603,7 +780,7 @@ public sealed class AutomationMailIngressTests
                 StringComparison.OrdinalIgnoreCase);
         }
 
-        Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
+        Assert.Equal(2, await (await factory.DatabaseAsync).ScalarAsync<int>(
             $"""
             SELECT COUNT(*) FROM ActionHistory
             WHERE ActorKind = N'Automation'
@@ -612,7 +789,7 @@ public sealed class AutomationMailIngressTests
               AND CorrelationId = N'{operationKey}'
               AND ActorSubjectId = N'pegasus-automation'
             """));
-        Assert.Equal(3, await (await factory.DatabaseAsync).ScalarAsync<int>(
+        Assert.Equal(4, await (await factory.DatabaseAsync).ScalarAsync<int>(
             """
             SELECT COUNT(*) FROM ActionHistory
             WHERE ActorKind = N'Automation'
@@ -892,6 +1069,158 @@ public sealed class AutomationMailIngressTests
             Assert.False(structured.GetProperty("canChangeLinkedCase").GetBoolean());
         }
         Assert.Null(await ActiveCaseIdAsync(mcpFactory, receiptId));
+    }
+
+    /// <summary>
+    /// A link, a change of linked Case and an unlink repeated under their own
+    /// keys answer the message as it stands, although each moved the versions it
+    /// was sent with; the same key with other details is refused, and nothing is
+    /// recorded twice.
+    /// </summary>
+    [Fact]
+    public async Task ARepeatedLinkChangeOrUnlinkAnswersTheMessageAsItStands()
+    {
+        const string usedSentence = "The operation key was already used with different details.";
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var (messageId, receiptId, firstCaseId, secondCaseId) = await SeedTwoCasesAsync(mcpFactory, "MAIL43001", "MAIL43002");
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var rpcId = 50;
+
+        long intakeVersion;
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(rpcId++, "pegasus_mail_get", new { messageId })))
+        {
+            intakeVersion = (await ReadStructuredContentAsync(response)).GetProperty("intakeVersion").GetInt64();
+        }
+
+        object Link(string reason) => new
+        {
+            messageId,
+            caseId = firstCaseId,
+            expectedIntakeVersion = intakeVersion,
+            expectedCaseVersion = 0,
+            reason,
+            operationKey = "mcp:mail-repeat-link"
+        };
+        var link = Link("The message names this Case.");
+        var otherLink = Link("Another reason.");
+        var linked = await ActAsync(link);
+        Assert.False(linked.GetProperty("isReplay").GetBoolean());
+        var linkedAgain = await ActAsync(link);
+        Assert.True(linkedAgain.GetProperty("isReplay").GetBoolean());
+        Assert.Equal(firstCaseId, linkedAgain.GetProperty("summary").GetProperty("caseId").GetGuid());
+        Assert.Contains(usedSentence, await RefusedAsync(otherLink), StringComparison.Ordinal);
+        await AssertLinkedAsync(mcpFactory, receiptId, firstCaseId, expectedHistoryCount: 1);
+
+        object Change(string reason) => new
+        {
+            messageId,
+            caseId = secondCaseId,
+            action = "change",
+            expectedIntakeVersion = linked.GetProperty("intakeVersion").GetInt64(),
+            expectedCaseVersion = 0,
+            linkedCaseVersion = linked.GetProperty("linkedCaseVersion").GetInt64(),
+            reason,
+            operationKey = "mcp:mail-repeat-change"
+        };
+        var change = Change("The message belongs with the other Case.");
+        var changed = await ActAsync(change);
+        Assert.False(changed.GetProperty("isReplay").GetBoolean());
+        var changedAgain = await ActAsync(change);
+        Assert.True(changedAgain.GetProperty("isReplay").GetBoolean());
+        Assert.Equal(
+            changed.GetProperty("intakeVersion").GetInt64(),
+            changedAgain.GetProperty("intakeVersion").GetInt64());
+        Assert.Contains(usedSentence, await RefusedAsync(Change("Another reason.")), StringComparison.Ordinal);
+
+        // The link's own repeat answers the message as it is now, on the other Case.
+        var linkedLater = await ActAsync(link);
+        Assert.True(linkedLater.GetProperty("isReplay").GetBoolean());
+        Assert.Equal(secondCaseId, linkedLater.GetProperty("summary").GetProperty("caseId").GetGuid());
+        await AssertLinkedAsync(mcpFactory, receiptId, secondCaseId, expectedHistoryCount: 3);
+
+        object Unlink(string operationKey) => new
+        {
+            messageId,
+            caseId = secondCaseId,
+            action = "unlink",
+            expectedIntakeVersion = changed.GetProperty("intakeVersion").GetInt64(),
+            expectedCaseVersion = changed.GetProperty("linkedCaseVersion").GetInt64(),
+            reason = "The message belongs with no Case.",
+            operationKey
+        };
+        Assert.Contains(usedSentence, await RefusedAsync(Unlink("mcp:mail-repeat-change")), StringComparison.Ordinal);
+        var unlink = Unlink("mcp:mail-repeat-unlink");
+        Assert.False((await ActAsync(unlink)).GetProperty("isReplay").GetBoolean());
+        Assert.True((await ActAsync(unlink)).GetProperty("isReplay").GetBoolean());
+        await AssertLinkedAsync(mcpFactory, receiptId, expectedCaseId: null, expectedHistoryCount: 4);
+
+        async Task<JsonElement> ActAsync(object arguments)
+        {
+            using var response = await PostMcpAsync(
+                client, token, ToolCallPayload(rpcId++, "pegasus_mail_link_case", arguments));
+            return await ReadStructuredContentAsync(response);
+        }
+
+        async Task<string> RefusedAsync(object arguments)
+        {
+            using var response = await PostMcpAsync(
+                client, token, ToolCallPayload(rpcId++, "pegasus_mail_link_case", arguments));
+            return await ReadErrorTextAsync(response);
+        }
+    }
+
+    /// <summary>
+    /// A change of linked Case is one write: when the link to the new Case is
+    /// refused after the unlink was made, the unlink is not kept either, and the
+    /// message stays with the Case it had.
+    /// </summary>
+    [Fact]
+    public async Task AChangeWhoseLinkIsRefusedLeavesTheMessageOnItsCase()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var (_, receiptId, firstCaseId, secondCaseId) = await SeedTwoCasesAsync(mcpFactory, "MAIL44001", "MAIL44002");
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+        await using var scope = mcpFactory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var links = services.GetRequiredService<ILinkIntake>();
+        var leases = services.GetRequiredService<CaseEditLeases>();
+        var intakeVersion = await IntakeVersionAsync();
+        var lease = await leases.ClaimAsync(
+            new(firstCaseId, 0, staff, Guid.NewGuid().ToString("N")), CancellationToken.None);
+        await links.ExecuteAsync(new LinkIntakeRequest(
+            receiptId, firstCaseId, intakeVersion, lease.Version, lease.Token, staff, "mail-atomic-link", "The message names this Case."));
+        var linkedVersion = await IntakeVersionAsync();
+        var linkedCaseVersion = await GetWorkflowVersionAsync(mcpFactory, firstCaseId);
+
+        // The link ended the lease it was made under. The linked Case is held
+        // again and the new Case is not, so the unlink is made and the link
+        // after it is refused.
+        var linkedLease = await leases.ClaimAsync(
+            new(firstCaseId, linkedCaseVersion, staff, Guid.NewGuid().ToString("N")), CancellationToken.None);
+        var refused = await Assert.ThrowsAsync<CaseEditLeaseExpiredException>(() => links.ChangeAsync(new ChangeIntakeLinkRequest(
+            receiptId,
+            secondCaseId,
+            linkedVersion,
+            0,
+            new string('0', 32),
+            linkedLease.Version,
+            linkedLease.Token,
+            staff,
+            "mail-atomic-change",
+            "The message belongs with the other Case.")));
+        Assert.Equal(secondCaseId, refused.CaseId);
+
+        await AssertLinkedAsync(mcpFactory, receiptId, firstCaseId, expectedHistoryCount: 1);
+        Assert.Equal(linkedVersion, await IntakeVersionAsync());
+
+        async Task<long> IntakeVersionAsync()
+        {
+            await using var db = await services.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+            return await db.IntakeReceipts.Where(item => item.Id == receiptId).Select(item => item.Version).SingleAsync();
+        }
     }
 
     /// <summary>
@@ -1305,6 +1634,29 @@ public sealed class AutomationMailIngressTests
             .Where(item => item.SourceChannel == "mailbox" && item.ExternalReceiptToken == externalToken)
             .Select(item => item.Id)
             .SingleAsync();
+    }
+
+    /// <summary>One retained message with its received file, and two Cases it can be linked to.</summary>
+    private static async Task<(Guid MessageId, Guid ReceiptId, Guid FirstCaseId, Guid SecondCaseId)> SeedTwoCasesAsync(
+        Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> factory,
+        string firstReference,
+        string secondReference)
+    {
+        var ids = await SeedRetainedAsync(factory, count: 3);
+        await SeedClassificationAsync(factory, $"{MailboxId}-1");
+        await SeedClassificationAsync(factory, $"{MailboxId}-0", sourceHash: 'F');
+        await SeedClassificationAsync(factory, $"{MailboxId}-2", sourceHash: 'C');
+        var firstCaseId = await ImageIntakeTestData.SeedCaseAsync(
+            factory.Services,
+            await ReceiptIdAsync(factory, $"{MailboxId}-0"),
+            firstReference,
+            nameof(CaseLifecycleState.Review));
+        var secondCaseId = await ImageIntakeTestData.SeedCaseAsync(
+            factory.Services,
+            await ReceiptIdAsync(factory, $"{MailboxId}-2"),
+            secondReference,
+            nameof(CaseLifecycleState.Review));
+        return (ids[1], await ReceiptIdAsync(factory, $"{MailboxId}-1"), firstCaseId, secondCaseId);
     }
 
     private static async Task<Guid?> ActiveCaseIdAsync(

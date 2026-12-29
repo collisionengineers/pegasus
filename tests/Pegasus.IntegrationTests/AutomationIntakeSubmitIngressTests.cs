@@ -271,6 +271,8 @@ public sealed class AutomationIntakeSubmitIngressTests
         using var factory = new IntakeWebApplicationFactory();
         var (originReceiptId, _, _) = await UnidentifiedRecordWebTests.SeedOpenItemAsync(
             factory, Pegasus.Core.Intake.Unidentified.UnidentifiedReasonCode.UnreadableOrCorruptContent);
+        var (otherOriginReceiptId, _, _) = await UnidentifiedRecordWebTests.SeedOpenItemAsync(
+            factory, Pegasus.Core.Intake.Unidentified.UnidentifiedReasonCode.UnreadableOrCorruptContent);
         var (receiptId, _, reference) = await UnidentifiedRecordWebTests.SeedOpenItemAsync(
             factory, Pegasus.Core.Intake.Unidentified.UnidentifiedReasonCode.UnreadableOrCorruptContent);
         using var mcpFactory = WithAutomationMcp(factory);
@@ -278,6 +280,11 @@ public sealed class AutomationIntakeSubmitIngressTests
             mcpFactory.Services,
             originReceiptId,
             "LINK42001",
+            nameof(Pegasus.Core.Workflow.CaseLifecycleState.Review));
+        var otherCaseId = await ImageIntakeTestData.SeedCaseAsync(
+            mcpFactory.Services,
+            otherOriginReceiptId,
+            "LINK42002",
             nameof(Pegasus.Core.Workflow.CaseLifecycleState.Review));
         using var client = mcpFactory.CreateClient();
         var token = await RequestTokenAsync(client, AllScopes);
@@ -377,12 +384,15 @@ public sealed class AutomationIntakeSubmitIngressTests
             reference,
             action = "link_case",
             operationKey = "mcp:unidentified-link-1",
-            caseId = Guid.NewGuid(),
+            caseId = otherCaseId,
             expectedReceiptVersion = receiptVersion,
             expectedCaseVersion = caseVersion
         })))
         {
-            Assert.DoesNotContain("isReplay", await ReadErrorTextAsync(changed), StringComparison.Ordinal);
+            Assert.Contains(
+                "The operation key was already used with different details.",
+                await ReadErrorTextAsync(changed),
+                StringComparison.Ordinal);
         }
         Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
             $"SELECT COUNT(*) FROM IntakeMutationHistory WHERE OperationKey = N'mcp:unidentified-link-1'"));
@@ -398,7 +408,10 @@ public sealed class AutomationIntakeSubmitIngressTests
             expectedCaseVersion = caseVersion
         })))
         {
-            Assert.DoesNotContain("isReplay", await ReadErrorTextAsync(recased), StringComparison.Ordinal);
+            Assert.Contains(
+                "The operation key was already used with different details.",
+                await ReadErrorTextAsync(recased),
+                StringComparison.Ordinal);
         }
 
         // The item is resolved, so the record no longer offers Link to Case and a second link is refused.

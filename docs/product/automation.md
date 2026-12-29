@@ -352,8 +352,11 @@ and other Case work.
   page would not offer is refused. A repeat of an act already recorded (the
   same operation key, or Leave on an upload already left) gets the first
   answer again, except Triage note, finding, response-evidence and state
-  replays return the current Triage detail, and a repeated pre-Case image act
-  returns the photograph as it stands now. Read tools say what is offered (`canDismiss` on an
+  replays return the current Triage detail, a repeated pre-Case image act
+  returns the photograph as it stands now, and a repeated link, unlink or
+  change of a message's linked Case, correction of its e-mail type, estimate
+  save, or set Principal, registration correction or Close on a Vehicle images
+  record returns the record as it stands now with `isReplay` true. Read tools say what is offered (`canDismiss` on an
   Unidentified reading, `canLeave` on an upload, a photo link's acts).
 - `pegasus_unidentified_action` `link_case` is **Link to Case** on an
   Unidentified item: it links the item's received file to a Case or Triage
@@ -510,12 +513,20 @@ cause.
 **Writes and leases.**
 
 - Every change takes an operation key. Document add, Case task acts, Mark
-  report sent, Link to Case on an Unidentified item, and Triage note, finding,
-  response-evidence and state changes check an identical repeat before
-  claiming a one-command lease; a changed request with the same key is
-  refused. A Triage replay returns the current detail, not the first answer. Other one-command writes still need their lease before their
-  own replay check. A new write with a stale version is refused and nothing
-  is written.
+  report sent, estimate save, Link to Case on an Unidentified item, the link,
+  unlink and change of a message's linked Case, the correction of its e-mail
+  type, every act of `pegasus_image_intake_action`, and Triage note, finding,
+  response-evidence and state changes check an identical repeat before the
+  version is checked or a one-command lease is claimed; a changed request with
+  the same key is refused. A Triage replay returns the current detail, not the
+  first answer. A change of a message's linked Case is one write: the message
+  is never left with no Case. The other one-command writes (estimate import and
+  the other estimate acts, assessment and Case details, Case actions, document
+  actions, Glass's, valuations, report generation, wording, image preparation
+  and sending, linking a Triage to its instruction Case, the other acts on an
+  Unidentified item, and a WhatsApp link that also files or chases) need their
+  lease before their own replay check. A new write with a stale version is
+  refused and nothing is written.
 - An ordinary edit given no edit lease token runs under the Case lease the
   member of staff the call acts as already holds (a colleague's lease refuses
   the call), or else claims the record's lease through the same Core port as
@@ -573,13 +584,17 @@ content is read. A download returns native MCP content:
 | Image (not SVG) | One JPEG block, EXIF orientation applied, longest edge at most 1568 px, at the best quality that fits |
 | PDF (single `pegasus_document_download` or `pegasus_report_artifact_download`) | Complete text pages as text and scanned pages as JPEG image blocks beside their page headings, longest edge at most 1568 px; the summary, UTF-8 page text, headings, notices and base64 image data count toward `maxInlineBytes`; a scanned page that would have to be made smaller to follow another page in the same answer is left for the next call |
 | PDF (batch `pegasus_document_download_batch`) | Page text, one block per page, naming a page that needs OCR; the whole file fits or is withheld |
-| PDF (other single download tools, excluding report artifact download) | Page text, one block per page, naming a page that needs OCR |
+| PDF (other single download tools, excluding report artifact download) | Page text, one block per page, naming a page that needs OCR; the pages that fit whole |
 | Word (.doc, .docx), single `pegasus_document_download` only | Page text of the PDF rendering staff view; "call again" while it is being made. A Word file opened with `pegasus_received_file_download` is metadata only |
 | Text that fits | Its text |
 | Anything else, over 10 MiB, no quality fits, or an unreadable PDF | Metadata only |
 
 - The budget, `maxInlineBytes`, is 100 KiB by default and 10 MiB at most,
-  charged at the encoded size of what is sent.
+  charged at the encoded size of what is sent: an image's base64 data and
+  caption, a text file with its summary, and page text with its summary,
+  headings and notice. Page text stops at the last page that fits whole; when
+  the first does not fit, the content is left out and the notice says to raise
+  `maxInlineBytes`.
 - `pegasus_document_download` and `pegasus_report_artifact_download` take
   optional `fromPage`, a 1-based page number. Omit it to start at page 1. A page that cannot be returned complete within the budget is left out;
   when earlier pages fit, the notice names the first omitted page to pass and

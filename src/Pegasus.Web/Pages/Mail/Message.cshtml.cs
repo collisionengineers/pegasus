@@ -113,6 +113,9 @@ public sealed class MessageModel(
     /// </summary>
     public string? RetainedLeaseOperationKey { get; private set; }
 
+    /// <summary>The same for the new Case's authority, which a Change claims beside the linked Case's.</summary>
+    public string? RetainedLinkLeaseOperationKey { get; private set; }
+
     public string? RetainedOperationKey { get; private set; }
 
     public IReadOnlyList<MailClassificationSelection.SelectionOption> ClassificationOptions =>
@@ -1088,7 +1091,7 @@ public sealed class MessageModel(
             if (failure is not null)
             {
                 return await RefuseAssociationAsync(
-                    actor, id, failure, leaseOperationKey, operationKey, cancellationToken);
+                    actor, id, failure, leaseOperationKey, operationKey, linkLeaseOperationKey: null, cancellationToken);
             }
 
             AssociationNotice = LinkedNotice;
@@ -1134,7 +1137,7 @@ public sealed class MessageModel(
             if (failure is not null)
             {
                 return await RefuseAssociationAsync(
-                    actor, id, failure, leaseOperationKey, operationKey, cancellationToken);
+                    actor, id, failure, leaseOperationKey, operationKey, linkLeaseOperationKey: null, cancellationToken);
             }
 
             AssociationNotice = "Message unlinked from the confirmed case.";
@@ -1142,11 +1145,10 @@ public sealed class MessageModel(
         }, cancellationToken);
 
     /// <summary>
-    /// Change linked Case (v41 I9, I13): the existing Unlink and the existing
-    /// Link to Case in one post, with the one reason for both, each under its
-    /// own edit authority and each keeping its own history entry (Unlinked,
-    /// Relinked with a reason). The new Case is found and its authority claimed
-    /// before anything is unlinked, so a refused target leaves the message linked.
+    /// Change linked Case (v41 I9, I13): the unlink and the link are one write
+    /// with the one reason, each under its own edit authority and each keeping
+    /// its own history entry (Unlinked, Relinked with a reason), so a refused
+    /// change leaves the message linked where it was.
     /// </summary>
     public Task<IActionResult> OnPostChangeLinkedCaseAsync(
         Guid id,
@@ -1155,13 +1157,12 @@ public sealed class MessageModel(
         string leaseOperationKey,
         string operationKey,
         string linkLeaseOperationKey,
-        string linkOperationKey,
         string Reason,
         CancellationToken cancellationToken) =>
         AssociationWriteAsync(id, async actor =>
         {
             RequireAssociationConfirmation(operationKey, leaseOperationKey, Reason);
-            RequireAssociationConfirmation(linkOperationKey, linkLeaseOperationKey, Reason);
+            RequireAssociationConfirmation(operationKey, linkLeaseOperationKey, Reason);
             var binding = await GetExactAssociationAsync(actor, id, cancellationToken);
             if (binding is null)
             {
@@ -1173,9 +1174,8 @@ public sealed class MessageModel(
                 throw new IntakeVersionConflictException();
             }
 
-            // The unlink is made first and the link then needs a message the
-            // policy lets be linked, so a message it does not is refused before
-            // anything is claimed or unlinked.
+            // The link needs a message the policy lets be linked, so a message
+            // it does not is refused before anything is claimed.
             if (!IntakeAssociationDestinationPolicy.CanOfferToChange(binding))
             {
                 ModelState.AddModelError(
@@ -1199,43 +1199,50 @@ public sealed class MessageModel(
                 throw new IntakeVersionConflictException();
             }
 
-            // The new Case's authority is claimed before anything is unlinked: a
-            // Case a colleague is editing refuses here, with nothing written.
+            // The new Case's authority is claimed first: a Case a colleague is
+            // editing refuses here, with nothing written.
             var (claim, claimFailure) = await ClaimAuthorityAsync(
                 actor, target, linkLeaseOperationKey, cancellationToken);
             if (claim is null)
             {
                 return await RefuseAssociationAsync(
-                    actor, id, claimFailure!, linkLeaseOperationKey, linkOperationKey, cancellationToken);
+                    actor, id, claimFailure!, leaseOperationKey, operationKey, linkLeaseOperationKey, cancellationToken);
             }
 
-            // The link command consumes the claim when it runs; until then every
-            // way out gives it back.
+            // The change consumes both claims when it runs; until then every
+            // way out gives the new Case's back.
             var claimHandedOn = false;
             try
             {
-                var unlinkFailure = await UnlinkStepAsync(
-                    actor, binding, currentCaseId, current, leaseOperationKey, operationKey, Reason, cancellationToken);
-                if (unlinkFailure is not null)
+                var (currentClaim, currentClaimFailure) = await ClaimAuthorityAsync(
+                    actor, current, leaseOperationKey, cancellationToken);
+                if (currentClaim is null)
                 {
                     return await RefuseAssociationAsync(
-                        actor, id, unlinkFailure, leaseOperationKey, operationKey, cancellationToken);
+                        actor, id, currentClaimFailure!, leaseOperationKey, operationKey, linkLeaseOperationKey, cancellationToken);
                 }
 
-                // The unlink advanced the receipt: the link is made against it as it now stands.
-                var unlinked = await getIntake.ExecuteAsync(new(binding.Id, actor), cancellationToken)
-                    ?? throw new IntakeVersionConflictException();
-
                 claimHandedOn = true;
-                var linkFailure = await RunClaimedAsync(
+                var failure = await RunClaimedAsync(
                     actor,
-                    claim,
-                    LinkCommand(actor, unlinked, target.CaseId, linkOperationKey, Reason, cancellationToken),
-                    cancellationToken);
-                if (linkFailure is not null)
+                    [claim, currentClaim],
+                    () => linkIntake.ChangeAsync(
+                        new(
+                            binding.Id,
+                            target.CaseId,
+                            binding.Version,
+                            claim.Version,
+                            claim.Token,
+                            currentClaim.Version,
+                            currentClaim.Token,
+                            actor,
+                            operationKey,
+                            Reason),
+                        cancellationToken));
+                if (failure is not null)
                 {
                     return await RefuseAssociationAsync(
-                        actor, id, linkFailure, linkLeaseOperationKey, linkOperationKey, cancellationToken);
+                        actor, id, failure, leaseOperationKey, operationKey, linkLeaseOperationKey, cancellationToken);
                 }
             }
             finally
@@ -1303,26 +1310,17 @@ public sealed class MessageModel(
             actor,
             destination,
             leaseOperationKey,
-            LinkCommand(actor, binding, destination.CaseId, operationKey, reason, cancellationToken),
-            cancellationToken);
-
-    private Func<OneCommandEditClaim, Task> LinkCommand(
-        ActionActor actor,
-        IntakeReceipt binding,
-        Guid caseId,
-        string operationKey,
-        string reason,
-        CancellationToken cancellationToken) =>
-        claim => linkIntake.ExecuteAsync(
-            new(
-                binding.Id,
-                caseId,
-                binding.Version,
-                claim.Version,
-                claim.Token,
-                actor,
-                operationKey,
-                reason),
+            claim => linkIntake.ExecuteAsync(
+                new(
+                    binding.Id,
+                    destination.CaseId,
+                    binding.Version,
+                    claim.Version,
+                    claim.Token,
+                    actor,
+                    operationKey,
+                    reason),
+                cancellationToken),
             cancellationToken);
 
     /// <summary>The unlink command, run under the linked Case's claimed authority, against the receipt as it stands.</summary>
@@ -2462,8 +2460,11 @@ public sealed class MessageModel(
         CancellationToken cancellationToken) =>
         (await FindCaseByReferenceAsync(actor, reference, includeTriage: true, cancellationToken))?.CaseId;
 
-    /// <summary>One link step that did not complete: what the operator reads, and whether its confirmation is kept.</summary>
-    private sealed record AssociationFailure(string Message, bool KeepConfirmation);
+    /// <summary>
+    /// One link step that did not complete: what the operator reads, and the keys of the claims
+    /// that may still stand. With any, its confirmation is kept.
+    /// </summary>
+    private sealed record AssociationFailure(string Message, string[] StandingClaimKeys);
 
     /// <summary>
     /// One association step (v41 I13): claims the destination's edit authority
@@ -2481,7 +2482,7 @@ public sealed class MessageModel(
         var (claim, failure) = await ClaimAuthorityAsync(actor, destination, leaseOperationKey, cancellationToken);
         return claim is null
             ? failure
-            : await RunClaimedAsync(actor, claim, command, cancellationToken);
+            : await RunClaimedAsync(actor, [claim], () => command(claim));
     }
 
     /// <summary>The destination's edit authority, or why it was refused (nothing is written either way).</summary>
@@ -2508,24 +2509,23 @@ public sealed class MessageModel(
         }
         catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
         {
-            return (null, new(AssociationPreparationFailureMessage(exception), false));
+            return (null, new(AssociationPreparationFailureMessage(exception), []));
         }
     }
 
     /// <summary>
-    /// Runs <paramref name="command"/> under a claimed authority and gives it back: a Case lease
-    /// ends with the write itself, a Triage edit scope stands until it is released.
+    /// Runs <paramref name="command"/> under the claimed authorities and gives them back: a Case
+    /// lease ends with the write itself, a Triage edit scope stands until it is released.
     /// </summary>
     private async Task<AssociationFailure?> RunClaimedAsync(
         ActionActor actor,
-        OneCommandEditClaim claim,
-        Func<OneCommandEditClaim, Task> command,
-        CancellationToken cancellationToken)
+        OneCommandEditClaim[] claims,
+        Func<Task> command)
     {
         try
         {
-            await command(claim);
-            if (claim.IsTriageCase)
+            await command();
+            foreach (var claim in claims.Where(item => item.IsTriageCase))
             {
                 _ = await ReleaseClaimAsync(actor, claim);
             }
@@ -2540,12 +2540,25 @@ public sealed class MessageModel(
             // A failure that leaves the result unknown releases nothing; one that
             // failed for good gives the authority back, and when that cannot be
             // done the form keeps its confirmation so the same confirmation retries.
-            var releasePending = exception is not IntakeOperationConflictException
-                && IsDefinitiveAssociationFailure(exception)
-                && await ReleaseClaimAsync(actor, claim);
+            if (!IsDefinitiveAssociationFailure(exception))
+            {
+                return new(AssociationFailureMessage(exception), [.. claims.Select(item => item.OperationKey)]);
+            }
+
+            var standing = new List<string>();
+            if (exception is not IntakeOperationConflictException)
+            {
+                foreach (var claim in claims)
+                {
+                    if (await ReleaseClaimAsync(actor, claim))
+                    {
+                        standing.Add(claim.OperationKey);
+                    }
+                }
+            }
             return new(
-                releasePending ? AssociationReleaseFailureMessage : AssociationFailureMessage(exception),
-                releasePending || !IsDefinitiveAssociationFailure(exception));
+                standing.Count > 0 ? AssociationReleaseFailureMessage : AssociationFailureMessage(exception),
+                [.. standing]);
         }
     }
 
@@ -2572,19 +2585,25 @@ public sealed class MessageModel(
         return false;
     }
 
-    /// <summary>A step that did not complete: its refusal on the record, and the confirmation kept where it must be retried.</summary>
+    /// <summary>
+    /// A step that did not complete: its refusal on the record, and the confirmation kept where it
+    /// must be retried. A claim that was given back cannot be made again under its key, so only the
+    /// key of one that may still stand is kept.
+    /// </summary>
     private Task<IActionResult> RefuseAssociationAsync(
         ActionActor actor,
         Guid id,
         AssociationFailure failure,
         string leaseOperationKey,
         string operationKey,
+        string? linkLeaseOperationKey,
         CancellationToken cancellationToken)
     {
         ModelState.AddModelError(string.Empty, failure.Message);
-        if (failure.KeepConfirmation)
+        if (failure.StandingClaimKeys.Length > 0)
         {
-            RetainedLeaseOperationKey = leaseOperationKey;
+            RetainedLeaseOperationKey = failure.StandingClaimKeys.FirstOrDefault(key => key == leaseOperationKey);
+            RetainedLinkLeaseOperationKey = failure.StandingClaimKeys.FirstOrDefault(key => key == linkLeaseOperationKey);
             RetainedOperationKey = operationKey;
         }
         return ReloadAsync(actor, id, cancellationToken);
