@@ -48,7 +48,8 @@ public InstructionExtractionResult Extract(IntakeSourceReadResult readResult, In
             throw new ArgumentException("The established principal is not RJS.", nameof(principalContext));
 
         var (fields, missing, extracted) = InstructionFieldEngine.ExtractFields(
-        readResult.Content.SelectMany(InstructionFields).ToArray(), Definitions, Cache, timing);
+        WholeLetter.Find(readResult.Content, DearSirsRegex(), SignatureRegex(), closingFollowsSalutation: false)
+            .SelectMany(InstructionFields).ToArray(), Definitions, Cache, timing);
         var values = fields.ToDictionary(field => field.Name, field => field.SuggestedValue, StringComparer.Ordinal);
         var draft = new InstructionDraft(SupportedPrincipalCode,
             InstructionFieldEngine.TypedString(values["Claimant name"], 300),
@@ -70,17 +71,13 @@ public InstructionExtractionResult Extract(IntakeSourceReadResult readResult, In
         return new(InstructionPolicyApplicability.Applicable, evidence, fields, draft, missing, Key, Version);
     }
 
-    private static IEnumerable<IntakeContentFragment> InstructionFields(IntakeContentFragment fragment)
+    private static IEnumerable<IntakeContentFragment> InstructionFields(WholeLetter letter)
     {
-        var text = fragment.Text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
-        var dear = DearSirsRegex().Match(text);
-        var signature = SignatureRegex().Match(text);
-        if (!dear.Success || !signature.Success || signature.Index <= dear.Index) yield break;
-        var header = text[..dear.Index];
-        var body = text[dear.Index..signature.Index];
-        foreach (Match match in ReferenceRegex().Matches(header)) yield return Label(fragment, "Our Reference", match.Groups["value"].Value);
+        var header = letter.Header;
+        var body = letter.Body;
+        foreach (Match match in ReferenceRegex().Matches(header)) yield return Label(letter.FirstPage, "Our Reference", match.Groups["value"].Value);
         foreach (var (regex, label) in BodyLabels)
-            foreach (Match match in regex.Matches(body)) yield return Label(fragment, label, match.Groups["value"].Value);
+            foreach (Match match in regex.Matches(body)) yield return Label(letter.PageInBody(match.Groups["value"]), label, match.Groups["value"].Value);
         // The address the letter says the client "is available at" is the
         // inspection address unless the letter names an inspection or vehicle
         // location itself.
@@ -89,16 +86,17 @@ public InstructionExtractionResult Extract(IntakeSourceReadResult readResult, In
         var inspectionAddressYielded = namesInspectionAddress || !availableAt.Success;
         foreach (Match match in AddressRegex().Matches(body))
         {
-            yield return Label(fragment, "Claimant address", match.Groups["value"].Value);
+            var page = letter.PageInBody(match.Groups["value"]);
+            yield return Label(page, "Claimant address", match.Groups["value"].Value);
             // Only the address block that follows "is available at" is the
             // inspection address; a later Address: block is someone else's.
             if (!inspectionAddressYielded && availableAt.Index < match.Index)
             {
                 inspectionAddressYielded = true;
-                yield return fragment with { Text = $"Inspection address: {AddressLines(match.Groups["value"].Value)}" };
+                yield return page with { Text = $"Inspection address: {AddressLines(match.Groups["value"].Value)}" };
             }
         }
-        foreach (Match match in CircumstancesRegex().Matches(body)) yield return Label(fragment, "Accident circumstances", match.Groups["value"].Value);
+        foreach (Match match in CircumstancesRegex().Matches(body)) yield return Label(letter.PageInBody(match.Groups["value"]), "Accident circumstances", match.Groups["value"].Value);
     }
 
     private static readonly (Regex Regex, string Label)[] BodyLabels =

@@ -74,16 +74,135 @@ public sealed class YmlInstructionExtractionPolicyTests
             Assert.Single(result.Fields, field => field.Name == "Vehicle mileage").SuggestedValue);
     }
 
+    [Fact]
+    public void ALetterThatClosesOnASecondPageIsRead()
+    {
+        var result = Extract(Pages(
+            Letterhead + "Our Ref: HD1234\n\nDear Sirs,\n\nOur Client: Test Person\n"
+            + "Our Client\u2019s Vehicle: Toyota Corolla\nRegistration: AB12 CDE",
+            Letterhead + "Date of Accident: 04/05/2026\n\nHD UK Network\n"));
+
+        var draft = Assert.IsType<InstructionDraft>(result.InstructionDraft);
+        Assert.Equal("HD1234", draft.ClaimNumber);
+        Assert.Equal("Test Person", draft.ClaimantName);
+        Assert.Equal("AB12CDE", draft.VehicleRegistration);
+        Assert.Equal("Toyota Corolla", draft.VehicleMake);
+        Assert.Equal("2026-05-04", Date(draft.DateOfIncident));
+        Assert.Equal(1, Assert.Single(Assert.Single(result.Fields, field => field.Name == "Vehicle registration").Candidates).Locator?.Page);
+        Assert.Equal(2, Assert.Single(Assert.Single(result.Fields, field => field.Name == "Incident date").Candidates).Locator?.Page);
+    }
+
+    [Fact]
+    public void PagesAreJoinedInPageOrderNotContentOrder()
+    {
+        // A scanned second page's text is read after the typed pages.
+        var result = Extract(new IntakeSourceReadResult(
+            IntakeSourceReadStatus.Readable,
+            [
+                Page(1, Letterhead + "Our Ref: HD1234\n\nDear Sirs,\n\nOur Client: Test Person"),
+                Page(3, "HD UK Network\n"),
+                Page(2, "Registration: AB12 CDE\nDate of Accident: 04/05/2026")
+            ],
+            [], [], RequiresOcr: false));
+
+        var draft = Assert.IsType<InstructionDraft>(result.InstructionDraft);
+        Assert.Equal("AB12CDE", draft.VehicleRegistration);
+        Assert.Equal("2026-05-04", Date(draft.DateOfIncident));
+    }
+
+    /// <summary>A scan's second page is read like its first: a value there with a word OCR was unsure of is empty.</summary>
+    [Theory]
+    [InlineData(null, "2026-05-04")]
+    [InlineData("04/05/2026", null)]
+    public void AValueOnAScansSecondPageNeedsEveryWordSure(string? unsureWord, string? expected)
+    {
+        var result = ExtractScan("Registration: AB12 CDE", "Date of Accident: 04/05/2026", unsureWord);
+
+        var draft = Assert.IsType<InstructionDraft>(result.InstructionDraft);
+        Assert.Equal("HD1234", draft.ClaimNumber);
+        Assert.Equal("AB12CDE", draft.VehicleRegistration);
+        Assert.Equal(expected, Date(draft.DateOfIncident));
+        var date = Assert.Single(result.Fields, field => field.Name == "Incident date");
+        Assert.Equal(expected is null, date.IsUnsure);
+        if (expected is not null)
+        {
+            Assert.Equal(2, Assert.Single(date.Candidates).Locator?.Page);
+        }
+    }
+
+    /// <summary>
+    /// The letterhead the second page repeats is not read, so its sure "Example
+    /// Town," does not vouch for the unsure "Town" of the address below it.
+    /// </summary>
+    [Theory]
+    [InlineData(null, "Example Street, Example Town")]
+    [InlineData("Town", null)]
+    public void ARepeatedLetterheadDoesNotVouchForAnUnsureWord(string? unsureWord, string? expected)
+    {
+        var result = ExtractScan(
+            "Registration: AB12 CDE",
+            "The vehicle is currently located at: Example Street, Example Town",
+            unsureWord);
+
+        Assert.Equal(expected, result.InstructionDraft?.InspectionAddress);
+        Assert.Equal(expected is null, Assert.Single(result.Fields, field => field.Name == "Inspection address").IsUnsure);
+    }
+
+    /// <summary>
+    /// A value that crosses the page break is judged by its own words on both
+    /// pages, not by the letterhead printed between them.
+    /// </summary>
+    [Theory]
+    [InlineData(null, "I was hit by 1 car at the roundabout")]
+    [InlineData("1EX", "I was hit by 1 car at the roundabout")]
+    [InlineData("roundabout", null)]
+    public void AValueAcrossThePageBreakIsJudgedWithoutTheLetterheadBetween(string? unsureWord, string? expected)
+    {
+        var result = ExtractScan(
+            "The circumstances of the accident are that I was hit by 1 car at",
+            "the roundabout\nAs a result of the collision our client was injured.",
+            unsureWord);
+
+        Assert.Equal(expected, result.InstructionDraft?.AccidentCircumstances);
+        Assert.Equal(expected is null, Assert.Single(result.Fields, field => field.Name == "Accident circumstances").IsUnsure);
+    }
+
+    /// <summary>A two-page scan with the letterhead on both; only the second page can hold an unsure word.</summary>
+    private static InstructionExtractionResult ExtractScan(string first, string second, string? unsureWord) =>
+        Extract(new IntakeSourceReadResult(
+            IntakeSourceReadStatus.Readable,
+            [
+                OcrScan.TextPage(
+                    Letterhead + "Our Ref: HD1234\n\nDear Sirs,\n\nOur Client: Test Person\n" + first,
+                    null, "letter.pdf", 1),
+                OcrScan.TextPage(Letterhead + second + "\n\nHD UK Network\n", unsureWord, "letter.pdf", 2)
+            ],
+            [], [], RequiresOcr: false));
+
+    private const string Letterhead =
+        "HD UK NETWORK\nNetwork HD UK, First Floor, Example Buildings\nExample Street, Example Town, EX1 1EX\n";
+
     private static InstructionExtractionResult Extract(string text) =>
+        Extract(new IntakeSourceReadResult(
+            IntakeSourceReadStatus.Readable,
+            [new(IntakeEvidenceSource.DocumentContent, "HDUK instruction", text, IntakeSourceLocator.ForPage(1))],
+            [],
+            [],
+            false));
+
+    private static InstructionExtractionResult Extract(IntakeSourceReadResult read) =>
         new YmlInstructionExtractionPolicy().Extract(
-            new(
-                IntakeSourceReadStatus.Readable,
-                [new(IntakeEvidenceSource.DocumentContent, "HDUK instruction", text, IntakeSourceLocator.ForPage(1))],
-                [],
-                [],
-                false),
+            read,
             new(2026, 9, 6, 12, 0, 0, TimeSpan.Zero),
             new("YML", YmlInstructionExtractionPolicy.DocumentProfileKeyValue, 1));
+
+    private static IntakeContentFragment Page(int number, string text) => new(
+        IntakeEvidenceSource.PdfContent, $"letter.pdf, page {number}", text, IntakeSourceLocator.ForPage(number));
+
+    private static IntakeSourceReadResult Pages(string first, string second) => new(
+        IntakeSourceReadStatus.Readable,
+        [Page(1, first), Page(2, second)],
+        [], [], RequiresOcr: false);
 
     private static string? Date(DateOnly? date) => date?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 }

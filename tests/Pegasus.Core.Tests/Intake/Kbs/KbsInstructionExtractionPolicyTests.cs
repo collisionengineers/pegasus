@@ -117,6 +117,20 @@ public sealed class KbsInstructionExtractionPolicyTests
         }
     }
 
+    [Fact]
+    public void ASecondPageHoldingOnlyTheSignOffThePageOneHeadingRepeatsIsRead()
+    {
+        var result = Extract(Pages(
+            ("letter.pdf", 1,
+                "KNIGHTSBRIDGE SOLICITORS\nOur Ref: AA.900004\nDear Sirs,\nOur Client : Mr Test Person\n"
+                + "Registration : AB12CDE\nYours faithfully"),
+            ("letter.pdf", 2, "KNIGHTSBRIDGE SOLICITORS")));
+
+        var draft = Assert.IsType<InstructionDraft>(result.InstructionDraft);
+        Assert.Equal("AA.900004", draft.ClaimNumber);
+        Assert.Equal("AB12CDE", draft.VehicleRegistration);
+    }
+
     [Theory]
     [InlineData("KNIGHTSBRIDGE SOLICITORS")]
     [InlineData("Our Ref: COVER\nKNIGHTSBRIDGE SOLICITORS")]

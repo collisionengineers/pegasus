@@ -239,6 +239,31 @@ public static class IntakeOcrText
         };
     }
 
+    /// <summary>
+    /// The page without the words of its first <paramref name="count"/> lines,
+    /// for a reader that leaves those lines out of the page's text. A line of an
+    /// OCR page's text is a line OCR read, in the same order. Every other word
+    /// stays; a page that was not read by OCR is unchanged.
+    /// </summary>
+    internal static IntakeContentFragment WithoutOpeningLines(IntakeContentFragment page, int count)
+    {
+        if (!IsOcr(page.Locator) || page.Locator is not { Region: { } region } locator)
+        {
+            return page;
+        }
+
+        var provenance = Provenance(region);
+        return page with
+        {
+            Locator = locator with
+            {
+                Region = JsonSerializer.Serialize(
+                    provenance with { Lines = [.. provenance.Lines.Skip(count)] },
+                    ProvenanceJsonOptions)
+            }
+        };
+    }
+
     /// <summary>A page's lines and words; every word of a page that was not read by OCR is sure.</summary>
     private static IReadOnlyList<IntakeOcrLine> PageLines(IntakeContentFragment page) =>
         IsOcr(page.Locator) && page.Locator!.Region is { } region

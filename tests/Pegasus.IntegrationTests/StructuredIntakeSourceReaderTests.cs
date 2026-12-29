@@ -63,8 +63,8 @@ public sealed class StructuredIntakeSourceReaderTests
 
     /// <summary>
     /// Operator, 12 October 2026: an image budget stops images only. Page one
-    /// places an image whose declared samples exceed the pixel budget on their
-    /// own; every page's text is still read, no later image is extracted, and
+    /// places an image whose declared samples exceed the bound on one
+    /// picture; every page's text is still read, no later image is extracted, and
     /// the image stop is recorded with one limit issue while the text read completes.
     /// </summary>
     [Fact]
@@ -524,13 +524,12 @@ public sealed class StructuredIntakeSourceReaderTests
     }
 
     /// <summary>
-    /// A drawn photograph page whose raster the sample-pixel budget stops
-    /// keeps its photograph verdict, and the budget stops images as it does
-    /// for any image: page one charges all but 500,000 of the budget, so page
-    /// two's 840 by 1188 photograph is classified and then over the budget.
+    /// No pixel total runs across pictures: page one declares 99.5 million
+    /// pixels, and page two's 840 by 1188 photograph, past 100 million
+    /// together, is still drawn as its page and kept.
     /// </summary>
     [Fact]
-    public async Task AJpeg2000PhotographPastThePixelBudgetKeepsItsVerdictAndStopsImages()
+    public async Task AJpeg2000PhotographAfterPicturesPastOneHundredMillionPixelsIsDrawnAndKept()
     {
         var result = await ReadAsync(new TestEmail(
             "report.pdf",
@@ -542,16 +541,119 @@ public sealed class StructuredIntakeSourceReaderTests
                 new PdfFixturePage(null, Jpeg2000Photograph(FullPage)))));
 
         Assert.False(result.IsIncomplete);
+        Assert.False(result.ImageBudgetStopped);
+        Assert.DoesNotContain(result.Issues, issue => issue.Code == "intake_limit_exceeded");
+        Assert.Single(result.Issues, issue => issue.Code == "scan-page-photograph");
+        var photograph = Assert.Single(result.AssetCandidates);
+        Assert.Equal(2, photograph.PageNumber);
+        Assert.Equal("image/jpeg", photograph.MediaType);
+    }
+
+    /// <summary>
+    /// Operator, 29 December 2026: "Remove the total altogether". Three
+    /// pictures of 36 million pixels each are all taken out.
+    /// </summary>
+    [Fact]
+    public async Task APdfWhosePicturesTotalOverOneHundredMillionPixelsHasEveryPictureTakenOut()
+    {
+        var pictures = Enumerable.Range(1, 3)
+            .Select(seed => new PdfFixtureImage(
+                6_000,
+                6_000,
+                "/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode",
+                Jpeg(PhotographPixels(seed)),
+                $"100 0 0 100 {seed * 120} 20"))
+            .ToArray();
+
+        var result = await ReadAsync(new TestEmail(
+            "photographs.pdf",
+            "application/pdf",
+            BuildPdf(new PdfFixturePage("Three photographs of the vehicle", pictures))));
+
+        Assert.False(result.ImageBudgetStopped);
+        Assert.DoesNotContain(result.Issues, issue => issue.Code == "intake_limit_exceeded");
+        Assert.Equal(3, result.AssetCandidates.Count(asset => asset.Kind == IntakeAssetKind.EmbeddedImage));
+    }
+
+    /// <summary>
+    /// The bound on one picture holds for a JPEG too, whose bytes are taken
+    /// out without being decoded.
+    /// </summary>
+    [Fact]
+    public async Task AJpegDeclaredOverOneHundredMillionPixelsIsNotTakenOut()
+    {
+        var result = await ReadAsync(new TestEmail(
+            "photographs.pdf",
+            "application/pdf",
+            BuildPdf(new PdfFixturePage(
+                "One photograph of the vehicle",
+                new PdfFixtureImage(
+                    10_001,
+                    10_000,
+                    "/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode",
+                    Jpeg(PhotographPixels(1)),
+                    "100 0 0 100 20 20")))));
+
         Assert.True(result.ImageBudgetStopped);
-        var verdict = Assert.Single(result.Issues, issue => issue.Code == "scan-page-photograph");
-        Assert.StartsWith(
-            "uploaded report.pdf, page 2 is a full-page raster read as a photograph (near-white ",
-            verdict.Reason,
-            StringComparison.Ordinal);
         var limit = Assert.Single(result.Issues, issue => issue.Code == "intake_limit_exceeded");
-        Assert.Equal("uploaded report.pdf expands beyond the safe decoded-image pixel limit.", limit.Reason);
-        var issues = result.Issues.ToList();
-        Assert.True(issues.IndexOf(verdict) < issues.IndexOf(limit));
+        Assert.Equal("uploaded photographs.pdf expands beyond the safe decoded-image pixel limit.", limit.Reason);
+        Assert.Empty(result.AssetCandidates);
+    }
+
+    /// <summary>
+    /// A full-page picture over the bound on one picture, in a form that would
+    /// be converted to a PNG, is not converted: its page goes to OCR.
+    /// </summary>
+    [Fact]
+    public async Task AFullPagePictureOverOneHundredMillionPixelsIsNotConvertedAndGoesToOcr()
+    {
+        // One white bit a pixel, each row padded to a whole byte.
+        var white = new byte[1_251 * 10_000];
+        Array.Fill(white, (byte)0xff);
+
+        var result = await ReadAsync(new TestEmail(
+            "scan.pdf",
+            "application/pdf",
+            BuildPdf(new PdfFixturePage(null, new PdfFixtureImage(
+                10_001,
+                10_000,
+                "/ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /FlateDecode",
+                Deflate(white),
+                FullPage)))));
+
+        var candidate = Assert.Single(result.ScannedPdfPages);
+        Assert.Equal(1, candidate.PageNumber);
+        Assert.Empty(result.AssetCandidates);
+        Assert.False(result.ImageBudgetStopped);
+        Assert.Single(result.Issues, issue => issue.Code == "scan-page-document");
+    }
+
+    /// <summary>
+    /// PDFium draws every picture on a page, so one picture over the bound
+    /// leaves the page undrawn, however small it is placed beside the
+    /// full-page photograph.
+    /// </summary>
+    [Fact]
+    public async Task APageHoldingAPictureOverOneHundredMillionPixelsIsNotDrawn()
+    {
+        var result = await ReadAsync(new TestEmail(
+            "photographs.pdf",
+            "application/pdf",
+            BuildPdf(new PdfFixturePage(
+                null,
+                Jpeg2000Photograph(FullPage),
+                new PdfFixtureImage(
+                    10_001,
+                    10_000,
+                    "/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode",
+                    Jpeg(PhotographPixels(1)),
+                    "100 0 0 100 20 20")))));
+
+        var candidate = Assert.Single(result.ScannedPdfPages);
+        Assert.Equal(1, candidate.PageNumber);
+        Assert.Empty(result.AssetCandidates);
+        Assert.Single(result.Issues, issue => issue.Code == "scan-page-document");
+        Assert.DoesNotContain(result.Issues, issue => issue.Code == "scan-page-photograph");
     }
 
     /// <summary>

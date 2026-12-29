@@ -797,8 +797,11 @@ disagree on a field.
   instruction letter is identified. Nothing is reported missing.
 - AX and ALS wrapped Name and Telephone values join contiguous lines only;
   the Report Due date is not read across lines.
-- A KBS instruction PDF is read across its pages: the closing line that ends
-  its body may print on a later page than "Dear Sirs".
+- A KBS, YML, Black, BC, RJS or ALS instruction PDF is read across its pages:
+  the closing line that ends its body may print on a later page than "Dear
+  Sirs". Pages are joined in page order, two or more opening lines that a later
+  page repeats from the first are not read, and a value's source is the page it
+  is printed on.
 - KBS and YML "Our Client's Vehicle" labels accept straight, left and right
   single quotes. Other per-Principal reading is [principals](principals.md)'s.
 

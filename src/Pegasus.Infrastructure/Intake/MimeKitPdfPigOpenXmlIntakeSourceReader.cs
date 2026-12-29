@@ -35,7 +35,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
     private const double ScannedPageImageCoverage = 0.8;
     private const int MaximumPdfTextCharacters = 5 * 1024 * 1024;
     private const int MaximumPdfImageObjects = 512;
-    private const long MaximumPdfImageSamplePixels = 100_000_000;
+    private const long MaximumPdfImagePixelsPerPicture = 100_000_000;
     private const long MaximumPdfExtractedImageBytes = 25L * 1024 * 1024;
     private static readonly TimeSpan MaximumPdfProcessingDuration = TimeSpan.FromSeconds(30);
     private const int MaximumNestedEmailDepth = 8;
@@ -338,7 +338,6 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         var reading = result.Pdfs.Count - 1;
         result.Pdfs[reading] = result.Pdfs[reading] with { PageCount = document.NumberOfPages };
         var pages = new List<PdfPageResult>();
-        var chargedImageObjects = new HashSet<string>(StringComparer.Ordinal);
         var conversions = new Dictionary<string, PdfImageConversion>(StringComparer.Ordinal);
         for (var pageNumber = 1; pageNumber <= document.NumberOfPages; pageNumber++)
         {
@@ -388,8 +387,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
             // reads it — while a photograph page is an ordinary image page.
             PdfImageRead? dominantRead = null;
             ScanPageClassification? fullPageRaster = hasInsufficientText && hasDominantRaster
-                ? ClassifyFullPageRaster(
-                    bytes, page, images, sourceLabel, result, limits, chargedImageObjects, out dominantRead)
+                ? ClassifyFullPageRaster(bytes, page, images, sourceLabel, result, out dominantRead)
                 : null;
             var isDocumentPage = fullPageRaster?.Kind == ScanPageKind.Document;
             IPdfImage[] pageImages = isDocumentPage ? [] : images;
@@ -401,20 +399,16 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
                 cancellationToken.ThrowIfCancellationRequested();
                 imageNumber++;
                 PdfImageRead? carried = dominantRead is { } read && ReferenceEquals(read.Image, image) ? read : null;
-                // Each distinct image object is charged once, when it is first
-                // reached and before it is decoded: a letterhead placed on
-                // every page costs its pixels once. A drawn page's raster
-                // carries the key its classification already computed.
-                var objectKey = carried?.ObjectKey ?? ImageObjectKey(image);
-                if (chargedImageObjects.Add(objectKey)
-                    && !limits.TryAddImageSamplePixels(
-                        image.WidthInSamples,
-                        image.HeightInSamples,
-                        sourceLabel,
-                        result))
+                // A picture over the pixel bound is never decoded, and no
+                // further picture is taken out.
+                if (!limits.TryAllowPicture(image, sourceLabel, result))
                 {
                     break;
                 }
+
+                // A drawn page's raster carries the key its classification
+                // already computed.
+                var objectKey = carried?.ObjectKey ?? ImageObjectKey(image);
 
                 var extracted = false;
                 ReadOnlyMemory<byte> imageBytes = default;
@@ -516,8 +510,6 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         IReadOnlyList<IPdfImage> images,
         string sourceLabel,
         ReadAccumulator result,
-        PdfLimitState limits,
-        IReadOnlySet<string> chargedImageObjects,
         out PdfImageRead? dominantRead)
     {
         dominantRead = null;
@@ -537,10 +529,9 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
                     dominant.HeightInSamples);
                 classification = ScanPageClassifier.Classify(bytes.Span);
             }
-            else if (CanRenderPageOf(dominant))
+            else if (images.All(IsWithinPictureBound) && CanRenderPageOf(dominant))
             {
-                classification = ClassifyRenderedPage(
-                    pdf, page.Number - 1, visible, images, dominant, limits, chargedImageObjects, out dominantRead);
+                classification = ClassifyRenderedPage(pdf, page.Number - 1, visible, dominant, out dominantRead);
             }
         }
         catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
@@ -568,18 +559,13 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
     /// drawn small and classified first, so a scanned page costs one small
     /// drawing; only a photograph is drawn again at the raster's own size and
     /// kept as a JPEG at the report-photo quality. A page that draws nothing
-    /// stays an unmeasured document page. A photograph the page loop's
-    /// sample-pixel budget stops before it is kept keeps its verdict and is
-    /// not drawn again: the loop would drop that drawing.
+    /// stays an unmeasured document page.
     /// </summary>
     private static ScanPageClassification ClassifyRenderedPage(
         ReadOnlyMemory<byte> pdf,
         int pageIndex,
         PdfRectangle visible,
-        IReadOnlyList<IPdfImage> images,
         IPdfImage dominant,
-        PdfLimitState limits,
-        IReadOnlySet<string> chargedImageObjects,
         out PdfImageRead? rendered)
     {
         rendered = null;
@@ -601,12 +587,6 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
             return verdict;
         }
 
-        var (dominantKey, samplePixels) = SamplePixelsChargedThrough(images, dominant, chargedImageObjects);
-        if (samplePixels > limits.RemainingImageSamplePixels)
-        {
-            return verdict;
-        }
-
         var (width, height) = RenderedSize(visible, dominant);
         var jpeg = PdfPageRasteriser.RenderJpeg(pdf, pageIndex, width, height, ReportPhotoPreparation.PhotoJpegQuality);
         if (jpeg is null)
@@ -614,40 +594,8 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
             return undecodable;
         }
 
-        rendered = new(dominant, jpeg, "image/jpeg", ".jpg", width, height, dominantKey);
+        rendered = new(dominant, jpeg, "image/jpeg", ".jpg", width, height, ImageObjectKey(dominant));
         return verdict;
-    }
-
-    /// <summary>
-    /// The sample pixels the page loop charges on this page up to and
-    /// including the dominant raster, by the loop's own rule (each distinct
-    /// object once, none already charged on an earlier page), with the
-    /// dominant raster's object key. The loop stops at the first object over
-    /// the budget, so the raster is kept only when these fit what is left.
-    /// </summary>
-    private static (string DominantKey, long Pixels) SamplePixelsChargedThrough(
-        IReadOnlyList<IPdfImage> images,
-        IPdfImage dominant,
-        IReadOnlySet<string> chargedImageObjects)
-    {
-        var counted = new HashSet<string>(StringComparer.Ordinal);
-        long pixels = 0;
-        var key = string.Empty;
-        foreach (var image in images)
-        {
-            key = ImageObjectKey(image);
-            if (!chargedImageObjects.Contains(key) && counted.Add(key))
-            {
-                pixels += (long)image.WidthInSamples * image.HeightInSamples;
-            }
-
-            if (ReferenceEquals(image, dominant))
-            {
-                break;
-            }
-        }
-
-        return (key, pixels);
     }
 
     /// <summary>
@@ -669,9 +617,12 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
         return (Math.Max(1, (int)(width * scale)), Math.Max(1, (int)(height * scale)));
     }
 
+    /// <summary>A picture over this bound is never decoded, by the reader or by PDFium.</summary>
+    private static bool IsWithinPictureBound(IPdfImage image) =>
+        (long)image.WidthInSamples * image.HeightInSamples <= MaximumPdfImagePixelsPerPicture;
+
     /// <summary>
-    /// Whether PDFium may draw the page around this raster: within the same
-    /// declared-pixel bound as the reader's own decode. PDFium decodes a
+    /// Whether PDFium may draw the page around this raster. PDFium decodes a
     /// JPEG 2000 stream at the size and colour count its own header declares,
     /// whatever the image dictionary says, so that header must declare the
     /// dictionary's width, height and colour components. PDFium decodes every
@@ -681,11 +632,6 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
     /// </summary>
     private static bool CanRenderPageOf(IPdfImage image)
     {
-        if ((long)image.WidthInSamples * image.HeightInSamples > MaximumPdfImageSamplePixels)
-        {
-            return false;
-        }
-
         var filters = DefaultFilterProvider.Instance.GetFilters(image.ImageDictionary);
         if (filters.Any(filter => filter is Jbig2DecodeFilter))
         {
@@ -805,24 +751,27 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
             return true;
         }
 
-        // TryGetPng may convert PdfPig's own memory in place, and the refused
-        // path below decodes the encoded bytes afresh, so they are copied first.
-        var raw = encoded.ToArray();
-        if (image.TryGetPng(out var png))
+        if (IsWithinPictureBound(image))
         {
-            bytes = png;
-            mediaType = "image/png";
-            extension = ".png";
-            return true;
-        }
+            // TryGetPng may convert PdfPig's own memory in place, and the
+            // refused path below decodes the encoded bytes afresh, so they are
+            // copied first.
+            var raw = encoded.ToArray();
+            if (image.TryGetPng(out var png))
+            {
+                bytes = png;
+                mediaType = "image/png";
+                extension = ".png";
+                return true;
+            }
 
-        if ((long)image.WidthInSamples * image.HeightInSamples <= MaximumPdfImageSamplePixels
-            && TryReadRefusedPdfImage(image, raw, out var refused, out var isJpeg))
-        {
-            bytes = refused;
-            mediaType = isJpeg ? "image/jpeg" : "image/png";
-            extension = isJpeg ? ".jpg" : ".png";
-            return true;
+            if (TryReadRefusedPdfImage(image, raw, out var refused, out var isJpeg))
+            {
+                bytes = refused;
+                mediaType = isJpeg ? "image/jpeg" : "image/png";
+                extension = isJpeg ? ".jpg" : ".png";
+                return true;
+            }
         }
 
         bytes = ReadOnlyMemory<byte>.Empty;
@@ -2573,13 +2522,10 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
     {
         private long extractedTextCharacters;
         private int imageObjects;
-        private long imageSamplePixels;
         private long extractedImageBytes;
         private long? processingStartedTimestamp;
 
         public int RemainingImageObjects => MaximumPdfImageObjects - imageObjects;
-
-        public long RemainingImageSamplePixels => MaximumPdfImageSamplePixels - imageSamplePixels;
 
         /// <summary>An image budget is spent: no further image is extracted from this intake.</summary>
         public bool ImagesStopped { get; private set; }
@@ -2623,16 +2569,14 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
             return true;
         }
 
-        public bool TryAddImageSamplePixels(int width, int height, string sourceLabel, ReadAccumulator result)
+        public bool TryAllowPicture(IPdfImage image, string sourceLabel, ReadAccumulator result)
         {
-            var count = (long)width * height;
-            if (count > MaximumPdfImageSamplePixels - imageSamplePixels)
+            if (!IsWithinPictureBound(image))
             {
                 StopImages(result, sourceLabel, "expands beyond the safe decoded-image pixel limit.");
                 return false;
             }
 
-            imageSamplePixels += count;
             return true;
         }
 
