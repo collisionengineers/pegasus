@@ -112,6 +112,9 @@ public sealed class AutomationActorTests
 
         public SearchCasesQuery? Query { get; private set; }
 
+        public Task<IReadOnlyList<CaseSuggestion>> SuggestAsync(string term, int limit, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task<SearchCasesResult> SearchAsync(
             SearchCasesQuery query,
             CancellationToken cancellationToken)

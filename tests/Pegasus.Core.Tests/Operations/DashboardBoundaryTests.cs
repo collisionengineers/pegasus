@@ -1376,6 +1376,10 @@ public sealed class DashboardBoundaryTests
         public List<CaseSearchFilters> Requests { get; } = [];
         public int Calls { get; private set; }
 
+        public Task<IReadOnlyList<CaseSuggestion>> SuggestAsync(
+            ActionActor actor, string term, int limit, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task<SearchCasesResult> ExecuteAsync(
             SearchCasesQuery query,
             CancellationToken cancellationToken)

@@ -2211,6 +2211,56 @@ public sealed partial class EfImageIntakeStore(
         }
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var found = await FindForReceiptsAsync(context, wanted, cancellationToken);
+        var firstReceiptId = wanted.FirstOrDefault(found.ContainsKey);
+        ImageIntakeDetail? first = null;
+        if (found.TryGetValue(firstReceiptId, out var firstRecord))
+        {
+            first = await ToDetailAsync(context, firstRecord.Intake, firstRecord.PrincipalCode, cancellationToken);
+        }
+
+        return new(found.Keys.ToHashSet(), first);
+    }
+
+    /// <summary>
+    /// <see cref="GetByOriginReceiptsAsync"/>'s records, each read in full
+    /// once however many of the receipts reach it.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<Guid, ImageIntakeDetail>> GetDetailsByOriginReceiptsAsync(
+        IReadOnlyList<Guid> intakeReceiptIds,
+        CancellationToken cancellationToken)
+    {
+        var wanted = intakeReceiptIds.Distinct().ToArray();
+        var details = new Dictionary<Guid, ImageIntakeDetail>();
+        if (wanted.Length == 0)
+        {
+            return details;
+        }
+
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var found = await FindForReceiptsAsync(context, wanted, cancellationToken);
+        foreach (var record in found.GroupBy(item => item.Value.Intake.Id))
+        {
+            var (intake, principalCode) = record.First().Value;
+            var detail = await ToDetailAsync(context, intake, principalCode, cancellationToken);
+            foreach (var receipt in record)
+            {
+                details.Add(receipt.Key, detail);
+            }
+        }
+
+        return details;
+    }
+
+    /// <summary>
+    /// <see cref="FindForReceiptAsync"/> for a set of receipts, in at most two
+    /// reads.
+    /// </summary>
+    private static async Task<Dictionary<Guid, (ImageIntakeEntity Intake, string? PrincipalCode)>> FindForReceiptsAsync(
+        PegasusDbContext context,
+        Guid[] wanted,
+        CancellationToken cancellationToken)
+    {
         var found = new Dictionary<Guid, (ImageIntakeEntity Intake, string? PrincipalCode)>();
         var origins = await context.ImageIntakes
             .AsNoTracking()
@@ -2254,14 +2304,7 @@ public sealed partial class EfImageIntakeStore(
             }
         }
 
-        var firstReceiptId = wanted.FirstOrDefault(found.ContainsKey);
-        ImageIntakeDetail? first = null;
-        if (found.TryGetValue(firstReceiptId, out var firstRecord))
-        {
-            first = await ToDetailAsync(context, firstRecord.Intake, firstRecord.PrincipalCode, cancellationToken);
-        }
-
-        return new(found.Keys.ToHashSet(), first);
+        return found;
     }
 
     /// <summary>

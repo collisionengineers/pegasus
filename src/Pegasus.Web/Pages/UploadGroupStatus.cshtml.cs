@@ -440,8 +440,8 @@ public sealed class UploadGroupStatusModel(
     private async Task<IActionResult?> LoadAsync(Guid id, CancellationToken cancellationToken)
     {
         // The upload as its one decision reads it, shared with the Automation
-        // upload-group tools (UploadGroupState): each member's status, receipt
-        // and outcome are read concurrently, since this page polls itself while
+        // upload-group tools (UploadGroupState): the members' statuses, receipts
+        // and outcomes are each read together, since this page polls itself while
         // a member or its later group-level outcome is still working.
         var state = await UploadGroupState.LoadAsync(
             groups,

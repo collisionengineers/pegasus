@@ -3183,6 +3183,10 @@ public sealed class StaffCorrespondenceWebTests
             counts.CaseSearches++;
             return inner.ExecuteAsync(query, cancellationToken);
         }
+
+        public Task<IReadOnlyList<CaseSuggestion>> SuggestAsync(
+            ActionActor actor, string term, int limit, CancellationToken cancellationToken) =>
+            inner.SuggestAsync(actor, term, limit, cancellationToken);
     }
 
     private sealed class FixedApprovedMailboxStore(IReadOnlyList<ApprovedMailbox> mailboxes)

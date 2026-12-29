@@ -172,6 +172,27 @@ public interface IQueuedIntakeStatusQueries
         Guid stagedReceiptId,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// The statuses of <paramref name="stagedReceiptIds"/>, each once; an id
+    /// with no staged receipt is left out. A store that can read them together
+    /// overrides this; the default reads them one by one.
+    /// </summary>
+    async Task<IReadOnlyList<QueuedIntakeStatus>> GetManyAsync(
+        IReadOnlyCollection<Guid> stagedReceiptIds,
+        CancellationToken cancellationToken = default)
+    {
+        var statuses = new List<QueuedIntakeStatus>();
+        foreach (var stagedReceiptId in stagedReceiptIds.Distinct())
+        {
+            if (await GetAsync(stagedReceiptId, cancellationToken) is { } status)
+            {
+                statuses.Add(status);
+            }
+        }
+
+        return statuses;
+    }
+
     /// <summary>The status of the source retained under this identity, or null when none was.</summary>
     Task<QueuedIntakeStatus?> FindBySourceIdentityAsync(
         IntakeSourceIdentity sourceIdentity,
