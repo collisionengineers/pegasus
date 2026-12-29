@@ -29,7 +29,7 @@ Automation Actor takes the same acts through Core
 | Inspection + Audit | An Inspection that may also be audited on the same Case, after Create audit. Not every one needs an Audit. | `QDOS26001`; Audit report `a.QDOS26001` |
 | Triage | An assessment asked for without a definitive instruction. | `t.QDOS26003` |
 
-- There is no other Case type and no generic one. A type never changes, and
+- A type never changes, and
   the assessment outcome never changes a type or a reference.
 - A Triage Case needs an established Principal and a known registration.
   Its workflow is [intake](intake.md)'s; it has no Case state or Case data
@@ -224,7 +224,7 @@ received item; creation from a received item is [intake](intake.md)'s.
 | Not ready | `NotReady` | Something required is missing; chasing runs. |
 | Review | `Review` | Everything required is present; waiting for an Engineer. |
 | With Engineer | `ReportPreparation` | An Engineer, or nobody (Unassigned), is preparing the report. |
-| Report sent | `ReportSent` | Last stage, still editable, never a closure. No Completed state exists. |
+| Report sent | `ReportSent` | Last stage, still editable, never a closure. |
 | Held | `Held` | Paused by staff with a reason. |
 | Closed | `PrincipalCancelled`, `CollisionEngineersRejected`, `CreatedInError`, `SourceEmailUnlinked` | One of the four [dispositions](#closed-dispositions). |
 
@@ -286,7 +286,7 @@ Workflow configuration save no longer asks for moves to Review on a later
 Worker run, with a history line by the system; one open for editing waits for
 the session to end, and one returned to Not ready after it had met its
 requirements is left there. A claim posted from a screen is never
-evidence; there is no staff act of reviewing and no line of its own. A Not
+evidence. A Not
 ready Case that has an Engineer never moves to Review by itself. Saving unchanged or unrelated data never
 unlocks an action or resets readiness.
 
@@ -519,7 +519,7 @@ classification correction neither opens nor withdraws one.
   role and the Automation Actor may reopen a Done query (resolved, not
   withdrawn), with no reason, while the Case is neither archived nor closed.
 - Unlinking an e-mail withdraws the open query it raised and no other.
-  Withdrawn queries are not listed; there is no withdraw button.
+  Withdrawn queries are not listed.
 - The received query and the actual reply are kept as Case correspondence.
 
 ## Create audit

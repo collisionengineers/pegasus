@@ -198,15 +198,15 @@ dashboard. Extras, additional information and the note are never required.
 
 ### Originals
 
-Full-size originals follow in the background or are not sent; there is no
-"required before sending" choice, so nobody is held at Send.
+Full-size originals follow in the background or are not sent, so nobody is
+held at Send.
 
 - The original is the camera's full-resolution frame, sent after the
   photo. One over 25 MB, or one the phone cannot read, is not sent and the
   compressed picture stands.
 - Pegasus checks the [stored bytes](documents.md#images-already-on-the-case)
   of the compressed picture and the original separately. They can differ
-  and both file. There is no visual matching.
+  and both file.
 - A new original normally becomes the next version of the same Box file.
   The image keeps its tile, tags, report place and crop. Box keeps the
   compressed picture in the file's history and the report prints the
@@ -309,7 +309,7 @@ Full-size originals follow in the background or are not sent; there is no
 - Only a Direct link is sent again, by **Resend** (from Direct links, the
   link's page or the Case): the same send dialogue, the standard wording, a
   fresh token. It counts as a reminder only when one was due, by text or
-  e-mail alike; there is no separate reminder template.
+  e-mail alike.
 - Resend on an expired link is refused with "The link has expired; extend
   it first."; on a cancelled one with "The link was cancelled; send a new
   one from the Case."
@@ -374,7 +374,7 @@ pairing are owned by [intake](intake.md), [documents](documents.md) and
   images record (Awaiting instruction, own Box folder). The record pairs by
   the usual rules, without the link's Principal and never with a Case whose
   incident date contradicts the typed one; with several Cases staff choose
-  on its page. There is no check-the-match state.
+  on its page.
 - Paperwork and video on a capture with no Case are kept with it (not in
   the group) and file as type Other on whatever Case its record reaches,
   Triage or report-sent included. Kept files whose record is closed or
@@ -566,14 +566,6 @@ on Files. Each batch shows the source Photo link, details and customer
 note beside its photographs. After merge, Files on the Case keeps the
 Image reference and source Summary alongside the gallery. The customer's
 note from settlement stays distinct from the staff notes on Vehicle images.
-
-### Not shown, by decision
-
-The staff pages carry no explanatory subtitles or hints; there are no
-"Arrived today" or "Awaiting instruction" totals and no "In progress" scope;
-no "Engineer told at" on a row; and Case images have no stage hints, no
-joined "Number plate, VIN and dashboard" group and no "Additional
-information" heading.
 
 ### Automation
 

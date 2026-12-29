@@ -231,7 +231,6 @@ types; an ambiguous file is refused, never guessed.
 Estimate PDFs need readable embedded text. A scan-like page, an unusable font
 map, an unsupported or ambiguous file, missing required evidence or any
 reconciliation mismatch refuses the whole import with an explicit reason.
-There is no OCR request and no partial spec.
 
 ### VIN
 
@@ -903,8 +902,8 @@ a work time limit) is settled when the window next asks:
   assessment. The small Close
   session button opens the dialog "Close Glass's session" with the prompt
   "Only close this once Glass's is closed and no estimate is open. The
-  Glass's account is then free for another estimate." There is no checkbox:
-  the press is the confirmation. Stale versions and closure by anyone else
+  Glass's account is then free for another estimate." The
+  press is the confirmation. Stale versions and closure by anyone else
   are refused.
 - A session has no lifetime: a saved return lands, and a press continues the
   staff member's own session, however long ago it was launched. Replacing or

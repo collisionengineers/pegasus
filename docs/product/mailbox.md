@@ -43,9 +43,8 @@ settings ([administration](administration.md)).
   ([reports-and-sending](reports-and-sending.md)). A mailbox can send only
   while it is Outgoing, activated and identified, with a known Sent Items
   folder.
-- A mailbox has no purpose. There is no per-mailbox instruction, Triage or
-  query routing, and which mailbox received a message is never evidence for
-  its classification. Every mailbox feeds the one classification below.
+- A mailbox has no purpose: which mailbox received a message is never
+  evidence for its classification. Every mailbox feeds the one classification below.
 - Approving a mailbox in Pegasus grants no Exchange access. The Microsoft 365
   tenant must admit the application to the mailbox separately; until it
   does, polling that mailbox fails and says so, and no other mailbox is
@@ -337,7 +336,6 @@ backfilled. Sent Items and Deleted Items are not Inbox scopes.
 - The list filters by search, Principal and mailbox, and orders by received
   time. Search and filter results update in place, keeping the search field
   mounted and preserving its current text and selection while staff type.
-  There is no category filter and no Unread tab.
 - The Received heading sorts the list in both directions, using the same
   `sort=` and `dir=` query keys as the Cases list. Newest first is the default.
 - Each row shows its Case (or its Vehicle images reference linking to
@@ -374,9 +372,7 @@ backfilled. Sent Items and Deleted Items are not Inbox scopes.
 - Ticked rows can be dismissed together in All and No Case Found and restored
   together in Dismissed, each message on its own. A bulk post that could not
   change some messages says "N not changed" once above the list, and those
-  rows stay ticked for a retry. There is no bulk classification and no bulk
-  Case linking.
-- There is no View in Outlook.
+  rows stay ticked for a retry.
 
 ### Response Needed and Replied
 
@@ -549,8 +545,7 @@ bell notifications' retention.
   open Unidentified item, which stays open.
 - Dismiss is how an e-mail with no Case is refused: a non-image e-mail never
   becomes an Unidentified item.
-- Nothing changes in Outlook and no Graph call is made. There are no Outlook
-  folders, folder moves or flags, and no delete control on any surface.
+- Nothing changes in Outlook and no Graph call is made.
 - Each act writes only the message's dismissal and one history entry keyed
   by its operation; a retried post returns the committed state and writes
   nothing more. The Web never deletes a retained message.

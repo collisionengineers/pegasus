@@ -413,8 +413,8 @@ At Case creation, on every route:
    attachment text names, by name key, an e-mail or web address naming
    nothing ([contacts-and-access](contacts-and-access.md)).
 2. **Repairer**: the repairer the instruction names, else the Introducer
-   when it is a garage held as a Repairer, else the instruction's text;
-   there is no sender step. A repairer the instruction names is never replaced
+   when it is a garage held as a Repairer, else the instruction's text.
+   A repairer the instruction names is never replaced
    by another garage, even when it is not in Contacts.
 
 Several matches or none leave it blank. New Cases only; no contact is ever
@@ -426,7 +426,7 @@ the instruction's words ([reports-and-sending](reports-and-sending.md)).
 Triage is a Case type for an assessment request that is not a definitive
 instruction. Its Case/PO is `t.` plus the next number of the Principal's
 shared sequence ([cases](cases.md)), its only reference. Its Principal is
-fixed with it: there is no Set principal or Correct principal.
+fixed with it.
 
 ### How a Triage opens
 
@@ -436,7 +436,7 @@ ways:
 1. **Route classification** of a received Triage request: Pegasus allocates
    the `t.` Case/PO, opens it, records its origin receipt and history and
    starts custody in one transaction. The classification, with its policy key
-   and version, is the match evidence; there is no approval step.
+   and version, is the match evidence.
 2. **Principal API declaration**, opened exactly like a classified one.
 3. **Open the Triage** on a message classified, or corrected to, Triage
    request, by staff or the Automation Actor (`open_triage`); not offered
@@ -677,8 +677,8 @@ treats a unique match as consent. Each file reaches one row:
 
 1. **Already associated**: reported with the Case and its reversal path.
 2. **Images**: photographs that read one registration register an Image-initiated
-   Case straight away, even when an existing Case carries that registration;
-   there is no match wait. While the record is Awaiting instruction, **Add to an
+   Case straight away, even when an existing Case carries that registration.
+   While the record is Awaiting instruction, **Add to an
    existing case** on the upload (or reviewing the record from the matching
    Case's page) links and merges it ([image-intake](image-intake.md)). An
    undecided upload whose files are all already held on one non-archived Case
@@ -810,7 +810,7 @@ The customer photo-link route is in [photo capture](photo-capture.md).
 
 ## Intake log and technical actions
 
-There is no received-file page: a received file shows on its message, its
+A received file shows on its message, its
 upload and the record it became, with Open file. A kept e-mail is named by its
 subject with `.eml`, or `Message.eml` when it has none or the subject is a
 Windows device name.

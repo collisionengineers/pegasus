@@ -175,7 +175,7 @@ and other Case work.
   Pegasus in the browser they see a page titled "Sign in to Pegasus
   Desktop", with "Pegasus Desktop will act in Pegasus as you. Everything it
   does is recorded under your name.", the account under "Signed in as", and
-  the buttons "Sign in" and "Refuse". There are no scope tick boxes: the
+  the buttons "Sign in" and "Refuse". The
   token holds all nine scopes.
 - Both answers are history under the person's name in the area **Pegasus
   Desktop**: "Signed in from Pegasus Desktop" and "Refused sign-in from
@@ -416,7 +416,7 @@ and other Case work.
 - Logic a page and a tool share lives once in Core; the tools carry no
   duplicate output and no second route to the same act.
 - A value the Automation Actor records is the Case's value, shown with its
-  AI source tag until staff change it; there is no per-field review. It
+  AI source tag until staff change it. It
   writes only fields staff can record and change or clear on the Case; any
   other field is refused and named, as are Case-owned facts and facts only
   the vehicle lookup records. A system fill never overwrites it
@@ -486,7 +486,7 @@ and other Case work.
   Case is never deleted.
 - Tools take staff and Sign-off Engineers by id; `pegasus_vocabulary_get`
   lists the enabled staff (id, username) and eligible Sign-off Engineers
-  (id, printed name, qualifications, default). There is no staff-list tool.
+  (id, printed name, qualifications, default).
 - No AI proposal or background service changes Case state directly.
 
 ## Calling conventions
@@ -612,7 +612,6 @@ content is read. A download returns native MCP content:
   `/automation/intake-assets/{receipt}/{asset}` (Intake scope; the file's
   recorded identity is read under the receipt named before any byte). All
   three need the bearer token, give the SHA-256 as ETag and support ranges.
-  There are no public or signed links and no fetching of arbitrary URLs.
 
 **Large documents** are staged in parts.
 
@@ -1174,7 +1173,7 @@ other.
   pass.
 - An Administrator stops a non-terminal job on Administration › Automation
   & AI, reason optional; the Automation Actor's cancel and fail need one.
-  There is no cancel elsewhere. The state reads "Cancelled" everywhere.
+  The state reads "Cancelled" everywhere.
 - Every transition carries an operation key and expected version. A stale,
   duplicate, expired or cancelled transition is an inert, recorded outcome,
   and stale work never overwrites a newer Case or evidence version. Client
