@@ -196,6 +196,19 @@ public sealed class WhatsAppPlateSplitTests
         Assert.Equal(Enumerable.Range(0, 4), Assert.Single(Cut(run)));
     }
 
+    [Fact]
+    public void AnAlbumWhoseUnsureReadMatchesTheOpenSetStaysWithItThoughTheNextVehicleIsNearer()
+    {
+        var run = Run(Seen(0, "AB12CDE"), Seen(40, "AB12CDE", 0.55), None(41), Seen(50, "EF34GHI"));
+        run[1] = run[1] with { AlbumKey = "unsure" };
+        run[2] = run[2] with { AlbumKey = "unsure" };
+
+        Assert.Collection(Cut(run),
+            group => Assert.Collection(group,
+                item => Assert.Equal(0, item), item => Assert.Equal(1, item), item => Assert.Equal(2, item)),
+            group => Assert.Equal(3, Assert.Single(group)));
+    }
+
     [Theory]
     [InlineData(11, false)]
     [InlineData(20, true)]
