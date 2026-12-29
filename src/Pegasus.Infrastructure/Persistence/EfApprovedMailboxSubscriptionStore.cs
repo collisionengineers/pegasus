@@ -87,7 +87,7 @@ internal sealed class EfApprovedMailboxSubscriptionStore(
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         await LockSubscriptionAsync(context, subscription.ApprovedMailboxId, cancellationToken);
-        var mailbox = await context.ApprovedMailboxes.SingleOrDefaultAsync(
+        var mailbox = await context.ApprovedMailboxes.AsNoTracking().SingleOrDefaultAsync(
             item => item.Id == subscription.ApprovedMailboxId,
             cancellationToken);
         var entity = await context.ApprovedMailboxSubscriptions.SingleOrDefaultAsync(
@@ -122,6 +122,10 @@ internal sealed class EfApprovedMailboxSubscriptionStore(
         entity.LastMaintenanceFailureCode = subscription.LastMaintenanceFailureCode;
         entity.Generation = subscription.Generation;
         await context.SaveChangesAsync(cancellationToken);
+        if (mailbox.SubscriptionFailureCode is not null)
+        {
+            await SetFirstFailureAsync(context, mailbox.Id, null, null, cancellationToken);
+        }
         await transaction.CommitAsync(cancellationToken);
     }
 
@@ -144,7 +148,7 @@ internal sealed class EfApprovedMailboxSubscriptionStore(
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         await LockSubscriptionAsync(context, approvedMailboxId, cancellationToken);
-        var mailbox = await context.ApprovedMailboxes.SingleOrDefaultAsync(
+        var mailbox = await context.ApprovedMailboxes.AsNoTracking().SingleOrDefaultAsync(
             item => item.Id == approvedMailboxId,
             cancellationToken);
         var entity = await context.ApprovedMailboxSubscriptions.SingleOrDefaultAsync(
@@ -153,23 +157,48 @@ internal sealed class EfApprovedMailboxSubscriptionStore(
         if (mailbox is null
             || mailbox.ActivatedAtUtc is null
             || mailbox.MailboxGeneration != expectedGeneration
-            || entity is null
-            || entity.Generation > expectedGeneration
+            || entity?.Generation > expectedGeneration
             || !string.Equals(
-                entity.SubscriptionId,
+                entity?.SubscriptionId,
                 expectedSubscriptionId,
                 StringComparison.Ordinal))
         {
             throw new ApprovedMailboxSubscriptionMaintenanceLostException();
         }
-        // A row from an older generation is the one this generation's attempt
-        // was replacing, so its failure is recorded there and stays visible for
-        // the mailbox; the row keeps its generation and stays due.
-        entity.LastMaintainedAtUtc = attemptedAtUtc;
-        entity.LastMaintenanceFailureCode = failureCode;
+        if (entity is null)
+        {
+            // No subscription was ever made, so there is no row to hold the failure.
+            await SetFirstFailureAsync(context, approvedMailboxId, failureCode, attemptedAtUtc, cancellationToken);
+        }
+        else
+        {
+            // A row from an older generation is the one this generation's attempt
+            // was replacing, so its failure is recorded there and stays visible for
+            // the mailbox; the row keeps its generation and stays due.
+            entity.LastMaintainedAtUtc = attemptedAtUtc;
+            entity.LastMaintenanceFailureCode = failureCode;
+        }
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
+
+    /// <summary>
+    /// The Worker's one write to a mailbox: these two columns, set by id, so no
+    /// other column of the administration's row is ever sent.
+    /// </summary>
+    private static Task<int> SetFirstFailureAsync(
+        PegasusDbContext context,
+        Guid approvedMailboxId,
+        string? failureCode,
+        DateTimeOffset? failedAtUtc,
+        CancellationToken cancellationToken) =>
+        context.ApprovedMailboxes
+            .Where(item => item.Id == approvedMailboxId)
+            .ExecuteUpdateAsync(
+                setters => setters
+                    .SetProperty(item => item.SubscriptionFailureCode, failureCode)
+                    .SetProperty(item => item.SubscriptionFailedAtUtc, failedAtUtc),
+                cancellationToken);
 
     /// <summary>
     /// Takes the mailbox's subscription row <c>UPDLOCK, HOLDLOCK</c> for the

@@ -47,6 +47,13 @@ internal sealed class ApprovedMailboxEntity
     public string? SentFolderIdentity { get; set; }
     public DateTimeOffset? ActivatedAtUtc { get; set; }
     public int Version { get; set; }
+
+    /// <summary>
+    /// The last failed try to make a subscription while the mailbox had none,
+    /// and so no subscription row to hold it. The next subscription clears both.
+    /// </summary>
+    public string? SubscriptionFailureCode { get; set; }
+    public DateTimeOffset? SubscriptionFailedAtUtc { get; set; }
 }
 
 internal sealed class ApprovedMailboxSubscriptionEntity

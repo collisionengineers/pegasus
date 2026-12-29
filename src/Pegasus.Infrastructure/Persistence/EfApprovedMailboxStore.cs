@@ -107,7 +107,9 @@ public sealed class EfApprovedMailboxStore(
             .OrderBy(item => item.Address)
             .ThenBy(item => item.Id)
             .ToListAsync(cancellationToken);
-        return entities.Select(Map).ToArray();
+        return entities
+            .Select(entity => Map(entity) with { SubscriptionFailureCode = entity.SubscriptionFailureCode })
+            .ToArray();
     }
 
     public async Task<bool> IsApprovedAsync(

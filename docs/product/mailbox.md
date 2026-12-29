@@ -136,7 +136,9 @@ wake-up endpoint, not a mail reader.
   changes a message.
 - Once it has read a batch it finishes queuing it within 30 seconds even if
   Graph has hung up; Graph's later resend is a safe duplicate. A failed
-  subscription write is logged and recorded on the subscription row.
+  subscription write is logged and recorded on the subscription row; while a
+  mailbox has no row, it is kept on the mailbox and shows after "None." until
+  a subscription is made.
 
 **The Worker** alone owns each mailbox's lease, cursor, retention, the shared
 intake call and the retry outcome.
