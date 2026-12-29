@@ -258,6 +258,7 @@ public static class WorkerDependencyInjection
         });
         services.AddScoped<ICommittedExternalWorkPublisher>(serviceProvider =>
             serviceProvider.GetRequiredService<DispatchPendingExternalWork>());
+        services.AddScoped<SettleReceiptAwaitingOcr>();
         services.AddScoped<ReconcilePoisonedExternalWork>();
         services.AddScoped<ReconcilePoisonedQueueWork>();
         services.AddScoped<DispatchPendingWork>();

@@ -233,6 +233,131 @@ public sealed class IntakeOcrTests
         }
     }
 
+    /// <summary>
+    /// A receipt held only because its route waited for the text is evaluated
+    /// again when OCR ends without it. Any other scan keeps waiting for a
+    /// person, and a redelivery of the end asks under the same key.
+    /// </summary>
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public async Task OcrThatEndsWithoutTextSettlesOnlyAReceiptWhoseRouteWaitedForIt(
+        bool uncertain,
+        bool routeWaited)
+    {
+        var harness = new Harness(mailRoute: routeWaited ? NoRoute : null);
+        harness.Provider.OnAnalyze = () => uncertain
+            ? throw new HttpRequestException("connection reset")
+            : Harness.Failure(IntakeOcrState.Failed, new("ocr_provider_refused", "refused", Retryable: false));
+
+        await harness.ExecuteAsync();
+
+        var ended = harness.Store.Single();
+        Assert.Equal(uncertain ? IntakeOcrState.Unknown : IntakeOcrState.Failed, ended.State);
+        if (!routeWaited)
+        {
+            Assert.Empty(harness.Reevaluations.Requests);
+            return;
+        }
+
+        var request = Assert.Single(harness.Reevaluations.Requests);
+        Assert.Equal($"intake-ocr-ended:{harness.WorkItemId:N}:{ended.Version}", request.OperationKey);
+        Assert.True(IntakeOcrOperations.IsReevaluationKey(request.OperationKey));
+        Assert.Equal(harness.Receipt.Id, request.ReceiptId);
+        Assert.Equal(harness.Receipt.Version, request.ExpectedVersion);
+        Assert.Equal(uncertain ? "ocr_dependency_failure" : "ocr_provider_refused", request.Reason);
+    }
+
+    [Fact]
+    public async Task ARetryStillToComeLeavesTheReceiptWaiting()
+    {
+        var harness = new Harness(mailRoute: NoRoute);
+        harness.Provider.OnAnalyze = () => Harness.Failure(
+            IntakeOcrState.Failed,
+            new("ocr_provider_unavailable", "timed out", Retryable: true));
+
+        await harness.ExecuteAsync();
+
+        Assert.Equal(IntakeOcrState.RetryScheduled, harness.Store.Single().State);
+        Assert.Empty(harness.Reevaluations.Requests);
+    }
+
+    /// <summary>The first pass may still hold the receipt when OCR ends: the delivery fails, and the next one settles it.</summary>
+    [Fact]
+    public async Task AReceiptBusyWhenOcrEndsIsSettledByTheNextDelivery()
+    {
+        var harness = new Harness(mailRoute: NoRoute);
+        harness.Provider.OnAnalyze = () => Harness.Failure(
+            IntakeOcrState.Failed,
+            new("ocr_provider_refused", "refused", Retryable: false));
+        harness.Reevaluations.Failures.Enqueue(new IntakeAlreadyEvaluatingException());
+
+        await Assert.ThrowsAsync<IntakeAlreadyEvaluatingException>(harness.ExecuteAsync);
+        Assert.Equal(IntakeOcrState.Failed, harness.Store.Single().State);
+        await harness.ExecuteAsync();
+
+        Assert.Equal(1, harness.Provider.Analyses);
+        Assert.Equal(2, harness.Reevaluations.Requests.Count);
+        Assert.Single(harness.Reevaluations.Requests.Select(request => request.OperationKey).Distinct());
+    }
+
+    /// <summary>An e-mail staff linked and then unlinked is theirs to sort, however its OCR ends.</summary>
+    [Fact]
+    public async Task OcrThatEndsWithoutTextLeavesAReceiptStaffUnlinkedAlone()
+    {
+        var harness = new Harness(manualAssociationVersion: 1, mailRoute: NoRoute);
+        harness.Provider.OnAnalyze = () => Harness.Failure(
+            IntakeOcrState.Failed,
+            new("ocr_provider_refused", "refused", Retryable: false));
+
+        await harness.ExecuteAsync();
+
+        Assert.Equal(IntakeOcrState.Failed, harness.Store.Single().State);
+        Assert.Empty(harness.Reevaluations.Requests);
+    }
+
+    /// <summary>
+    /// OCR that reads the scan after an earlier end left the e-mail for sorting
+    /// has it evaluated as a first completion would, unless it was settled,
+    /// changed, linked or unlinked since.
+    /// </summary>
+    [Theory]
+    [InlineData(true, null, true)]
+    [InlineData(false, null, false)]
+    [InlineData(true, 1L, false)]
+    public async Task OcrThatReadsAScanReleasedForSortingHasItEvaluated(
+        bool released,
+        long? manualAssociationVersion,
+        bool evaluated)
+    {
+        var harness = new Harness(
+            decision: IntakeDecision.NeedsSorting,
+            manualAssociationVersion: manualAssociationVersion,
+            mailRoute: NoRoute);
+        harness.Store.Released = released;
+        harness.Provider.OnAnalyze = () => Harness.Completed([2, 5]);
+
+        await harness.ExecuteAsync();
+
+        Assert.True(harness.Store.Single().AnalysisCompleted);
+        if (evaluated)
+        {
+            Assert.Equal(
+                IntakeOcrOperations.ReevaluationKey(harness.WorkItemId),
+                Assert.Single(harness.Reevaluations.Requests).OperationKey);
+        }
+        else
+        {
+            Assert.Empty(harness.Reevaluations.Requests);
+        }
+    }
+
+    /// <summary>The route decision of a message no route accepts.</summary>
+    private static readonly MailRouteEvaluationResult NoRoute = new(
+        MailRouteDisposition.NoMatch, null, [], "No route accepts the sender.", "test-route", 1, [], [], null);
+
     [Fact]
     public async Task ATimeoutSchedulesASafeRetryAndDoesNotResubmitWithinTheAttempt()
     {
@@ -596,12 +721,14 @@ public sealed class IntakeOcrTests
             IntakeSourceChannel sourceChannel = IntakeSourceChannel.ManualUpload,
             IntakeDecision decision = IntakeDecision.OcrRequired,
             Guid? caseId = null,
-            long? manualAssociationVersion = null)
+            long? manualAssociationVersion = null,
+            MailRouteEvaluationResult? mailRoute = null)
         {
             SourceAssetId = Guid.NewGuid();
             Receipt = BuildReceipt(SourceAssetId, sourceChannel, decision, caseId) with
             {
-                ManualAssociationVersion = manualAssociationVersion
+                ManualAssociationVersion = manualAssociationVersion,
+                MailRouteDecision = mailRoute
             };
             WorkItemId = Guid.NewGuid();
             Store.Seed(new(
@@ -732,6 +859,12 @@ public sealed class IntakeOcrTests
         public void Seed(IntakeOcrOperation operation) => this.operations[operation.Id] = operation;
 
         public IntakeOcrOperation Single() => this.operations.Values.Single();
+
+        /// <summary>Whether an earlier end of OCR released the receipt and it is unchanged since.</summary>
+        public bool Released { get; set; }
+
+        public Task<bool> IsReleasedAsync(Guid receiptId, CancellationToken cancellationToken) =>
+            Task.FromResult(Released);
 
         public Task<IntakeOcrOperation?> FindAsync(Guid operationId, CancellationToken cancellationToken) =>
             Task.FromResult(this.operations.TryGetValue(operationId, out var operation) ? operation : null);

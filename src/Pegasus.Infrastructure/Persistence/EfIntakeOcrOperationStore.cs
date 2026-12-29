@@ -460,6 +460,12 @@ public sealed class EfIntakeOcrOperationStore(
         workItem.FailureReason = null;
     }
 
+    public async Task<bool> IsReleasedAsync(Guid receiptId, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await EfIntakeReceiptStore.IsReleasedByOcrAsync(context, receiptId, cancellationToken);
+    }
+
     public async Task<IntakeOcrOperation?> ResumeRequestedRetryAsync(
         Guid operationId,
         long expectedVersion,

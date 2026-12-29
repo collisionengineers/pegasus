@@ -1273,8 +1273,8 @@ public interface IIntakeReceiptStore
     Task<IntakeReceipt> StoreAsync(IntakeReceiptDraft draft, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Replaces the receipt's evaluation with this one. One a completed OCR
-    /// operation queued replaces nothing, and throws
+    /// Replaces the receipt's evaluation with this one. One an OCR operation
+    /// queued replaces nothing, and throws
     /// <see cref="IntakeOcrEvaluationSupersededException"/>, once the receipt
     /// has a Case, was changed, or was dismissed, discarded or closed.
     /// </summary>
@@ -1627,7 +1627,7 @@ public sealed class IntakeAlreadyEvaluatingException()
     : InvalidOperationException("This file is already being re-evaluated.");
 
 /// <summary>
-/// A completed OCR operation's evaluation did not replace its receipt's: the
+/// An OCR operation's evaluation did not replace its receipt's: the
 /// receipt no longer waits for OCR as it did when the evaluation was queued,
 /// so what stands is kept and nothing follows from the evaluation.
 /// </summary>

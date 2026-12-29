@@ -270,7 +270,10 @@ public sealed class DependencyDirectionTests
             CancellationToken.None);
         var poisonReconciler = new ReconcilePoisonedQueueWork(
             null!,
-            new ReconcilePoisonedExternalWork(workStore, TimeProvider.System));
+            new ReconcilePoisonedExternalWork(
+                workStore,
+                TimeProvider.System,
+                new SettleReceiptAwaitingOcr(new NoOcrOperations(), null!, null!, TimeProvider.System)));
         await new UnifiedWorkPoisonFunction(poisonReconciler, null!, TimeProvider.System)
             .RunAsync(UnifiedWorkQueueMessage.Format(UnifiedWorkQueueKind.External, workId), CancellationToken.None);
         await Assert.ThrowsAsync<InvalidDataException>(() =>
@@ -336,6 +339,23 @@ public sealed class DependencyDirectionTests
             ProcessedIds.Add(workId);
             return Task.CompletedTask;
         }
+    }
+
+    /// <summary>No OCR operation exists, so poisoned work settles no receipt.</summary>
+    private sealed class NoOcrOperations : IIntakeOcrOperationStore
+    {
+        public Task<IntakeOcrOperation?> FindAsync(Guid operationId, CancellationToken cancellationToken) =>
+            Task.FromResult<IntakeOcrOperation?>(null);
+
+        public Task<IntakeOcrOperation?> FindCompletedBySourceAsync(string sourceSha256, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<bool> IsReleasedAsync(Guid receiptId, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IntakeOcrOperation?> ResumeRequestedRetryAsync(Guid operationId, long expectedVersion, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IntakeOcrOperation> BeginAsync(Guid operationId, IntakeOcrRequest request, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IntakeOcrOperation> RecordSubmitAttemptAsync(Guid operationId, long expectedVersion, DateTimeOffset attemptedAtUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IntakeOcrOperation> RecordSubmittedAsync(Guid operationId, long expectedVersion, string providerOperationId, DateTimeOffset submittedAtUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IntakeOcrOperation> CompleteAsync(Guid operationId, long expectedVersion, IntakeOcrResult result, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IntakeOcrOperation> CompleteAnalysisAsync(Guid operationId, long expectedVersion, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IntakeOcrOperation> RecordOutcomeAsync(Guid operationId, long expectedVersion, IntakeOcrState state, IntakeOcrFailure failure, DateTimeOffset? retryAtUtc, CancellationToken cancellationToken) => throw new NotSupportedException();
     }
 
     private sealed class RecordingExternalWorkStore : IExternalWorkStore
