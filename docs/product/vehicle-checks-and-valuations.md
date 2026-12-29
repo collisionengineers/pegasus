@@ -720,13 +720,15 @@ directly.
 ### Asking once, and asking again
 
 A source is not asked again for a registration and mileage it has answered,
-whoever presses, so a repeated press costs nothing. The mileage may change in
-any order: asking again at the new mileage is allowed, and so is asking at an
-earlier mileage again once the Case's card has moved on to a later answer (A,
-then B, then A). "We need to make sure this is allowed on valuations as well
-when the mileage changes" (operator, 6 December 2026). An answer nobody saved,
-the answer the card holds, and an ask at a mileage that has not changed (on
-either work) are not asked again, as before.
+whoever presses, so a repeated press costs nothing. When no card of the work
+holds the paid answer (nobody saved it, other figures were saved over it by
+hand, or the card moved on to another answer), Get valuation fills the card
+from the stored answer with no call to the provider, also over figures saved
+by hand. The answer the card holds is not asked again. The mileage may change
+in any order: a new mileage is asked, and asking at an earlier mileage again
+(A, then B, then A) is allowed and gives that mileage's stored answer back.
+"We need to make sure this is allowed on valuations as well when the mileage
+changes" (operator, 6 December 2026).
 
 A [registration change](#registration-changes) blanks the work's cards but
 keeps the paid answers. When the registration is changed back, Get valuation
@@ -739,18 +741,15 @@ stored answer, with no second call to the provider.
   card's pricing: whole miles, an empty unit being miles, so 50,000 miles with
   no unit, "Miles" and its 80,467 kilometres are one ask. New rows are kept in
   whole miles; a row written before keeps its own unit and is still found by
-  its whole miles. Asking a key again takes its row over and replaces its
-  figures; the row is never removed, and a failed ask leaves the old answer.
+  its whole miles. An answered row is never removed.
 - A card is tied to the answer its figures were fetched by: Get valuation
   returns the ask's id with the figures, the card carries it into the Case
   save, and the save stores it on the card while the card still holds exactly
-  that ask's figures. Nothing is matched by figures. A key is asked again only
-  once a card of the Case, for the source and month, is tied to a later answer
-  than its own and no card of either work still holds it (an Inspection's card
-  at A stays when its copy on the Audit moves on to B). Every route that
-  records a fetched figure carries the ask: the Case page, the automatic
-  request and the connector's Get valuation. An answer from before the ledger kept the figures is never
-  asked again.
+  that ask's figures. Nothing is matched by figures. An answer is given back
+  to the work whose cards do not hold it, whatever the other work's card holds.
+  Every route that records a fetched figure carries the ask: the Case page, the
+  automatic request and the connector's Get valuation. An answer from before
+  the ledger kept the figures is never asked again.
 - A month after the current one counts as the current month's ask, and every
   CAP ask is the current month's; a card of such a month is tied to that ask.
   The month the provider is asked for is as it always was.
@@ -763,8 +762,9 @@ stored answer, with no second call to the provider.
   mileage holds one claim at a time, taken before the provider is called and
   lapsing after ten minutes if its host stops.
 - Get valuation stays on the card; a press for an ask already answered asks
-  nothing and, unless it fills a card a registration change blanked, the card
-  says "{Source} has already been asked for this Case."
+  nothing: it fills the card from the stored answer or, when the card holds
+  that answer or the ledger kept no figures for it, the card says "{Source} has
+  already been asked for this Case."
 - Experian's history check keeps its paid answer for the Case and registration
   until a save records it. When that save is refused, the next check at the
   same registration records the kept answer and does not ask Experian again.
@@ -803,7 +803,7 @@ No second paid ask is ever made automatically.
 | CAP message 108 | "CAP cannot value this vehicle because its mileage is too high." |
 | CAP message 109 | "CAP cannot value this vehicle because its mileage is too low." |
 | CAP message 107, a void plate, or any answer naming the vehicle without CAP's figures | "CAP cannot value this vehicle." |
-| The ask was already answered | "{Source} has already been asked for this Case." |
+| The card holds the ask's answer, the ask is still running, or its answer is from before the ledger kept the figures | "{Source} has already been asked for this Case." |
 
 The information notices carry no Report a problem: nothing is broken. The
 host log names each failure by its code and stage.
@@ -951,8 +951,9 @@ beside the automatic lookup: one per source per Case, ever.
   edit lease is left standing. The report and an empty VIN follow as they do
   for staff.
 - It is settled unasked for a closed Case, a work that already holds a card
-  of that source, a source that has already answered that month's ask, or a
-  source not connected on the host.
+  of that source, a source being asked for that month already, or a source not
+  connected on the host. A paid answer that no card of the work holds is
+  recorded as the request's card, with no call to the provider.
 - The provider is asked once; whatever it answers settles the request. The
   one exception on a normal provider refusal is Glass's could not answer: that
   request is asked once more 2 minutes later, and whatever the second ask

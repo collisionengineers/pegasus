@@ -460,7 +460,8 @@ public sealed partial class DetailsModel
     /// <summary>
     /// The accepted statement of truth in its printed parts, from Core, shown
     /// read-only as Report wording's last block in every state the workspace
-    /// loads (v45 D, I). Null only when the report inputs cannot be read.
+    /// loads (v45 D, I). Null when the report leaves its statement page out,
+    /// or the report inputs cannot be read.
     /// </summary>
     public ReportStatementParts? StatementParts { get; private set; }
 

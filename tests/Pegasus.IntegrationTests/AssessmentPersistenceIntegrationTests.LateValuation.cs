@@ -370,8 +370,8 @@ public sealed partial class AssessmentPersistenceIntegrationTests
     /// <summary>
     /// The registration is changed by mistake and changed back: the change
     /// blanked the card, and Get valuation fills it again from the paid answer
-    /// without asking the provider again. An answer no change has blanked, and
-    /// one a card holds, stay refused.
+    /// without asking the provider again. So it does for an answer nobody saved
+    /// and one whose card was typed over; the answer a card holds is not given.
     /// </summary>
     [Fact]
     public async Task ARegistrationChangedBackFillsTheCardFromThePaidAnswer()
@@ -390,9 +390,11 @@ public sealed partial class AssessmentPersistenceIntegrationTests
             key, claim, actor, 17000m, 16000m, month, askedAt, CancellationToken.None);
         Assert.NotNull(answerId);
 
-        // Nothing has been blanked: an answer nobody saved is not handed out again.
-        Assert.Null(await ledger.FindClearedAnswerAsync(
-            key, CaseWorkSelector.Current, harness.Clock.GetUtcNow(), CancellationToken.None));
+        async Task<Guid?> UnheldAsync() => (await ledger.FindUnheldAnswerAsync(
+            key, CaseWorkSelector.Current, harness.Clock.GetUtcNow(), CancellationToken.None))?.Id;
+
+        // Nobody has saved the answer: it is given back.
+        Assert.Equal(answerId, await UnheldAsync());
 
         var card = new ValuationDetails(ValuationSource.Brego, new DateOnly(2031, 5, 6), new TimeOnly(11, 30),
             null, 17000m, 16000m, month, answerId.Value);
@@ -417,22 +419,27 @@ public sealed partial class AssessmentPersistenceIntegrationTests
         }
 
         await SaveAsync("card", null, card);
+        Assert.Null(await UnheldAsync());
+        // Figures typed by hand over the card's: no card holds the answer.
+        await SaveAsync("typed", null, card with { RetailValue = 17500m, PricedAtFetchId = null });
+        Assert.Equal(answerId, await UnheldAsync());
+        await SaveAsync("fetched-again", null, card);
+        Assert.Null(await UnheldAsync());
         await SaveAsync("away", "CD34EFG", null);
         await SaveAsync("back", "AB12CDE", null);
 
         Assert.Null(await ledger.TryClaimAsync(
             key, actor, harness.Clock.GetUtcNow(), harness.Clock.GetUtcNow().AddMinutes(10), CancellationToken.None));
-        var cleared = await ledger.FindClearedAnswerAsync(
+        var unheld = await ledger.FindUnheldAnswerAsync(
             key, CaseWorkSelector.Current, harness.Clock.GetUtcNow(), CancellationToken.None);
-        Assert.NotNull(cleared);
-        Assert.Equal(answerId, cleared.Id);
-        Assert.Equal(17000m, cleared.RetailValue);
-        Assert.Equal(16000m, cleared.TradeValue);
+        Assert.NotNull(unheld);
+        Assert.Equal(answerId, unheld.Id);
+        Assert.Equal(17000m, unheld.RetailValue);
+        Assert.Equal(16000m, unheld.TradeValue);
 
         await SaveAsync("again", null, card);
 
-        Assert.Null(await ledger.FindClearedAnswerAsync(
-            key, CaseWorkSelector.Current, harness.Clock.GetUtcNow(), CancellationToken.None));
+        Assert.Null(await UnheldAsync());
         await using var read = await harness.Factory.CreateDbContextAsync();
         var priced = await read.CaseValuations.AsNoTracking()
             .SingleAsync(item => item.WorkId == caseId && item.PricedAtFetchId == answerId);

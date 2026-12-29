@@ -703,9 +703,14 @@ Rules:
   Pegasus reads and retries once; on a second refusal the document stays
   pending for reconciliation, and the caller is told it is still being filed
   to Box, not that it failed.
-- A series file not live in the folder, or a regeneration filed after a
-  newer one of its series (filed or still pending), is filed as a file of its
-  own. Reconciling an older version never overtakes a newer pending one.
+- Regenerations of one series that wait together, with no failed
+  reconciliation attempt on the newer, are filed onto its Box file, the
+  oldest first.
+- A regeneration is filed as a file of its own, so that it does not become
+  current over a newer one, when a newer one of its series is already filed,
+  may still be being filed by its own request, or has a failed
+  reconciliation attempt, which Box may have taken with its answer lost. So
+  is one whose series file is not live in the folder.
 - Box keeps 50 versions of a file. Opening, resending or exporting a
   generation whose version Box has dropped is refused with a sentence saying
   Box does not hold that version.

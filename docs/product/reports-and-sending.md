@@ -156,7 +156,9 @@ names and sending rules.
   or the latest applied calculation was made from a Glass's card, even one
   cleared since. **Include statement of truth** off leaves out its heading and
   the two court declarations; unless the grid omits the whole page, the
-  parts-price caveat, fee-note paragraph and sign-off still print.
+  parts-price caveat, fee-note paragraph and sign-off still print. The Case
+  page shows the statement read-only, and shows none for a report whose
+  recorded outcome omits the statement page.
 - Vehicle Details prints the template's eight facts; unprinted facts
   (transmission, colour, MOT expiry, equity) stale nothing. "Vehicle
   located at:" prints the place, or Image Based Assessment, whether or not

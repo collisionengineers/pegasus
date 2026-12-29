@@ -573,8 +573,11 @@ If Create audit would change an unsent primary report, it stales that work's
 current generation. If the report was deliverable it also presses Generate
 report for the primary work; a failed press leaves the Audit created and the
 old report stale. Once any version of the primary report has been sent or may
-have left, Create audit leaves it alone. An approval stays with the primary;
-the replacement bytes are not approved by that earlier approval.
+have left, Create audit leaves it alone. A current version for whose report no
+file was ever recorded is the exception: Create audit and Undo audit mark it
+out of date even then, so the next Generate follows the settings then in
+force. An approval stays with the primary; the replacement bytes are not
+approved by that earlier approval.
 If a send that was Sending at Create audit later definitively fails and no
 other send evidence counts, the first report Create audit left alone goes
 stale when the Principal's grid at Create audit would have omitted a part it

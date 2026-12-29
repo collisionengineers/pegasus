@@ -70,7 +70,7 @@ public sealed class CreateAuditPersistenceTests
     public async Task CreatingAuditStalesOnlyAnUnsentChangedPrimary(StaffMailState? sendState, AuditPrimaryReportIntent expected)
     {
         await using var harness = await Harness.CreateAsync();
-        var generationId = await SeedCourtReportAsync(harness, deliverable: false);
+        var generationId = await SeedCourtReportAsync(harness, deliverable: true);
         if (sendState is { } state)
         {
             var journal = new EfStaffMailSendStore(harness.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>());
@@ -88,7 +88,7 @@ public sealed class CreateAuditPersistenceTests
         await using var read = await harness.ContextAsync();
         var generation = await read.Set<CaseReportGenerationEntity>().AsNoTracking().SingleAsync(item => item.Id == generationId);
         Assert.Equal(expected == AuditPrimaryReportIntent.Stale ? nameof(CaseReportGenerationState.Stale)
-            : nameof(CaseReportGenerationState.Pending), generation.State);
+            : nameof(CaseReportGenerationState.Confirmed), generation.State);
         var replay = await harness.CreateAudit.ExecuteAsync(request, default);
         Assert.True(replay.IsReplay);
         Assert.Equal(expected, replay.Intent);
@@ -290,7 +290,7 @@ public sealed class CreateAuditPersistenceTests
     public async Task LinkedEvidenceOrAnActiveMarkKeepsTheExistingReport(bool evidence)
     {
         await using var harness = await Harness.CreateAsync();
-        var generationId = await SeedCourtReportAsync(harness, deliverable: false);
+        var generationId = await SeedCourtReportAsync(harness, deliverable: true);
         await using (var context = await harness.ContextAsync())
         {
             if (evidence)
@@ -313,8 +313,107 @@ public sealed class CreateAuditPersistenceTests
         var result = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("court-evidence"), default);
         Assert.Equal(AuditPrimaryReportIntent.None, result.Intent);
         await using var read = await harness.ContextAsync();
-        Assert.Equal(nameof(CaseReportGenerationState.Pending),
+        Assert.Equal(nameof(CaseReportGenerationState.Confirmed),
             (await read.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == generationId)).State);
+    }
+
+    /// <summary>
+    /// An earlier version left, and the current one after it holds no file: it
+    /// was never made, so Create audit retires it. One on its way to Box, or
+    /// whose filing is not confirmed, was made and is left alone.
+    /// </summary>
+    [Theory]
+    [InlineData("undrawn", AuditPrimaryReportIntent.Stale)]
+    [InlineData("failed", AuditPrimaryReportIntent.Stale)]
+    [InlineData("waiting", AuditPrimaryReportIntent.None)]
+    [InlineData("unconfirmed", AuditPrimaryReportIntent.None)]
+    public async Task CreateAuditRetiresANeverMadeVersionThoughAnEarlierOneWasSent(
+        string filing, AuditPrimaryReportIntent expected)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var sentId = await SeedCourtReportAsync(harness, deliverable: true);
+        var currentId = await SeedNextVersionAsync(harness, sentId, ordinal: 100, ReportCourtParts.None, filing);
+        await using (var context = await harness.ContextAsync())
+        {
+            var workflow = await context.CaseWorkflows.SingleAsync(item => item.CaseId == harness.CaseId);
+            workflow.ReportSentEvidenceId = harness.EvidenceId;
+            await context.SaveChangesAsync();
+        }
+
+        var result = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("court-never-made"), default);
+
+        Assert.Equal(expected, result.Intent);
+        Assert.Equal(expected == AuditPrimaryReportIntent.Stale
+                ? nameof(CaseReportGenerationState.Stale) : nameof(CaseReportGenerationState.Pending),
+            await GenerationStateAsync(harness, currentId));
+        await AssertSentVersionIsUntouchedAsync(harness, sentId);
+    }
+
+    /// <summary>The mirror: a version frozen without the parts is not retried once the Audit is undone.</summary>
+    [Theory]
+    [InlineData("undrawn", AuditPrimaryReportIntent.Stale)]
+    [InlineData("waiting", AuditPrimaryReportIntent.None)]
+    public async Task UndoAuditRetiresANeverMadeVersionThoughAnEarlierOneWasSent(
+        string filing, AuditPrimaryReportIntent expected)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var (auditId, sentId) = await SeedAuditedCourtReportAsync(harness, AllCourtParts);
+        var currentId = await SeedNextVersionAsync(harness, sentId, ordinal: 101, AllCourtParts, filing);
+        await using (var context = await harness.ContextAsync())
+        {
+            context.CaseDeclaredReportSends.Add(new()
+            {
+                Id = Guid.NewGuid(), WorkId = harness.CaseId, GenerationId = sentId,
+                Channel = nameof(ReportSendChannel.WhatsApp), MarkedAtUtc = DateTimeOffset.UtcNow,
+                MarkedByKind = nameof(ActorKind.Staff), MarkedBySubjectId = harness.Actor.SubjectId,
+                CreditedEngineerId = harness.EngineerId
+            });
+            await context.SaveChangesAsync();
+        }
+
+        var result = await harness.Services.GetRequiredService<UndoAudit>().ExecuteAsync(
+            await harness.UndoRequestAsync(auditId, "court-undo-never-made"), default);
+
+        Assert.Equal(expected, result.Intent);
+        Assert.Equal(expected == AuditPrimaryReportIntent.Stale
+                ? nameof(CaseReportGenerationState.Stale) : nameof(CaseReportGenerationState.Pending),
+            await GenerationStateAsync(harness, currentId));
+        await AssertSentVersionIsUntouchedAsync(harness, sentId);
+    }
+
+    /// <summary>The version after <paramref name="earlierId"/>, Pending with its report as <paramref name="filing"/> says.</summary>
+    private static async Task<Guid> SeedNextVersionAsync(
+        Harness harness, Guid earlierId, int ordinal, ReportCourtParts omitted, string filing)
+    {
+        await using (var setup = await harness.ContextAsync())
+        {
+            (await setup.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == earlierId)).State =
+                nameof(CaseReportGenerationState.Stale);
+            await setup.SaveChangesAsync();
+        }
+        var currentId = await SeedCourtReportAsync(harness, deliverable: filing == "waiting", ordinal, omitted);
+        await using var context = await harness.ContextAsync();
+        (await context.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == earlierId)).SupersededById = currentId;
+        (await context.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == currentId)).State =
+            nameof(CaseReportGenerationState.Pending);
+        var artifact = await context.Set<GeneratedCaseArtifactEntity>().SingleAsync(item => item.GenerationId == currentId);
+        artifact.State = filing switch
+        {
+            "failed" => nameof(CaseReportArtifactStatus.Failed),
+            "unconfirmed" => nameof(CaseReportArtifactStatus.Unknown),
+            _ => nameof(CaseReportArtifactStatus.Pending)
+        };
+        artifact.Sha256 = null;
+        await context.SaveChangesAsync();
+        return currentId;
+    }
+
+    private static async Task AssertSentVersionIsUntouchedAsync(Harness harness, Guid sentId)
+    {
+        await using var read = await harness.ContextAsync();
+        var artifact = await read.Set<GeneratedCaseArtifactEntity>().SingleAsync(item => item.GenerationId == sentId);
+        Assert.Equal(nameof(CaseReportArtifactStatus.Confirmed), artifact.State);
+        Assert.NotNull(artifact.VersionId);
     }
 
     [Theory]
