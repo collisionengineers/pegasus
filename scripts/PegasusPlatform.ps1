@@ -275,6 +275,8 @@ function Test-PegasusArtifactManifest {
     Assert-ZipRootFile -ArchivePath (Join-Path $manifestDirectory 'classifier.zip') -RequiredFile 'host.json'
     Assert-ZipRootFile -ArchivePath (Join-Path $manifestDirectory 'classifier.zip') -RequiredFile 'package.json'
     Assert-ZipRootFile -ArchivePath (Join-Path $manifestDirectory 'classifier.zip') -RequiredFile (Get-PegasusClassifierNativeEntry)
+    # Without it the classifier answers no SHA and the release cannot finish.
+    Assert-ZipRootFile -ArchivePath (Join-Path $manifestDirectory 'classifier.zip') -RequiredFile 'dist/build-version.json'
 
     $webPackage = $manifest.PSObject.Properties['webPackage']
     if (
@@ -602,6 +604,91 @@ function Get-PegasusTemplateSecretReferences {
     }
 
     return $references.ToArray()
+}
+
+function Read-PegasusVersionEndpoint {
+    <#
+        .SYNOPSIS
+        One anonymous GET, cut off with its body after TimeoutSeconds. Returns
+        the status and body, or status 0 and the error when nothing answered.
+    #>
+    param(
+        [Parameter(Mandatory)][uri] $Uri,
+        [Parameter(Mandatory)][int] $TimeoutSeconds
+    )
+
+    $client = [Net.Http.HttpClient]::new()
+    $client.Timeout = [TimeSpan]::FromSeconds($TimeoutSeconds)
+    try {
+        $response = $client.GetAsync($Uri).GetAwaiter().GetResult()
+        $body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+        return [pscustomobject]@{ Status = [int]$response.StatusCode; Body = $body; Error = '' }
+    }
+    catch {
+        $failure = if ($_.Exception.InnerException) { $_.Exception.InnerException } else { $_.Exception }
+        return [pscustomobject]@{ Status = 0; Body = ''; Error = $failure.Message }
+    }
+    finally { $client.Dispose() }
+}
+
+function Assert-PegasusFunctionAppVersions {
+    <#
+        .SYNOPSIS
+        Reads the running source SHA back from the Worker and, when it exists,
+        the classifier, waiting a bounded time for each to report the release.
+
+        .DESCRIPTION
+        Each app answers it anonymously at api/diagnostics/version. A Flex
+        Consumption app can be slow to answer its first request and can answer
+        with its previous package for a short while after a deployment, so
+        every other answer is read again until that app's bound is spent. One
+        read is limited to 30 seconds, or to what is left of the bound (at
+        least 5).
+    #>
+    param(
+        [Parameter(Mandatory)][string] $SubscriptionId,
+        [Parameter(Mandatory)][string] $ResourceGroupName,
+        [Parameter(Mandatory)][string] $ExpectedSourceRevision,
+        [Parameter(Mandatory)][uri] $WorkerBaseUri,
+        [Parameter(Mandatory)][string] $ClassifierAppName,
+        [Parameter(Mandatory)][uri] $ClassifierBaseUri,
+        [Parameter(Mandatory)][int] $TimeoutSeconds,
+        [Parameter(Mandatory)][int] $PollSeconds
+    )
+
+    $apps = [ordered]@{ Worker = $WorkerBaseUri }
+    $classifierNames = @(& az functionapp list --subscription $SubscriptionId --resource-group $ResourceGroupName `
+        --query "[?name=='$ClassifierAppName'].name" --output tsv)
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to read whether the classifier Function App exists.' }
+    if ($classifierNames -ccontains $ClassifierAppName) { $apps['Classifier'] = $ClassifierBaseUri }
+    else { Write-Output 'Classifier Function App absent; no version to read.' }
+
+    foreach ($app in $apps.GetEnumerator()) {
+        $url = [uri]::new([uri]$app.Value, 'api/diagnostics/version').AbsoluteUri
+        $waited = [Diagnostics.Stopwatch]::StartNew()
+        while ($true) {
+            $limit = [int][Math]::Max(5, [Math]::Min(30, [Math]::Ceiling($TimeoutSeconds - $waited.Elapsed.TotalSeconds)))
+            $read = Read-PegasusVersionEndpoint -Uri $url -TimeoutSeconds $limit
+            $served = ''
+            if ($read.Status -eq 200) {
+                try { $served = [string]($read.Body | ConvertFrom-Json).sourceSha }
+                catch { $served = '' }
+            }
+            if ($served -ceq $ExpectedSourceRevision) { break }
+            if ($waited.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
+                # An error page is named by its status and first line only.
+                $firstLine = ($read.Body.Trim() -split '\r?\n')[0]
+                if ($firstLine.Length -gt 200) { $firstLine = $firstLine.Substring(0, 200) }
+                $seen = if ($read.Status -eq 0) { "the error $($read.Error)" }
+                    elseif ($served) { "source SHA $served" }
+                    elseif ($read.Status -eq 200) { 'an answer without a source SHA' }
+                    else { "HTTP status $($read.Status) $firstLine".TrimEnd() }
+                throw "The $($app.Key) did not report source SHA $ExpectedSourceRevision at $url within $TimeoutSeconds seconds; last seen: $seen."
+            }
+            if ($PollSeconds -gt 0) { Start-Sleep -Seconds $PollSeconds }
+        }
+        Write-Output "$($app.Key) version read-back passed: $ExpectedSourceRevision at $url."
+    }
 }
 
 function Get-PegasusLiveKeyVaultReferences {

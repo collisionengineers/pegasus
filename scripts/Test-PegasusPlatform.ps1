@@ -334,6 +334,7 @@ try {
     New-Item -ItemType Directory -Path (Join-Path $workerArchiveSource '.azurefunctions') -Force | Out-Null
     $classifierNativePath = Join-Path $classifierArchiveSource (Get-PegasusClassifierNativeEntry)
     New-Item -ItemType Directory -Path (Split-Path -Parent $classifierNativePath) -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $classifierArchiveSource 'dist') -Force | Out-Null
     New-Item -ItemType Directory -Path $missingRootSource -Force | Out-Null
     New-Item -ItemType Directory -Path (Join-Path $nestedWebSource 'web') -Force | Out-Null
     Set-Content -LiteralPath (Join-Path $webArchiveSource 'Pegasus.Web.dll') -Value 'fixture' -Encoding utf8NoBOM
@@ -342,6 +343,7 @@ try {
     Set-Content -LiteralPath (Join-Path $classifierArchiveSource 'host.json') -Value '{}' -Encoding utf8NoBOM
     Set-Content -LiteralPath (Join-Path $classifierArchiveSource 'package.json') -Value '{}' -Encoding utf8NoBOM
     Set-Content -LiteralPath $classifierNativePath -Value 'fixture' -Encoding utf8NoBOM
+    Set-Content -LiteralPath (Join-Path $classifierArchiveSource 'dist/build-version.json') -Value '{}' -Encoding utf8NoBOM
     Set-Content -LiteralPath (Join-Path $missingRootSource 'fixture.txt') -Value 'fixture' -Encoding utf8NoBOM
     # A publish zipped one directory too high: the files exist but not at the root.
     Set-Content -LiteralPath (Join-Path $nestedWebSource 'web/Pegasus.Web.dll') -Value 'fixture' -Encoding utf8NoBOM
