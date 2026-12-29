@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
@@ -525,6 +526,88 @@ public sealed class OcrIntakeRecoveryTests
     }
 
     /// <summary>
+    /// A first pass that stopped once it had stored the receipt still owes its
+    /// evaluation record and the holding of its files. The work that finishes
+    /// for a receipt staff have settled since does both, and a redelivery of it
+    /// reads as completed work.
+    /// </summary>
+    [Fact]
+    public async Task AnUnfinishedFirstPassIsFinishedWhenStaffSettledItsEmail()
+    {
+        await using var scan = await ScannedMail.CreateAsync();
+        var held = CustodyOf(await scan.ReadReceiptAsync());
+        Assert.Contains(held, asset => asset.State == IncomingArtifactCustodyState.Confirmed);
+        await scan.CompleteOcrAsync(ScannedMail.Letter);
+        await scan.UndoFirstPassAfterItsReceiptAsync();
+        await scan.ApplyAsync(StaffChange.Dismissed);
+        Assert.DoesNotContain(
+            CustodyOf(await scan.ReadReceiptAsync()),
+            asset => asset.State == IncomingArtifactCustodyState.Confirmed);
+
+        await scan.DrainAsync();
+        await scan.ReplayAsync();
+
+        var after = await scan.ReadReceiptAsync();
+        Assert.Equal(IntakeDecision.OcrRequired, after.Decision);
+        Assert.Equal(held, CustodyOf(after));
+        Assert.Equal(1, await scan.CountAsync("IntakeEvaluations"));
+        Assert.Equal(0, await scan.CountAsync("Cases"));
+
+        static (Guid Id, IncomingArtifactCustodyState State)[] CustodyOf(IntakeReceipt receipt) =>
+            [.. receipt.AssetRecords.Select(asset => (asset.Id, asset.CustodyState)).OrderBy(asset => asset.Id)];
+    }
+
+    /// <summary>
+    /// The retry of a hand-over that failed after the evaluation was refused is
+    /// that evaluation again: it holds the files, and never joins the Case the
+    /// e-mail matches.
+    /// </summary>
+    [Theory]
+    [InlineData(StaffChange.Dismissed)]
+    [InlineData(StaffChange.LinkedAndUnlinked)]
+    public async Task ARetriedHandOverNeverJoinsACaseForAnEmailStaffSettled(StaffChange change)
+    {
+        await using var scan = await ScannedMail.CreateAsync();
+        await scan.CompleteOcrAsync(ScannedMail.Letter);
+        await scan.UndoFirstPassAfterItsReceiptAsync();
+        await scan.MatchToAnotherCaseAsync();
+        await scan.ApplyAsync(change);
+        var cases = await scan.CountAsync("Cases");
+
+        await scan.RunWithAFailedHandOverAsync();
+
+        var after = await scan.ReadReceiptAsync();
+        Assert.Null(after.CurrentCaseId);
+        Assert.Equal(IntakeDecision.OcrRequired, after.Decision);
+        Assert.Equal("ocr_required", after.FailureCode);
+        Assert.Contains(after.AssetRecords, asset => asset.CustodyState == IncomingArtifactCustodyState.Confirmed);
+        Assert.Equal(cases, await scan.CountAsync("Cases"));
+        Assert.Equal(1, await scan.CountAsync("IntakeEvaluations"));
+    }
+
+    /// <summary>
+    /// A category staff corrected while the evaluation was queued does not hold
+    /// it back: the scan is read, its Case is made and the category stays theirs.
+    /// </summary>
+    [Fact]
+    public async Task ACategoryCorrectedAfterOcrCompletedIsKeptByTheEvaluation()
+    {
+        await using var scan = await ScannedMail.CreateAsync();
+        await scan.CompleteOcrAsync(ScannedMail.Letter);
+        await scan.CorrectCategoryAsync(MailCategory.NewInstruction, CaseType.Inspection);
+
+        await scan.DrainAsync();
+
+        var read = await scan.ReadReceiptAsync();
+        Assert.Equal(IntakeDecision.CaseCreated, read.Decision);
+        Assert.Equal("Scanned Claimant", read.InstructionDraft?.ClaimantName);
+        Assert.NotNull(read.CurrentCaseId);
+        Assert.Equal(1, await scan.CountAsync("Cases"));
+        Assert.True(read.IsMailClassificationCorrected);
+        Assert.Equal(CaseType.Inspection, read.MailClassificationDecision?.CaseType);
+    }
+
+    /// <summary>
     /// An evaluation interrupted after it replaced the receipt's has moved the
     /// receipt itself: its retry is the same evaluation, not a superseded one.
     /// </summary>
@@ -701,21 +784,116 @@ public sealed class OcrIntakeRecoveryTests
                     }
                     break;
                 case StaffChange.Dismissed:
-                    await AllocationTestData.SeedRetainedMessageForReceiptAsync(this.factory.Services, receipt);
-                    await using (var context = await services
-                        .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
-                    {
-                        var messageId = await context.RetainedMailboxMessages
-                            .Where(item => item.ExternalReceiptToken == receipt.SourceIdentity.ExternalReceiptToken)
-                            .Select(item => item.Id)
-                            .SingleAsync();
-                        Assert.NotNull(await services.GetRequiredService<DismissRetainedMail>().ExecuteAsync(
-                            new(messageId, staff, Guid.NewGuid().ToString("N")), CancellationToken.None));
-                    }
+                    Assert.NotNull(await services.GetRequiredService<DismissRetainedMail>().ExecuteAsync(
+                        new(await RetainMessageAsync(receipt), staff, Guid.NewGuid().ToString("N")),
+                        CancellationToken.None));
                     break;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(change));
             }
+        }
+
+        public async Task CorrectCategoryAsync(MailCategory category, CaseType caseType)
+        {
+            var receipt = await ReadReceiptAsync();
+            var messageId = await RetainMessageAsync(receipt);
+            await using var scope = this.factory.Services.CreateAsyncScope();
+            Assert.NotNull(await scope.ServiceProvider.GetRequiredService<CorrectRetainedMailClassification>().ExecuteAsync(
+                ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]),
+                new(messageId, 1, category, "The attachment is an instruction.", caseType)));
+        }
+
+        /// <summary>
+        /// The first pass as it stands when it stops between storing the receipt
+        /// and recording its evaluation, with OCR's evaluation queued since.
+        /// </summary>
+        public async Task UndoFirstPassAfterItsReceiptAsync()
+        {
+            await using var scope = this.factory.Services.CreateAsyncScope();
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+            var work = await context.IntakeWorkItems.SingleAsync(item => item.ProcessedReceiptId == this.receiptId);
+            Assert.Equal("pending", work.State);
+            work.CompletedAtUtc = null;
+            context.IntakeEvaluations.Remove(
+                await context.IntakeEvaluations.SingleAsync(item => item.ProcessedReceiptId == this.receiptId));
+            foreach (var asset in await context.IntakeAssets
+                .Where(item => item.IntakeReceiptId == this.receiptId).ToListAsync())
+            {
+                asset.CustodyStatus = null;
+            }
+
+            await context.SaveChangesAsync();
+        }
+
+        /// <summary>The e-mail's first reading matched one Case, which nothing has joined it to.</summary>
+        public async Task MatchToAnotherCaseAsync()
+        {
+            var (_, _, caseId) = await QdosAllocationRecoveryTests.FailedBesideACaseAsync(this.factory.Services, "SCANB");
+            await using var scope = this.factory.Services.CreateAsyncScope();
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+            await context.IntakeCaseMatchDecisions
+                .Where(item => item.IntakeReceiptId == this.receiptId).ExecuteDeleteAsync();
+            context.IntakeCaseMatchDecisions.Add(new()
+            {
+                IntakeReceiptId = this.receiptId,
+                Outcome = "unique_match",
+                MatchedCaseId = caseId,
+                MatchKeysJson = EfIntakeReceiptStore.SerializeEnvelope(new CaseMatchKeys("SCAN-1", null, null, null, null)),
+                CandidatesJson = EfIntakeReceiptStore.SerializeEnvelope(Array.Empty<CaseMatchCandidateEvaluation>()),
+                Reason = "One Case holds the reference.",
+                PolicyKey = PrincipalCaseMatchPolicy.Key,
+                PolicyVersion = PrincipalCaseMatchPolicy.Version
+            });
+            await context.SaveChangesAsync();
+        }
+
+        /// <summary>Runs the queued evaluation with its first hand-over to holding failing, then its retry.</summary>
+        public async Task RunWithAFailedHandOverAsync()
+        {
+            await using var scope = this.factory.Services.CreateAsyncScope();
+            var services = scope.ServiceProvider;
+            var workStore = services.GetRequiredService<IIntakeWorkStore>();
+            var stagedReceiptId = Assert.IsType<Guid>(
+                await workStore.FindStagedReceiptIdForReceiptAsync(this.receiptId, CancellationToken.None));
+            var custody = new FirstHandOverFails(services.GetRequiredService<ICaseArtifactCustody>());
+            var retention = new RetainIncomingArtifact(
+                custody, services.GetRequiredService<IIncomingArtifactRetentionStore>());
+            var processor = ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(
+                services, ActivatorUtilities.CreateInstance<ProcessIntake>(services, retention));
+            var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+
+            Assert.Equal(QueuedIntakeProcessingOutcome.RetryScheduled, await RunAsync(now));
+            Assert.Equal(QueuedIntakeProcessingOutcome.NoOp, await RunAsync(now.AddHours(1)));
+            Assert.NotNull(await workStore.GetCompletedEvaluationAsync(stagedReceiptId, CancellationToken.None));
+
+            async Task<QueuedIntakeProcessingOutcome> RunAsync(DateTimeOffset at)
+            {
+                var dispatch = Assert.IsType<IntakeWorkItem>(await workStore.ClaimDispatchAsync(
+                    stagedReceiptId, at, TimeSpan.FromMinutes(1), CancellationToken.None));
+                await workStore.MarkDispatchedAsync(dispatch.Id, dispatch.LeaseToken!, at, CancellationToken.None);
+                return await processor.ExecuteAsync(stagedReceiptId);
+            }
+        }
+
+        /// <summary>A second delivery of the receipt's completed work.</summary>
+        public async Task ReplayAsync()
+        {
+            await using var scope = this.factory.Services.CreateAsyncScope();
+            await IntakeWebDriver.ReplayCompletedWorkAsync(scope.ServiceProvider, this.receiptId);
+        }
+
+        private async Task<Guid> RetainMessageAsync(IntakeReceipt receipt)
+        {
+            await AllocationTestData.SeedRetainedMessageForReceiptAsync(this.factory.Services, receipt);
+            await using var scope = this.factory.Services.CreateAsyncScope();
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+            return await context.RetainedMailboxMessages
+                .Where(item => item.ExternalReceiptToken == receipt.SourceIdentity.ExternalReceiptToken)
+                .Select(item => item.Id)
+                .SingleAsync();
         }
 
         private async Task UnlinkAsync(IServiceProvider services, ActionActor staff, Guid caseId)
@@ -821,6 +999,18 @@ public sealed class OcrIntakeRecoveryTests
                         [.. line.Split(' ').Select(word => new IntakeOcrWord(word, word == unsureWord ? 0.4 : 0.99, null))]))],
                     [])
             ]);
+    }
+
+    private sealed class FirstHandOverFails(ICaseArtifactCustody inner) : ICaseArtifactCustody
+    {
+        private int calls;
+
+        public Task<CaseArtifactCustodyResult> RetainAsync(
+            CaseArtifactCustodyRequest request,
+            CancellationToken cancellationToken) =>
+            Interlocked.Increment(ref calls) == 1
+                ? Task.FromException<CaseArtifactCustodyResult>(new HttpRequestException("Synthetic Box 503."))
+                : inner.RetainAsync(request, cancellationToken);
     }
 
     private sealed class Harness : IAsyncDisposable

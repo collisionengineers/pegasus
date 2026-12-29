@@ -65,13 +65,16 @@ public sealed partial class PrincipalCaseMatchPolicy(
                 .. BareClaimTokenRegex().Matches(subject)
                     .Select(match => WhitespaceRegex().Replace(match.Value, string.Empty))
             ]),
-            claims.Unsure.Select(NormalizeClaimReference));
+            claims.Unsure,
+            NormalizeClaimReference);
         var vrm = Undisputed(
             SingleDistinct([.. registrations.Sure.Select(NormalizeVrm).OfType<string>()]),
-            registrations.Unsure.Select(NormalizeVrm));
+            registrations.Unsure,
+            NormalizeVrm);
         var name = Undisputed(
             SingleDistinctName([.. claimants.Sure.Select(NormalizeName).OfType<(string, string)>()]),
-            claimants.Unsure.Select(NormalizeName));
+            claimants.Unsure,
+            NormalizeName);
         var date = Undisputed(
             SingleDistinctDate([
                 .. incidentDates.Sure.Select(value => InstructionFieldEngine.ParseDate(value.Trim())).OfType<DateOnly>(),
@@ -79,7 +82,8 @@ public sealed partial class PrincipalCaseMatchPolicy(
                     .Select(match => InstructionFieldEngine.ParseDate(match.Groups["value"].Value))
                     .OfType<DateOnly>()
             ]),
-            incidentDates.Unsure.Select(value => InstructionFieldEngine.ParseDate(value.Trim())));
+            incidentDates.Unsure,
+            value => InstructionFieldEngine.ParseDate(value.Trim()));
         return new(
             claimToken,
             vrm,
@@ -102,10 +106,16 @@ public sealed partial class PrincipalCaseMatchPolicy(
 
     /// <summary>
     /// The key, unless a reading OCR was unsure of gives anything else: the two
-    /// readings are then two values, and two values are no key.
+    /// readings are then two values, and two values are no key. Words that make
+    /// no key and hold no digit ("Please quote") are no second value; with a
+    /// digit they may be a misread one ("l2345/7").
     /// </summary>
-    private static T? Undisputed<T>(T? key, IEnumerable<T?> unsure) =>
-        unsure.All(reading => EqualityComparer<T?>.Default.Equals(reading, key)) ? key : default;
+    private static T? Undisputed<T>(T? key, IEnumerable<string> unsure, Func<string, T?> normalize) =>
+        unsure.All(printed => normalize(printed) is { } reading
+            ? EqualityComparer<T?>.Default.Equals(reading, key)
+            : !printed.Any(char.IsAsciiDigit))
+            ? key
+            : default;
 
     public CaseMatchIndexKeys DeriveIndexKeys(CaseMatchSourceData caseData) =>
         DeriveIndexKeys(PrincipalCode, caseData);

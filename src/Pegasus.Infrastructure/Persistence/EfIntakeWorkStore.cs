@@ -337,12 +337,17 @@ public sealed class EfIntakeWorkStore(
         var stagedReceiptId = item.StagedReceiptId;
         if (!isReevaluation && item.ProcessedReceiptId is not null && item.CompletedAtUtc is null)
         {
+            // None is on record where the pass that stored the receipt stopped
+            // before recording its evaluation: this one is then the first.
             var pending = await context.IntakeEvaluations
                 .Where(candidate => candidate.StagedReceiptId == stagedReceiptId
                     && candidate.ProcessedReceiptId == processedReceiptId)
                 .OrderByDescending(candidate => candidate.Revision)
-                .FirstAsync(cancellationToken);
-            return Map(pending);
+                .FirstOrDefaultAsync(cancellationToken);
+            if (pending is not null)
+            {
+                return Map(pending);
+            }
         }
         var revision = (await context.IntakeEvaluations
             .Where(evaluation => evaluation.StagedReceiptId == stagedReceiptId)
@@ -1297,7 +1302,9 @@ public sealed class EfIntakeWorkStore(
                     row.StagedReceiptId == item.StagedReceiptId && row.OwnsHash && row.VersionId == null
                     && !context.IntakeManualAssociations.Any(link => link.IntakeReceiptId == item.ProcessedReceiptId
                         && link.IsActive && link.CaseId == row.CaseId))
-                    .Select(row => (Guid?)row.CaseId).FirstOrDefault()
+                    .Select(row => (Guid?)row.CaseId).FirstOrDefault(),
+                IsMarkedPending = context.IntakeReceipts.Any(receipt => receipt.Id == item.ProcessedReceiptId
+                    && receipt.FailureCode == EfIntakeReceiptStore.ReevaluationPendingCode)
             }).SingleOrDefaultAsync(cancellationToken)
             ?? throw new InvalidOperationException("The intake work item lease was lost before its state could be persisted.");
         update(current.Work);
@@ -1306,6 +1313,20 @@ public sealed class EfIntakeWorkStore(
             await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, caseId, cancellationToken);
             await ReleaseUnusedRosterAsync(context, caseId, current.Work.StagedReceiptId,
                 current.Work.CompletedAtUtc!.Value, cancellationToken);
+        }
+        if (current.IsMarkedPending)
+        {
+            // An evaluation the receipt no longer took replaced nothing, so the
+            // marker goes here, and a receipt still waiting for OCR says so again.
+            var receiptId = current.Work.ProcessedReceiptId;
+            await context.IntakeReceipts
+                .Where(receipt => receipt.Id == receiptId
+                    && receipt.FailureCode == EfIntakeReceiptStore.ReevaluationPendingCode)
+                .ExecuteUpdateAsync(
+                    setters => setters.SetProperty(
+                        receipt => receipt.FailureCode,
+                        receipt => receipt.Decision == "ocr_required" ? "ocr_required" : null),
+                    cancellationToken);
         }
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -1398,7 +1419,8 @@ public sealed class EfIntakeWorkStore(
         entity.ProcessedReceiptId,
         entity.FailureCode,
         entity.ProcessedReceiptId is not null && entity.CompletedAtUtc is not null,
-        entity.ProcessedReceiptId is not null && entity.CompletedAtUtc is null);
+        entity.ProcessedReceiptId is not null && entity.CompletedAtUtc is null,
+        HasCompleted: entity.CompletedAtUtc is not null);
 
     private static IntakeEvaluationRevision Map(IntakeEvaluationEntity entity) => new(
         entity.Id,

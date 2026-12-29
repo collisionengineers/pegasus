@@ -185,10 +185,11 @@ recorded on the receipt.
   evaluated once for each completed OCR operation, and a file that already
   has a Case is not evaluated again.
 - An e-mail or upload that staff have settled or changed after OCR completed
-  and before its evaluation ran is not evaluated by it: one corrected, linked
-  to a Case, dismissed, discarded or closed stays as staff left it. One staff
-  linked and then unlinked is not evaluated by OCR completing either. Staff's
-  Re-evaluate reads the OCR text all the same.
+  and before its evaluation ran is not evaluated by it: one whose details they
+  corrected, or that they linked to a Case, dismissed, discarded or closed,
+  stays as staff left it, and its files are held or filed as any other's are.
+  One staff linked and then unlinked is not evaluated by OCR completing
+  either. Staff's Re-evaluate reads the OCR text all the same.
 - A word OCR read with less than 80% confidence, or with no confidence
   stated, is an unsure word. The figure is OCR's own statement of how well it
   read the word; it scores no route, classification or match. A value that
@@ -196,9 +197,10 @@ recorded on the receipt.
   a field a readable letter leaves blank, and is no key to a Case.
 - A value left empty that way is still printed in the letter, so nothing
   weaker takes its place: not an unlabelled registration, a default, another
-  telephone number, the sender or the letter's text. Where the letter prints
-  the same field twice and one reading is unsure, a different sure one is not
-  taken either.
+  telephone number, the sender or the letter's text. Where the field is
+  printed twice and one reading is unsure, a different sure one is taken only
+  if it is printed first, on an earlier page or in an earlier document. For
+  the inspection date it is taken only if it is printed last.
 - The text read for a Claim Source's or Repairer's name leaves unsure words
   out. Search finds the page as OCR read it.
 - OCR output from separate sources is never combined into one

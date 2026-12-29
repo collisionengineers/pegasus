@@ -72,17 +72,8 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
         EnsureMatchingContent(receipt.SourceHash, draft.SourceHash);
         if (await IsOcrEvaluationSupersededAsync(context, receipt, cancellationToken))
         {
-            // The request's marker goes and a receipt still waiting says so
-            // again; nothing else on it moves.
-            if (receipt.FailureCode == ReevaluationPendingCode)
-            {
-                receipt.FailureCode = receipt.Decision == ToCode(IntakeDecision.OcrRequired)
-                    ? "ocr_required"
-                    : null;
-            }
-
-            await context.SaveChangesAsync(cancellationToken);
-            await transaction.CommitAsync(cancellationToken);
+            // Nothing on the receipt moves. The request's marker stays until
+            // the work completes, so a retry of what follows asks here again.
             throw new IntakeOcrEvaluationSupersededException();
         }
 
@@ -211,17 +202,12 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
             return false;
         }
 
-        // Each staff change to a receipt leaves its own record: a correction,
-        // link or unlink in the mutation history, a settled inspection address
-        // in the action history, a corrected category on the decision. The
-        // receipt's version alone would not do: an earlier attempt of this same
-        // evaluation, interrupted after its replacement, moved it too.
-        if (receipt.MailClassificationDecision is { Version: > 1 } corrected
-            && corrected.DecidedAtUtc >= queued.OccurredAtUtc)
-        {
-            return true;
-        }
-
+        // Each staff change to a receipt leaves its own record: a corrected
+        // draft, link or unlink in the mutation history, a settled inspection
+        // address in the action history. The receipt's version alone would not
+        // do: an earlier attempt of this same evaluation, interrupted after its
+        // replacement, moved it too, and so may a corrected category, which the
+        // evaluation reads and keeps.
         var receiptId = receipt.Id.ToString("D");
         return await context.IntakeMutationHistory.AnyAsync(
                 item => item.IntakeReceiptId == receipt.Id

@@ -495,8 +495,9 @@ internal static partial class InstructionFieldEngine
             //
             // A value from an OCR page counts only when OCR was sure of its
             // words. One it was unsure of is no value, yet the document prints
-            // it here: it still outranks every weaker source, and it still
-            // disputes another value read for this field.
+            // it here: it still outranks every weaker source, and it disputes
+            // another value read for this field, unless that value would win
+            // over it by its place in the document were both sure.
             var structured = structure.Bind(definition).ToArray();
             var printed = structured.Length > 0
                 ? structured
@@ -512,7 +513,7 @@ internal static partial class InstructionFieldEngine
                         : Enumerable.Empty<(InstructionFieldCandidate Candidate, int FragmentRank)>())
                     .ToArray();
             var sure = new List<(InstructionFieldCandidate Candidate, int FragmentRank)>();
-            var unsure = new List<string>();
+            var unsure = new List<(string Value, int FragmentRank)>();
             foreach (var (candidate, rank) in printed)
             {
                 if (IntakeOcrText.Accepted(candidate) is { } accepted)
@@ -521,7 +522,7 @@ internal static partial class InstructionFieldEngine
                 }
                 else
                 {
-                    unsure.Add(candidate.Value);
+                    unsure.Add((candidate.Value, rank));
                 }
             }
 
@@ -539,8 +540,7 @@ internal static partial class InstructionFieldEngine
             };
             var isUnsure = unsure.Count > 0
                 && (candidates.Length == 0
-                    || resolved is not null
-                        && unsure.Any(value => !IsSameReading(definition, value, resolved.Value)));
+                    || resolved is not null && IsDisputed(definition, resolved.Value, sure, unsure));
 
             if (!isUnsure && candidates.Length == 0 && definition.DefaultsTo is { } defaultSource)
             {
@@ -633,6 +633,27 @@ internal static partial class InstructionFieldEngine
         }
 
         return (fields, missing, evidence);
+    }
+
+    /// <summary>
+    /// Whether a different reading OCR was unsure of stands level with the
+    /// field's value or ahead of it, in the order
+    /// <see cref="ResolveConflictingCandidates"/> settles two sure values by.
+    /// </summary>
+    private static bool IsDisputed(
+        FieldDefinition definition,
+        string value,
+        List<(InstructionFieldCandidate Candidate, int FragmentRank)> sure,
+        List<(string Value, int FragmentRank)> unsure)
+    {
+        var ranks = sure
+            .Where(entry => IsSameReading(definition, entry.Candidate.Value, value))
+            .Select(entry => entry.FragmentRank)
+            .ToArray();
+        var rank = definition.PrefersLatestFragment ? ranks.Max() : ranks.Min();
+        return unsure.Any(entry =>
+            (definition.PrefersLatestFragment ? entry.FragmentRank >= rank : entry.FragmentRank <= rank)
+            && !IsSameReading(definition, entry.Value, value));
     }
 
     /// <summary>

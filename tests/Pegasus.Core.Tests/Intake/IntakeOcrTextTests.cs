@@ -166,6 +166,21 @@ public sealed class IntakeOcrTextTests
     }
 
     /// <summary>
+    /// An unsure word of one or two characters, such as a logo read as "I",
+    /// shares a value's text only as a whole word of it.
+    /// </summary>
+    [Theory]
+    [InlineData("I", true)]
+    [InlineData("L1", false)]
+    [InlineData("LIVER", false)]
+    public void AShortUnsureWordInsideAnotherIsNotItsText(string unsureWord, bool isSure)
+    {
+        var page = Words((unsureWord, 0.4), ("1", 0.99), ("Test", 0.99), ("Street", 0.99), ("LIVERPOOL", 0.99));
+
+        Assert.Equal(isSure, IntakeOcrText.IsSure(page, "Test Street, L1 LIVERPOOL"));
+    }
+
+    /// <summary>
     /// A cell's column is its place among its row's cells, as in a Word table:
     /// one running across two columns takes one place, one running down from
     /// the row above keeps its place, and a blank one yields nothing.

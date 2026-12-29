@@ -370,9 +370,18 @@ public static class IntakeOcrText
 
         return !isPrinted
             && !printed.Any(word => !word.Sure
-                && wanted.Any(token => word.Token.Contains(token, StringComparison.Ordinal)
-                    || token.Contains(word.Token, StringComparison.Ordinal)));
+                && wanted.Any(token => SharesText(word.Token, token)));
     }
+
+    /// <summary>
+    /// Whether two words are the same, or one holds the other. One or two
+    /// characters stand inside too many words to say anything.
+    /// </summary>
+    private static bool SharesText(string first, string second) =>
+        string.Equals(first, second, StringComparison.Ordinal)
+        || Math.Min(first.Length, second.Length) >= 3
+            && (first.Contains(second, StringComparison.Ordinal)
+                || second.Contains(first, StringComparison.Ordinal));
 
     private static OcrPageProvenance Provenance(string region) =>
         JsonSerializer.Deserialize<OcrPageProvenance>(region, ProvenanceJsonOptions)

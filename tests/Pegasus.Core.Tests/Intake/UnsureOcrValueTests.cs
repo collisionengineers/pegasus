@@ -1,3 +1,4 @@
+using System.Globalization;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Tests.Support;
 
@@ -6,7 +7,7 @@ namespace Pegasus.Core.Tests.Intake;
 /// <summary>
 /// A value a scan prints and OCR was unsure of is no value, but it is still
 /// printed: nothing weaker fills its field, and another value read for the
-/// field is disputed by it.
+/// field is disputed by it unless that value comes first.
 /// </summary>
 [Collection(ParserRegexBudgetSerialTests.Name)]
 public sealed class UnsureOcrValueTests
@@ -61,6 +62,61 @@ public sealed class UnsureOcrValueTests
         Assert.Equal("CLAIMANT", keys.NormalizedSurname);
     }
 
+    /// <summary>
+    /// Two sure values on different pages are settled by the pages' order, so
+    /// an unsure one behind the value taken disputes nothing, and one ahead of
+    /// it does. The inspection date is the field whose later page comes first.
+    /// </summary>
+    [Theory]
+    [InlineData("CD8", "AB12CDE", "Vehicle registration", "Registration: AB12 CDE", "Reg No: AB12 CD8")]
+    [InlineData("CD8", null, "Vehicle registration", "Registration: AB12 CD8", "Reg No: AB12 CDE")]
+    [InlineData("01/05/2031", "2031-05-03", "Inspection date", "Inspection Date: 01/05/2031", "Inspection Date: 03/05/2031")]
+    [InlineData("03/05/2031", null, "Inspection date", "Inspection Date: 01/05/2031", "Inspection Date: 03/05/2031")]
+    public void AnUnsureReadingDisputesOnlyAValueItIsNotBehind(
+        string unsureWord, string? expected, string field, string firstPage, string thirdPage)
+    {
+        var result = Extract(
+            OcrScan.TextPage(Heading + firstPage, unsureWord),
+            OcrScan.TextPage(thirdPage, unsureWord, number: 3));
+
+        if (expected is null)
+        {
+            AssertUnsure(result, field);
+        }
+
+        var draft = result.InstructionDraft;
+        Assert.Equal(expected, field == "Inspection date"
+            ? draft?.InspectionDate?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            : draft?.VehicleRegistration);
+    }
+
+    [Fact]
+    public void AMisreadReferenceInTheScanLeavesTheTypedBodysStanding()
+    {
+        var result = Extract(
+            new IntakeContentFragment(IntakeEvidenceSource.EmailBody, "uploaded mail.eml, body", "Our Ref: 12345/7"),
+            OcrScan.TextPage(Heading + "Our Ref: 12345/1", unsureWord: "12345/1"));
+
+        Assert.Equal("12345/7", result.InstructionDraft?.ClaimNumber);
+    }
+
+    /// <summary>
+    /// Unsure words that make no reference are no second one; a misread
+    /// reference, which keeps a digit, still is.
+    /// </summary>
+    [Theory]
+    [InlineData("Our Reference: Please quote", "Please", "12345/7")]
+    [InlineData("Our Reference: l2345/7", "l2345/7", null)]
+    public void OnlyAnUnsureReadingThatMayBeAReferenceRemovesTheKey(string row, string unsureWord, string? expected)
+    {
+        var keys = Keys(
+            new IntakeContentFragment(IntakeEvidenceSource.EmailBody, "uploaded mail.eml, body", "Our Ref: 12345/7"),
+            OcrScan.TextPage(Heading + row, unsureWord));
+
+        Assert.Equal(expected, keys.DurableClaimToken);
+        Assert.Equal("CLAIMANT", keys.NormalizedSurname);
+    }
+
     [Fact]
     public void AnUnsureReadingOfTheSameValueLeavesItStanding()
     {
@@ -104,15 +160,15 @@ public sealed class UnsureOcrValueTests
         Assert.Empty(field.Candidates);
     }
 
-    private static InstructionExtractionResult Extract(IntakeContentFragment letter) =>
+    private static InstructionExtractionResult Extract(params IntakeContentFragment[] content) =>
         new QdosInstructionExtractionPolicy().Extract(
-            Read(letter),
+            Read(content),
             new(new DateTimeOffset(2031, 5, 6, 10, 30, 0, TimeSpan.Zero)),
             new("QDOS", PrincipalMailRoutePolicy.Key, PrincipalMailRoutePolicy.Version));
 
-    private static CaseMatchKeys Keys(IntakeContentFragment letter) =>
-        new PrincipalCaseMatchPolicy(new QdosInstructionExtractionPolicy()).ExtractMatchKeys(Read(letter));
+    private static CaseMatchKeys Keys(params IntakeContentFragment[] content) =>
+        new PrincipalCaseMatchPolicy(new QdosInstructionExtractionPolicy()).ExtractMatchKeys(Read(content));
 
-    private static IntakeSourceReadResult Read(IntakeContentFragment letter) =>
-        new(IntakeSourceReadStatus.Readable, [letter], [], [], RequiresOcr: false);
+    private static IntakeSourceReadResult Read(IntakeContentFragment[] content) =>
+        new(IntakeSourceReadStatus.Readable, content, [], [], RequiresOcr: false);
 }
