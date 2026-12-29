@@ -759,7 +759,6 @@ exact version are checked whatever the physical source.
   held, and offer **Remove file** while editing on every current file on both
   tabs.
 - A retained intake image is shown inline only when it is JPEG, PNG or WebP.
-- There is no Case export: Cases are not exported to another system.
 
 ### Word documents
 
