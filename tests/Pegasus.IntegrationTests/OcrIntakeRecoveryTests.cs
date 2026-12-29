@@ -817,8 +817,7 @@ public sealed class OcrIntakeRecoveryTests
             await using var scope = this.factory.Services.CreateAsyncScope();
             var services = scope.ServiceProvider;
             var workStore = services.GetRequiredService<IIntakeWorkStore>();
-            var stagedReceiptId = Assert.IsType<Guid>(
-                await workStore.FindStagedReceiptIdForReceiptAsync(this.receiptId, CancellationToken.None));
+            var stagedReceiptId = await StagedReceiptIdAsync(services);
             var custody = new FirstHandOverFails(services.GetRequiredService<ICaseArtifactCustody>());
             var retention = new RetainIncomingArtifact(
                 custody, services.GetRequiredService<IIncomingArtifactRetentionStore>());
@@ -898,9 +897,22 @@ public sealed class OcrIntakeRecoveryTests
         public async Task DrainAsync()
         {
             await using var scope = this.factory.Services.CreateAsyncScope();
-            var stagedReceiptId = Assert.IsType<Guid>(await scope.ServiceProvider.GetRequiredService<IIntakeWorkStore>()
-                .FindStagedReceiptIdForReceiptAsync(this.receiptId, CancellationToken.None));
-            await IntakeWebDriver.DrainStagedToTerminalAsync(scope.ServiceProvider, stagedReceiptId);
+            await IntakeWebDriver.DrainStagedToTerminalAsync(
+                scope.ServiceProvider, await StagedReceiptIdAsync(scope.ServiceProvider));
+        }
+
+        /// <summary>
+        /// The staged receipt the receipt's work item names, as the dispatcher
+        /// finds it: an unfinished first pass has no evaluation to find it by.
+        /// </summary>
+        private async Task<Guid> StagedReceiptIdAsync(IServiceProvider services)
+        {
+            await using var context = await services
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+            return await context.IntakeWorkItems.AsNoTracking()
+                .Where(item => item.ProcessedReceiptId == this.receiptId)
+                .Select(item => item.StagedReceiptId)
+                .SingleAsync();
         }
 
         public async Task<IntakeReceipt> ReadReceiptAsync()
