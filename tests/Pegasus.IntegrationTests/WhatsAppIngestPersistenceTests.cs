@@ -81,6 +81,99 @@ public sealed class WhatsAppIngestPersistenceTests
     }
 
     [Fact]
+    public async Task APhotographsHdCopyAndAnAlbumsOwnMessageAreNotStored()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var store = StoreOf(database);
+        var first = await store.ApplyBatchAsync("default",
+            Batch(
+                chats: [Chat(GroupJid, "Garage group", isGroup: true), Chat(OtherChatJid, "Garage owner")],
+                messages:
+                [
+                    Message("album", GroupJid, body: null, type: "album"),
+                    Message("album-1", GroupJid, body: null, type: "image") with { ParentAlbumMessageKey = "album" },
+                    Message("album-2", GroupJid, body: null, type: "image") with { ParentAlbumMessageKey = "album" },
+                    // The HD copy of a picture sent in the same batch.
+                    Message("album-1-hd", GroupJid, body: null, type: "image") with { ParentAlbumMessageKey = "album-1" },
+                    // A picture of another chat, and a message of another type, that name a picture are kept.
+                    Message("elsewhere", OtherChatJid, body: null, type: "image") with { ParentAlbumMessageKey = "album-2" },
+                    Message("words", GroupJid) with { ParentAlbumMessageKey = "album-2" }
+                ],
+                receipts: [new("album-1-hd", MemberOne, "Member", At, null, null)]),
+            OwnNumbers, At, CancellationToken.None);
+        Assert.Equal(new WhatsAppApplyResult(4, 0), first);
+
+        // The HD copy of a picture Pegasus already holds.
+        var later = await store.ApplyBatchAsync("default",
+            Batch(messages:
+            [
+                Message("album-2-hd", GroupJid, body: null, type: "image", fileHash: "hd-hash", cached: true)
+                    with { ParentAlbumMessageKey = "album-2" }
+            ]),
+            OwnNumbers, At.AddMinutes(1), CancellationToken.None);
+        Assert.Equal(new WhatsAppApplyResult(0, 0), later);
+
+        Assert.Equal(
+            "album-1,album-2,elsewhere,words",
+            await database.ScalarAsync<string>(
+                "SELECT STRING_AGG(ProviderMessageId, N',') WITHIN GROUP (ORDER BY ProviderMessageId) FROM RetainedWhatsAppMessages"));
+        Assert.Equal(0, await database.ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppMessageReceipts"));
+        Assert.Equal(4, await database.ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppMessageReaderObservations"));
+    }
+
+    [Fact]
+    public async Task ThePurgeDeletesAnHdCopyAndAnAlbumsOwnMessageItStillHoldsWhateverTheirAge()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var store = StoreOf(database);
+        // Each HD copy reached Pegasus a batch ahead of its standard copy, so it was stored.
+        await store.ApplyBatchAsync("default",
+            Batch(
+                chats: [Chat(GroupJid, "Garage group", isGroup: true), Chat(OtherChatJid, "Garage owner")],
+                messages:
+                [
+                    Message("hd", GroupJid, body: null, type: "image") with { ParentAlbumMessageKey = "standard" },
+                    Message("hd-linked", GroupJid, body: null, type: "image") with { ParentAlbumMessageKey = "standard" },
+                    Message("held-album", GroupJid, body: null),
+                    Message("album-picture", GroupJid, body: null, type: "image") with { ParentAlbumMessageKey = "held-album" },
+                    Message("other-chat", OtherChatJid, body: null, type: "image") with { ParentAlbumMessageKey = "standard" },
+                    Message("words", GroupJid) with { ParentAlbumMessageKey = "standard" }
+                ]),
+            OwnNumbers, At, CancellationToken.None);
+        await store.ApplyBatchAsync("default",
+            Batch(messages: [Message("standard", GroupJid, body: null, type: "image")]),
+            OwnNumbers, At, CancellationToken.None);
+        var hdKey = WhatsAppMediaKeys.KeyOf(new string('C', 64));
+        await database.ExecuteAsync(
+            $"""
+            UPDATE RetainedWhatsAppMessages SET MessageType = N'album' WHERE ProviderMessageId = N'held-album';
+            UPDATE RetainedWhatsAppMessages SET StagedBlobKey = N'{hdKey}' WHERE ProviderMessageId = N'hd';
+            """);
+        var (caseId, _) = await SeedCaseAsync(database);
+        await using (var context = await database.CreateContextAsync())
+        {
+            var linked = await context.Set<RetainedWhatsAppMessageEntity>().SingleAsync(item => item.ProviderMessageId == "hd-linked");
+            context.Add(new WhatsAppMessageCaseLinkEntity
+            {
+                Id = Guid.NewGuid(), MessageId = linked.Id, CaseId = caseId, LinkedByActor = "test", LinkedAtUtc = At,
+                LinkReason = "test", OperationKey = "hd-purge-test"
+            });
+            await context.SaveChangesAsync();
+        }
+
+        // Nothing here is old enough to expire.
+        var purged = await store.PurgeExpiredAsync(At.AddDays(-14), 500, CancellationToken.None);
+
+        Assert.Equal(2, purged.DeletedMessages);
+        Assert.Equal(hdKey, Assert.Single(purged.UnreferencedMediaKeys));
+        // Kept: the standard copy, an album's picture, the HD copy a Case link names, and what only looks alike.
+        Assert.Equal(
+            "album-picture,hd-linked,other-chat,standard,words",
+            await database.ScalarAsync<string>(
+                "SELECT STRING_AGG(ProviderMessageId, N',') WITHIN GROUP (ORDER BY ProviderMessageId) FROM RetainedWhatsAppMessages"));
+    }
+
+    [Fact]
     public async Task ThreeReadersConcurrentlyRetainOneMessageAndKeepSeparateObservations()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();

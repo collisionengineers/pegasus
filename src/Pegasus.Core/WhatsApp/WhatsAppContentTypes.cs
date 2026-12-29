@@ -5,14 +5,33 @@ namespace Pegasus.Core.WhatsApp;
 /// <summary>
 /// Which WhatsApp message types carry nothing a Case can be about: album
 /// containers, call logs, protocol and system notices, and the reader's
-/// fallback for a type it does not know. They are synced and shown like any
-/// message, but a caller acting after the automatic association is offered
+/// fallback for a type it does not know. Those Pegasus holds are shown like
+/// any message, but a caller acting after the automatic association is offered
 /// none of them, and a link or mark acting only on what it read takes none.
+/// An album's container and a photograph's HD copy are not kept at all
+/// (<see cref="IsKept"/>).
 /// </summary>
 public static class WhatsAppContentTypes
 {
     /// <summary>The reader's type for a photograph.</summary>
     public const string Image = "image";
+
+    /// <summary>The reader's type for the message that stands for an album; its pictures are messages of their own.</summary>
+    public const string Album = "album";
+
+    /// <summary>
+    /// Whether Pegasus keeps a message, from its type and the type of the
+    /// message it names as its parent (null when it names none or Pegasus
+    /// does not hold it). An album's container holds nothing but its
+    /// pictures' place. WhatsApp sends an HD photograph twice, the standard
+    /// copy and then an HD copy whose parent is the standard copy's own
+    /// message, where an album picture's parent is the container; only the
+    /// standard copy is kept (operator, 29 December 2026).
+    /// </summary>
+    public static bool IsKept(string? messageType, string? parentMessageType) =>
+        !string.Equals(messageType, Album, StringComparison.OrdinalIgnoreCase)
+        && !(string.Equals(messageType, Image, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(parentMessageType, Image, StringComparison.OrdinalIgnoreCase));
 
     private static string[] LoadNonContentTypes()
     {

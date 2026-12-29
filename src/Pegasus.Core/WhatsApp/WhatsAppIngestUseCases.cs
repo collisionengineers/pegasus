@@ -195,8 +195,8 @@ public sealed record WhatsAppPurgeSummary(int DeletedMessages, int DeletedFiles)
 
 /// <summary>
 /// The hourly purge: deletes up to 500 messages older than the retention
-/// days that no Case link and no Image Intake item names, then the staged
-/// files no remaining message names.
+/// days, or of a kind Pegasus does not keep, that no Case link and no Image
+/// Intake item names, then the staged files no remaining message names.
 /// </summary>
 public sealed class PurgeExpiredWhatsAppData(
     IWhatsAppStore store,
