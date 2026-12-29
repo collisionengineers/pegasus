@@ -540,6 +540,9 @@ if ($env:PEGASUS_TEST_FULL_SMOKE -eq 'pass' -and $Arguments -contains '-BaseUri'
 & pwsh -NoLogo -NoProfile -File $env:PEGASUS_TEST_REAL_SMOKE_PATH @Arguments
 exit $LASTEXITCODE
 '@
+    # A real build needs the SDKs; a case that builds places its artifacts
+    # with New-FixtureArtifacts first.
+    Set-Content -LiteralPath (Join-Path $seed 'scripts/Build-ReleaseArtifacts.ps1') -Value 'exit 0' -Encoding ascii
     Copy-Item -LiteralPath (Join-Path $repositoryRoot 'azure.yaml') -Destination (Join-Path $seed 'azure.yaml')
     New-Item -ItemType Directory -Force -Path (Join-Path $seed 'src/Pegasus.Web') | Out-Null
     Set-Content -LiteralPath (Join-Path $seed 'src/Pegasus.Web/placeholder.txt') -Value 'fixture' -Encoding ascii
@@ -1902,6 +1905,14 @@ try {
     Copy-Item -Recurse -LiteralPath (Join-Path $fixture.Work '.azure') -Destination (Join-Path $lostWorktree '.azure')
     $lostArtifacts = New-FixtureArtifacts -Worktree $lostWorktree -Sha $lostSha
     $executeLost = @('-Execute', '-Version', $releaseVersion, '-Route', 'Normal', '-ApprovedReleaseSha', $lostSha, '-ApprovedManifestSha256', $lostArtifacts.ManifestSha256, '-Provision')
+
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments @('-Version', $releaseVersion) -Estate (New-Estate -NewSha $lostSha) -MigrationHead $lostArtifacts.MigrationIdentity
+    $case = 'Approval request for a release that provisions'
+    Assert-True ($result.ExitCode -eq 0) $case 'should pass.' $result.Diagnostic
+    Assert-True ($result.Output.Contains('Provision yes')) $case 'did not name the provision.' $result.Diagnostic
+    Assert-True ($result.Output.Contains('Web App stopped on the normal route, for the package deploy and provision')) $case 'did not name the Web App stop.' $result.Diagnostic
+    Assert-True ($result.Output.Contains("Settings changed $droppedSetting, which the live package cannot start under")) $case 'did not name the changed setting.' $result.Diagnostic
+    Assert-NoCall -Result $result -Case $case -Patterns $writes
 
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $executeLost -Estate (New-Estate -NewSha $lostSha) -MigrationHead $lostArtifacts.MigrationIdentity
     $case = 'Normal route with provision and a dropped required setting'

@@ -1668,7 +1668,7 @@ function Write-ApprovalRequest {
     Write-Host "  Migration          head $($Preflight.Head) -> $($Build.MigrationIdentity)"
     Write-Host "  Route              $($Preflight.Route)"
     Write-Host "  Provision          $(if ($Preflight.ProvisionNeeded) { 'yes' } else { 'no' })"
-    if ($Preflight.ProvisionNeeded -and $Preflight.Route -eq 'Normal') {
+    if ($Preflight.ProvisionNeeded) {
         Write-Host '  Web App stopped    on the normal route, for the package deploy and provision'
         if (@($Preflight.LostStartupSettings).Count -gt 0) {
             Write-Host "  Settings changed   $($Preflight.LostStartupSettings -join ', '), which the live package cannot start under"
