@@ -158,9 +158,10 @@ jobs:
     # It follows `changes` so every lane reads one verdict order, but must not
     # inherit its verdict: without `!cancelled()`, a failed path detection would
     # take the link check down with it and no change set would get the one
-    # check all of them run.
+    # check all of them run. A push to main skips it: the history guard is that
+    # push's whole check.
     needs: [changes]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -209,9 +210,11 @@ jobs:
       - name: Migration class declaration
         # A changed migration is classified from the operations its Up runs:
         # an additive one passes; one that drops, renames or narrows passes
-        # only when the body's "## Migration" section declares it non-additive
-        # and names the destructive route; raw SQL passes only when that
-        # section declares its class (docs/engineering.md "Migrations"). The body reaches the script through the environment,
+        # only when the body's "## Migration" section declares it non-additive,
+        # names each such operation and names the destructive route; raw SQL and
+        # an index dropped without a replacement of its name pass only when that
+        # section declares their class, and names the latter
+        # (docs/engineering.md "Migrations"). The body reaches the script through the environment,
         # never interpolated into it. A push to dev has no body, so the step
         # skips there; the release preflight still classifies the range.
         if: github.event_name == 'pull_request' && needs.changes.outputs.migrations != ''
@@ -416,9 +419,9 @@ jobs:
     # path-skipped matrix reports a single skipped `sql-integration` and never
     # the shard names, and a required shard name then waits for ever. Green
     # when the lane passed or was skipped; red when a shard or the coverage
-    # failed or was cancelled.
+    # failed or was cancelled. Skipped on a push to main with the other jobs.
     needs: [sql-integration, sql-integration-coverage]
-    if: always()
+    if: ${{ always() && !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:

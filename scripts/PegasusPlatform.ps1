@@ -72,26 +72,29 @@ function Get-PegasusMigrationClass {
         Classifies a migration source by the operations its Up method runs.
 
         .DESCRIPTION
-        Returns Class, one of Additive, NonAdditive or Undetermined, and
-        Operations, the operations that made it other than additive in the
-        order Up first runs them (engineering#migrations; #1845).
+        Returns Class, one of Additive, NonAdditive or Undetermined; Operations,
+        the operations that made it other than additive in the order Up first
+        runs them; and NamedOperations, those of them a declaration must name:
+        the Drop, Rename and AlterColumn operations and an unrecreated
+        DropIndex (engineering#migrations; #1845).
         Only Up is read: a Down routinely drops what its Up added, and a
         forward-only Down throws. Comments and string literals are blanked
         first, so SQL text and a commented-out call are never read as an
         operation and a brace inside them never unbalances the body; SQL held
-        in a constant outside Up is reached only through Up's Sql call.
-        A Drop, Rename or AlterColumn is non-additive whatever else Up runs;
-        Sql, and any operation not named below, cannot be classified by
-        keyword and leaves the class Undetermined.
+        in a constant outside Up is reached only through Up's Sql call. An
+        index name is read from the source itself.
+        A Drop, Rename or AlterColumn of the list below is non-additive
+        whatever else Up runs. A DropIndex is additive only when Up also
+        creates an index of the same name. Any other DropIndex, Sql, and any
+        operation not named below cannot be classified by keyword and leave the
+        class Undetermined.
     #>
     param([Parameter(Mandatory)][string] $Path)
 
     # Adds a table, column, index, key, constraint, sequence, schema or rows.
-    # DropIndex is here too: a DropIndex and CreateIndex pair that swaps an
-    # index for its filtered form is additive.
     $additive = @(
         'AddCheckConstraint', 'AddColumn', 'AddForeignKey', 'AddPrimaryKey', 'AddUniqueConstraint',
-        'CreateIndex', 'CreateSequence', 'CreateTable', 'DropIndex', 'EnsureSchema', 'InsertData')
+        'CreateIndex', 'CreateSequence', 'CreateTable', 'EnsureSchema', 'InsertData')
     # Drops, renames or may narrow: an AlterColumn's name cannot tell a
     # narrowing from a widening.
     $nonAdditive = @(
@@ -102,9 +105,12 @@ function Get-PegasusMigrationClass {
     $source = Get-Content -LiteralPath $Path -Raw
     if ($null -eq $source) { $source = '' }
     # Comments, then raw ("""), verbatim (@", $@, @$), regular and character
-    # literals; each becomes one space.
+    # literals; each is blanked.
     $literal = '//[^\r\n]*|/\*[\s\S]*?\*/|(?<quotes>"{3,})[\s\S]*?\k<quotes>|(?:@\$*|\$+@)"(?:[^"]|"")*"|"(?:[^"\\\r\n]|\\.)*"|''(?:[^''\\\r\n]|\\.)+'''
-    $code = [regex]::Replace($source, $literal, ' ')
+    # Blanked character for character, so a position in the code is the same
+    # position in the source.
+    $code = [regex]::Replace($source, $literal,
+        [Text.RegularExpressions.MatchEvaluator] { param($blanked) ' ' * $blanked.Length })
 
     $signatures = [regex]::Matches($code, '\bvoid\s+Up\s*\(\s*MigrationBuilder\s+(?<builder>[A-Za-z_]\w*)\s*\)')
     if ($signatures.Count -ne 1) {
@@ -126,11 +132,26 @@ function Get-PegasusMigrationClass {
     # (AddColumn<string>(...)), including calls inside a loop or a condition.
     $builder = [regex]::Escape($signature.Groups['builder'].Value)
     $calls = [regex]::Matches($body.Value, "\b$builder\s*\.\s*(?<operation>[A-Za-z_]\w*)\s*(?:<[^<>()]*>\s*)?\(")
+    # A call's index name is its first argument, a literal or a constant; one
+    # that cannot be read matches nothing.
+    $firstArgument = [regex]::new('\G\s*(?:name\s*:\s*)?(?<name>"[^"\r\n]*"|[A-Za-z_][\w.]*)(?=\s*[,)])')
+    $readIndexName = {
+        param($call)
+        $argument = $firstArgument.Match($source, $body.Index + $call.Index + $call.Length)
+        if ($argument.Success) { $argument.Groups['name'].Value }
+    }
+    $createdIndexes = @($calls | Where-Object { $_.Groups['operation'].Value -ceq 'CreateIndex' } |
+        ForEach-Object { & $readIndexName $_ })
     $class = 'Additive'
     $operations = [Collections.Generic.List[string]]::new()
     foreach ($call in $calls) {
         $operation = $call.Groups['operation'].Value
-        if ($operation -cin $additive -or $operations.Contains($operation)) { continue }
+        if ($operation -cin $additive) { continue }
+        if ($operation -ceq 'DropIndex') {
+            $dropped = & $readIndexName $call
+            if ($dropped -and $dropped -cin $createdIndexes) { continue }
+        }
+        if ($operations.Contains($operation)) { continue }
         $operations.Add($operation)
         if ($operation -cin $nonAdditive) { $class = 'NonAdditive' }
         elseif ($class -ne 'NonAdditive') { $class = 'Undetermined' }
@@ -139,6 +160,7 @@ function Get-PegasusMigrationClass {
     return [pscustomobject]@{
         Class = $class
         Operations = [string[]] $operations.ToArray()
+        NamedOperations = [string[]] @($operations | Where-Object { $_ -cin $nonAdditive -or $_ -ceq 'DropIndex' })
     }
 }
 

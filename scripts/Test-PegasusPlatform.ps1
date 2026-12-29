@@ -256,6 +256,45 @@ public partial class Probe : Migration
         throw new NotSupportedException("Forward only.");
 }
 '@
+    # A dropped index is additive only when Up creates one of the same name,
+    # written as a literal or as a constant.
+    Assert-MigrationClass -Case 'index recreated under a constant name' -Expected 'Additive' -Source @'
+namespace Pegasus.Infrastructure.Persistence.Migrations;
+
+public partial class Probe : Migration
+{
+    private const string Index = "IX_Cases_New";
+
+    protected override void Up(MigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.DropIndex(name: Index, table: "Cases");
+        migrationBuilder.CreateIndex(name: Index, table: "Cases", column: "New");
+    }
+}
+'@
+    Assert-MigrationClass -Case 'index dropped and not recreated' -Expected 'Undetermined' -Operations 'DropIndex' -Source @'
+namespace Pegasus.Infrastructure.Persistence.Migrations;
+
+public partial class Probe : Migration
+{
+    protected override void Up(MigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.DropIndex(name: "IX_Cases_Old", table: "Cases");
+    }
+}
+'@
+    Assert-MigrationClass -Case 'index replaced under another name' -Expected 'Undetermined' -Operations 'DropIndex' -Source @'
+namespace Pegasus.Infrastructure.Persistence.Migrations;
+
+public partial class Probe : Migration
+{
+    protected override void Up(MigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.CreateIndex(name: "IX_Cases_Wider", table: "Cases", column: "New");
+        migrationBuilder.DropIndex(name: "IX_Cases_Old", table: "Cases");
+    }
+}
+'@
     Write-Output 'Migration class contract passed.'
 }
 finally {

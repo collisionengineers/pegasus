@@ -25,7 +25,7 @@ TARGET = sha("dev")
 
 def pull_request(number, base, head_ref, **overrides):
     value = {
-        "number": number, "title": f"PR {number}", "url": f"https://github.com/{OWNER}/{NAME}/pull/{number}",
+        "number": number, "title": f"PR {number}", "body": "", "url": f"https://github.com/{OWNER}/{NAME}/pull/{number}",
         "state": "OPEN", "isDraft": False, "baseRefName": base, "headRefName": head_ref,
         "headRefOid": sha(f"head {number}"), "isCrossRepository": False, "headRepositoryOwner": {"login": OWNER},
         "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "reviewDecision": None, "labels": [],
@@ -63,13 +63,15 @@ class World:
         self.commands = []
         passed = {"name": "unit", "status": "COMPLETED", "conclusion": "SUCCESS"}
         self.prs = {
+            # GitHub links nothing on a pull request into dev, so 1016's issues are in its body alone.
             1016: pull_request(1016, "dev", "task/widget", statusCheckRollup=[passed, dict(passed, name="lint")],
-                               closingIssuesReferences=[{"number": 900}]),
+                               body="Raised from #12.\r\n\r\nCloses #900\r\n- fixes: #901, see #13\r\n"),
             1018: pull_request(1018, "task/widget", "task/widget-gallery", title=LONG_TITLE,
                                reviewDecision="CHANGES_REQUESTED",
                                statusCheckRollup=[passed, {"name": "sql", "status": "COMPLETED",
                                                            "conclusion": "FAILURE"}]),
-            1019: pull_request(1019, "dev", "task/other"),
+            1019: pull_request(1019, "dev", "task/other", body="RESOLVED #902",
+                               closingIssuesReferences=[{"number": 902}]),
         }
         self.feedback = {
             1016: feedback(
@@ -199,9 +201,9 @@ class InventoryOutput(InventoryCase):
             "\n"
             "## Linked issues\n"
             "\n"
-            "- #1016: #900\n"
+            "- #1016: #900, #901\n"
             "- #1018: none linked (check the body)\n"
-            "- #1019: none linked (check the body)\n"
+            "- #1019: #902\n"
             "\n"
             "## File overlap\n"
             "\n"

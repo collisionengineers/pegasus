@@ -279,17 +279,15 @@ query would settle is run, not defended.
   The `pegasus-release` skill owns the procedure.
 - **Declaration.** CI classifies each migration a pull request changes from
   the operations its `Up` runs (`scripts/Test-MigrationClass.ps1`). An
-  additive one passes. A Drop, a Rename or an `AlterColumn` fails unless the
-  body's `## Migration` section declares it non-additive, names each
-  operation and names the destructive route; a `DropIndex` that swaps an
-  index for its filtered form stays additive. Raw SQL cannot be classified by
-  keyword, so a migration whose `Up` runs `Sql(...)` fails until that section
-  declares its class. The body declares the class and route only; the window
-  stays in the release approval.
-
-`Invoke-ProductionAdministratorBootstrap.ps1` runs only when a release
-changes administrator bootstrap behaviour or the approved task requires
-administrator reconciliation; it is not a routine migration step.
+  additive one passes. A Rename, an `AlterColumn` or a Drop of anything but an
+  index fails unless the body's `## Migration` section declares it
+  non-additive, names each of those operations, such as `DropColumn`, and
+  names the destructive route. A `DropIndex` stays additive only when the
+  same migration creates an index of the same name. Raw SQL and any other
+  `DropIndex` cannot be classified by keyword, so a migration whose `Up` runs
+  either fails until that section declares its class, and names the
+  `DropIndex` if it has one. The body declares the class and route only; the
+  window stays in the release approval.
 
 ## Destructive operations
 

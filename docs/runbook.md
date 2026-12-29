@@ -306,8 +306,7 @@ Functions host. Normal Web and Worker startup never applies migrations. A
 The one-shot `--initialize-development` command runs before the Web process
 starts. It is gated to Development plus `DevelopmentOffline`, applies the
 migration stream, and idempotently creates the fixed passwordless local
-Administrator and the roles. It creates no production bootstrap principal and
-configures no OAuth or MCP client.
+Administrator and the roles. It configures no OAuth or MCP client.
 
 `Start` prints the run's Web readiness URL and Functions status URL. All
 development settings are process-scoped; no tracked configuration file,
