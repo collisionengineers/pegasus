@@ -165,11 +165,11 @@ report's own, a Held Case included; otherwise the first that applies:
   and focuses it while editing.
 - The Damage markers step has **View images** beside its control once an
   image can be read, opening the window Pop out opens.
-- Once Report sent is recorded, open tasks follow the step, oldest first:
-  each description opens the Tasks dialog, and each task offers Complete in
-  one press (when tasks may change; returns to the Case without opening the
-  dialog). A cancellation message linked to an open Case adds Cancellation
-  received with Open message.
+- Once Report sent is recorded, and on a closed Case that is not archived,
+  open tasks follow the step, oldest first: each description opens the Tasks
+  dialog, and each task offers Complete in one press (when tasks may change;
+  returns to the Case without opening the dialog). A cancellation message
+  linked to an open Case adds Cancellation received with Open message.
 - A stale generation adds the dismissable warning "A newer fact changed
   after this generation. Generate again before delivery."
 - The Cases list's Current work names the same step
@@ -253,7 +253,11 @@ report's own, a Held Case included; otherwise the first that applies:
   work changed meanwhile, and the page catches up, aside included, once the
   Case reads as it stands.
 - The server acknowledges a save separately from its page redraw. If the
-  redraw fails, the save stays confirmed. If the answer is lost, the page
+  redraw fails, the save stays confirmed, the page says once "Your change was
+  saved, but the page could not be refreshed. Reload the page to see it."
+  and each heartbeat reads the Case again until a read succeeds. A press that
+  was waiting for that read is not carried out, and the page says "The server
+  could not confirm the action." instead. If the answer is lost, the page
   checks the save's operation key up to four times. It never resends that
   save. After confirmation it reads the Case once to catch up. If the check
   was inconclusive or the read failed, the next change needs a fresh Case
@@ -468,8 +472,10 @@ Inspection + Audit Cases, Create audit reads it: Hastings withholds the Audit
 - Leaving the registration cell with a changed value asks "Change the
   registration?" before the save is sent: Change registration saves it and
   clears the vehicle details, valuations and Experian check, Cancel puts the
-  saved registration back and stops anything that waited for it. Without script
-  the Save refuses the change and the page asks, by `?dialog=registration-change`
+  saved registration back and stops anything that waited for it. Look up DVLA
+  & MOT or Done pressed straight from the changed cell waits for the answer.
+  Without script the Save refuses the change and the page asks, by
+  `?dialog=registration-change`
   ([vehicle-checks-and-valuations](vehicle-checks-and-valuations.md#the-lookup-dialog)).
 - Damage's Incident narrative is read-only. A markers blocker jumps to the
   plan, an impacts blocker to the impact rows.

@@ -136,6 +136,7 @@
 
     var lastRefresh = Date.now();
     var refreshing = false;
+    var refreshTimer = 0;
 
     function openDialog() {
         return document.querySelector('[data-dialog]:not([hidden])');
@@ -279,7 +280,12 @@
 
     function refresh() {
         var current = root();
-        if (refreshing || !current) {
+        // A refresh in flight sets the timer when it ends.
+        if (refreshing) {
+            return;
+        }
+        if (!current) {
+            scheduleRefresh();
             return;
         }
         if (operatorIsWorking(current)) {
@@ -287,6 +293,7 @@
             // deferred refresh, not a failed one, so its last-good sections
             // remain current and no fresh timestamp is claimed.
             setOutcome(current, 'deferred');
+            scheduleRefresh();
             return;
         }
 
@@ -330,7 +337,25 @@
             })
             .then(function () {
                 refreshing = false;
+                scheduleRefresh();
             });
+    }
+
+    // The one timer, set again after every attempt: five minutes after the last
+    // applied refresh, or five minutes on when that moment has already passed (a
+    // failed or deferred refresh, or a hidden tab).
+    function scheduleRefresh() {
+        var due = lastRefresh + FIVE_MINUTES - Date.now();
+        window.clearTimeout(refreshTimer);
+        refreshTimer = window.setTimeout(timedRefresh, due > 0 ? due : FIVE_MINUTES);
+    }
+
+    function timedRefresh() {
+        if (document.hidden) {
+            scheduleRefresh();
+            return;
+        }
+        refresh();
     }
 
     document.addEventListener('keydown', function (event) {
@@ -379,12 +404,7 @@
     showCurrentTab();
     focusNamedRow();
 
-    window.setInterval(function () {
-        // Only when five minutes have passed since the last applied refresh, so a
-        // focus refresh is not followed by an interval refresh seconds later.
-        if (document.hidden || Date.now() - lastRefresh < FIVE_MINUTES) { return; }
-        refresh();
-    }, FIVE_MINUTES);
+    scheduleRefresh();
     document.addEventListener('visibilitychange', function () {
         if (document.visibilityState === 'visible' && Date.now() - lastRefresh > FOCUS_GAP) {
             refresh();

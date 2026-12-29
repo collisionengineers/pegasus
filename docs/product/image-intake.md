@@ -876,9 +876,10 @@ right can prepare them on a record awaiting instruction or an open item,
 while they are editing it. A save checks the owner's state and edit scope,
 and the crop checks the image's version.
 When Register images resolves the item, the Vehicle images record owns
-preparation. A pre-Case tile shows the image as cropped and rotated. The
+preparation, and keeps it when the item is reopened: the reopened item offers
+no crop and no tag. A pre-Case tile shows the image as cropped and rotated. The
 viewer and Open file still read the original. When the image becomes a Case
-document (a Case created from its
-message, a merge, or a linked message's photographs filed on its Case) its
-crop, rotation and tags travel with it. A Triage Case's page offers no crop
-and no tag. Tag meanings are [documents](documents.md)'.
+document (a Case created from its message, a merge, or a linked message's
+photographs filed on its Case) its crop, rotation and tags travel with it. A
+Triage Case's page offers no crop and no tag. Tag meanings are
+[documents](documents.md)'.

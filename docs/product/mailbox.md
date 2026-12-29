@@ -408,7 +408,12 @@ answered when either of these is true:
 - A Sent item Pegasus retains from an approved mailbox names it in
   `In-Reply-To` or `References` and is addressed, To or Cc, to the person who
   wrote it: its From or Reply-To, or the original sender of a staff forward.
-  A reply to the original of a staff forward answers the forward too.
+  A reply to the original of a staff forward answers the forward too, when the
+  forward names the original in its own headers. A forward sent as an
+  attachment names no original, so an answer to the original does not mark it
+  Replied. The reply is looked for only in the conversation of a kept copy of
+  the message, or of the original a forward names, so a reply from an approved
+  mailbox that never kept the e-mail is not seen.
 - A Pegasus Reply or Reply all on it has been observed Sent. A report send
   counts whoever it is addressed to; any other send must go to the person who
   wrote.

@@ -801,9 +801,12 @@ public sealed class EfCaseQueryStore(
             linkedCancellationMessageId,
             related.Result.LinkedTriage,
             // Once Report sent is recorded the Next action lists the open tasks and
-            // they grey Mark completed and Archive (operator, 6 October 2026); a
-            // Case not yet sent reads none.
-            frame.Workflow.ReportSentEvidence is not null || frame.Works?.Current.DeclaredReportSent is not null
+            // they grey Mark completed and Archive (operator, 6 October 2026). A
+            // closed, unarchived Case offers Archive whether or not a report was
+            // sent, so it reads them too; any other unsent Case reads none.
+            frame.Workflow.ReportSentEvidence is not null
+                || frame.Works?.Current.DeclaredReportSent is not null
+                || (frame.Workflow.Archive is null && CaseLifecycleRules.IsTerminal(frame.Workflow.State))
                 ? await EfCaseTaskStore.ReadOpenAsync(context, caseId, cancellationToken)
                 : [])
         {

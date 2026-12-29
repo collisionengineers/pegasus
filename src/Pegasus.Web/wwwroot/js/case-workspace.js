@@ -43,6 +43,7 @@
     // saving      answer -> idle, lost -> recovering  wait         wait for the answer
     // recovering  read -> idle, unclear -> gave-up    wait         wait or drop on failure
     // gave-up     next send or lease news -> one read renew        read once, leave on next press if it fails
+    //             a save not read back: each beat reads once
     // stopped     signed out or denied                off          leave
     // read        Edit starts a new session           off          follow after any post
     // A read showing a lost lease enters read mode and drops queued
@@ -840,18 +841,18 @@
         registrationDialog().pegasusClose();
         commitNow(true);
     });
-    // A mouse press on the lookup leaves the registration's box, so the question
-    // opens before the button is let go and the browser gives the button no
-    // click. Let go over the button, the press still counts: it waits for the
-    // answer as any action waits for the change before it.
-    var lookupPressed = null;
+    // A mouse press on the lookup or on Done leaves the registration's box, so
+    // the question opens before the button is let go and the browser gives the
+    // button no click. Let go over the button, the press still counts: it waits
+    // for the answer as any action waits for the change before it.
+    var rescuedPress = null;
     document.addEventListener('mousedown', function (event) {
-        lookupPressed = event.button === 0 && event.target.closest
-            ? event.target.closest('[data-vehicle-lookup] button[type="submit"]') : null;
+        rescuedPress = event.button === 0 && event.target.closest
+            ? event.target.closest('[data-vehicle-lookup] button[type="submit"], [data-case-done]') : null;
     }, true);
     document.addEventListener('mouseup', function (event) {
-        var button = lookupPressed;
-        lookupPressed = null;
+        var button = rescuedPress;
+        rescuedPress = null;
         if (!button || !registrationAsked || event.button !== 0) { return; }
         var at = button.getBoundingClientRect();
         if (event.clientX >= at.left && event.clientX < at.right && event.clientY >= at.top && event.clientY < at.bottom) {
@@ -1192,7 +1193,8 @@
                 if (response.ok) {
                     return response.json().then(function (answer) {
                         if (generation === heartbeatGeneration && !saving() && answer
-                            && Number(answer.version) > Number(record.getAttribute('data-case-version'))) {
+                            && (saveState.unread
+                                || Number(answer.version) > Number(record.getAttribute('data-case-version')))) {
                             requestCatchUp();
                         }
                     });
@@ -2635,7 +2637,9 @@
         // Release the command, form snapshot, receipt token and any waiters.
         saveState = {
             phase: 'gave-up', ack: pending.ack && { version: pending.ack.version },
-            preparation: pending.preparation, deferred: beforeSend && commitPending, readFailed: beforeSend
+            preparation: pending.preparation, deferred: beforeSend && commitPending, readFailed: beforeSend,
+            // A landed save the page has not read back: each beat reads again.
+            unread: !!pending.ack
         };
         if (beforeSend) { commitPending = false; }
         var key = caseForm() && caseForm().elements.namedItem('operationKey');
@@ -2644,13 +2648,31 @@
         // Leave an active timer alone, so failed reads cannot postpone it.
         if (!heartbeat) { bindHeartbeat(); }
         if (pending.ack && !saveState.deferred) {
-            // The save landed. Only a press abandoned by this read needs
-            // a notice. A background redraw has no action to report.
+            // The save landed. A press abandoned by this read is told it did
+            // not run. With none, the read straight after the save says once
+            // that the page was not refreshed (operator, 29 December 2026);
+            // a later read with no edit held says nothing.
+            if (!actionWaiting && !beforeSend) { sayNotRefreshed(); }
             if (!actionWaiting) { return; }
         } else {
             setCommitStatus('refused', 'The server could not confirm the action.');
+            // An edit already held has been reported: a further failed read
+            // for it restores the status alone, unless a press waited.
+            if (pending.deferred && !actionWaiting) { return; }
         }
         showActionError('The server could not confirm the action.');
+    }
+    // The save succeeded, so this is the amber notice of work not yet
+    // finished, announced in the same tone, and never the refusal's.
+    function sayNotRefreshed() {
+        var template = document.querySelector('[data-saved-not-refreshed]');
+        var notices = document.querySelector('[data-case-notices]');
+        if (!template || !notices) { return; }
+        var notice = template.content.firstElementChild.cloneNode(true);
+        notices.appendChild(notice);
+        if (typeof window.pegasusToast === 'function') {
+            window.pegasusToast(notice.querySelector('span').textContent.trim(), 'warning');
+        }
     }
     async function recoverSave(pending, beforeSend) {
         pending.phase = 'recovering';

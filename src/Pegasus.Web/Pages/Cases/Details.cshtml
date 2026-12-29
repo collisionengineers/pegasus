@@ -204,6 +204,17 @@
     </div>
 </article>
 
+@* The save landed and the page's read of the Case after it failed: the script
+   adds this to the notices above, and the next read that draws them again
+   takes it away. *@
+<template data-saved-not-refreshed>
+    <div class="notice notice--warning mb-2" role="status" data-not-refreshed>
+        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-alert-triangle")" /></svg>
+        <span>@CaseWorkspaceLabels.Frame.SavedNotRefreshed</span>
+        <button type="button" class="dismiss" data-dismiss aria-label="Dismiss"><svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-x")" /></svg></button>
+    </div>
+</template>
+
 <div data-case-viewer-host><partial name="Cases/Shared/_CaseViewer" model="@(new Pegasus.Web.Pages.Cases.CaseViewerView(Model.CurrentWorkflow!.CaseId, false, Model.CanSnapshotVideos))" /></div>
 <div data-case-dialogs><partial name="Cases/Shared/_CaseDialogs" model="Model" /></div>
 @* The Inbox's own e-mail dialog opens here, over the Case, from its
