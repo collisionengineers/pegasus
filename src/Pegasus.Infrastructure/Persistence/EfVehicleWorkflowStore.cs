@@ -76,9 +76,10 @@ internal sealed class EfVehicleWorkflowStore(
         RequireVehicleDataWritable(workflow);
         CaseMutationGuard.RequireLease(workflow, command.Actor, command.EditLeaseToken, UtcNow());
 
+        var workId = await CaseWorkScope.CurrentIdAsync(context, command.CaseId, cancellationToken);
         var confirmedRegistrations = await context.CaseDataFields
             .AsNoTracking()
-            .Where(item => item.WorkId == command.CaseId
+            .Where(item => item.WorkId == workId
                 && item.FieldName == CaseDataFieldNames.VehicleRegistration
                 && item.ValueKind == CaseDataCodes.Confirmed)
             .OrderBy(item => item.SourceIdentity)
@@ -97,7 +98,7 @@ internal sealed class EfVehicleWorkflowStore(
             ? confirmedRegistrations
             : await context.CaseDataFields
                 .AsNoTracking()
-                .Where(item => item.WorkId == command.CaseId
+                .Where(item => item.WorkId == workId
                     && item.FieldName == CaseDataFieldNames.VehicleRegistration
                     && item.ValueKind == CaseDataCodes.Fact)
                 .OrderBy(item => item.SourceIdentity)
@@ -340,8 +341,8 @@ internal sealed class EfVehicleWorkflowStore(
             : null;
 
     /// <summary>
-    /// One automatic-lookup sweep pass: every active case whose
-    /// current registration (confirmed, else fact) has no lookup request yet
+    /// One automatic-lookup sweep pass: every active case whose current
+    /// work's registration (confirmed, else fact) has no lookup request yet
     /// gets one pending work item under the Automation actor. Leaseless and
     /// without a case-version bump — evidence gathering, not a staff mutation.
     /// The (CaseId, Registration) request row is the durable already-done
@@ -415,7 +416,8 @@ internal sealed class EfVehicleWorkflowStore(
     /// Cases after <paramref name="after"/>, in the database's Case-id order.
     /// </summary>
     /// <remarks>
-    /// A candidate is an active Case with a registration field that no lookup
+    /// A candidate is an active Case whose current work
+    /// (<see cref="CaseWorkScope"/>) has a registration field that no lookup
     /// request accounts for, so the read leaves out every Case already looked up.
     /// The comparison is against the stored coarse form of the normalisation in
     /// <see cref="CurrentRegistration"/> (<c>CaseDataFields.NormalizedRegistration</c>):
@@ -434,14 +436,21 @@ internal sealed class EfVehicleWorkflowStore(
     {
         var activeWorkflows = context.CaseWorkflows.AsNoTracking()
             .Where(workflow => workflow.ArchivedAtUtc == null && !terminalStates.Contains(workflow.State));
+        var currentWorkIds = CaseWorkScope.CurrentWorkIds(context);
         var registrationFields = context.CaseDataFields.AsNoTracking()
             .Where(field => field.FieldName == CaseDataFieldNames.VehicleRegistration
-                && (field.ValueKind == CaseDataCodes.Confirmed || field.ValueKind == CaseDataCodes.Fact));
+                && (field.ValueKind == CaseDataCodes.Confirmed || field.ValueKind == CaseDataCodes.Fact)
+                && currentWorkIds.Contains(field.WorkId))
+            .Join(
+                context.ActiveCaseWorks.AsNoTracking(),
+                field => field.WorkId,
+                work => work.Id,
+                (field, work) => new { work.CaseId, field.ValueKind, field.Value, field.NormalizedRegistration });
         var candidateCaseIds = registrationFields
             .Where(field => !context.Set<VehicleLookupRequestEntity>().Any(request =>
-                request.CaseId == field.WorkId
+                request.CaseId == field.CaseId
                 && request.Registration == field.NormalizedRegistration))
-            .Join(activeWorkflows, field => field.WorkId, workflow => workflow.CaseId, (field, _) => field.WorkId)
+            .Join(activeWorkflows, field => field.CaseId, workflow => workflow.CaseId, (field, _) => field.CaseId)
             .Distinct();
         if (after is { } afterCaseId)
         {
@@ -450,12 +459,12 @@ internal sealed class EfVehicleWorkflowStore(
         var pageCaseIds = candidateCaseIds.OrderBy(caseId => caseId).Take(pageSize);
 
         return await registrationFields
-            .Where(field => pageCaseIds.Contains(field.WorkId))
+            .Where(field => pageCaseIds.Contains(field.CaseId))
             .Join(
                 context.CaseWorkflows.AsNoTracking(),
-                field => field.WorkId,
+                field => field.CaseId,
                 workflow => workflow.CaseId,
-                (field, workflow) => new { CaseId = field.WorkId, field.ValueKind, field.Value, workflow.Version })
+                (field, workflow) => new { field.CaseId, field.ValueKind, field.Value, workflow.Version })
             .OrderBy(row => row.CaseId)
             .Select(row => new AutomaticLookupCandidate(row.CaseId, row.ValueKind, row.Value, row.Version))
             .ToListAsync(cancellationToken);

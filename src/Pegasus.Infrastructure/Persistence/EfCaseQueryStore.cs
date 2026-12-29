@@ -248,6 +248,48 @@ public sealed class EfCaseQueryStore(
             hasNextPage);
     }
 
+    /// <summary>
+    /// The matching and order of <see cref="SearchAsync"/> with Triage Cases,
+    /// over <see cref="SuggestionRows"/> and selecting only what a suggestion
+    /// shows.
+    /// </summary>
+    public async Task<IReadOnlyList<CaseSuggestion>> SuggestAsync(
+        string term,
+        int limit,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var rows = ApplySearchFilters(SuggestionRows(context), new CaseSearchFilters(Query: term));
+        var page = await OrderPage(context, rows, CaseSearchOrder.ReceivedDesc)
+            .ThenBy(item => item.Reference)
+            .ThenBy(item => item.CaseId)
+            .Take(limit)
+            .Select(item => new
+            {
+                item.CaseId,
+                item.Reference,
+                item.AuditReference,
+                item.CaseType,
+                item.State,
+                item.HasOpenQuery,
+                item.Registration,
+                item.Claimant
+            })
+            .ToArrayAsync(cancellationToken);
+
+        return page.Select(item => new CaseSuggestion(
+                item.CaseId,
+                item.Reference,
+                item.AuditReference,
+                CaseTypeCodes.Parse(item.CaseType),
+                LifecycleStateOf(item.CaseType, item.State),
+                TriageStateOf(item.CaseType, item.State),
+                item.HasOpenQuery,
+                item.Registration,
+                item.Claimant))
+            .ToArray();
+    }
+
     private async Task<SearchCasesResult> SearchByLastUpdateAsync(
         PegasusDbContext context, IQueryable<SearchRow> rows, SearchCasesQuery query, CancellationToken cancellationToken)
     {
@@ -1828,6 +1870,79 @@ public sealed class EfCaseQueryStore(
         };
 
     /// <summary>
+    /// <see cref="SearchRowsIncludingTriage"/> without the make, model and
+    /// due-work joins, which the suggestions neither match, order by nor show.
+    /// The two change together: an integration test compares what they find.
+    /// </summary>
+    private static IQueryable<SearchRow> SuggestionRows(PegasusDbContext context) =>
+        from caseEntity in context.Set<CaseEntity>().AsNoTracking()
+        join workflowCandidate in context.CaseWorkflows.AsNoTracking()
+            on caseEntity.Id equals workflowCandidate.CaseId into workflows
+        from workflow in workflows.DefaultIfEmpty()
+        join triageCandidate in context.Triage.AsNoTracking()
+            on caseEntity.Id equals triageCandidate.CaseId into triages
+        from triage in triages.DefaultIfEmpty()
+        where workflow != null || triage != null
+        join principal in context.Set<PrincipalEntity>().AsNoTracking()
+            on caseEntity.PrincipalId equals principal.Id
+        join receiptCandidate in context.Set<IntakeReceiptEntity>().AsNoTracking()
+            on caseEntity.OriginIntakeReceiptId equals receiptCandidate.Id into receipts
+        from receipt in receipts.DefaultIfEmpty()
+        join draftCandidate in context.Set<InstructionDraftEntity>().AsNoTracking()
+            on receipt.Id equals draftCandidate.IntakeReceiptId into drafts
+        from draft in drafts.DefaultIfEmpty()
+        join confirmedClaimantCandidate in context.CaseDataFields.AsNoTracking()
+                .Where(item => item.FieldName == CaseDataFieldNames.ClaimantName
+                    && item.ValueKind == CaseDataCodes.Confirmed)
+            on caseEntity.Id equals confirmedClaimantCandidate.WorkId into confirmedClaimants
+        from confirmedClaimant in confirmedClaimants.DefaultIfEmpty()
+        join factClaimantCandidate in context.CaseDataFields.AsNoTracking()
+                .Where(item => item.FieldName == CaseDataFieldNames.ClaimantName
+                    && item.ValueKind == CaseDataCodes.Fact)
+            on caseEntity.Id equals factClaimantCandidate.WorkId into factClaimants
+        from factClaimant in factClaimants.DefaultIfEmpty()
+        join confirmedClaimNumberCandidate in context.CaseDataFields.AsNoTracking()
+                .Where(item => item.FieldName == CaseDataFieldNames.ClaimNumber
+                    && item.ValueKind == CaseDataCodes.Confirmed)
+            on caseEntity.Id equals confirmedClaimNumberCandidate.WorkId into confirmedClaimNumbers
+        from confirmedClaimNumber in confirmedClaimNumbers.DefaultIfEmpty()
+        join factClaimNumberCandidate in context.CaseDataFields.AsNoTracking()
+                .Where(item => item.FieldName == CaseDataFieldNames.ClaimNumber
+                    && item.ValueKind == CaseDataCodes.Fact)
+            on caseEntity.Id equals factClaimNumberCandidate.WorkId into factClaimNumbers
+        from factClaimNumber in factClaimNumbers.DefaultIfEmpty()
+        join confirmedRegistrationCandidate in context.CaseDataFields.AsNoTracking()
+                .Where(item => item.FieldName == CaseDataFieldNames.VehicleRegistration
+                    && item.ValueKind == CaseDataCodes.Confirmed)
+            on caseEntity.Id equals confirmedRegistrationCandidate.WorkId into confirmedRegistrations
+        from confirmedRegistration in confirmedRegistrations.DefaultIfEmpty()
+        join factRegistrationCandidate in context.CaseDataFields.AsNoTracking()
+                .Where(item => item.FieldName == CaseDataFieldNames.VehicleRegistration
+                    && item.ValueKind == CaseDataCodes.Fact)
+            on caseEntity.Id equals factRegistrationCandidate.WorkId into factRegistrations
+        from factRegistration in factRegistrations.DefaultIfEmpty()
+        select new SearchRow
+        {
+            CaseId = caseEntity.Id,
+            Reference = caseEntity.Reference,
+            AuditReference = caseEntity.AuditReference,
+            CaseType = caseEntity.Type,
+            Principal = principal.Code,
+            State = workflow != null ? workflow.State : triage!.State,
+            EngineerId = workflow == null ? null : workflow.AssignedEngineerId,
+            Registration = triage != null
+                ? triage.NormalizedVehicleRegistration
+                : confirmedRegistration != null ? (confirmedRegistration.Value == CaseDataFieldValues.ClearedValue ? null : confirmedRegistration.Value) : factRegistration != null ? factRegistration.Value : draft!.VehicleRegistration,
+            Claimant = confirmedClaimant != null ? (confirmedClaimant.Value == CaseDataFieldValues.ClearedValue ? null : confirmedClaimant.Value) : factClaimant != null ? factClaimant.Value : draft!.ClaimantName,
+            ClaimNumber = confirmedClaimNumber != null ? (confirmedClaimNumber.Value == CaseDataFieldValues.ClearedValue ? null : confirmedClaimNumber.Value) : factClaimNumber != null ? factClaimNumber.Value : draft!.ClaimNumber,
+            ReceivedAtUtc = caseEntity.CorrectedReceivedAtUtc
+                ?? (receipt == null ? caseEntity.CreatedAtUtc : receipt.ReceivedAtUtc),
+            Origin = receipt == null ? "manual" : receipt.SourceChannel,
+            AuditWorkflow = caseEntity.AuditWorkflow,
+            HasOpenQuery = workflow != null && workflow.HasOpenQuery
+        };
+
+    /// <summary>
     /// Every Case with a Case workflow. Each fact reads the Case's accepted
     /// value, as the Case's own sections read it: staff's (none where staff
     /// emptied the box), else the extracted or looked-up one; the
@@ -2205,9 +2320,7 @@ public sealed class EfCaseQueryStore(
         item.AuditReference,
         CaseTypeCodes.Parse(item.CaseType),
         item.Principal,
-        // A Triage Case has no Case lifecycle state; its row carries the
-        // Triage state instead (TriageState below).
-        item.CaseType == CaseTypeCodes.Triage ? default : Enum.Parse<CaseLifecycleState>(item.State),
+        LifecycleStateOf(item.CaseType, item.State),
         item.EngineerId,
         item.Registration,
         item.Claimant,
@@ -2229,13 +2342,21 @@ public sealed class EfCaseQueryStore(
         HasOpenQuery = item.HasOpenQuery,
         IsUrgent = item.IsUrgent,
         EditingStaffId = EditingStaffId(item, now),
-        TriageState = item.CaseType == CaseTypeCodes.Triage
-            ? (Pegasus.Core.Triage.TriageState?)EfTriageStore.ParseState(item.State)
-            : null,
+        TriageState = TriageStateOf(item.CaseType, item.State),
         WorkflowVersion = item.WorkflowVersion,
         Archived = item.Archived,
         TriageVersion = item.TriageVersion
     };
+
+    // A Triage Case has no Case lifecycle state; its search row carries the
+    // Triage state instead.
+    private static CaseLifecycleState LifecycleStateOf(string caseType, string state) =>
+        caseType == CaseTypeCodes.Triage ? default : Enum.Parse<CaseLifecycleState>(state);
+
+    private static Pegasus.Core.Triage.TriageState? TriageStateOf(string caseType, string state) =>
+        caseType == CaseTypeCodes.Triage
+            ? (Pegasus.Core.Triage.TriageState?)EfTriageStore.ParseState(state)
+            : null;
 
     /// <summary>
     /// The staff holder of a live lease, by <see cref="ResolveActiveLease"/>'s

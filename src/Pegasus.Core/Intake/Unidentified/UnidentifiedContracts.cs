@@ -375,6 +375,26 @@ public interface IUnidentifiedStore
         UnidentifiedOrigin origin,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// <see cref="GetByOriginAsync"/> for a set of origins; an origin with no
+    /// item is left out. The default asks each origin in turn.
+    /// </summary>
+    async Task<IReadOnlyDictionary<UnidentifiedOrigin, UnidentifiedItem>> GetByOriginsAsync(
+        IReadOnlyCollection<UnidentifiedOrigin> origins,
+        CancellationToken cancellationToken = default)
+    {
+        var items = new Dictionary<UnidentifiedOrigin, UnidentifiedItem>();
+        foreach (var origin in origins.Distinct())
+        {
+            if (await GetByOriginAsync(origin, cancellationToken) is { } item)
+            {
+                items.Add(origin, item);
+            }
+        }
+
+        return items;
+    }
+
     Task<IReadOnlyList<UnidentifiedItem>> ListAsync(
         UnidentifiedState? state = UnidentifiedState.Open,
         CancellationToken cancellationToken = default);

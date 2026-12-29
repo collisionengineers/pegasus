@@ -351,6 +351,137 @@ public sealed class CaseCursorQueryPersistenceTests
         Assert.All(items, item => Assert.Equal(item.Occurrence.VersionId, item.Version.Id));
     }
 
+    /// <summary>
+    /// The type-ahead suggestions are a narrow read of their own: for every
+    /// term they are the Cases the search finds with Triage Cases, in its
+    /// newest-received order, with the same words, in one statement.
+    /// </summary>
+    [Fact]
+    public async Task SuggestionsFindTheSameCasesAsTheSearchInTheSameOrder()
+    {
+        var counter = new SqlStatementCounter();
+        await using var database = await LocalDbTestDatabase.CreateAsync(
+            configureDatabase: options => options.AddInterceptors(counter));
+        var (_, lineageId, principalId) = await SeedPrincipalAsync(database, "SUGG");
+        var fields = await SeedCaseAsync(database, principalId, lineageId, "SUGG31001", 1, BaseUtcNow.AddDays(1));
+        var draftOnly = await SeedCaseAsync(database, principalId, lineageId, "SUGG31002", 2, BaseUtcNow.AddDays(3));
+        var emptied = await SeedCaseAsync(database, principalId, lineageId, "SUGG31003", 3, BaseUtcNow.AddDays(2));
+        // Two received at one moment: Case/PO decides between them.
+        var tied = await SeedCaseAsync(database, principalId, lineageId, "SUGG31004", 4, BaseUtcNow.AddDays(3));
+        var triageId = Guid.NewGuid();
+        await using (var context = await database.CreateContextAsync())
+        {
+            await CaseWorkFixture.InsertPrimaryWorksAsync(context);
+            context.Cases.Add(new CaseEntity
+            {
+                Id = triageId, PrincipalId = principalId, SequenceLineageId = lineageId,
+                Year = 2031, Sequence = 5, Reference = "SUGG31005", Type = CaseTypeCodes.Triage,
+                InitialState = null, CustodyState = "pending", CreatedAtUtc = BaseUtcNow.AddDays(4),
+                Version = 0, ConcurrencyToken = Guid.NewGuid()
+            });
+            context.Triage.Add(new TriageEntity
+            {
+                CaseId = triageId, NormalizedVehicleRegistration = "SG12ABC", State = "open",
+                CreatedAtUtc = BaseUtcNow.AddDays(4), CreationOperationKey = "suggestions-triage",
+                Version = 0, ConcurrencyToken = Guid.NewGuid()
+            });
+            var receipts = await context.Cases.AsNoTracking()
+                .Where(item => item.OriginIntakeReceiptId != null && item.PrincipalId == principalId)
+                .ToDictionaryAsync(item => item.Id, item => item.OriginIntakeReceiptId!.Value);
+
+            var audit = await context.Cases.SingleAsync(item => item.Id == fields);
+            audit.Type = "inspection_and_audit";
+            audit.AuditReference = "a.SUGG31001";
+            (await context.CaseWorkflows.SingleAsync(item => item.CaseId == fields)).HasOpenQuery = true;
+
+            context.Add(new InstructionDraftEntity
+            {
+                IntakeReceiptId = receipts[draftOnly],
+                VehicleRegistration = "SG12ABD",
+                ClaimantName = "Jane Draft",
+                ClaimNumber = "CLM-DRAFT"
+            });
+            context.Add(new InstructionDraftEntity
+            {
+                IntakeReceiptId = receipts[emptied],
+                VehicleRegistration = "SG12ABE",
+                ClaimantName = "Jane Emptied"
+            });
+            CaseDataFieldEntity Field(Guid workId, string name, string value, bool confirmed) => new()
+            {
+                WorkId = workId,
+                FieldName = name,
+                ValueKind = confirmed ? CaseDataCodes.Confirmed : CaseDataCodes.Fact,
+                ValueType = CaseDataCodes.Text,
+                Value = value,
+                SourceKind = confirmed ? CaseDataCodes.StaffCorrection : CaseDataCodes.IntakeEvidence,
+                SourceIdentity = $"suggestions-{name}",
+                SourceLabel = "suggestions fixture",
+                PolicyKey = CaseDataPolicy.EditPolicyKey,
+                PolicyVersion = CaseDataPolicy.EditPolicyVersion,
+                ConfirmedByActor = confirmed ? "suggestions-staff" : null,
+                ConfirmedAtUtc = confirmed ? BaseUtcNow : null
+            };
+            CaseDataSnapshotEntity Snapshot(Guid workId, params CaseDataFieldEntity[] values) => new()
+            {
+                WorkId = workId,
+                OriginIntakeReceiptId = receipts[workId],
+                CompletenessPolicyKey = "suggestions-test",
+                CompletenessPolicyVersion = 1,
+                AcceptedAtUtc = BaseUtcNow,
+                Fields = [.. values]
+            };
+            context.Add(Snapshot(
+                fields,
+                Field(fields, CaseDataFieldNames.VehicleRegistration, "SG12 ABF", confirmed: true),
+                Field(fields, CaseDataFieldNames.ClaimantName, "Jane Fact", confirmed: false),
+                Field(fields, CaseDataFieldNames.ClaimNumber, "CLM-FACT", confirmed: false)));
+            context.Add(Snapshot(
+                emptied,
+                Field(emptied, CaseDataFieldNames.VehicleRegistration, CaseDataFieldValues.ClearedValue, confirmed: true)));
+            await context.SaveChangesAsync();
+        }
+
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        await using var scope = database.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<ICaseQueryStore>();
+        async Task<IReadOnlyList<CaseSuggestion>> SuggestAsync(string term, int limit)
+        {
+            var search = await store.SearchAsync(
+                new(actor, new CaseSearchFilters(Query: term, IncludeTriage: true), PageSize: limit),
+                CancellationToken.None);
+            counter.Reset();
+            var suggested = await store.SuggestAsync(term, limit, CancellationToken.None);
+            Assert.True(counter.Count <= 1, $"The suggestions sent {counter.Count} statements; at most one is allowed.");
+            Assert.Equal(
+                search.Items.Select(item => new CaseSuggestion(
+                    item.CaseId, item.Reference, item.AuditReference, item.CaseType, item.State,
+                    item.TriageState, item.HasOpenQuery, item.Registration, item.Claimant)),
+                suggested);
+            return suggested;
+        }
+
+        // Every Case, the Triage Case among them, newest received first.
+        var all = await SuggestAsync("SUGG", 8);
+        Assert.Equal(
+            [triageId, draftOnly, tied, emptied, fields],
+            all.Select(item => item.CaseId));
+        Assert.Equal(all.Take(2), await SuggestAsync("SUGG", 2));
+        Assert.Equal(
+            [triageId, draftOnly, fields],
+            (await SuggestAsync("sg12", 8)).Select(item => item.CaseId));
+        Assert.Equal([fields], (await SuggestAsync("sg12abf", 8)).Select(item => item.CaseId));
+        Assert.Equal(
+            [draftOnly, emptied, fields],
+            (await SuggestAsync("Jane", 8)).Select(item => item.CaseId));
+        Assert.Equal([draftOnly], (await SuggestAsync("CLM-DRAFT", 8)).Select(item => item.CaseId));
+        Assert.Equal([fields], (await SuggestAsync("CLM-FACT", 8)).Select(item => item.CaseId));
+        Assert.Equal([fields], (await SuggestAsync("a.SUGG31001", 8)).Select(item => item.CaseId));
+        // Staff emptied the registration, so the instruction's no longer finds it.
+        Assert.Empty(await SuggestAsync("SG12ABE", 8));
+        Assert.Empty(await SuggestAsync("NOMATCH", 8));
+    }
+
     [Fact]
     public async Task LastUpdateSortMatchesDisplayedDatesAcrossPagesAndDateBranches()
     {

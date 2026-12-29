@@ -482,6 +482,27 @@ public interface IImageIntakeQueries
     }
 
     /// <summary>
+    /// <see cref="GetByOriginReceiptAsync"/> in full for each of a set of
+    /// receipts; a receipt that reaches no record is left out. The default asks
+    /// each receipt in turn.
+    /// </summary>
+    async Task<IReadOnlyDictionary<Guid, ImageIntakeDetail>> GetDetailsByOriginReceiptsAsync(
+        IReadOnlyList<Guid> intakeReceiptIds,
+        CancellationToken cancellationToken)
+    {
+        var details = new Dictionary<Guid, ImageIntakeDetail>();
+        foreach (var intakeReceiptId in intakeReceiptIds.Distinct())
+        {
+            if (await GetByOriginReceiptAsync(intakeReceiptId, cancellationToken) is { } detail)
+            {
+                details.Add(intakeReceiptId, detail);
+            }
+        }
+
+        return details;
+    }
+
+    /// <summary>
     /// The record <see cref="GetByOriginReceiptAsync"/> resolves for a receipt
     /// (its own registration, else its group's), for a caller that needs the
     /// identity, reference or group alone: the detail reads the association,

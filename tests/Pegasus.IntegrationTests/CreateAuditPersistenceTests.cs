@@ -15,6 +15,7 @@ using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Tasks;
+using Pegasus.Core.Vehicle;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
 
@@ -1903,6 +1904,105 @@ public sealed class CreateAuditPersistenceTests
         var current = await VehicleRegistrationChanges.CurrentValuations(after, after.CaseValuations).ToListAsync();
         Assert.DoesNotContain(current, item => item.WorkId == result.AuditWorkId);
         Assert.Contains(current, item => item.WorkId == harness.CaseId);
+    }
+
+    /// <summary>
+    /// A registration corrected on the Audit is looked up as any corrected
+    /// registration is: the sweep reads the Case's current work, and the answer
+    /// fills it.
+    /// </summary>
+    [Fact]
+    public async Task ARegistrationCorrectedOnTheAuditIsLookedUpAndItsDetailsReturn()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var created = await harness.CreateAudit.ExecuteAsync(
+            await harness.RequestAsync("create-audit-then-lookup"), default);
+        var sweep = new ReconcileAutomaticVehicleLookups(
+            harness.Services.GetRequiredService<IAutomaticVehicleLookupStore>(),
+            VehicleLookupAvailability.DevelopmentOfflineReplay);
+        Assert.Equal(1, await sweep.ExecuteAsync(50, default));
+        await CorrectAuditRegistrationAsync(harness, "BB22BBB");
+
+        Assert.Equal(1, await sweep.ExecuteAsync(50, default));
+
+        Guid workItemId;
+        await using (var context = await harness.ContextAsync())
+        {
+            workItemId = await context.Set<VehicleLookupRequestEntity>()
+                .Where(item => item.CaseId == harness.CaseId && item.Registration == "BB22BBB")
+                .Select(item => item.WorkItemId)
+                .SingleAsync();
+        }
+        var now = harness.Services.GetRequiredService<TimeProvider>().GetUtcNow();
+        var workStore = harness.Services.GetRequiredService<IVehicleLookupWorkStore>();
+        var claimed = Assert.IsType<VehicleLookupWorkItem>(
+            await workStore.ClaimProcessingAsync(workItemId, now, TimeSpan.FromMinutes(5), default));
+        await workStore.RecordOutcomeAsync(
+            workItemId,
+            claimed.LeaseToken!,
+            VehicleLookupProcessedOutcome.Derive(new(
+                "BB22BBB",
+                VehicleLookupOutcome.Current,
+                "offline-replay",
+                "fixture-v1",
+                "audit-correction-response",
+                now,
+                now,
+                now,
+                new("RENAULT", "CAPTUR", 2018, 1_461, "DIESEL"),
+                [],
+                null)),
+            VehicleLookupWorkState.Completed,
+            null,
+            now,
+            default);
+
+        await using var after = await harness.ContextAsync();
+        var facts = await after.CaseDataFields
+            .Where(item => item.WorkId == created.AuditWorkId && item.ValueKind == CaseDataCodes.Fact)
+            .ToDictionaryAsync(item => item.FieldName, item => item.Value);
+        Assert.Equal("RENAULT", facts[CaseDataFieldNames.VehicleMake]);
+        Assert.Equal("CAPTUR", facts[CaseDataFieldNames.VehicleModel]);
+        Assert.Equal("2018", facts[CaseDataFieldNames.VehicleYear]);
+        Assert.False(await after.CaseDataFields.AnyAsync(
+            item => item.WorkId == harness.CaseId && item.FieldName == CaseDataFieldNames.VehicleMake));
+    }
+
+    /// <summary>A queued lookup request is checked against the Audit's registration too.</summary>
+    [Fact]
+    public async Task AQueuedLookupRequestReadsTheAuditsRegistration()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await harness.CreateAudit.ExecuteAsync(
+            await harness.RequestAsync("create-audit-then-request-lookup"), default);
+        await CorrectAuditRegistrationAsync(harness, "BB22BBB");
+        var (version, token) = await harness.ClaimAsync("audit-lookup-request");
+
+        var requested = await harness.Services.GetRequiredService<IRequestVehicleLookupStore>().RequestAsync(
+            new RequestVehicleLookupCommand(
+                harness.CaseId, version, "BB22BBB", harness.Actor, "audit-lookup-request", token),
+            default);
+
+        Assert.Equal("BB22BBB", requested.Registration);
+        Assert.Equal(VehicleLookupWorkState.Pending, requested.State);
+    }
+
+    private static async Task CorrectAuditRegistrationAsync(Harness harness, string registration)
+    {
+        var (version, token) = await harness.ClaimAsync("correct-audit-registration");
+        await harness.Services.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
+            new SaveCaseWorkspaceRequest(
+                harness.CaseId,
+                version,
+                harness.Actor,
+                "correct-audit-registration",
+                "Registration corrected",
+                token)
+            {
+                ClearVehicleData = true,
+                Vehicle = new(registration, null, null, null, null)
+            },
+            default);
     }
 
     /// <summary>

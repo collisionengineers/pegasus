@@ -1972,7 +1972,7 @@ public sealed class CasesIndexWebTests
         var html = await response.Content.ReadAsStringAsync();
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.True(search.Queries.Count == 0, $"{scenario}: Case search must not run outside length bounds.");
+        Assert.True(search.Suggestions.Count == 0, $"{scenario}: Case search must not run outside length bounds.");
         Assert.Empty(images.QuickMatchCalls);
         Assert.Contains("data-case-picker-list", html, StringComparison.Ordinal);
         Assert.DoesNotContain("role=\"option\"", html, StringComparison.Ordinal);
@@ -1993,11 +1993,8 @@ public sealed class CasesIndexWebTests
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.True(response.Headers.CacheControl?.NoStore == true);
-        var query = Assert.Single(search.Queries);
-        Assert.Equal("QDOS", query.Filters.Query);
-        Assert.True(query.Filters.IncludeTriage);
-        Assert.Equal(1, query.Page);
-        Assert.Equal(8, query.PageSize);
+        Assert.Equal(("QDOS", 8), Assert.Single(search.Suggestions));
+        Assert.Empty(search.Queries);
         Assert.Empty(search.Circumstances.Reads);
         Assert.Contains($"href=\"/Cases/{search.AuditCaseId:D}?view=inspection\"", html, StringComparison.Ordinal);
         Assert.Contains($"href=\"/Cases/{search.AuditCaseId:D}?view=audit\"", html, StringComparison.Ordinal);
@@ -2360,6 +2357,9 @@ public sealed class CasesIndexWebTests
 
         public List<SearchCasesQuery> Queries { get; } = [];
 
+        /// <summary>The type-ahead reads, answered from the same rows as the search.</summary>
+        public List<(string Term, int Limit)> Suggestions { get; } = [];
+
         public bool ReturnEmpty { get; set; }
 
         /// <summary>Gives the first (Review) Case an open query.</summary>
@@ -2381,6 +2381,23 @@ public sealed class CasesIndexWebTests
             CancellationToken cancellationToken)
         {
             Queries.Add(query);
+            return AnswerAsync(query);
+        }
+
+        public async Task<IReadOnlyList<CaseSuggestion>> SuggestAsync(
+            ActionActor actor, string term, int limit, CancellationToken cancellationToken)
+        {
+            Suggestions.Add((term, limit));
+            var result = await AnswerAsync(new(actor, new CaseSearchFilters(Query: term), PageSize: limit));
+            return result.Items
+                .Select(item => new CaseSuggestion(
+                    item.CaseId, item.Reference, item.AuditReference, item.CaseType, item.State,
+                    item.TriageState, item.HasOpenQuery, item.Registration, item.Claimant))
+                .ToArray();
+        }
+
+        private Task<SearchCasesResult> AnswerAsync(SearchCasesQuery query)
+        {
             if (ThrowUnavailable)
             {
                 throw new InvalidOperationException("sensitive store failure");
