@@ -35,6 +35,8 @@ public static class CaseWorkspaceLabels
         public const string SaveNow = "Save now";
         public const string Saving = "Saving…";
         public const string Saved = "Saved";
+        /// <summary>The save landed and the page's read of the Case after it failed.</summary>
+        public const string SavedNotRefreshed = "Your change was saved, but the page could not be refreshed. Reload the page to see it.";
         public const string Actions = "Actions";
         public const string More = "More";
         public const string CollapseSection = "Collapse section";

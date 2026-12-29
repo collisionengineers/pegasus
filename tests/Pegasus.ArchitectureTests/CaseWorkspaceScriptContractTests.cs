@@ -86,6 +86,15 @@ public sealed class CaseWorkspaceScriptContractTests
         Assert.Contains("var actionWaiting = commitWaiters.length > 0;", stop, StringComparison.Ordinal);
         Assert.Contains("if (!actionWaiting) { return; }", stop, StringComparison.Ordinal);
         Assert.Contains("showActionError('The server could not confirm the action.');", stop, StringComparison.Ordinal);
+        Assert.Contains("unread: !!pending.ack", stop, StringComparison.Ordinal);
+        Assert.Contains("if (pending.deferred && !actionWaiting) { return; }", stop, StringComparison.Ordinal);
+        Assert.Contains(
+            "if (!actionWaiting && !beforeSend) { sayNotRefreshed(); }", stop, StringComparison.Ordinal);
+        var said = FunctionBody(script, "function sayNotRefreshed() {", "    ");
+        Assert.Contains("document.querySelector('[data-saved-not-refreshed]')", said, StringComparison.Ordinal);
+        Assert.Contains("'warning'", said, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-inplace-error", said, StringComparison.Ordinal);
+        Assert.Contains("saveState.unread", FunctionBody(script, "function beat() {"), StringComparison.Ordinal);
         Assert.Contains("abandonWaiters();", stop, StringComparison.Ordinal);
         Assert.DoesNotContain("settleQueue()", stop, StringComparison.Ordinal);
         Assert.DoesNotContain("catchUpWanted = true", stop, StringComparison.Ordinal);
@@ -539,17 +548,18 @@ public sealed class CaseWorkspaceScriptContractTests
 
     /// <summary>
     /// The registration question opens as the mouse goes down on Look up DVLA
-    /// &amp; MOT, so the browser gives the button no click: let go over the
-    /// button, the lookup is submitted and waits for the answer. The browser
-    /// check in scripts/Test-CasePageBrowser.mjs shows the behaviour.
+    /// &amp; MOT or on Done, so the browser gives the button no click: let go
+    /// over the button, the press is submitted and waits for the answer. The
+    /// browser check in scripts/Test-CasePageBrowser.mjs shows the behaviour.
     /// </summary>
     [Fact]
-    public void ALookupPressedFromAChangedRegistrationWaitsForTheQuestion()
+    public void ALookupOrDonePressedFromAChangedRegistrationWaitsForTheQuestion()
     {
         var script = WorkspaceScript().ReplaceLineEndings("\n");
 
         Assert.Contains(
-            "event.target.closest('[data-vehicle-lookup] button[type=\"submit\"]')", script, StringComparison.Ordinal);
+            "event.target.closest('[data-vehicle-lookup] button[type=\"submit\"], [data-case-done]')",
+            script, StringComparison.Ordinal);
         Assert.Contains(
             "if (!button || !registrationAsked || event.button !== 0) { return; }", script, StringComparison.Ordinal);
         Assert.Contains("button.form.requestSubmit(button);", script, StringComparison.Ordinal);
@@ -656,20 +666,26 @@ public sealed class CaseWorkspaceScriptContractTests
     }
 
     /// <summary>
-    /// The five-minute Work Centre refresh waits for five minutes since the last
-    /// applied refresh, and only an applied refresh sets that time (operator,
-    /// 11 October 2026).
+    /// The Work Centre's timed refresh is one timer set for five minutes after
+    /// the last applied refresh, set again after every attempt, and only an
+    /// applied refresh sets that time (operator, 11 October 2026).
     /// </summary>
     [Fact]
-    public void TheWorkCentreIntervalWaitsFiveMinutesFromTheLastAppliedRefresh()
+    public void TheWorkCentreTimerIsSetForFiveMinutesAfterTheLastAppliedRefresh()
     {
         var script = File.ReadAllText(Path.Combine(
             RepositoryRoot.Find(), "src", "Pegasus.Web", "wwwroot", "js", "work-centre.js"));
 
+        Assert.Contains("var due = lastRefresh + FIVE_MINUTES - Date.now();", script, StringComparison.Ordinal);
         Assert.Contains(
-            "if (document.hidden || Date.now() - lastRefresh < FIVE_MINUTES) { return; }",
+            "refreshTimer = window.setTimeout(timedRefresh, due > 0 ? due : FIVE_MINUTES);",
             script,
             StringComparison.Ordinal);
+        Assert.DoesNotContain("window.setInterval(", script, StringComparison.Ordinal);
+        // Set on load, after a settled attempt, after a deferred one, with no
+        // sections to refresh and on a hidden tab's tick: no way out of a refresh
+        // leaves the page without one.
+        Assert.Equal(5, script.Split("scheduleRefresh();", StringSplitOptions.None).Length - 1);
         Assert.Equal(2, script.Split("lastRefresh = Date.now();", StringSplitOptions.None).Length - 1);
     }
 

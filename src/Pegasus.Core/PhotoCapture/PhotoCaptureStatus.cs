@@ -82,7 +82,7 @@ public static class PhotoCaptureStatus
 
         if (nowUtc >= capture.ExpiresAtUtc)
         {
-            return capture.AcceptedItemCount > 0
+            return photographs > 0
                 ? missing.Count == 0 ? PhotoCaptureState.Complete : PhotoCaptureState.SomethingMissing
                 : PhotoCaptureState.Expired;
         }

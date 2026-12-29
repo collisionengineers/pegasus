@@ -467,8 +467,8 @@ public sealed record GetCaseSectionQuery(
 /// The Case page's first-response frame. It keeps the identity, workflow,
 /// accepted data and report files that the permanently rendered page consumes,
 /// but deliberately excludes deferred section bodies. <see cref="OpenTasks"/>
-/// are the Case's open tasks, oldest first, once Report sent is recorded; none
-/// (null or empty) before.
+/// are the Case's open tasks, oldest first, once Report sent is recorded or
+/// while the Case is closed and not archived; none (null or empty) otherwise.
 /// </summary>
 public sealed record CasePageFrame(
     CaseSectionFrame Frame,
@@ -512,7 +512,8 @@ public sealed record CasePageFrame(
 /// cref="LinkedCancellationMessageId"/> is the newest retained message currently
 /// linked to the Case whose current classification is a received cancellation;
 /// the store reads it only while <see cref="CaseCancellationNotice.Applies"/>.
-/// The store reads <see cref="OpenTasks"/> only once Report sent is recorded.
+/// The store reads <see cref="OpenTasks"/> only once Report sent is recorded or
+/// while the Case is closed and not archived.
 /// </summary>
 public sealed record CasePageFrameData(
     CaseSectionFrame Frame,

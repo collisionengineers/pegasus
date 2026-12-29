@@ -400,8 +400,9 @@ public sealed partial class DetailsModel
 
     /// <summary>
     /// The Case's open tasks, oldest first, which the Next action lists once
-    /// Report sent is recorded, each linking to the Tasks section (operator,
-    /// 6 October 2026). The page frame reads none before the send.
+    /// Report sent is recorded or while the Case is closed and not archived,
+    /// each linking to the Tasks section (operator, 6 October 2026). The page
+    /// frame reads none otherwise.
     /// </summary>
     public IReadOnlyList<Pegasus.Core.Tasks.CaseOpenTask> OpenTasks => Case?.OpenTasks ?? [];
 
