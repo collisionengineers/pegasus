@@ -193,6 +193,11 @@ public interface IEstimateDocumentRenderer
     Task<RenderedReportArtifact> RenderAsync(
         EstimateDocumentSnapshot snapshot,
         CancellationToken cancellationToken = default);
+
+    /// <summary>Draws a generated report's garage figures, under the same gate and limits.</summary>
+    Task<RenderedReportArtifact> RenderAsync(
+        GarageFiguresSnapshot snapshot,
+        CancellationToken cancellationToken = default);
 }
 
 public enum RenderCaseEstimateDocumentOutcome
@@ -318,7 +323,11 @@ public sealed record RecordEstimateDocumentPreviewRequest(
     Guid CaseId,
     Guid EstimateId,
     int EstimateVersion,
-    DateTimeOffset OccurredAtUtc);
+    DateTimeOffset OccurredAtUtc)
+{
+    /// <summary>The garage figures of a report made from this version were opened, not its own printout.</summary>
+    public bool GarageFigures { get; init; }
+}
 
 public interface IEstimateDocumentPresentationStore
 {

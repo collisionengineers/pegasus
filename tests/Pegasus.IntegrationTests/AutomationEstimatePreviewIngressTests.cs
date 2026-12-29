@@ -109,6 +109,43 @@ public sealed class AutomationEstimatePreviewIngressTests
     }
 
     [Fact]
+    public async Task GarageFiguresPrintTheCurrentReportAndNeedOne()
+    {
+        var presentations = new RecordingPresentations();
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var bare = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(bare);
+        using (var client = bare.CreateClient())
+        {
+            using var refused = await PostMcpAsync(client, await RequestTokenAsync(client, AllScopes),
+                ToolCallPayload(1, "pegasus_estimate_preview", new { caseId, action = "garage_figures" }));
+            using var refusal = await ReadJsonRpcAsync(refused);
+            Assert.Contains("The work has no generated report", refusal.RootElement.ToString(), StringComparison.Ordinal);
+        }
+
+        var generation = new Reports.AssessmentReportDraftWebTests.FakeCurrentGeneration(caseId);
+        using var generated = bare.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.RemoveAll<ICaseReportGenerationStore>();
+            services.AddSingleton<ICaseReportGenerationStore>(generation);
+            services.RemoveAll<IEstimateDocumentPresentationStore>();
+            services.AddSingleton<IEstimateDocumentPresentationStore>(presentations);
+            services.RemoveAll<IExtractPdfPageText>();
+            services.AddSingleton<IExtractPdfPageText>(new StubPdfText());
+        }));
+        using var reader = generated.CreateClient();
+        using var response = await PostMcpAsync(reader, await RequestTokenAsync(reader, AllScopes),
+            ToolCallPayload(2, "pegasus_estimate_preview", new { caseId, action = "garage_figures", maxInlineBytes = 1_048_576 }));
+
+        var result = await ReadStructuredContentAsync(response);
+        Assert.True(result.GetProperty("contentIncluded").GetBoolean());
+        Assert.Equal("CE_100_garage_figures.pdf", result.GetProperty("fileName").GetString());
+        var recorded = Assert.Single(presentations.Requests);
+        Assert.True(recorded.GarageFigures);
+        Assert.Equal(generation.Record.Snapshot.CurrentEstimateId, recorded.EstimateId);
+    }
+
+    [Fact]
     public async Task IncompleteRateCardIsRefusedBeforeAnotherPersonsLease()
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
