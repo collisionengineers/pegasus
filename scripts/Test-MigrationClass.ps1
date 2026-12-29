@@ -15,7 +15,7 @@
       pull request body's "## Migration" section declares it non-additive,
       names each of those operations and names the destructive route;
     - raw SQL, and a DropIndex whose index Up does not create again under the
-      same name, cannot be classified by keyword, so a migration whose Up runs
+      same name on the same table, cannot be classified by keyword, so a migration whose Up runs
       either passes only when that section declares its class: additive, or
       non-additive with the destructive route. The section also names such a
       DropIndex.

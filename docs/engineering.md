@@ -282,8 +282,9 @@ query would settle is run, not defended.
   additive one passes. A Rename, an `AlterColumn` or a Drop of anything but an
   index fails unless the body's `## Migration` section declares it
   non-additive, names each of those operations, such as `DropColumn`, and
-  names the destructive route. A `DropIndex` stays additive only when the
-  same migration creates an index of the same name. Raw SQL and any other
+  names the destructive route. A `DropIndex` stays additive only for an index
+  dropped and created again later in the same migration, under the same name
+  on the same table. Raw SQL and any other
   `DropIndex` cannot be classified by keyword, so a migration whose `Up` runs
   either fails until that section declares its class, and names the
   `DropIndex` if it has one. The body declares the class and route only; the

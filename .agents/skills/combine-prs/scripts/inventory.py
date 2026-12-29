@@ -45,9 +45,14 @@ FEEDBACK_KEYS = ("reviewThreads", "reviews", "comments")
 # A FETCH_HEAD line: <oid> TAB <not-for-merge or empty> TAB <branch 'x' | 'ref'> of <url>.
 FETCH_HEAD_LINE = re.compile(r"(?P<oid>\w+)\t[^\t]*\t(?P<branch>branch )?'(?P<ref>[^']+)' of ")
 
-# A body line that closes an issue, as SKILL.md's landing step 4 reads it.
-CLOSING_LINE = re.compile(r"^[ \t]*(?:[-*][ \t]+)?(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)[ \t]*:?[ \t]+#([0-9]+)",
-                          re.IGNORECASE | re.MULTILINE)
+# Fenced blocks and backtick code spans, in which GitHub links nothing. SKILL.md's landing step 4 runs the same
+# pattern in gh's jq, whose engine has no backreference or lookaround.
+CODE = re.compile(r"(?:^|\n)[ \t]*(?:````[^`\n]*(?:\n[\s\S]*?)??(?:\n[ \t]*````|$)"
+                  r"|```[^`\n]*(?:\n[\s\S]*?)??(?:\n[ \t]*```|$)"
+                  r"|~~~[^\n]*(?:\n[\s\S]*?)??(?:\n[ \t]*~~~|$))"
+                  r"|``[^\n]*?``|`[^`\n]*`")
+# A closing keyword and its issue, wherever else it stands in a body.
+CLOSING_KEYWORD = re.compile(r"\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)[ \t]*:?[ \t]+#([0-9]+)", re.IGNORECASE)
 HOLD_PATTERN = re.compile(r"\b(hold|do[ -]?not[ -]?merge|dnm|wip|blocked)\b", re.IGNORECASE)
 FAILED = {"FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"}
 
@@ -113,12 +118,12 @@ def fetched_oids() -> dict[str, str]:
 
 
 def linked_issues(pr: dict) -> list[int]:
-    """The issues GitHub links and those the body's closing lines name.
+    """The issues GitHub links and those the body's closing keywords name.
 
     GitHub links them only on a pull request into the default branch.
     """
     linked = {issue["number"] for issue in pr.get("closingIssuesReferences") or []}
-    linked.update(int(number) for number in CLOSING_LINE.findall(pr.get("body") or ""))
+    linked.update(int(number) for number in CLOSING_KEYWORD.findall(CODE.sub("`", pr.get("body") or "")))
     return sorted(linked)
 
 

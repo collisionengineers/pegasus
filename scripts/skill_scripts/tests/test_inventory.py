@@ -65,7 +65,9 @@ class World:
         self.prs = {
             # GitHub links nothing on a pull request into dev, so 1016's issues are in its body alone.
             1016: pull_request(1016, "dev", "task/widget", statusCheckRollup=[passed, dict(passed, name="lint")],
-                               body="Raised from #12.\r\n\r\nCloses #900\r\n- fixes: #901, see #13\r\n"),
+                               body="Raised from #12.\r\n\r\nCloses #900\r\n- fixes: #901, see #13\r\n"
+                                    "This PR resolves #903, closes #904.\r\nPart of #14; prefix #15.\r\n"
+                                    "Quoted: `Closes #906`.\r\n```text\r\nCloses #907\r\n```\r\nCloses #908\r\n"),
             1018: pull_request(1018, "task/widget", "task/widget-gallery", title=LONG_TITLE,
                                reviewDecision="CHANGES_REQUESTED",
                                statusCheckRollup=[passed, {"name": "sql", "status": "COMPLETED",
@@ -201,7 +203,7 @@ class InventoryOutput(InventoryCase):
             "\n"
             "## Linked issues\n"
             "\n"
-            "- #1016: #900, #901\n"
+            "- #1016: #900, #901, #903, #904, #908\n"
             "- #1018: none linked (check the body)\n"
             "- #1019: #902\n"
             "\n"

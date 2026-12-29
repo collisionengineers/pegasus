@@ -159,6 +159,30 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
     }
 }
 '@
+    # The name alone does not make a replacement: the table must match and the
+    # index must be created after it is dropped.
+    Assert-MigrationClass -Case 'same index name on another table' -Expected 'Undetermined' -Operations 'DropIndex' -Source @'
+public partial class Probe : Migration
+{
+    protected override void Up(MigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.DropIndex(name: "IX_Status", table: "Cases");
+        migrationBuilder.CreateIndex(name: "IX_Status", table: "Reports", column: "Status");
+    }
+}
+'@
+
+    Assert-MigrationClass -Case 'index created and then dropped' -Expected 'Undetermined' -Operations 'DropIndex' -Source @'
+public partial class Probe : Migration
+{
+    protected override void Up(MigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.CreateIndex(name: "IX_Status", table: "Cases", column: "Status");
+        migrationBuilder.DropIndex(name: "IX_Status", table: "Cases");
+    }
+}
+'@
+
     Assert-MigrationClass -Case 'block-body drop' -Expected 'NonAdditive' -Operations 'DropColumn' -Source @'
 namespace Pegasus.Infrastructure.Persistence.Migrations
 {
