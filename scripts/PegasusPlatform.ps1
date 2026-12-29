@@ -82,10 +82,11 @@ function Get-PegasusMigrationClass {
         first, so SQL text and a commented-out call are never read as an
         operation and a brace inside them never unbalances the body; SQL held
         in a constant outside Up is reached only through Up's Sql call. An
-        index name is read from the source itself.
+        index's name and table are read from the source itself.
         A Drop, Rename or AlterColumn of the list below is non-additive
-        whatever else Up runs. A DropIndex is additive only when Up also
-        creates an index of the same name. Any other DropIndex, Sql, and any
+        whatever else Up runs. A DropIndex is additive only when Up later
+        creates an index of the same name on the same table. Any other
+        DropIndex, Sql, and any
         operation not named below cannot be classified by keyword and leave the
         class Undetermined.
     #>
@@ -132,24 +133,25 @@ function Get-PegasusMigrationClass {
     # (AddColumn<string>(...)), including calls inside a loop or a condition.
     $builder = [regex]::Escape($signature.Groups['builder'].Value)
     $calls = [regex]::Matches($body.Value, "\b$builder\s*\.\s*(?<operation>[A-Za-z_]\w*)\s*(?:<[^<>()]*>\s*)?\(")
-    # A call's index name is its first argument, a literal or a constant; one
-    # that cannot be read matches nothing.
-    $firstArgument = [regex]::new('\G\s*(?:name\s*:\s*)?(?<name>"[^"\r\n]*"|[A-Za-z_][\w.]*)(?=\s*[,)])')
-    $readIndexName = {
+    # A call's index is its name and table, the first two arguments, each a
+    # literal or a constant; one that cannot be read matches nothing.
+    $indexArguments = [regex]::new('\G\s*(?:name\s*:\s*)?(?<name>"[^"\r\n]*"|[A-Za-z_][\w.]*)\s*,\s*(?:table\s*:\s*)?(?<table>"[^"\r\n]*"|[A-Za-z_][\w.]*)(?=\s*[,)])')
+    $readIndex = {
         param($call)
-        $argument = $firstArgument.Match($source, $body.Index + $call.Index + $call.Length)
-        if ($argument.Success) { $argument.Groups['name'].Value }
+        $read = $indexArguments.Match($source, $body.Index + $call.Index + $call.Length)
+        if ($read.Success) { "$($read.Groups['name'].Value) on $($read.Groups['table'].Value)" }
     }
     $createdIndexes = @($calls | Where-Object { $_.Groups['operation'].Value -ceq 'CreateIndex' } |
-        ForEach-Object { & $readIndexName $_ })
+        ForEach-Object { [pscustomobject]@{ Index = & $readIndex $_; Position = $_.Index } })
     $class = 'Additive'
     $operations = [Collections.Generic.List[string]]::new()
     foreach ($call in $calls) {
         $operation = $call.Groups['operation'].Value
         if ($operation -cin $additive) { continue }
         if ($operation -ceq 'DropIndex') {
-            $dropped = & $readIndexName $call
-            if ($dropped -and $dropped -cin $createdIndexes) { continue }
+            $dropped = & $readIndex $call
+            $recreated = @($createdIndexes | Where-Object { $_.Position -gt $call.Index -and $_.Index -ceq $dropped })
+            if ($dropped -and $recreated.Count -gt 0) { continue }
         }
         if ($operations.Contains($operation)) { continue }
         $operations.Add($operation)
