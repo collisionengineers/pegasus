@@ -156,9 +156,8 @@ creation when staff create it directly.
   change as for other Case data.
 - Everything that gives a Case's Instruction date takes the changed one: the Case
   record, the lists with their Instruction date filters, Work Centre, a
-  Contact's latest Case, the Case list spreadsheet, the Case export's
-  `Instruction Date`, the date the report says instructions were received, and
-  the Automation tools' Case search and reads.
+  Contact's latest Case, the Case list spreadsheet, the date the report says
+  instructions were received, and the Automation tools' Case search and reads.
 - The Case's WhatsApp tab still starts a contact's messages from when the Case
   was in fact received: a changed date is for display and the report only.
 - A change marks stale every generated report of the Case that prints it, the
@@ -326,8 +325,7 @@ does not count as a newly filed photograph or complete images on its own.
   instruction and images are complete, as the switches require.
 - It is the only route out of Review; the Automation start-work command can
   also hand a Review Case to its already-assigned enabled Engineer.
-- The first entry into With Engineer records First sent to Engineer. The
-  Case export never moves a Case.
+- The first entry into With Engineer records First sent to Engineer.
 - An Unassigned With Engineer Case needs an Engineer before report work:
   "Report preparation requires an assigned Engineer."
 

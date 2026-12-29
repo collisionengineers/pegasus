@@ -4,8 +4,8 @@ Every file held on a Case is a Case document: the received e-mail, its
 attachments, photographs, uploads, generated reports and fee notes, valuation
 reports and estimate files. This doc covers how Pegasus reads those files,
 what type each one has, how they are kept in Box, how they are viewed and
-downloaded, image tags, and the Case export. Staff, Engineers, the Worker and
-the Automation Actor all file and read documents through the same rules.
+downloaded, and image tags. Staff, Engineers, the Worker and the Automation
+Actor all file and read documents through the same rules.
 
 ## In short
 
@@ -759,7 +759,6 @@ exact version are checked whatever the physical source.
   held, and offer **Remove file** while editing on every current file on both
   tabs.
 - A retained intake image is shown inline only when it is JPEG, PNG or WebP.
-- Export is the one Case export (below), not a per-document action.
 
 ### Word documents
 
@@ -868,55 +867,6 @@ not deletable. An image may carry any number of tags.
   the report prints ([reports-and-sending](reports-and-sending.md)).
 - A new image is In report, except a photo link's additional information
   ([photo-capture](photo-capture.md)).
-- A Third party image is left out of the Case export.
-
-## Case export
-
-Every standard Case offers **Export case** in its Actions menu, in every
-state, Closed included. Any staff member who may do casework may use it. It
-needs no Sign-off Engineer, readiness item, image or Principal setting. A
-Triage Case answers not found; Unidentified items and Vehicle images records
-are not Cases and have no export.
-
-The download is `{reference}.zip` (the Pegasus Case reference). It holds
-`{reference}.json` and an `Images/` folder, nothing else, and carries the
-archive's SHA-256 as `Content-Digest`.
-
-The JSON is deterministic UTF-8 with these keys in this order:
-
-1. `Work Provider` (the Case's Principal)
-2. `VRM`
-3. `Vehicle Model`
-4. `Claimant Name`
-5. `Reference` (the Principal's reference, not the Case reference)
-6. `Incident Date`
-7. `Instruction Date` (the Case's Instruction date, `dd/MM/yyyy`)
-8. `Inspection Date` (the export date when blank, as a named system default)
-9. `Inspection Address`
-10. `Accident Circumstances`
-11. `VAT Status` (Yes, No or empty)
-12. `Mileage`
-13. `Mileage Unit`
-
-- Values are the Case's current values. A suggestion is exported and keeps
-  its Suggested provenance. Any other empty field, VAT and mileage included,
-  is written empty.
-- `Images/` holds every current, confirmed JPEG or PNG Image that is not
-  removed and not tagged Third party, in Case document order. A Case with
-  none exports the JSON alone.
-- Images are written one at a time with one read ahead, at most two in
-  memory, and the archive is written sequentially.
-- A successful export writes one replay-safe `case_exported` history record
-  (Case version, mapping identity, values and provenance, archive and image
-  hashes). It changes no state, version or lease and is not a hand-off to an
-  Engineer. A replay returns the stored record and writes nothing new.
-- Any failure (a Box read, an image failing its hash check) refuses the
-  export with "The case could not be exported.", except a version Box no
-  longer holds, which is refused with
-  [the sentence that says so](#regenerated-documents). Nothing is recorded and
-  the Case is unchanged.
-- The export is a download for staff to use as they choose. Pegasus never
-  claims anyone received it.
 
 ## States
 

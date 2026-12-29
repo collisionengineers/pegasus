@@ -812,8 +812,8 @@ Progress survives a restart without a second send.
 
 ## Sent evidence
 
-Only the exact Sent item proves a send; a draft, preview, export, chaser
-draft or staff note never does.
+Only the exact Sent item proves a send; a draft, preview, chaser draft or
+staff note never does.
 
 - Sent needs the item to match the send's Message-ID
   (`<operation id>@pegasus.invalid`), mailbox and attachment hashes. Evidence

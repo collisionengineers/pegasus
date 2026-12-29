@@ -390,7 +390,7 @@ internal static class CaseDataSnapshotFactory
             // create path takes whatever an operator keyed, and staff can key a
             // different principal entirely to correct a Principal that posted
             // under the wrong account. Labelling that "authenticated credential
-            // binding" would export a provenance to the case export archive that no
+            // binding" would record a provenance that no
             // credential ever supplied — the same falsehood AddExtractedValue
             // avoids forty lines below by mapping a person-keyed value to
             // StaffCorrection. A staff-created case records the Principal the

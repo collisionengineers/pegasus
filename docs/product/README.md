@@ -172,7 +172,7 @@ garage-procedure automation and a proved database restore.
   templates, management reports, logs, service health, release notes and
   problem reports.
 - [Documents](documents.md): Case documents and Box custody, text
-  extraction and OCR, viewing, versions, removal and Case export.
+  extraction and OCR, viewing, versions and removal.
 - [Vehicle checks and valuations](vehicle-checks-and-valuations.md): DVLA
   and DVSA vehicle and MOT data, the Experian history check, guide
   valuations from Glass's, Brego, Cazana and CAP, and reading registrations

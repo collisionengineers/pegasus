@@ -193,8 +193,6 @@ item taken outside one runs under a lease claimed for it, and nothing that needs
 offered while a colleague holds it. Typical entries include:
 
 - Assign Engineer;
-- Export case, on every standard Case in every state: a direct download form, no dialog,
-  no lease, no reason;
 - Tasks, on every standard Case in every state: a link that opens the Tasks dialog
   (`data-dialog-open`, and `?dialog=tasks` without script);
 - Mark report sent;

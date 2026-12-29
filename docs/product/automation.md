@@ -482,8 +482,7 @@ and other Case work.
   `unlink_sent_evidence`
   removes linked evidence on `current`; a `declarationId` from the selected
   work's report list removes that active mark.
-- There is no export tool and no document archive; export is a staff act. A
-  Case is never deleted.
+- A Case is never deleted.
 - Tools take staff and Sign-off Engineers by id; `pegasus_vocabulary_get`
   lists the enabled staff (id, username) and eligible Sign-off Engineers
   (id, printed name, qualifications, default). There is no staff-list tool.
@@ -709,7 +708,7 @@ in the repair spec editor ([estimates](estimates.md)).
 
 Sending is casework under the `automation.send` scope, so a grant can hold
 casework without sending. Automation sends immediately. Only staff in
-Pegasus can schedule mail for the Worker to dispatch in their name. EVA submission is not part of it.
+Pegasus can schedule mail for the Worker to dispatch in their name.
 
 - Each send tool is the staff send it names, through the same Core
   operation ([reports-and-sending](reports-and-sending.md)): the same

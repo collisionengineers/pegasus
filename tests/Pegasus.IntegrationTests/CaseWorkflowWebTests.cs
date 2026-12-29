@@ -147,49 +147,6 @@ public sealed class CaseWorkflowWebTests
     }
 
     /// <summary>
-    /// Export case is an Actions menu item on every standard Case in
-    /// every state. It posts the export form straight to the download route;
-    /// there is no dialog and no separate send page.
-    /// </summary>
-    [Theory]
-    [InlineData(CaseLifecycleState.NotReady)]
-    [InlineData(CaseLifecycleState.Review)]
-    [InlineData(CaseLifecycleState.ReportPreparation)]
-    [InlineData(CaseLifecycleState.ReportSent)]
-    [InlineData(CaseLifecycleState.PrincipalCancelled)]
-    public async Task ExportCaseIsOfferedInEveryState(CaseLifecycleState state)
-    {
-        using var baseFactory = IntakeWebApplicationFactory.WithoutDatabase();
-        var store = new RecordingCaseDetailsStore { State = state };
-        using var factory = baseFactory.WithWebHostBuilder(builder =>
-            builder.ConfigureServices(services =>
-            {
-                Substitute<IGetCaseEditBasis>(services, store);
-                Substitute<IGetCasePageFrame>(services, store);
-                Substitute<IGetCaseVehicleSection>(services, store);
-                Substitute<IGetCaseValuationSection>(services, store);
-                Substitute<IGetCaseNotesSection>(services, store);
-                Substitute<IGetCaseFilesSection>(services, store);
-                Substitute<IGetAssessmentWorkspace>(services, store);
-            }));
-        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
-        {
-            AllowAutoRedirect = false,
-            BaseAddress = new Uri("https://localhost")
-        });
-
-        var html = await GetHtmlAsync(client, $"/Cases/{store.CaseId:D}");
-
-        var recordBar = RecordBar(html);
-        Assert.Contains("<span>Export case</span>", recordBar, StringComparison.Ordinal);
-        Assert.Contains("data-case-export", recordBar, StringComparison.Ordinal);
-        Assert.Contains(
-            $"/Cases/{store.CaseId:D}/Documents/Export?handler=Bundle",
-            recordBar,
-            StringComparison.OrdinalIgnoreCase);
-    }
-
-    /// <summary>
     /// D10: "report sent" is confirmed from detected Sent evidence and is never
     /// asserted by hand, so the action renders only while the case is With
     /// Engineer, this browser holds the edit authority, and retained evidence

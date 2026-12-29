@@ -747,7 +747,7 @@ time. Showing provenance never confirms a value.
 - A value shows one source word (Extracted, AI, E-mail, Lookup, Matrix,
   Principal, Principal API, Automatic, Photo link, Triage); a value staff
   typed shows none.
-- `principal_code` names the Principal for matching and the Case export. An
+- `principal_code` names the Principal for matching. An
   acceptance by staff or the Automation Actor with no mail route or API key
   to name the Principal records it Confirmed, source kind case acceptance.
 - A derived value names its inputs and calculation, never a raw source.
