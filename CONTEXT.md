@@ -214,7 +214,7 @@ _Avoid_: Merged, delete, erase
 The Case's last stage, entered when the report's Sent evidence is linked or
 staff mark the report sent (for an Inspection + Audit Case with no Audit
 included, the Inspection report's). The Case stays editable; Report sent is
-never a closure, and there is no Completed state.
+never a closure.
 _Avoid_: Completed, Complete, Post-report, Closed
 
 **Query**:
@@ -225,7 +225,7 @@ Costs or Consistency), **Client Query** (the claimant's query, not the
 Principal's: PAV, Salvage or Repair Costs), or **Miscellaneous** (no
 sub-category). While any query is open the Case reads Query, whatever its
 stored state. A dispute (a challenge to a delivered report or finding) and an
-amendment request are queries; there is no separate dispute type.
+amendment request are queries.
 _Avoid_: Query state, Dispute as its own category
 
 **Repair spec**:
@@ -322,8 +322,7 @@ _Avoid_: Unidentified
 
 **Review**:
 The Case state reached automatically when every required instruction item
-and image is present. Staff hand a Review Case to an Engineer; there is no
-separate act of reviewing instructions or images.
+and image is present. Staff hand a Review Case to an Engineer.
 _Avoid_: Reviewed checkbox, staff review gate
 
 **Field provenance**:

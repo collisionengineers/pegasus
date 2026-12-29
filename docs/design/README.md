@@ -47,8 +47,7 @@ breakpoints, and there is one Pegasus, whose pages also fit a phone.
   word in a small `src-tag` pill in the cell's label line, the same in read
   and edit: Extracted, E-mail, Lookup, Matrix, Principal, Principal API,
   Automatic, Photo link, Triage or AI. Lookup reads blue, AI navy, every other word
-  neutral. A value staff typed or corrected carries no tag. There is no
-  provenance icon or hover tooltip.
+  neutral. A value staff typed or corrected carries no tag.
 - **Read and edit look the same.** A Case field renders in the same place
   in both modes as a box: greyed where it cannot be edited (every field
   while reading; derived, identity or locked fields while editing) and a
@@ -143,8 +142,6 @@ hint, the primary **New case** link to the creation form, and the bell, whose
 the Pegasus mark, search without the "Ctrl K" hint, New case as its plus icon
 (its words are read aloud) and the bell. What the bell, search and
 command palette do is owned by [Work Centre](../product/work-centre.md).
-
-There is no strip of open-record tabs under the utility bar on any page.
 
 ### Main column and dialogs
 
@@ -241,8 +238,7 @@ column and its actions run in a row.
 ## Tokens
 
 `src/Pegasus.Web/wwwroot/css/site.css` declares every token once on
-`:root`. No page declares a literal colour, radius or size, and there is no
-second token file.
+`:root`. No page declares a literal colour, radius or size.
 
 ### Colour
 
@@ -374,7 +370,7 @@ buttons in `CanvasText` and `ButtonText`.
 
 ### Motion
 
-There is no motion system and no duration or easing tokens. Hover and focus
+Hover and focus
 transitions run about 140ms (`.13s` to `.14s ease`); dialog and toast
 entrance is one opacity and translate step. The one spin (`pegasus-spin`,
 linear, 0.8 to 1 s) turns the Refresh icon, the loader glyph on a busy button and a

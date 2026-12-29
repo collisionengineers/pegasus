@@ -222,8 +222,7 @@ Settlement (Contract Repair on a contract repair) and Salvage.
   (an estimate prints "The mileage has been calculated from online data."),
   then, when unroadworthy, "Please note the vehicle is unroadworthy" with the
   reason and one full stop, then the charges sentence, each its own
-  paragraph. The Engineer's comments are its wording; there is no separate
-  field.
+  paragraph. The Engineer's comments are its wording.
 - The charges sentence follows the recovery charge and storage per day. A
   figure prints with the pound sign, thousands separators and pence; blank or
   zero is not a charge, and with neither there is no line:
@@ -626,7 +625,7 @@ numbered rules, each "If … Then …". Send from,
   for either.
 - Rules read only what the Case holds; the dialogue asks nothing. An unset
   fact fails "is" and meets "is not" (In hire is never unset: it reads Not
-  told). There is no "Instruction mentions": the
+  told). The
   instruction fills Claim Source or Repairer at Case creation
   ([intake](intake.md)).
 - **Actions**: Send to, Send to only, Reply all, Cc, Never cc, Attach, Do not
@@ -685,7 +684,7 @@ decides From:
 
 All sends share one dialogue (From, To and Cc as editable boxes, each after
 the first To removable, Subject, Message, attachments), each with its own
-rules. There is no Compose: nothing
+rules. Nothing
 starts that is not a reply, forward, chaser, report, photo link e-mail or
 rejection e-mail.
 

@@ -36,7 +36,7 @@ tabs tell staff "Pegasus is being updated. This page will return automatically
 when it is ready.", poll until the release clears the schedule and return
 automatically to the page they were on; a signed-out sign-in page tells staff
 "Pegasus is being updated. Refresh this page shortly to sign in.", does not
-poll and returns on refresh. There is no working set of open records and no strip of record tabs;
+poll and returns on refresh.
 Search and the command palette are how staff get back to a record.
 
 ### The rail
@@ -242,7 +242,7 @@ including old bookings, independently of Mine. Its searchable, paged ledger
 shows Case, Subject, Owner (the person who booked it), Due, Status and Reason.
 Statuses are **Scheduled**, **Review required**, **Send outcome unknown** and
 **Sending**. The Owner is responsible and other casework staff can help. A
-booking stays until sent, cancelled or resolved; there is no Dismiss. If the
+booking stays until sent, cancelled or resolved. If the
 list cannot be read it says **Scheduled e-mails are unavailable.**
 
 - A tab is omitted when its section is empty: Needs attention when Office
@@ -403,7 +403,7 @@ excluded.
 - Columns: AI action, Case, State, Summary / output, When, the Draft ready
   action and Dismiss. Sub-filters: All, Estimate done, Draft to a query,
   Failed. Find matches the reference, the instruction and the reason.
-- There is no Cancel here; an Administrator stops a job in Administration.
+- An Administrator stops a job in Administration.
   The jobs themselves are owned by [automation](automation.md).
 
 ### Dismiss
@@ -437,7 +437,7 @@ that begins after the dismissal shows again:
 - Due dates play no part, so a target change never brings a row back.
 - Tab counts, chips, groups and pages leave dismissed rows out; the Office
   queues and Activity figures do not change.
-- There is no undo, no list of dismissed rows and no notice. The page
+- The page
   returns to the next row of the list, or its heading when none is left.
 - The Automation Actor dismisses a record the same way
   ([automation](automation.md)).

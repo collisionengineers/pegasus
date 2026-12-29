@@ -231,7 +231,7 @@ supplies suggestions ([intake](intake.md) owns the upload pages).
 
 - A single image or a group whose photographs read one registration registers
   an Image intake record straight away with its Box folder, even when one or
-  more eligible Cases already carry that registration; there is no match wait.
+  more eligible Cases already carry that registration.
   The record carries the registration as read, and staff correct a misread
   registration on the record.
 - The upload still offers **Add to an existing case** with the matched Cases,
@@ -525,8 +525,8 @@ Instruction-initiated Case".
 
 - Registration is the pipeline's automatic act (system worker) or a reasoned
   staff act. Merge and closure are named, reasoned history events.
-- Staff closure needs a reason and is never automatic. There is no generic
-  Close control. Merged and Staff-closed records are read-only.
+- Staff closure needs a reason and is never automatic. Merged and
+  Staff-closed records are read-only.
 - While the record awaits instruction, staff with the casework right and
   the Automation Actor may record, replace or clear the known Principal.
   "Not known" is a real choice. This needs no reason. Both may close the
@@ -606,7 +606,7 @@ Instruction-initiated Case".
   Suggested Principal separately from the known Principal
   ([whatsapp](whatsapp.md#where-it-appears)). Open Triage appears when a
   Triage Case shares the origin receipt. A link to a Case without its
-  reference reads "Open case". There is no Box link.
+  reference reads "Open case".
 
 ### The two record pages
 
@@ -706,7 +706,7 @@ below find exactly one target. Otherwise staff decide.
 - **Pictures already held.** When a Vehicle images merge or a direct link
   from an Unidentified item leaves out pictures, it adds one line to the
   [destination's History](case-workspace.md#files), including when staff
-  started it. There is no Upload override for a merge. WhatsApp is silent.
+  started it. WhatsApp is silent.
 - **What the Case keeps.** In Files, Images keeps the Image reference
   linking back to the record and a Summary of its source, even after the
   photographs have joined the Case's gallery. The known and suggested
@@ -742,7 +742,6 @@ reference, the source relationships and the chronology all stay.
 ## Unidentified items
 
 Unidentified is the one place for images Pegasus has kept but cannot place.
-There is no separate "blocked" outcome.
 
 - **What becomes Unidentified.** Image-only material from any channel whose
   identity, meaning, owner or destination cannot be established, and an

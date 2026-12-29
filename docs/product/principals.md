@@ -16,7 +16,7 @@ the Principal settings; engineers change the route and profile code.
 - An intermediary is an active Claim Source linked to the Principal; its mail
   needs an instruction document of that Principal's to be accepted.
 - A message's work type comes only from its instruction document's evidenced
-  tells. Anything ambiguous fails closed for staff; there is no score.
+  tells. Anything ambiguous fails closed for staff.
 - Changing a Principal setting never rewrites a Case already made; most
   settings are taken when a Case is created.
 
@@ -72,7 +72,7 @@ owns the rule.
   Parkhouse (PHOUSE) is Physical address.
 - It is set with Default fee in the contact's Cases section and saved by
   Save contact. A change applies to Cases made afterwards. An ordinary save
-  keeps the current mode; there is no separate Image Based Assessment tick.
+  keeps the current mode.
 - A new Case of an Image Based Assessment Principal gets Inspect at "Image
   Based Assessment" with the Principal's provenance, even when the instruction
   named a place (that place stays a suggestion). Staff may change it on the
@@ -176,6 +176,10 @@ owns the rule.
 A route proves, from the sender alone, which Principal an e-mail is from. It
 is one fact; what kind of message it is and which Case it belongs to are
 separate decisions made after it.
+
+Route rules must not overlap for their intended input; an overlap fails closed
+with its evidence and is a defect to fix, never a tie-break staff are asked to
+settle.
 
 ### Direct routes
 
@@ -294,8 +298,7 @@ the first evaluation and reused on every replay.
   impersonates an instruction.
 - A proved forwarded original stays current; nested messages and quoted
   history do not.
-- No profile, a conflicting one or two profiles fail closed. There is no
-  score, priority or tie-break.
+- No profile, a conflicting one or two profiles fail closed.
 - Automatic extraction for any Principal but QDOS needs exactly one profile
   that agrees with the sender's route. QDOS's route-bound body and Triage
   shapes stay accepted when no competing profile matches.
@@ -555,7 +558,7 @@ the same words is not the tell. Nested messages are excluded.
 - Garage allocation, repairs authorised, report chase and automatic replies
   are plain correspondence, not categories.
 - The classification decision is itself the Triage-match evidence, stamped
-  with its policy key and version; there is no separate Triage matcher. What
+  with its policy key and version. What
   a Triage request then does is [intake](intake.md)'s.
 - The Triage subject template's registration is read from its "Vehicle
   Registration" label, which it states nowhere else.
@@ -680,14 +683,3 @@ facts are fixed for particular Principals:
   asked on WhatsApp to check it, and attaches the separate fee note as well
   as the fee note in the report. CHAUS and MCADE are Principals of their own,
   separate from MIDAS.
-
-## What Pegasus does not do
-
-- No rule engine, rule table, admin editor or parallel matcher for routes or
-  profiles. Route rules must not overlap for their intended input; an overlap
-  fails closed with its evidence and is a defect to fix, never a tie-break
-  staff are asked to settle.
-- No per-Principal report route and no integration with an external
-  engineering system.
-- No numeric confidence score, threshold or display anywhere in routing,
-  classification or matching.

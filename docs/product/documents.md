@@ -187,8 +187,7 @@ recorded on the receipt.
 
 A Case document's type is one of: Original source, Instruction, Image,
 Correspondence, Engineer report, Original report, CE estimate, External
-estimate, Repair invoice, Valuation Evidence, Other. There are no
-staff-added custom types.
+estimate, Repair invoice, Valuation Evidence, Other.
 
 - **Original report**: the report an Audit of an original engineer's report
   audits ([Original report](#original-report)). It is stored, and named to
@@ -329,7 +328,7 @@ screenshots, photo link paperwork and the documents photographs came from.
   or from another route are the same picture. A different Case can take
   it. Cropping, rotation and tags leave the stored bytes alone. Previews
   and thumbnails play no part. A compressed copy and its full-size original
-  can have different bytes and both file. There is no visual matching.
+  can have different bytes and both file.
 - Any current Case document with those bytes counts, even if its type has
   changed. Earlier image versions and pictures staff removed still count.
   A pending copy counts while Pegasus keeps its bytes for filing on this
@@ -478,8 +477,7 @@ files from 2; the numbers are part of their Box names.
   fails. A file Box kept but did not confirm is recognised by its name and
   bytes instead of being filed twice.
 - A failed initial custody, and a failed Audit folder, are retried only by
-  the Automation Actor's `retry_custody`. There is no retry on any page and
-  no automatic business retry.
+  the Automation Actor's `retry_custody`.
 
 ### Later filing
 
@@ -538,8 +536,7 @@ allocation, and material a member of staff links later.
   ([image-intake](image-intake.md)).
 - A held source, its documents and its photographs each carry verified
   content and confirmed Box file and version ids. Holding requires Box's
-  `sha1` on the uploaded file and fails closed when Box omits it; there is no
-  fallback read-back.
+  `sha1` on the uploaded file and fails closed when Box omits it.
 - When staff link held material to a Case, Pegasus files it on the Case,
   leaving out pictures the Case already holds. The holding copies stay
   as retained intake.
