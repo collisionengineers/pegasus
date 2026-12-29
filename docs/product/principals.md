@@ -243,7 +243,11 @@ API."
 - Intermediary mail is accepted only when exactly one instruction profile is
   selected from its document and that profile is a Principal the sender is
   linked to. Where that document is the e-mail's one scan, the e-mail waits
-  for OCR and is then decided. An intermediary is never a direct identity.
+  for OCR and is then decided. When OCR ends without reading the scan, or the
+  scan is one OCR does not read, the e-mail is left for sorting with the
+  route's reason. A Retry OCR that then reads the scan decides the e-mail,
+  unless staff have settled or changed it since. An intermediary is never a
+  direct identity.
 - A sender that matches both a direct identity and an intermediary fails
   closed for staff.
 - A Case made from intermediary mail takes that Claim Source, unless the

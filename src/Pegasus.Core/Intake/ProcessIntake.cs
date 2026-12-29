@@ -243,6 +243,7 @@ public sealed class ProcessIntake(
                 safeSource.SourceIdentity,
                 safeSource.ReceivedAtUtc,
                 retainedClassification,
+                replaceExisting ? existing : null,
                 cancellationToken)
             : DeclaredDestinationAssessment(
                 readResult,
@@ -286,6 +287,17 @@ public sealed class ProcessIntake(
         var receipt = replaceExisting
             ? await receiptStore.ReplaceEvaluationAsync(draft, cancellationToken)
             : await receiptStore.StoreAsync(draft, cancellationToken);
+        // OCR can end after the decision above was made and before it was
+        // stored. Its end then found a receipt that did not yet say it waits and
+        // queued nothing, so the evaluation is made again from what OCR left.
+        if (replaceExisting
+            && ReferenceEquals(evaluated, readResult)
+            && await WaitsForEndedOcrAsync(readResult, receipt, cancellationToken))
+        {
+            return await ExecuteCoreAsync(
+                source, retainedSourceStorageKey, replaceExisting, isFinalAttempt, cancellationToken);
+        }
+
         await RetainUploadedCorrespondenceAsync(safeSource, sourceHash, readResult, cancellationToken);
         // Holding custody waits for the destination: only a receipt that no
         // automatic destination files is held (RequiresHolding).
@@ -1062,6 +1074,7 @@ public sealed class ProcessIntake(
         IntakeSourceIdentity sourceIdentity,
         DateTimeOffset receivedAtUtc,
         MailClassificationResult? retainedClassification,
+        IntakeReceipt? reevaluated,
         CancellationToken cancellationToken)
     {
         var sourceChannel = sourceIdentity.Channel;
@@ -1188,7 +1201,7 @@ public sealed class ProcessIntake(
             && mailRouteDecision.Disposition != MailRouteDisposition.Accepted)
         {
             var awaitsOcr = await RouteAwaitsOcrAsync(
-                readResult, instructionSelection, mailRouteDecision, cancellationToken);
+                readResult, sourceChannel, instructionSelection, mailRouteDecision, reevaluated, cancellationToken);
             return new(
                 awaitsOcr ? IntakeDecision.OcrRequired : IntakeDecision.NeedsSorting,
                 awaitsOcr ? PrincipalAwaitsOcrReason : mailRouteDecision.Reason,
@@ -1725,19 +1738,56 @@ public sealed class ProcessIntake(
     /// <summary>
     /// Whether a message no route accepts yet waits for its scan. An
     /// intermediary's route is proved by the Principal its letter names, so
-    /// while no letter is recognised and the source's one scanned document is
-    /// unread, the route is not settled. Any other sender's route does not
-    /// depend on what a document says.
+    /// while no letter is recognised and OCR has yet to read the source's one
+    /// scanned document, the route is not settled. A scan OCR does not read, or
+    /// ended without reading, is waited for no longer. Any other sender's route
+    /// does not depend on what a document says.
     /// </summary>
     private async Task<bool> RouteAwaitsOcrAsync(
         IntakeSourceReadResult readResult,
+        IntakeSourceChannel sourceChannel,
         InstructionPolicySelection instruction,
         MailRouteEvaluationResult route,
+        IntakeReceipt? reevaluated,
         CancellationToken cancellationToken) =>
         route is { Disposition: MailRouteDisposition.NoMatch, EffectiveSender: { } sender }
         && instruction.Outcome == InstructionPolicySelectionOutcome.NotApplicable
-        && OnlyScannedDocument(readResult) is not null
-        && (await intermediaryRegistry.LoadAsync(cancellationToken)).PrincipalCodesFor(sender.Address).Count > 0;
+        && IntakeOcrOperations.IsEligibleChannel(sourceChannel)
+        && OnlyScannedDocument(readResult) is { } label
+        && (await intermediaryRegistry.LoadAsync(cancellationToken)).PrincipalCodesFor(sender.Address).Count > 0
+        && (reevaluated is null
+            || await FindScanOperationAsync(readResult, label, reevaluated, cancellationToken)
+                is not { EndedWithoutText: true });
+
+    /// <summary>Whether a stored evaluation waits, by its route, for OCR that has already ended or read the scan.</summary>
+    private async Task<bool> WaitsForEndedOcrAsync(
+        IntakeSourceReadResult readResult,
+        IntakeReceipt stored,
+        CancellationToken cancellationToken) =>
+        stored is
+        {
+            Decision: IntakeDecision.OcrRequired,
+            MailRouteDecision.Disposition: MailRouteDisposition.NoMatch
+        }
+        && OnlyScannedDocument(readResult) is { } label
+        && await FindScanOperationAsync(readResult, label, stored, cancellationToken) is { } operation
+        && (operation.EndedWithoutText || operation.Result is not null);
+
+    /// <summary>The OCR operation an earlier evaluation began for the source's one scanned document.</summary>
+    private async Task<IntakeOcrOperation?> FindScanOperationAsync(
+        IntakeSourceReadResult readResult,
+        string label,
+        IntakeReceipt receipt,
+        CancellationToken cancellationToken) =>
+        ocrOperations is not null
+        && IntakeOcrOperations.ResolveQualifiedAsset(receipt, label) is { } scan
+            ? await IntakeOcrOperations.FindAsync(
+                ocrOperations,
+                receipt.Id,
+                scan,
+                readResult.ScannedPdfPages.Select(candidate => candidate.PageNumber),
+                cancellationToken)
+            : null;
 
     private static void EnsureConsistentMailRouteResult(MailRouteEvaluationResult result)
     {

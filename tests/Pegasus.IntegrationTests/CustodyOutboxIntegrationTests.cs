@@ -863,7 +863,7 @@ public sealed class CustodyOutboxIntegrationTests
         var processor = scope.ServiceProvider.GetRequiredService<IProcessQueuedCustody>();
         await processor.ExecuteAsync(accepted.CustodyWorkId, CancellationToken.None);
         await processor.ExecuteAsync(accepted.CustodyWorkId, CancellationToken.None);
-        await new ReconcilePoisonedExternalWork(store, timeProvider)
+        await PoisonReconciliation(scope.ServiceProvider, store, timeProvider)
             .ExecuteAsync(accepted.CustodyWorkId, CancellationToken.None);
         var workflowAfterCustody = Assert.IsType<CaseWorkflowRecord>(
             await scope.ServiceProvider.GetRequiredService<ICaseWorkflowQueries>()
@@ -1020,7 +1020,8 @@ public sealed class CustodyOutboxIntegrationTests
         await using var scope = factory.Services.CreateAsyncScope();
         var accepted = await AcceptDirectSourceAsync(scope.ServiceProvider);
         var store = scope.ServiceProvider.GetRequiredService<IExternalWorkStore>();
-        var reconciliation = new ReconcilePoisonedExternalWork(
+        var reconciliation = PoisonReconciliation(
+            scope.ServiceProvider,
             store,
             new MutableTimeProvider(FixedUtcNow));
         var initialQueue = new RecordingExternalWorkQueue();
@@ -1210,7 +1211,7 @@ public sealed class CustodyOutboxIntegrationTests
         }
 
         var store = services.GetRequiredService<IExternalWorkStore>();
-        await new ReconcilePoisonedExternalWork(store, new MutableTimeProvider(FixedUtcNow))
+        await PoisonReconciliation(services, store, new MutableTimeProvider(FixedUtcNow))
             .ExecuteAsync(workItemId, CancellationToken.None);
 
         await using (var context = await contextFactory.CreateDbContextAsync())
@@ -1603,7 +1604,7 @@ public sealed class CustodyOutboxIntegrationTests
         Assert.Equal("pending", await ReadExternalWorkStateAsync(scope.ServiceProvider, accepted.CustodyWorkId));
 
         var store = scope.ServiceProvider.GetRequiredService<IExternalWorkStore>();
-        await new ReconcilePoisonedExternalWork(store, new MutableTimeProvider(FixedUtcNow))
+        await PoisonReconciliation(scope.ServiceProvider, store, new MutableTimeProvider(FixedUtcNow))
             .ExecuteAsync(accepted.CustodyWorkId, CancellationToken.None);
         Assert.Equal("failed", await ReadExternalWorkStateAsync(scope.ServiceProvider, accepted.CustodyWorkId));
         Assert.Equal("failed", await ReadCaseCustodyStateAsync(scope.ServiceProvider, accepted.CaseId));
@@ -1699,7 +1700,7 @@ public sealed class CustodyOutboxIntegrationTests
             ("processing", "newer-holder-after-effect"),
             await ReadWorkLeaseAsync(dbFactory, postEffectLeaseLoss.CustodyWorkId));
         Assert.Equal("pending", await ReadCaseCustodyStateAsync(scope.ServiceProvider, postEffectLeaseLoss.CaseId));
-        await new ReconcilePoisonedExternalWork(normalStore, new MutableTimeProvider(FixedUtcNow.AddMinutes(6)))
+        await PoisonReconciliation(scope.ServiceProvider, normalStore, new MutableTimeProvider(FixedUtcNow.AddMinutes(6)))
             .ExecuteAsync(postEffectLeaseLoss.CustodyWorkId, default);
         Assert.Equal("failed", await ReadExternalWorkStateAsync(scope.ServiceProvider, postEffectLeaseLoss.CustodyWorkId));
         await RetryFailedCustodyAsync(scope.ServiceProvider, postEffectLeaseLoss, "custody-recovery-after-lease-loss");
@@ -1753,7 +1754,7 @@ public sealed class CustodyOutboxIntegrationTests
         await using var scope = factory.Services.CreateAsyncScope();
         var accepted = await AcceptDirectSourceAsync(scope.ServiceProvider);
         var workStore = scope.ServiceProvider.GetRequiredService<IExternalWorkStore>();
-        await new ReconcilePoisonedExternalWork(workStore, new MutableTimeProvider(FixedUtcNow))
+        await PoisonReconciliation(scope.ServiceProvider, workStore, new MutableTimeProvider(FixedUtcNow))
             .ExecuteAsync(accepted.CustodyWorkId, default);
 
         var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
@@ -3535,6 +3536,19 @@ public sealed class CustodyOutboxIntegrationTests
                     AcceptedInspectionDeadline: reviewed?.InstructionDraft?.InspectionDate),
                 CancellationToken.None);
     }
+
+    private static ReconcilePoisonedExternalWork PoisonReconciliation(
+        IServiceProvider services,
+        IExternalWorkStore store,
+        TimeProvider clock) =>
+        new(
+            store,
+            clock,
+            new SettleReceiptAwaitingOcr(
+                new EfIntakeOcrOperationStore(services.GetRequiredService<IDbContextFactory<PegasusDbContext>>()),
+                services.GetRequiredService<IIntakeReceiptQueries>(),
+                services.GetRequiredService<IIntakeMutationStore>(),
+                clock));
 
     private static SourceFixture CreateSource()
     {

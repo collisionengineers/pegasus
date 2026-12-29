@@ -834,6 +834,101 @@ public sealed class ProcessIntakeTests
         AssertDecidedAlike(typed, read);
     }
 
+    /// <summary>
+    /// An intermediary's scan is waited for only while its OCR can still read
+    /// it: once OCR has ended without text, the e-mail is left for sorting with
+    /// the route's own reason.
+    /// </summary>
+    [Theory]
+    [InlineData(IntakeOcrState.Pending, true)]
+    [InlineData(IntakeOcrState.Processing, true)]
+    [InlineData(IntakeOcrState.RetryScheduled, true)]
+    [InlineData(IntakeOcrState.Failed, false)]
+    [InlineData(IntakeOcrState.Unknown, false)]
+    public async Task AScannedLetterFromAnIntermediaryWaitsOnlyWhileItsOcrCanStillReadIt(IntakeOcrState state, bool waits)
+    {
+        var ocr = new CompletedOcr(null);
+        var sut = PchSut(
+            Scan(ScannedLabel),
+            "handler@connexus.co.uk",
+            new IntermediaryDomains([("desk@connexus.co.uk", "PCH")]),
+            ocr);
+        var waiting = await sut.ExecuteAsync(CreateSource());
+        ocr.Recorded = OcrPage(ScannedLetter) with { State = state, Result = null };
+
+        var again = await sut.ExecuteRetainedAsync(CreateSource(), "retained-storage-key", replaceExisting: true);
+
+        Assert.Equal(IntakeDecision.OcrRequired, waiting.Decision);
+        if (waits)
+        {
+            AssertDecidedAlike(waiting, again);
+        }
+        else
+        {
+            AssertLeftForSortingByItsRoute(again);
+        }
+    }
+
+    /// <summary>
+    /// OCR that ends while an evaluation is deciding from its running state
+    /// leaves nothing waiting: the e-mail is decided again from what OCR left.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OcrThatEndsDuringAnEvaluationIsNotWaitedFor(bool withText)
+    {
+        var form = PchHeadingForm("33 Legal Limited");
+        var linked = new IntermediaryDomains([("desk@connexus.co.uk", "PCH")]);
+        var ocr = new CompletedOcr(null);
+        var sut = PchSut(Scan(ScannedLabel), "handler@connexus.co.uk", linked, ocr);
+        await sut.ExecuteAsync(CreateSource());
+        var read = OcrPage(form);
+        ocr.Recorded = read with { State = IntakeOcrState.Processing, Result = null };
+        ocr.EndsAs = withText ? read : read with { State = IntakeOcrState.Failed, Result = null };
+
+        var decided = await sut.ExecuteRetainedAsync(CreateSource(), "retained-storage-key", replaceExisting: true);
+
+        if (withText)
+        {
+            AssertDecidedAlike(
+                await PchSut(TypedPage(form), "handler@connexus.co.uk", linked).ExecuteAsync(CreateSource()),
+                decided);
+            Assert.Equal(IntakeDecision.CaseCreated, decided.Decision);
+        }
+        else
+        {
+            AssertLeftForSortingByItsRoute(decided);
+        }
+    }
+
+    /// <summary>OCR does not read what Automation submits, so its scan is never waited for.</summary>
+    [Fact]
+    public async Task AnAutomationSubmittedScanFromAnIntermediaryIsLeftForSortingAtOnce()
+    {
+        var sut = PchSut(
+            Scan(ScannedLabel),
+            "handler@connexus.co.uk",
+            new IntermediaryDomains([("desk@connexus.co.uk", "PCH")]),
+            new CompletedOcr(null));
+
+        var decided = await sut.ExecuteAsync(CreateSource() with
+        {
+            SourceIdentity = new(IntakeSourceChannel.Automation, "automation-scan")
+        });
+
+        AssertLeftForSortingByItsRoute(decided);
+    }
+
+    private static void AssertLeftForSortingByItsRoute(IntakeReceipt receipt)
+    {
+        Assert.Equal(IntakeDecision.NeedsSorting, receipt.Decision);
+        Assert.Equal(MailRouteDisposition.NoMatch, receipt.MailRouteDecision?.Disposition);
+        Assert.Equal(receipt.MailRouteDecision?.Reason, receipt.DecisionReason);
+        Assert.Null(receipt.FailureCode);
+        Assert.Null(receipt.FailureReason);
+    }
+
     /// <summary>A sender no route knows is held for that reason whatever its letter says, typed or scanned.</summary>
     [Fact]
     public async Task AScannedLetterFromAnUnknownSenderIsHeldAsTheTypedLetterIs()
@@ -970,6 +1065,12 @@ public sealed class ProcessIntakeTests
     {
         public IntakeOcrOperation? Operation { get; set; } = operation;
 
+        /// <summary>The source's operation as recorded, whatever its state.</summary>
+        public IntakeOcrOperation? Recorded { get; set; }
+
+        /// <summary>What the recorded operation becomes once it has been read the first time.</summary>
+        public IntakeOcrOperation? EndsAs { get; set; }
+
         public List<string> Asked { get; } = [];
 
         public Task<IntakeOcrOperation?> FindCompletedBySourceAsync(
@@ -982,7 +1083,20 @@ public sealed class ProcessIntakeTests
                     : null);
         }
 
-        public Task<IntakeOcrOperation?> FindAsync(Guid operationId, CancellationToken cancellationToken) =>
+        public Task<IntakeOcrOperation?> FindAsync(Guid operationId, CancellationToken cancellationToken)
+        {
+            var found = Recorded;
+            if (EndsAs is { } ended)
+            {
+                Recorded = ended;
+                Operation = ended.Result is null ? null : ended;
+                EndsAs = null;
+            }
+
+            return Task.FromResult(found);
+        }
+
+        public Task<bool> IsReleasedAsync(Guid receiptId, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 
         public Task<IntakeOcrOperation?> ResumeRequestedRetryAsync(
