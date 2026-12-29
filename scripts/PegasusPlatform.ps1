@@ -634,8 +634,9 @@ function Read-PegasusVersionEndpoint {
 function Assert-PegasusFunctionAppVersions {
     <#
         .SYNOPSIS
-        Reads the running source SHA back from the Worker and, when it exists,
-        the classifier, waiting a bounded time for each to report the release.
+        Reads the running version and source SHA back from the Worker and, when
+        it exists, the classifier, waiting a bounded time for each to report the
+        release.
 
         .DESCRIPTION
         Each app answers it anonymously at api/diagnostics/version. A Flex
@@ -649,6 +650,7 @@ function Assert-PegasusFunctionAppVersions {
         [Parameter(Mandatory)][string] $SubscriptionId,
         [Parameter(Mandatory)][string] $ResourceGroupName,
         [Parameter(Mandatory)][string] $ExpectedSourceRevision,
+        [Parameter(Mandatory)][string] $ExpectedVersion,
         [Parameter(Mandatory)][uri] $WorkerBaseUri,
         [Parameter(Mandatory)][string] $ClassifierAppName,
         [Parameter(Mandatory)][uri] $ClassifierBaseUri,
@@ -670,24 +672,31 @@ function Assert-PegasusFunctionAppVersions {
             $limit = [int][Math]::Max(5, [Math]::Min(30, [Math]::Ceiling($TimeoutSeconds - $waited.Elapsed.TotalSeconds)))
             $read = Read-PegasusVersionEndpoint -Uri $url -TimeoutSeconds $limit
             $served = ''
+            $servedVersion = ''
             if ($read.Status -eq 200) {
-                try { $served = [string]($read.Body | ConvertFrom-Json).sourceSha }
+                try {
+                    $answer = $read.Body | ConvertFrom-Json
+                    $served = [string]$answer.sourceSha
+                    $servedVersion = [string]$answer.version
+                }
                 catch { $served = '' }
             }
-            if ($served -ceq $ExpectedSourceRevision) { break }
+            # Both, as for the Web App: one commit can be released twice under
+            # two versions.
+            if ($served -ceq $ExpectedSourceRevision -and $servedVersion -ceq $ExpectedVersion) { break }
             if ($waited.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
                 # An error page is named by its status and first line only.
                 $firstLine = ($read.Body.Trim() -split '\r?\n')[0]
                 if ($firstLine.Length -gt 200) { $firstLine = $firstLine.Substring(0, 200) }
                 $seen = if ($read.Status -eq 0) { "the error $($read.Error)" }
-                    elseif ($served) { "source SHA $served" }
-                    elseif ($read.Status -eq 200) { 'an answer without a source SHA' }
+                    elseif ($served) { "version $servedVersion, source SHA $served" }
+                    elseif ($read.Status -eq 200) { 'an answer without a version and source SHA' }
                     else { "HTTP status $($read.Status) $firstLine".TrimEnd() }
-                throw "The $($app.Key) did not report source SHA $ExpectedSourceRevision at $url within $TimeoutSeconds seconds; last seen: $seen."
+                throw "The $($app.Key) did not report version $ExpectedVersion at source SHA $ExpectedSourceRevision at $url within $TimeoutSeconds seconds; last seen: $seen."
             }
             if ($PollSeconds -gt 0) { Start-Sleep -Seconds $PollSeconds }
         }
-        Write-Output "$($app.Key) version read-back passed: $ExpectedSourceRevision at $url."
+        Write-Output "$($app.Key) version read-back passed: $ExpectedSourceRevision (version $ExpectedVersion) at $url."
     }
 }
 

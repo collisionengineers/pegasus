@@ -54,7 +54,7 @@ param(
     [ValidatePattern('^https://')]
     [uri] $ClassifierBaseUri,
 
-    # How long each Function App has to report the released SHA once the Web
+    # How long each Function App has to report the release once the Web
     # App has: long enough for a Flex Consumption app to restart onto a new
     # package and start cold.
     [Parameter(ParameterSetName = 'WebAndWorker')]
@@ -415,7 +415,7 @@ try {
         throw 'The deployed version endpoint does not match the immutable release manifest.'
     }
     Assert-PegasusFunctionAppVersions -SubscriptionId $SubscriptionId -ResourceGroupName $ResourceGroupName `
-        -ExpectedSourceRevision $ExpectedSourceRevision -WorkerBaseUri $WorkerBaseUri `
+        -ExpectedSourceRevision $ExpectedSourceRevision -ExpectedVersion $ExpectedVersion -WorkerBaseUri $WorkerBaseUri `
         -ClassifierAppName $classifierAppName -ClassifierBaseUri $ClassifierBaseUri `
         -TimeoutSeconds $FunctionVersionTimeoutSeconds -PollSeconds $FunctionVersionPollSeconds
     $validationToken = 'pegasus-release-validation'

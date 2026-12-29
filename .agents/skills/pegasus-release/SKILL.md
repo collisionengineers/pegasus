@@ -272,12 +272,13 @@ recovered.
 - A release that changes data access or telemetry snapshots Query Store
   before and after as the [runbook](../../../docs/runbook.md) says
   (statement-level evidence from Query Store), and the record names the files.
-- The smoke proves the right bytes (the released SHA read back from the Web
-  App, the Worker and, when it exists, the classifier, each Function App within
-  300 seconds), resolved Key Vault references on Web, Worker and (when running)
-  classifier (retried up to six reads ten seconds apart), configuration and
-  intake liveness, not the changed journey. Run only the focused live check the released change needs
-  and record its result without overclaiming.
+- The smoke proves the right bytes (the released version and SHA read back
+  from the Web App, the Worker and, when it exists, the classifier, each
+  Function App within 300 seconds), resolved Key Vault references on Web, Worker
+  and (when running) classifier (retried up to six reads ten seconds apart),
+  configuration and intake liveness, not the changed journey. Run only the
+  focused live check the released change needs and record its result without
+  overclaiming.
 
 ## 5. The record
 
