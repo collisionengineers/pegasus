@@ -266,11 +266,23 @@ public static class AssessmentReportProjection
             RecoveryCharge: ParseMoney(Field(fields, AssessmentVocabulary.CostRecoveryCharge)),
             StoragePerDay: ParseMoney(Field(fields, AssessmentVocabulary.SettlementStoragePerDay)),
             OmitFeeNoteBankDetails: !input.FeeNoteBankDetails,
-            OmittedCourtParts: input.IsPrimaryOfAuditedCase
-                ? input.CourtPartsOmissions?.For(reportOutcome) ?? ReportCourtParts.None
-                : ReportCourtParts.None);
+            OmittedCourtParts: OmittedCourtPartsOf(input));
 
         return new(snapshot, []);
+    }
+
+    /// <summary>
+    /// The court parts the primary report of a Case with an Audit leaves out
+    /// for its recorded outcome; none while no outcome is recorded.
+    /// </summary>
+    public static ReportCourtParts OmittedCourtPartsOf(AssessmentReportProjectionInput input)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        return input is { IsPrimaryOfAuditedCase: true, CourtPartsOmissions: { } omissions }
+            && Field(input.Assessment, AssessmentVocabulary.Outcome) is { } outcome
+            && !string.IsNullOrWhiteSpace(outcome)
+                ? omissions.For(AssessmentReportOutcomes.Parse(outcome))
+                : ReportCourtParts.None;
     }
 
     // Prepare named each fact the report prints, so reaching here without one

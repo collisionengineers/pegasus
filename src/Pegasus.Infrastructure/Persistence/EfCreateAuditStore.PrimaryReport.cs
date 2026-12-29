@@ -26,9 +26,9 @@ public sealed partial class EfCreateAuditStore
     /// <summary>
     /// Stales the primary work's current report where the parts
     /// <paramref name="omissionsFor"/> its outcome leaves out are not the ones
-    /// it was made without, unless any version of it has been sent or may have
-    /// left. Runs before the act changes the works, so the sends are read as
-    /// they stood.
+    /// it was made without. Once any version of it has been sent or may have
+    /// left, only a current version that was never made goes stale. Runs
+    /// before the act changes the works, so the sends are read as they stood.
     /// </summary>
     private static async Task<PrimaryReportChange> ChangePrimaryReportAsync(
         PegasusDbContext context,
@@ -55,22 +55,23 @@ public sealed partial class EfCreateAuditStore
             }
         }
 
-        var sent = affected.Count != 0 && await EfCaseReportSendHistoryQueries.AnySendAsync(
-            context, request.CaseId, primaryWorkId, cancellationToken);
-        Guid[] sendingOperations = sent
+        var spared = affected.Exists(generation => !WasNeverMade(generation))
+            && await EfCaseReportSendHistoryQueries.AnySendAsync(
+                context, request.CaseId, primaryWorkId, cancellationToken);
+        Guid[] sendingOperations = spared
             ? await context.Set<StaffMailSendOperationEntity>().AsNoTracking()
                 .Where(send => send.Purpose == StaffMailPurpose.CaseReport && send.State == StaffMailState.Sending
                     && context.Set<CaseReportGenerationEntity>().Any(generation => generation.WorkId == primaryWorkId
                         && (generation.Id == send.ContextId || generation.Id == send.SecondContextId)))
                 .Select(send => send.Id).ToArrayAsync(cancellationToken)
             : [];
-        var deliverable = sent ? null : affected.FirstOrDefault(CaseReportDeliveryPolicy.IsDeliverable);
+        var deliverable = spared ? null : affected.FirstOrDefault(CaseReportDeliveryPolicy.IsDeliverable);
         if (request.ConfirmsReplacement && request.ConfirmedReplacement != deliverable?.Id)
         {
             throw new CaseVersionConflictException(request.CaseId, request.ExpectedVersion, workflow.Version);
         }
 
-        var intent = sent || affected.Count == 0 ? AuditPrimaryReportIntent.None
+        var intent = spared || affected.Count == 0 ? AuditPrimaryReportIntent.None
             : deliverable is not null && request.RendersReplacement ? AuditPrimaryReportIntent.Replace
             : AuditPrimaryReportIntent.Stale;
         if (intent != AuditPrimaryReportIntent.None)
@@ -82,6 +83,14 @@ public sealed partial class EfCreateAuditStore
         return new(intent, sendingOperations,
             sendingOperations.Length == 0 ? [] : [.. affected.Select(item => item.Id)]);
     }
+
+    /// <summary>
+    /// Whether no file was ever recorded for the version's report. One on its
+    /// way to Box was made, and one whose filing is not confirmed may be there.
+    /// </summary>
+    private static bool WasNeverMade(CaseReportGenerationRecord generation) =>
+        !generation.Artifacts.Any(artifact => artifact.Kind == CaseReportArtifactKind.AssessmentReport
+            && (artifact.VersionId is not null || artifact.Filing == CaseReportArtifactFiling.Unconfirmed));
 
     /// <summary>
     /// Ends the write. A replacement is pressed under the same lease, so the

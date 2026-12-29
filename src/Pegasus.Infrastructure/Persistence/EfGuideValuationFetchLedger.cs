@@ -10,14 +10,10 @@ namespace Pegasus.Infrastructure.Persistence;
 /// One paid ask of a guide provider for a Case: its key is unique, so a key
 /// is one row. A row is <c>Asking</c> while its first
 /// claim runs and <c>Answered</c> once figures came back, with the figures; an
-/// ask that answered no figures leaves no row. Asking a key again takes its
-/// row over while it stays <c>Answered</c> (its old figures stand until the new
-/// answer replaces them), which is allowed once a card of the Case holds a later
-/// answer of the same source and month and no card of any work still holds it
-/// (<see cref="CaseValuationEntity.PricedAtFetchId"/>): the cards have moved on
-/// from this answer, as when the mileage went from A to B and is back at A. The
-/// figures are null on a row answered before the ledger kept them, and such a
-/// row is never asked again.
+/// ask that answered no figures leaves no row. An answered row is never claimed
+/// again: its figures are given back to a work no card of which holds them
+/// (<see cref="CaseValuationEntity.PricedAtFetchId"/>). The figures are null on
+/// a row answered before the ledger kept them.
 /// </summary>
 internal sealed class GuideValuationFetchEntity
 {
@@ -138,36 +134,16 @@ internal sealed class EfGuideValuationFetchLedger(
         }
 
         // The key is a row already: a claim that lapsed may be taken over, and
-        // so may an answer the Case's cards have all moved on from: no card of
-        // any work holds it, and a card of the source and month holds a later
-        // answer. An answer a card still holds (an Inspection's A card stays
-        // when its Audit moves on to B), one asked after the card, and one from
-        // before the ledger kept the figures are never taken over.
+        // an answered one is never asked again.
         await using var retry = await contextFactory.CreateDbContextAsync(cancellationToken);
         var taken = await Matching(retry, key)
             .Where(item => item.ClaimExpiresAtUtc <= nowUtc
-                && (item.State == GuideValuationFetchModelConfiguration.Asking
-                    || (item.RetailValue != null
-                        && !retry.CaseValuations.Any(card => card.PricedAtFetchId == item.Id)
-                        && retry.CaseValuations.Any(card => retry.Set<GuideValuationFetchEntity>().Any(later =>
-                            later.Id == card.PricedAtFetchId
-                            && later.CaseId == item.CaseId
-                            && later.Source == item.Source
-                            && later.GuideMonth == item.GuideMonth
-                            && later.AnsweredAtUtc > item.AnsweredAtUtc)))))
+                && item.State == GuideValuationFetchModelConfiguration.Asking)
             .ExecuteUpdateAsync(
                 set => set
                     .SetProperty(item => item.ClaimToken, token)
                     .SetProperty(item => item.ClaimExpiresAtUtc, claimExpiresAtUtc)
-                    // ActorSubjectId names who got the row's figures: keep the
-                    // previous actor while taking over an old Answered row, and
-                    // write the new actor only when the row is Asking or when
-                    // MarkAnsweredAsync commits new figures.
-                    .SetProperty(
-                        item => item.ActorSubjectId,
-                        item => item.State == GuideValuationFetchModelConfiguration.Asking
-                            ? actor.SubjectId
-                            : item.ActorSubjectId),
+                    .SetProperty(item => item.ActorSubjectId, actor.SubjectId),
                 cancellationToken);
         return taken == 1 ? token : null;
     }
@@ -194,7 +170,7 @@ internal sealed class EfGuideValuationFetchLedger(
                     .SetProperty(item => item.State, GuideValuationFetchModelConfiguration.Answered)
                     .SetProperty(item => item.ActorSubjectId, actor.SubjectId)
                     .SetProperty(item => item.AnsweredAtUtc, nowUtc)
-                    // An answered row holds no claim: it can be asked again.
+                    // An answered row holds no claim.
                     .SetProperty(item => item.ClaimExpiresAtUtc, nowUtc)
                     .SetProperty(item => item.RetailValue, retailValue)
                     .SetProperty(item => item.TradeValue, tradeValue)
@@ -213,17 +189,11 @@ internal sealed class EfGuideValuationFetchLedger(
         ArgumentException.ThrowIfNullOrWhiteSpace(claimToken);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         (key, _) = await ResolveAsync(context, key, claimToken, cancellationToken);
-        var held = Matching(context, key).Where(item => item.ClaimToken == claimToken);
-        // A first ask that gave no figures leaves no row. An ask again that gave
-        // none leaves the answer it was taken over from, idle once more.
-        await held
-            .Where(item => item.State == GuideValuationFetchModelConfiguration.Asking)
+        // An ask that gave no figures leaves no row; an answered one stays.
+        await Matching(context, key)
+            .Where(item => item.ClaimToken == claimToken
+                && item.State == GuideValuationFetchModelConfiguration.Asking)
             .ExecuteDeleteAsync(cancellationToken);
-        await held
-            .Where(item => item.State == GuideValuationFetchModelConfiguration.Answered)
-            .ExecuteUpdateAsync(
-                set => set.SetProperty(item => item.ClaimExpiresAtUtc, item => item.AnsweredAtUtc!.Value),
-                cancellationToken);
     }
 
     public async Task<IReadOnlyList<GuideValuationAnswer>> AnswersAsync(
@@ -298,7 +268,7 @@ internal sealed class EfGuideValuationFetchLedger(
             []);
     }
 
-    public async Task<GuideValuationAnswer?> FindClearedAnswerAsync(
+    public async Task<GuideValuationAnswer?> FindUnheldAnswerAsync(
         GuideValuationFetchKey key,
         CaseWorkSelector work,
         DateTimeOffset nowUtc,
@@ -316,8 +286,7 @@ internal sealed class EfGuideValuationFetchLedger(
                 && item.TradeValue != null
                 && !context.CaseValuations.Any(card => card.WorkId == workId && card.PricedAtFetchId == item.Id))
             .SingleOrDefaultAsync(cancellationToken);
-        if (row?.AnsweredAtUtc is not { } answeredAtUtc
-            || !await VehicleRegistrationChanges.ChangedSinceAsync(context, workId, answeredAtUtc, cancellationToken))
+        if (row?.AnsweredAtUtc is not { } answeredAtUtc)
         {
             return null;
         }

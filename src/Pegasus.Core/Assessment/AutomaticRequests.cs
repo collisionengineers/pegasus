@@ -260,7 +260,7 @@ public enum AutomaticRequestOutcome
     /// <summary>
     /// The Case is closed or archived, its current work already holds the
     /// answer (a card of the source, or Vehicle history text), or the source
-    /// has already been asked this month.
+    /// is being asked for this month already.
     /// </summary>
     NotNeeded,
 
@@ -801,7 +801,8 @@ public sealed class RunAutomaticRequest(
         }
         catch (GuideValuationAlreadyFetchedException)
         {
-            // The source has already answered this month for these vehicle facts.
+            // The work's card holds the source's answer for this month and these
+            // vehicle facts, or the source is answering now.
             return (AutomaticRequestOutcome.NotNeeded, null);
         }
         catch (GuideValuationFactsMissingException)

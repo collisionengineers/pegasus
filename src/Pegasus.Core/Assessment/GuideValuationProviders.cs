@@ -136,9 +136,8 @@ public sealed class GuideValuationNotValuedException(
 
 /// <summary>
 /// The source has already answered for this Case, month, registration and
-/// mileage, and the Case's card has not moved on from that answer, or it is
-/// answering now, so it is not asked again. Nothing is fetched and nothing is
-/// charged.
+/// mileage, and the work's card holds that answer or the ledger kept no figures
+/// for it, or it is answering now, so it is not asked again. Nothing is fetched and nothing is charged.
 /// </summary>
 public sealed class GuideValuationAlreadyFetchedException(ValuationSource source)
     : InvalidOperationException($"{source} has already been asked for this Case.")
@@ -150,8 +149,8 @@ public sealed class GuideValuationAlreadyFetchedException(ValuationSource source
 /// One paid ask of a guide provider: the Case, the source, the guide month it
 /// values and the registration and mileage it values at. A source is not asked
 /// again for a key already answered; a corrected registration or mileage is a
-/// new key, and asking at an earlier key again is allowed once the Case's card
-/// has moved on to a later answer (D8: "we need to make sure this is allowed on
+/// new key, and asking at an earlier key again, once the work's card has moved
+/// on, gives its stored answer (D8: "we need to make sure this is allowed on
 /// valuations as well when the mileage changes").
 /// </summary>
 public sealed record GuideValuationFetchKey(
@@ -188,21 +187,15 @@ public sealed record GuideValuationAnswer(
 /// is asked; it is marked answered, with the figures that came back, when
 /// figures come back and released when none do, so only an answer with figures
 /// uses the ask. A claim that is neither (its host stopped mid-ask) lapses at
-/// its expiry. A key is one row: asking it again takes
-/// the row over, which is allowed once a card of the Case for the source and
-/// month holds a later answer and no card of any work still holds it (a card
-/// holds an answer from the moment its fetched figures are saved), so the cards
-/// have moved on, and never for an
-/// answer from before the ledger kept the figures. An answer nobody saved, or
-/// the one the card holds, is not asked again. A registration change blanks the
-/// work's cards: changed back, the same answer fills the card again with no
-/// second ask (<see cref="FindClearedAnswerAsync"/>).
+/// its expiry. A key is one row and an answered key is never claimed again: its
+/// answer is given back to a work no card of which holds it
+/// (<see cref="FindUnheldAnswerAsync"/>). A card holds an answer from the moment
+/// its fetched figures are saved.
 /// </summary>
 public interface IGuideValuationFetchLedger
 {
     /// <summary>
-    /// The claim's token, or null when the key was answered and the Case's card
-    /// has not moved on from that answer, or the key holds a live claim.
+    /// The claim's token, or null when the key was answered or holds a live claim.
     /// </summary>
     Task<string?> TryClaimAsync(
         GuideValuationFetchKey key,
@@ -256,12 +249,12 @@ public interface IGuideValuationFetchLedger
 
     /// <summary>
     /// The stored answer of exactly this key (carrying the month the guide
-    /// quoted and the figures) when the selected work's registration changed
-    /// at or after it was answered and no card of that work holds it: the
-    /// change blanked the card. Null otherwise, and while the key holds a live
-    /// claim.
+    /// quoted and the figures) when no card of the selected work holds it:
+    /// nobody saved it, other figures were saved over it by hand, the card moved
+    /// on to another answer, or a registration change blanked it. Null otherwise, and
+    /// while the key holds a live claim.
     /// </summary>
-    Task<GuideValuationAnswer?> FindClearedAnswerAsync(
+    Task<GuideValuationAnswer?> FindUnheldAnswerAsync(
         GuideValuationFetchKey key,
         CaseWorkSelector work,
         DateTimeOffset nowUtc,
@@ -385,9 +378,8 @@ public sealed record FetchGuideValuationRequest(
 /// figures. The figures fill the source's card, where the Engineer reads,
 /// corrects and saves them; the save is the one route to a record, so a
 /// fetched figure and a typed one are the same record. A source is not asked
-/// again for an ask whose answer a card of the Case holds. An answer whose card
-/// a registration change blanked fills the card again, with no second ask, once
-/// the registration is back.
+/// again for an ask it has answered: an answer no card of the work holds fills
+/// the card from the ledger, and one the card holds is refused.
 /// </summary>
 public interface IFetchGuideValuation
 {
@@ -481,11 +473,10 @@ public sealed class FetchGuideValuation(
 
         var key = GuideValuationFetchPolicy.Key(
             request.CaseId, request.Source, guideMonth, registration, mileage, mileageUnit, today);
-        // Paid for, and the card since blanked by a registration change that
-        // has been changed back: the stored answer fills it again, whatever
-        // another work's card holds.
-        if (await _ledger.FindClearedAnswerAsync(key, request.Work, now, cancellationToken)
-            is { RetailValue: { } retail, TradeValue: { } trade } cleared)
+        // Paid for, and no card of this work holds it: the stored answer fills
+        // the card, whatever another work's card holds.
+        if (await _ledger.FindUnheldAnswerAsync(key, request.Work, now, cancellationToken)
+            is { RetailValue: { } retail, TradeValue: { } trade } unheld)
         {
             // The registration may have moved on since it was read above.
             if (!await _vins.FillAsync(request.Actor, request.CaseId, request.Work, null, registration, cancellationToken))
@@ -493,11 +484,11 @@ public sealed class FetchGuideValuation(
                 throw new StaleVehicleAnswerException(request.CaseId);
             }
 
-            return new(retail, trade, cleared.GuideMonth, mileage) { AnswerId = cleared.Id };
+            return new(retail, trade, unheld.GuideMonth, mileage) { AnswerId = unheld.Id };
         }
 
-        // A paid ask is not repeated while a card holds its answer: the claim
-        // is taken before the provider is asked, so two presses at once ask it once.
+        // A paid ask is not repeated: the claim is taken before the provider is
+        // asked, so two presses at once ask it once.
         var claim = await _ledger.TryClaimAsync(
             key, request.Actor, now, now.Add(GuideValuationFetchPolicy.ClaimDuration), cancellationToken);
         if (claim is null)
