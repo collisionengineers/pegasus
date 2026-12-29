@@ -417,6 +417,40 @@ public sealed class EfRepairSpecificationStore(
             token => PersistEstimateAsync(EstimatePolicy.ValidateImportedSave(request), importedDocument: true, token),
             cancellationToken);
 
+    public async Task<RepairSpecificationVersion?> FindSavedEstimateAsync(
+        Guid caseId,
+        string operationKey,
+        string callerRequestHash,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var recorded = await context.CaseWorkflowEvents.AsNoTracking()
+            .Where(item => item.CaseId == caseId && item.OperationKey == operationKey)
+            .Select(item => new { item.EventType, item.OperationKey })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (recorded is null
+            || await ReplayedCaseAfterJsonAsync(
+                context, caseId, operationKey, recorded.EventType, cancellationToken) is not { } after)
+        {
+            return null;
+        }
+
+        using var result = JsonDocument.Parse(after);
+        if (!result.RootElement.TryGetProperty("callerRequestHash", out var sent)
+            || sent.GetString() is not { } sentHash)
+        {
+            // Another act on the Case, or a save recorded without what its caller sent:
+            // the save itself compares its request with the one recorded.
+            return null;
+        }
+
+        // The index matches a key whatever its case, so it is compared again exactly.
+        return string.Equals(recorded.OperationKey, operationKey, StringComparison.Ordinal)
+            && CaseOperationReplay.FixedTimeEquals(sentHash, callerRequestHash)
+                ? await ReplayedAsync(context, caseId, operationKey, recorded.EventType, cancellationToken)
+                : throw new CaseOperationConflictException(caseId, operationKey);
+    }
+
     private async Task<RepairSpecificationVersion> PersistEstimateAsync(
         SaveEstimateRequest request,
         bool importedDocument,
@@ -511,7 +545,11 @@ public sealed class EfRepairSpecificationStore(
         }
         AddHistory(context, workflow, request.Actor, request.OperationKey, request.Reason,
             request.EventType ?? edit.EventType, requestHash,
-            new { entity.Id, entity.Version, entity.Name, Lines = request.Lines.Count, Previous = edit.ReplacedCurrent }, now);
+            new
+            {
+                entity.Id, entity.Version, entity.Name, Lines = request.Lines.Count, Previous = edit.ReplacedCurrent,
+                request.CallerRequestHash
+            }, now);
         if (importedDocument)
         {
             // The document's VIN fills the work's empty VIN (operator,
@@ -1129,7 +1167,8 @@ public sealed class EfRepairSpecificationStore(
             ?? throw new InvalidOperationException("The estimate operation has no recorded result identity."));
         var estimateId = result.RootElement.GetProperty("id").GetGuid();
         return Map(await context.CaseRepairSpecifications.AsNoTracking().Include(item => item.Lines)
-            .SingleAsync(item => item.Work.UndoneAtUtc == null && item.Work.CaseId == caseId && item.Id == estimateId, cancellationToken));
+            .SingleOrDefaultAsync(item => item.Work.UndoneAtUtc == null && item.Work.CaseId == caseId && item.Id == estimateId, cancellationToken)
+            ?? throw new InvalidOperationException("The estimate was not found on this case."));
     }
 
     private static async Task<EstimateImportResult> ReadSourceHashReplayAsync(

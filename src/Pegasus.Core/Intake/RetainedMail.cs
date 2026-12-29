@@ -333,14 +333,18 @@ public sealed record MailClassificationDossier(
 
 /// <summary>
 /// One staff correction. A null <paramref name="Category"/> corrects the message
-/// to Unclassified.
+/// to Unclassified. An <see cref="OperationKey"/>, when the caller has one, is
+/// recorded with what was asked, so that a repeat of the call is told from a new one.
 /// </summary>
 public sealed record CorrectMailClassificationRequest(
     Guid MessageId,
     int ExpectedVersion,
     MailCategory? Category,
     string Reason,
-    CaseType? CaseType = null);
+    CaseType? CaseType = null)
+{
+    public string? OperationKey { get; init; }
+}
 
 /// <summary>
 /// What one correction did: the dossier it produced and the Case the message is
@@ -360,7 +364,8 @@ public interface IRetainedMailClassificationStore
     /// <summary>
     /// Appends the correction. A category change does not open or withdraw a
     /// query; that happens only when the message joins a Case and the
-    /// classification decision says it opens one.
+    /// classification decision says it opens one. <paramref name="keyed"/> is the
+    /// request as asked, recorded under its operation key with the correction.
     /// </summary>
     Task<MailClassificationCorrectionResult> AppendCorrectionAsync(
         Guid messageId,
@@ -370,7 +375,17 @@ public interface IRetainedMailClassificationStore
         ActionActor actor,
         string reason,
         DateTimeOffset correctedAtUtc,
-        CancellationToken cancellationToken);
+        CancellationToken cancellationToken,
+        CorrectMailClassificationRequest? keyed = null);
+
+    /// <summary>
+    /// Whether <paramref name="request"/> repeats a correction already recorded under its
+    /// operation key. The key recorded with anything else on a message is refused.
+    /// </summary>
+    Task<bool> IsCorrectionRecordedAsync(
+        ActionActor actor,
+        CorrectMailClassificationRequest request,
+        CancellationToken cancellationToken) => Task.FromResult(false);
 }
 
 public sealed class MailClassificationConcurrencyException()
@@ -460,27 +475,9 @@ public sealed class CorrectRetainedMailClassification(
         CorrectMailClassificationRequest request,
         CancellationToken cancellationToken = default)
     {
-        StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
-        ArgumentNullException.ThrowIfNull(request);
-        if (request.Category is { } requested && !Enum.IsDefined(requested))
-        {
-            throw new ArgumentOutOfRangeException(nameof(request), "The mail category is not recognized.");
-        }
-        if (request.MessageId == Guid.Empty)
-        {
-            throw new ArgumentException("A retained message identifier is required.", nameof(request));
-        }
-        if (request.ExpectedVersion < 1)
-        {
-            throw new ArgumentOutOfRangeException(nameof(request), "A positive classification version is required.");
-        }
-        var reason = request.Reason?.Trim();
-        if (string.IsNullOrWhiteSpace(reason) || reason.Length > 500)
-        {
-            throw new ArgumentException("A correction reason of 1 to 500 characters is required.", nameof(request));
-        }
-
-        var caseType = WorkTypeFor(request);
+        var asked = Validated(actor, request);
+        var reason = asked.Reason;
+        var caseType = asked.CaseType;
 
         var current = await store.GetClassificationAsync(request.MessageId, cancellationToken);
         if (current is null)
@@ -517,9 +514,59 @@ public sealed class CorrectRetainedMailClassification(
             actor,
             reason,
             timeProvider.GetUtcNow(),
-            cancellationToken);
+            cancellationToken,
+            asked.OperationKey is null ? null : asked);
         await NotifyAsync(result, current.Current, after, actor, cancellationToken);
         return result.Dossier;
+    }
+
+    /// <summary>
+    /// The classification as it stands when <paramref name="request"/> repeats a correction
+    /// already recorded under its operation key, or null when it does not. The correction
+    /// moved the version on, so a caller with a key asks this before the version is compared.
+    /// </summary>
+    public async Task<MailClassificationDossier?> FindReplayAsync(
+        ActionActor actor,
+        CorrectMailClassificationRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var asked = Validated(actor, request);
+        return asked.OperationKey is not null
+            && await store.IsCorrectionRecordedAsync(actor, asked, cancellationToken)
+                ? await store.GetClassificationAsync(asked.MessageId, cancellationToken)
+                : null;
+    }
+
+    /// <summary>The request with its reason and key trimmed and the case type it may carry.</summary>
+    private static CorrectMailClassificationRequest Validated(
+        ActionActor actor, CorrectMailClassificationRequest request)
+    {
+        StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.Category is { } requested && !Enum.IsDefined(requested))
+        {
+            throw new ArgumentOutOfRangeException(nameof(request), "The mail category is not recognized.");
+        }
+        if (request.MessageId == Guid.Empty)
+        {
+            throw new ArgumentException("A retained message identifier is required.", nameof(request));
+        }
+        if (request.ExpectedVersion < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(request), "A positive classification version is required.");
+        }
+        var reason = request.Reason?.Trim();
+        if (string.IsNullOrWhiteSpace(reason) || reason.Length > 500)
+        {
+            throw new ArgumentException("A correction reason of 1 to 500 characters is required.", nameof(request));
+        }
+
+        return request with
+        {
+            Reason = reason,
+            CaseType = WorkTypeFor(request),
+            OperationKey = string.IsNullOrWhiteSpace(request.OperationKey) ? null : request.OperationKey.Trim()
+        };
     }
 
     // Raised after the correction committed: the Case's engineer

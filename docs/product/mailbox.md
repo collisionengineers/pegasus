@@ -496,7 +496,8 @@ Case allows the act) and a Decided line. The menu holds no Case / PO field.
   choice and reason post together in one step, which claims the Case's edit
   authority and releases it. Without script, a Case is linked by typing its
   reference in the picker. Linking may happen while classification is
-  unresolved.
+  unresolved. A Change is one write: a refused one leaves the message linked
+  where it was.
 - **Unlink** asks for a reason in one step. Where the Case is the one the
   message's own acceptance created, the dialog says unlinking cancels it.
   Once no Case is current, Link to Case relinks.

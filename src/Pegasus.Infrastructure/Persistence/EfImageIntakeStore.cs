@@ -1129,12 +1129,131 @@ public sealed partial class EfImageIntakeStore(
             request.Actor,
             request.Reason,
             request.EditLeaseToken,
-            "staff_closed",
+            ClosedEventType,
             ImageInitiatedCaseState.StaffClosed,
             null,
             null,
             null,
             cancellationToken);
+    }
+
+    private const string ClosedEventType = "staff_closed";
+
+    // The keyed acts that are not lifecycle transitions: a Principal writes no lifecycle
+    // event, and neither act writes one when it changes nothing, so the caller's key and what
+    // it asked for are kept in the action history.
+    private const string ActAggregateType = "vehicle_images";
+    private const string PrincipalSetEventKind = "vehicle_images_principal_set";
+    private const string RegistrationCorrectedEventKind = "vehicle_images_registration_corrected";
+
+    public async Task<bool> IsRecordedAsync(
+        CloseImageInitiatedCaseRequest request,
+        CancellationToken cancellationToken)
+    {
+        ImageIntakeLifecycleRules.ValidateClose(request);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var (acts, transitions) = await RecordedUnderAsync(context, request.OperationKey.Trim(), cancellationToken);
+        return await RequireRepeatAsync(
+            context, request.ImageIntakeId, request.OperationKey.Trim(), acts.Length + transitions.Length,
+            acts.Length == 0
+                && transitions is [var close]
+                && string.Equals(close.OperationKey, request.OperationKey.Trim(), StringComparison.Ordinal)
+                // The close was made at the version it expected; its fingerprint does not hold it.
+                && close.BeforeVersion == request.ExpectedVersion
+                && FingerprintEquals(close.RequestFingerprint, TransitionFingerprint(
+                    request.ImageIntakeId, ClosedEventType, request.Actor, request.Reason, null, null)),
+            cancellationToken);
+    }
+
+    public async Task<bool> IsRecordedAsync(
+        SetImageIntakePrincipalRequest request,
+        CancellationToken cancellationToken)
+    {
+        ImageIntakeLifecycleRules.ValidateSetPrincipal(request);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await IsActRecordedAsync(context, KeyedAct(request, timeProvider), cancellationToken);
+    }
+
+    public async Task<bool> IsRecordedAsync(
+        CorrectImageIntakeRegistrationRequest request,
+        CancellationToken cancellationToken)
+    {
+        ImageIntakeLifecycleRules.ValidateCorrectRegistration(request);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await IsActRecordedAsync(context, KeyedAct(request, timeProvider), cancellationToken);
+    }
+
+    private static ActionHistoryEntity? KeyedAct(SetImageIntakePrincipalRequest request, TimeProvider? clock) =>
+        KeyedAct(request.ImageIntakeId, PrincipalSetEventKind, request.Actor, request.OperationKey, clock,
+            DocumentActionHistory.Serialize(new { request.PrincipalId, request.ExpectedVersion }));
+
+    private static ActionHistoryEntity? KeyedAct(CorrectImageIntakeRegistrationRequest request, TimeProvider? clock) =>
+        KeyedAct(request.ImageIntakeId, RegistrationCorrectedEventKind, request.Actor, request.OperationKey, clock,
+            DocumentActionHistory.Serialize(new { request.NormalizedVehicleRegistration, request.ExpectedVersion }));
+
+    /// <summary>The entry an act is recorded by under its caller's key, or null when it has none.</summary>
+    private static ActionHistoryEntity? KeyedAct(
+        Guid imageIntakeId, string eventKind, ActionActor actor, string? operationKey, TimeProvider? clock, string asked) =>
+        operationKey is null
+            ? null
+            : DocumentActionHistory.Succeeded(
+                ActAggregateType, imageIntakeId.ToString("D"), eventKind, actor,
+                (clock ?? TimeProvider.System).GetUtcNow(), operationKey.Trim(), afterJson: asked);
+
+    /// <summary>
+    /// Whether the act is already recorded under its key. It is asked before the version and
+    /// the edit scope, which the first call moved on, and again under the record's row lock.
+    /// </summary>
+    private static async Task<bool> IsActRecordedAsync(
+        PegasusDbContext context, ActionHistoryEntity? act, CancellationToken cancellationToken)
+    {
+        if (act is null)
+        {
+            return false;
+        }
+
+        var (acts, transitions) = await RecordedUnderAsync(context, act.CorrelationId, cancellationToken);
+        return await RequireRepeatAsync(
+            context, Guid.Parse(act.AggregateId), act.CorrelationId, acts.Length + transitions.Length,
+            transitions.Length == 0
+                && acts is [var recorded]
+                && string.Equals(recorded.CorrelationId, act.CorrelationId, StringComparison.Ordinal)
+                && string.Equals(recorded.AggregateId, act.AggregateId, StringComparison.Ordinal)
+                && string.Equals(recorded.EventKind, act.EventKind, StringComparison.Ordinal)
+                && string.Equals(recorded.ActorKind, act.ActorKind, StringComparison.Ordinal)
+                && string.Equals(recorded.ActorSubjectId, act.ActorSubjectId, StringComparison.Ordinal)
+                && string.Equals(recorded.AfterJson, act.AfterJson, StringComparison.Ordinal),
+            cancellationToken);
+    }
+
+    /// <summary>Everything recorded under a key on any Vehicle images record, whichever act used it.</summary>
+    private static async Task<(ActionHistoryEntity[] Acts, ImageIntakeLifecycleEventEntity[] Transitions)> RecordedUnderAsync(
+        PegasusDbContext context, string operationKey, CancellationToken cancellationToken) =>
+        (await context.ActionHistory.AsNoTracking()
+            .Where(item => item.AggregateType == ActAggregateType && item.CorrelationId == operationKey)
+            .ToArrayAsync(cancellationToken),
+        await context.ImageIntakeLifecycleEvents.AsNoTracking()
+            .Where(item => item.OperationKey == operationKey)
+            .ToArrayAsync(cancellationToken));
+
+    private static async Task<bool> RequireRepeatAsync(
+        PegasusDbContext context,
+        Guid imageIntakeId,
+        string operationKey,
+        int recorded,
+        bool isRepeat,
+        CancellationToken cancellationToken)
+    {
+        if (recorded == 0 || isRepeat)
+        {
+            return isRepeat;
+        }
+
+        var originReceiptId = await context.ImageIntakes.AsNoTracking()
+            .Where(item => item.Id == imageIntakeId)
+            .Select(item => item.OriginReceiptId)
+            .SingleOrDefaultAsync(cancellationToken);
+        throw new ImageIntakeOperationConflictException(originReceiptId, operationKey);
     }
 
     /// <summary>
@@ -1171,6 +1290,11 @@ public sealed partial class EfImageIntakeStore(
             item => item.Id == request.ImageIntakeId,
             cancellationToken)
             ?? throw new KeyNotFoundException($"Image intake '{request.ImageIntakeId}' was not found.");
+        var act = KeyedAct(request, timeProvider);
+        if (await IsActRecordedAsync(context, act, cancellationToken))
+        {
+            return Map(entity);
+        }
         if (entity.LifecycleVersion != request.ExpectedVersion)
         {
             throw new DbUpdateConcurrencyException(
@@ -1193,6 +1317,11 @@ public sealed partial class EfImageIntakeStore(
                 request.EditLeaseToken,
                 timeProvider?.GetUtcNow() ?? TimeProvider.System.GetUtcNow(),
                 cancellationToken);
+        }
+
+        if (act is not null)
+        {
+            context.ActionHistory.Add(act);
         }
 
         if (entity.PrincipalId == request.PrincipalId)
@@ -1251,6 +1380,11 @@ public sealed partial class EfImageIntakeStore(
             item => item.Id == request.ImageIntakeId,
             cancellationToken)
             ?? throw new KeyNotFoundException($"Image intake '{request.ImageIntakeId}' was not found.");
+        var act = KeyedAct(request, timeProvider);
+        if (await IsActRecordedAsync(context, act, cancellationToken))
+        {
+            return Map(entity);
+        }
         if (entity.LifecycleVersion != request.ExpectedVersion)
         {
             throw new DbUpdateConcurrencyException(
@@ -1269,6 +1403,11 @@ public sealed partial class EfImageIntakeStore(
             request.EditLeaseToken,
             now,
             cancellationToken);
+        if (act is not null)
+        {
+            context.ActionHistory.Add(act);
+        }
+
         if (string.Equals(entity.NormalizedVehicleRegistration, registration, StringComparison.Ordinal))
         {
             EfEditScopeStore.Complete(context, EditScopeKind.ImageIntake, entity.Id, entity.LifecycleVersion);

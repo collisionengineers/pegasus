@@ -114,7 +114,12 @@ internal static class AutomationFileContent
 
         if (IsImage(mediaType))
         {
-            var rendering = await images.RenderAsync(content, LongestEdge, inlineLimit, cancellationToken);
+            // The summary, the longest caption and base64's growth come off before the quality is chosen.
+            var rendering = await images.RenderAsync(
+                content,
+                LongestEdge,
+                EncodedImageByteBound(inlineLimit - Encoding.UTF8.GetByteCount(summary) - LongestCaptionTailBytes),
+                cancellationToken);
             if (rendering.Image is { } rendered)
             {
                 return new AutomationFileDelivery(
@@ -167,23 +172,21 @@ internal static class AutomationFileContent
             }
 
             return PageText(
-                summary + PdfHeaderTail(extracted.PageCount, hasContentUrl: original.HasUrl),
+                summary,
+                PdfHeaderTail(extracted.PageCount, hasContentUrl: original.HasUrl),
                 extracted,
                 inlineLimit,
-                firstPage,
-                renderScannedPages,
-                original.HasUrl);
+                original.Url,
+                firstPage);
         }
 
         if (IsText(mediaType) && contentLength <= inlineLimit)
         {
-            return new AutomationFileDelivery(
-                true,
-                null,
-                [
-                    new TextContentBlock { Text = summary },
-                    new TextContentBlock { Text = Encoding.UTF8.GetString(content.Span) }
-                ]);
+            var text = Encoding.UTF8.GetString(content.Span);
+            if (Encoding.UTF8.GetByteCount(summary) + (long)Encoding.UTF8.GetByteCount(text) <= inlineLimit)
+            {
+                return new AutomationFileDelivery(true, null, TextBlocks([summary, text]));
+            }
         }
 
         if (original.Step is null) return new(false, null, []);
@@ -225,33 +228,58 @@ internal static class AutomationFileContent
         var extracted = await pdfText.ExtractAsync(rendering, inlineLimit, cancellationToken);
         return extracted is null
             ? Withheld(summary, UnrenderedWordNotice, contentUrl)
-            : PageText(summary + WordHeaderTail(extracted.PageCount), extracted, inlineLimit);
+            : PageText(summary, WordHeaderTail(extracted.PageCount), extracted, inlineLimit, contentUrl);
     }
 
-    /// <summary>The page-text answer for a PDF or a rendering, with the cut-off notice when pages were left out.</summary>
+    /// <summary>
+    /// The page-text answer for a PDF or a rendering: the pages that fit the
+    /// budget whole, charged with their headings, the header and the notice that
+    /// says pages were left out. When not even the first page fits, the content
+    /// is withheld with that notice.
+    /// </summary>
     private static AutomationFileDelivery PageText(
-        string header,
+        string summary,
+        string headerTail,
         PdfTextExtraction extracted,
         int inlineLimit,
-        int fromPage = 1,
-        bool continuation = false,
-        bool hasContentUrl = true)
+        string? contentUrl,
+        int fromPage = 1)
     {
-        var blocks = PdfBlocks(header, extracted);
-        var nextPage = extracted.Pages.Count == 0 ? fromPage : extracted.Pages[^1].Number + 1;
-        var notice = nextPage <= extracted.PageCount
-            ? continuation
-                ? ContinuationNotice(nextPage, hasContentUrl)
-                : hasContentUrl
-                    ? $"Only {extracted.Pages.Count} of {extracted.PageCount} pages fit the inline limit of {inlineLimit} characters; raise maxInlineBytes or fetch contentUrl."
-                    : $"Only {extracted.Pages.Count} of {extracted.PageCount} pages fit the inline limit of {inlineLimit} characters; raise maxInlineBytes."
-            : null;
-        if (notice is not null)
+        var header = summary + headerTail;
+        // A page the extractor cut is not whole, and nothing follows it.
+        var pages = extracted.Pages.TakeWhile(page => !page.Truncated)
+            .Select(page => PageHeading(page, extracted.PageCount) + page.Text)
+            .ToArray();
+        var charged = (long)Encoding.UTF8.GetByteCount(header);
+        var hasEveryPage = pages.Length == extracted.PageCount - fromPage + 1;
+        if (hasEveryPage && charged + pages.Sum(page => (long)Encoding.UTF8.GetByteCount(page)) <= inlineLimit)
         {
-            blocks.Add(new TextContentBlock { Text = notice });
+            return new AutomationFileDelivery(true, null, TextBlocks([header, .. pages]));
         }
-        return new AutomationFileDelivery(true, notice, blocks);
+
+        var fitting = 0;
+        foreach (var page in pages)
+        {
+            charged += Encoding.UTF8.GetByteCount(page);
+            if (charged + Encoding.UTF8.GetByteCount(Notice(fitting + 1)) > inlineLimit)
+            {
+                break;
+            }
+            fitting++;
+        }
+
+        var notice = Notice(fitting);
+        return fitting == 0
+            ? Withheld(summary, notice, contentUrl)
+            : new AutomationFileDelivery(true, notice, TextBlocks([header, .. pages[..fitting], notice]));
+
+        string Notice(int count) =>
+            $"Only {count} of {extracted.PageCount} pages fit the inline limit of {inlineLimit} bytes; "
+            + (contentUrl is null ? "raise maxInlineBytes." : "raise maxInlineBytes or fetch contentUrl.");
     }
+
+    private static ContentBlock[] TextBlocks(string[] texts) =>
+        Array.ConvertAll(texts, text => (ContentBlock)new TextContentBlock { Text = text });
 
     private static async Task<AutomationFileDelivery> DeliverPdfPagesAsync(
         IRenderImageForDelivery images,
@@ -505,8 +533,8 @@ internal static class AutomationFileContent
     /// reasons the renderer gives, an image that is undecodable or oversized;
     /// only "no quality fits" stops it at an image. A metadata-only
     /// answer is one whole line, never cut, charged to what remains down to
-    /// zero. The single download keeps its own character cut
-    /// (<see cref="DeliverAsync"/>). The walk's decisions, what is charged,
+    /// zero. The single download charges the same way but returns the pages of
+    /// a PDF that fit (<see cref="DeliverAsync"/>). The walk's decisions, what is charged,
     /// rendered or stopped at, are taken one item at a time in request order;
     /// only the reads run ahead (<see cref="ReadAhead"/>).
     /// </summary>
@@ -775,15 +803,14 @@ internal static class AutomationFileContent
 
     /// <summary>
     /// The page text of a PDF: its header block, then one block per page, each
-    /// its heading and then its text. The batch passes the headings it has
-    /// already built to count them.
+    /// its heading, already built to count it, and then its text.
     /// </summary>
     private static List<ContentBlock> PdfBlocks(
         string header,
         PdfTextExtraction extracted,
-        string[]? headings = null)
+        string[] headings)
     {
-        var blocks = new List<ContentBlock>(extracted.Pages.Count + 2)
+        var blocks = new List<ContentBlock>(extracted.Pages.Count + 1)
         {
             new TextContentBlock { Text = header }
         };
@@ -792,7 +819,7 @@ internal static class AutomationFileContent
             var page = extracted.Pages[at];
             blocks.Add(new TextContentBlock
             {
-                Text = (headings?[at] ?? PageHeading(page, extracted.PageCount)) + page.Text
+                Text = headings[at] + page.Text
             });
         }
         return blocks;
@@ -806,10 +833,6 @@ internal static class AutomationFileContent
         if (page.NeedsOcr)
         {
             heading.Append(" (little readable text; this page needs OCR)");
-        }
-        if (page.Truncated)
-        {
-            heading.Append(" (truncated at the inline limit)");
         }
         return heading.Append(":\n").ToString();
     }

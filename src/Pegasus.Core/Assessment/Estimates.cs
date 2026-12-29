@@ -1277,6 +1277,15 @@ public sealed record SaveEstimateRequest(
     /// holds none (<see cref="GlassVinFillPolicy"/>); null fills nothing.
     /// </summary>
     public string? Vin { get; init; }
+
+    /// <summary>
+    /// The SHA-256, in hexadecimal, of what a caller sent when this request is built from it and
+    /// from the estimate as it stands, so that a repeat of the call is known
+    /// (<see cref="ISaveEstimate.FindReplayAsync"/>). It is recorded with the save and is no part
+    /// of the request's own replay identity.
+    /// </summary>
+    [JsonIgnore]
+    public string? CallerRequestHash { get; init; }
 }
 
 public sealed record DuplicateEstimateRequest(
@@ -1322,6 +1331,16 @@ public sealed record SetCurrentEstimateRequest(
 public interface ISaveEstimate
 {
     Task<RepairSpecificationVersion> ExecuteAsync(SaveEstimateRequest request, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The estimate as it stands when the operation key has recorded a save with this
+    /// <see cref="SaveEstimateRequest.CallerRequestHash"/>, or null when it has recorded none.
+    /// A save recorded under the key from anything else the caller sent is refused with
+    /// <see cref="CaseOperationConflictException"/>.
+    /// </summary>
+    Task<RepairSpecificationVersion?> FindReplayAsync(
+        Guid caseId, string operationKey, string callerRequestHash, CancellationToken cancellationToken) =>
+        Task.FromResult<RepairSpecificationVersion?>(null);
 }
 
 public interface IDuplicateEstimate
@@ -1420,6 +1439,10 @@ public sealed class SaveEstimate(
         }
         return await store.SaveEstimateAsync(validated, cancellationToken);
     }
+
+    public Task<RepairSpecificationVersion?> FindReplayAsync(
+        Guid caseId, string operationKey, string callerRequestHash, CancellationToken cancellationToken) =>
+        store.FindSavedEstimateAsync(caseId, operationKey, callerRequestHash, cancellationToken);
 }
 
 public sealed class DuplicateEstimate(IRepairSpecificationStore store) : IDuplicateEstimate
