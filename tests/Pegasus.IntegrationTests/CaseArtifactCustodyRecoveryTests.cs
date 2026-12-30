@@ -1822,7 +1822,7 @@ public sealed class CaseArtifactCustodyRecoveryTests
     /// <summary>
     /// A sibling's filing, or any other Case mutation, can raise the Case
     /// version while this filing writes its bytes. The confirmation rechecks
-    /// the association, archive, state and lease, not the version, so the
+    /// the association, state and lease, not the version, so the
     /// version is confirmed rather than stranded Pending (#1462, #1502;
     /// before PR 1465 the version had to match and this version stayed
     /// Pending). The completion row records the version the filing was
@@ -4499,24 +4499,6 @@ public sealed class CaseArtifactCustodyRecoveryTests
         Assert.Equal(2, logger.Messages.Count);
         Assert.Contains("placed", logger.Messages[0], StringComparison.Ordinal);
         Assert.Contains("lifted", logger.Messages[1], StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task ArchiveReadinessSeesAnActiveHoldAndNotACompletedHold()
-    {
-        await using var database = await LocalDbTestDatabase.CreateAsync();
-        var caseId = await SeedCaseAsync(database);
-        await using var scope = database.CreateAsyncScope();
-        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        var hold = new EfCaseFolderHold(factory, () => new FolderHoldCustody(), TimeProvider.System,
-            NullLogger<EfCaseFolderHold>.Instance);
-        Assert.True(await hold.HoldAsync(caseId, "case-root", default));
-        await using var db = await database.CreateContextAsync();
-        var owner = await db.Cases.SingleAsync(item => item.Id == caseId);
-        Assert.True((await EfCaseWorkflowStore.LoadArchiveReadinessAsync(db, owner, default)).HasBlockingExternalWork);
-        await db.ExternalWorkItems.Where(item => item.Kind == ExternalWorkKinds.CaseFolderHold && item.WorkId == caseId)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.State, "completed"));
-        Assert.False((await EfCaseWorkflowStore.LoadArchiveReadinessAsync(db, owner, default)).HasBlockingExternalWork);
     }
 
     [Theory]

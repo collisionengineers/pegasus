@@ -189,7 +189,7 @@ public sealed class EfTriageStore(
                             && declaration.WorkId == (context.ActiveCaseWorks
                                 .Where(work => work.CaseId == workflow.CaseId && work.Kind == CaseWorkKinds.Audit)
                                 .Select(work => (Guid?)work.Id).SingleOrDefault() ?? workflow.CaseId)),
-                    workflow.ArchivedAtUtc, workflow.EditLeaseHolderKind, workflow.EditLeaseExpiresAtUtc))
+                    workflow.EditLeaseHolderKind, workflow.EditLeaseExpiresAtUtc))
                 .ToListAsync(cancellationToken))
             .ToDictionary(target => target.CaseId);
         foreach (var (row, policy, targetId) in matches)
@@ -401,7 +401,7 @@ public sealed class EfTriageStore(
             : new LinkTarget(
                 target.Id, target.PrincipalId, workflow.Version, workflow.State,
                 workflow.ReportSentEvidenceId != null || hasActiveDeclaredSend,
-                workflow.ArchivedAtUtc, workflow.EditLeaseHolderKind, workflow.EditLeaseExpiresAtUtc));
+                workflow.EditLeaseHolderKind, workflow.EditLeaseExpiresAtUtc));
     }
 
     /// <summary>
@@ -426,7 +426,7 @@ public sealed class EfTriageStore(
 
     private sealed record LinkTarget(
         Guid CaseId, Guid PrincipalId, long WorkflowVersion, string State, bool HasReportSentEvidence,
-        DateTimeOffset? ArchivedAtUtc, string? LeaseHolderKind, DateTimeOffset? LeaseExpiresAtUtc);
+        string? LeaseHolderKind, DateTimeOffset? LeaseExpiresAtUtc);
 
     /// <summary>
     /// The one gate an automatic link passes before its match is read: an
@@ -458,7 +458,7 @@ public sealed class EfTriageStore(
         TriageEntity triage, OriginEvidence origin, IPrincipalCaseMatchPolicy policy, LinkTarget? target) =>
         target is not null && target.PrincipalId == origin.PrincipalId
             && TriageCasePairing.CanLinkTarget(Enum.Parse<CaseLifecycleState>(target.State),
-                target.HasReportSentEvidence, target.ArchivedAtUtc is not null,
+                target.HasReportSentEvidence,
                 CaseMutationGuard.RetainedHolderKind(target.LeaseHolderKind),
                 target.LeaseExpiresAtUtc, UtcNow())
             ? new(triage.CaseId, triage.Version, target.CaseId, target.WorkflowVersion, policy.PolicyKey, policy.PolicyVersion)

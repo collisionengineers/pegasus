@@ -14,9 +14,8 @@ public sealed class InstructionCaseFillTests
     [InlineData(CaseLifecycleState.ReportPreparation)]
     public void ACaseWhoseReportIsNotSentIsFilled(CaseLifecycleState state)
     {
-        Assert.True(InstructionCaseFill.MayFill(state, archived: false, hasReportSentEvidence: false));
-        Assert.False(InstructionCaseFill.MayFill(state, archived: true, hasReportSentEvidence: false));
-        Assert.False(InstructionCaseFill.MayFill(state, archived: false, hasReportSentEvidence: true));
+        Assert.True(InstructionCaseFill.MayFill(state, hasReportSentEvidence: false));
+        Assert.False(InstructionCaseFill.MayFill(state, hasReportSentEvidence: true));
     }
 
     [Fact]
@@ -26,7 +25,7 @@ public sealed class InstructionCaseFillTests
         {
             Assert.Equal(
                 CaseAssociationEligibility.IsFormalCaseEligible(state, hasReportSentEvidence: false),
-                InstructionCaseFill.MayFill(state, archived: false, hasReportSentEvidence: false));
+                InstructionCaseFill.MayFill(state, hasReportSentEvidence: false));
         }
     }
 

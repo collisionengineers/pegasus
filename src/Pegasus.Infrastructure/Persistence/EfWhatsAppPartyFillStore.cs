@@ -19,7 +19,7 @@ namespace Pegasus.Infrastructure.Persistence;
 /// whoever is editing keeps their session, and the history names the values
 /// written so a Save prepared before the fill keeps them
 /// (<see cref="EfVehicleLookupWorkStore.FilledCaseDataSinceAsync"/>). A closed
-/// or archived Case, a Triage Case and an inactive contact fill nothing. A
+/// Case, a Triage Case and an inactive contact fill nothing. A
 /// Claim Source fills only while linked to the Case's Principal, at the
 /// candidate read and again at the write; a Repairer needs no such link.
 /// </summary>
@@ -69,7 +69,6 @@ internal sealed class EfWhatsAppPartyFillStore(
                 where contact.State == WhatsAppLinkStates.Confirmed
                     && organization.Active
                     && (organization.Role == ClaimSourceRole || organization.Role == RepairerRole)
-                    && workflow.ArchivedAtUtc == null
                     && !terminal.Contains(workflow.State)
                 select link.CaseId)
             .Distinct()
@@ -83,10 +82,9 @@ internal sealed class EfWhatsAppPartyFillStore(
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         var workflow = await context.CaseWorkflows.AsNoTracking()
             .Where(item => item.CaseId == caseId)
-            .Select(item => new { item.State, item.ArchivedAtUtc })
+            .Select(item => new { item.State })
             .SingleOrDefaultAsync(cancellationToken);
         if (workflow is null
-            || workflow.ArchivedAtUtc is not null
             || !Enum.TryParse<CaseLifecycleState>(workflow.State, ignoreCase: false, out var state)
             || CaseLifecycleRules.IsTerminal(state))
         {
@@ -232,7 +230,6 @@ internal sealed class EfWhatsAppPartyFillStore(
             .Include(item => item.Case)
             .SingleOrDefaultAsync(item => item.CaseId == fill.CaseId, cancellationToken);
         if (workflow is null
-            || workflow.ArchivedAtUtc is not null
             || !Enum.TryParse<CaseLifecycleState>(workflow.State, ignoreCase: false, out var state)
             || CaseLifecycleRules.IsTerminal(state))
         {

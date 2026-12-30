@@ -259,7 +259,7 @@ public enum AutomaticRequestOutcome
     SwitchedOff,
 
     /// <summary>
-    /// The Case is closed or archived, its current work already holds the
+    /// The Case is closed, its current work already holds the
     /// answer (a card of the source, or Vehicle history text), or the source
     /// is being asked for this month already.
     /// </summary>
@@ -989,7 +989,6 @@ public sealed class RunAutomaticRequest(
             or CaseEditLeaseConflictException
             or CaseVersionConflictException
             or CaseTerminalMutationException
-            or CaseArchivedException
             or StaleVehicleAnswerException
             or AcceptedVehicleRegistrationConflictException)
         {

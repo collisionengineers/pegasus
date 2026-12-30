@@ -26,8 +26,7 @@ public sealed class EfIntakeAssociationDestinations(
 {
     private const int SearchLimit = 8;
     // The broad Case search is only an input set. Continue through its pages
-    // until the small destination list is full or the source is exhausted;
-    // a first page of archived rows must not hide a viable Case behind it.
+    // until the small destination list is full or the source is exhausted.
     private const int CandidatePageSize = 64;
 
     public async Task<IReadOnlyList<IntakeAssociationDestination>> GetSuggestedAsync(
@@ -187,8 +186,7 @@ public sealed class EfIntakeAssociationDestinations(
                         Principal = item.Principal
                     };
                 }
-                else if (item.WorkflowVersion is { } workflowVersion
-                    && IntakeAssociationDestinationPolicy.IsViable(item.Archived))
+                else if (item.WorkflowVersion is { } workflowVersion)
                 {
                     destination = new(
                         item.CaseId, item.Reference, item.Registration, item.Claimant, item.State, workflowVersion)
@@ -299,16 +297,14 @@ public sealed class EfIntakeAssociationDestinations(
                 item.CaseId,
                 item.Case.Reference,
                 item.State,
-                item.ArchivedAtUtc,
                 item.Version
             })
             .SingleOrDefaultAsync(cancellationToken);
         if (row is not null)
         {
             return Enum.TryParse<CaseLifecycleState>(row.State, false, out var state)
-                && IntakeAssociationDestinationPolicy.IsViable(row.ArchivedAtUtc is not null)
-                    ? new(row.CaseId, row.Reference, null, null, state, row.Version)
-                    : null;
+                ? new(row.CaseId, row.Reference, null, null, state, row.Version)
+                : null;
         }
 
         // A Triage Case has no workflow; its Triage version is the authority.

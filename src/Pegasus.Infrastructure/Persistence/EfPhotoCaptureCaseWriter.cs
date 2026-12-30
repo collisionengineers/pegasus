@@ -20,7 +20,7 @@ namespace Pegasus.Infrastructure.Persistence;
 /// capture and keyed by the settle's operation key; and the fill of
 /// the Case's empty fields from the
 /// sender's details, as <see cref="EfVehicleCaptureFill"/> fills from a
-/// capture document. A closed, archived or Triage Case records nothing.
+/// capture document. A closed or Triage Case records nothing.
 /// </summary>
 public sealed class EfPhotoCaptureCaseWriter(
     IDbContextFactory<PegasusDbContext> contextFactory,
@@ -58,12 +58,12 @@ public sealed class EfPhotoCaptureCaseWriter(
             .Include(item => item.Case)
             .SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken);
         // A Triage Case has no workflow and records no image completeness,
-        // and a closed or archived Case takes no system completion; the
+        // and a closed Case takes no system completion; the
         // capture's marker is recorded all the same.
         var completes = PhotoCaptureImages.Completes(
             capture.ImagesCompletedAtUtc,
             workflow?.Case.ImagesComplete ?? false,
-            takesSystemCompletion: workflow is { ArchivedAtUtc: null }
+            takesSystemCompletion: workflow is not null
                 && Enum.TryParse<CaseLifecycleState>(workflow.State, ignoreCase: false, out var state)
                 && !CaseLifecycleRules.IsTerminal(state));
         if (capture.ImagesCompletedAtUtc is null)
@@ -105,8 +105,8 @@ public sealed class EfPhotoCaptureCaseWriter(
     }
 
     /// <summary>
-    /// Fills the Case's empty fields, retried on a lost race. A closed,
-    /// archived or Triage Case takes nothing; any other failure propagates, so
+    /// Fills the Case's empty fields, retried on a lost race. A closed
+    /// or Triage Case takes nothing; any other failure propagates, so
     /// the settle leaves the batch open and the next run fills it, rather
     /// than closing the batch with the sender's details unwritten.
     /// </summary>
@@ -143,7 +143,6 @@ public sealed class EfPhotoCaptureCaseWriter(
             .Include(item => item.Case)
             .SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken);
         if (workflow is null
-            || workflow.ArchivedAtUtc is not null
             || !Enum.TryParse<CaseLifecycleState>(workflow.State, ignoreCase: false, out var state)
             || CaseLifecycleRules.IsTerminal(state))
         {

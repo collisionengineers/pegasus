@@ -18,7 +18,7 @@ namespace Pegasus.Infrastructure.Persistence;
 
 public sealed partial class EfCaseWorkflowStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
-    TimeProvider timeProvider) : ICaseWorkflowStore, IAutoLinkReportEvidenceStore, ICaseDueWorkStore, ICaseArchiveStore,
+    TimeProvider timeProvider) : ICaseWorkflowStore, IAutoLinkReportEvidenceStore, ICaseDueWorkStore,
     ICaseClosureReasonQueries
 {
     internal const string ReturnedToEngineerEvent = "case_returned_to_engineer";
@@ -116,8 +116,7 @@ public sealed partial class EfCaseWorkflowStore(
         var entities = await context.CaseDueWork.AsNoTracking()
             .Include(item => item.Workflow)
             .ThenInclude(workflow => workflow.Case)
-            .Where(item => item.Workflow.ArchivedAtUtc == null
-                && item.State == nameof(CaseDueWorkState.Scheduled)
+            .Where(item => item.State == nameof(CaseDueWorkState.Scheduled)
                 && item.NextChaseAtUtc != null
                 && item.NextChaseAtUtcTicks != null
                 && item.NextChaseAtUtcTicks <= asOfUtcTicks)
@@ -177,7 +176,6 @@ public sealed partial class EfCaseWorkflowStore(
                 now);
         }
 
-        CaseMutationGuard.RequireNotArchived(workflow);
         // A page rendered before the Case moved on still enters edit mode: the claim writes no
         // Case data, the lease is issued at the Case's current version, and the page is drawn
         // again at that version before the first edit. A system write never stops a member of
@@ -300,7 +298,6 @@ public sealed partial class EfCaseWorkflowStore(
                 cancellationToken)
             ?? throw new KeyNotFoundException($"Case '{request.CaseId}' was not found.");
         StaffAuthorization.Require(request.Actor, StaffAccessRight.PerformCasework);
-        CaseMutationGuard.RequireNotArchived(workflow);
 
         var now = timeProvider.GetUtcNow();
         CaseMutationGuard.RequireHeartbeat(workflow, request.Actor, request.LeaseToken, now);
@@ -342,7 +339,6 @@ public sealed partial class EfCaseWorkflowStore(
             cancellationToken);
         var now = timeProvider.GetUtcNow();
         if (workflow is null
-            || workflow.ArchivedAtUtc is not null
             || !CaseEditAuthority.CanResume(
                 CaseMutationGuard.RetainedHolderKind(workflow.EditLeaseHolderKind),
                 workflow.EditLeaseHolder,
@@ -385,7 +381,6 @@ public sealed partial class EfCaseWorkflowStore(
                 cancellationToken)
             ?? throw new KeyNotFoundException($"Case '{request.CaseId}' was not found.");
         StaffAuthorization.Require(request.Actor, StaffAccessRight.PerformCasework);
-        CaseMutationGuard.RequireNotArchived(workflow);
         CaseMutationGuard.RequireVersionUnderLease(workflow, request.ExpectedVersion);
 
         var now = timeProvider.GetUtcNow();
@@ -490,7 +485,6 @@ public sealed partial class EfCaseWorkflowStore(
                 cancellationToken)
             ?? throw new KeyNotFoundException($"Case '{request.CaseId}' was not found.");
         StaffAuthorization.Require(request.Actor, StaffAccessRight.PerformCasework);
-        CaseMutationGuard.RequireNotArchived(workflow);
 
         var now = timeProvider.GetUtcNow();
         var retained = CaseMutationGuard.RetainedRequest(workflow);
@@ -661,7 +655,6 @@ public sealed partial class EfCaseWorkflowStore(
             return;
         }
 
-        CaseMutationGuard.RequireNotArchived(workflow);
         var now = timeProvider.GetUtcNow();
         CaseMutationGuard.RequireLease(workflow, request.Actor, request.LeaseToken, now);
         var resultVersion = workflow.Version;
@@ -1189,7 +1182,6 @@ public sealed partial class EfCaseWorkflowStore(
                 outcome[nameof(ReportMarkHistoryOutcome.CommittedVersion)] = workflow.Version;
                 markEvent.ResultJson = outcome.ToJsonString();
             },
-            refuse: workflow => CaseMutationGuard.RequireNotArchived(workflow),
             eventTypeSelector: _ => evidenceLinked ? "report_evidence_linked" : "report_sent_declared",
             eventReasonSelector: _ => evidenceLinked
                 ? request.Reason.Trim()
@@ -1689,11 +1681,7 @@ public sealed partial class EfCaseWorkflowStore(
             await ReconsiderMileageAsync(context, workflow, workId, now, cancellationToken);
         },
         cancellationToken,
-        refuse: workflow =>
-        {
-            CaseMutationGuard.RequireNotArchived(workflow);
-            CaseLifecycleRules.RequireCanUnlinkReportEvidence(StateOf(workflow));
-        },
+        refuse: workflow => CaseLifecycleRules.RequireCanUnlinkReportEvidence(StateOf(workflow)),
         eventAfterJsonSelector: (_, afterJson) => request.DeclarationId is { } declarationId
             ? JsonSerializer.Serialize(new
             {
@@ -1841,9 +1829,7 @@ public sealed partial class EfCaseWorkflowStore(
             .SingleOrDefaultAsync(item => item.CaseId == request.CaseId, cancellationToken)
             ?? throw new KeyNotFoundException($"Case '{request.CaseId}' was not found.");
         StaffAuthorization.Require(request.Actor, StaffAccessRight.PerformCasework);
-        CaseQueryRules.RequireCanOpen(
-            ReportIsSent(workflow),
-            workflow.ArchivedAtUtc is not null);
+        CaseQueryRules.RequireCanOpen(ReportIsSent(workflow));
         WhatsAppMessageCaseLinkEntity? whatsAppLink = null;
         if (request.WhatsAppMessageId.HasValue)
         {
@@ -1898,7 +1884,7 @@ public sealed partial class EfCaseWorkflowStore(
             CaseQueryLedger.QueryResolvedEvent,
             async (context, workflow, query, now) =>
             {
-                CaseQueryRules.RequireCanMarkDone(query.ClosedAtUtc is null, workflow.ArchivedAtUtc is not null);
+                CaseQueryRules.RequireCanMarkDone(query.ClosedAtUtc is null);
                 await CaseQueryLedger.MarkDoneAsync(
                     context, workflow, query, request.Actor.Kind, request.Actor.SubjectId, now, null, cancellationToken);
                 return null;
@@ -1916,7 +1902,6 @@ public sealed partial class EfCaseWorkflowStore(
                 var closed = query.ClosedAs == nameof(CaseQueryClosure.Resolved);
                 CaseQueryRules.RequireCanReopen(
                     closed,
-                    workflow.ArchivedAtUtc is not null,
                     CaseLifecycleRules.IsTerminal(StateOf(workflow)));
                 CaseQueryLedger.Reopen(workflow, query);
                 return Task.FromResult<string?>(null);
@@ -1934,7 +1919,7 @@ public sealed partial class EfCaseWorkflowStore(
             CaseQueryLedger.QueryAssignedEvent,
             async (context, workflow, query, now) =>
             {
-                CaseQueryRules.RequireCanMarkDone(query.ClosedAtUtc is null, workflow.ArchivedAtUtc is not null);
+                CaseQueryRules.RequireCanMarkDone(query.ClosedAtUtc is null);
                 return await CaseQueryLedger.AssignAsync(
                     context, workflow, query, request.Actor, request.AssigneeStaffId, now, cancellationToken);
             },
@@ -1952,7 +1937,7 @@ public sealed partial class EfCaseWorkflowStore(
             (context, workflow, query, now) =>
             {
                 var notWithdrawn = query.ClosedAs != nameof(CaseQueryClosure.Withdrawn);
-                CaseQueryRules.RequireCanChangeCategory(notWithdrawn, workflow.ArchivedAtUtc is not null);
+                CaseQueryRules.RequireCanChangeCategory(notWithdrawn);
                 return Task.FromResult<string?>(
                     CaseQueryLedger.ChangeCategory(query, request.CategoryType, request.Category));
             },
@@ -2008,31 +1993,6 @@ public sealed partial class EfCaseWorkflowStore(
                 request.Destination,
                 workflow.ReportSentEvidence is not null
                     || await HasActiveCurrentDeclarationAsync(context, workflow.CaseId, token)));
-
-    public Task<CaseWorkflowRecord> ArchiveAsync(
-        ArchiveCaseRequest request,
-        CancellationToken cancellationToken) =>
-        MutateAsync(request, "case_archived", async (context, workflow, now) =>
-        {
-            CaseLifecycleRules.RequireArchiveReadiness(
-                await LoadArchiveReadinessAsync(context, workflow.Case, cancellationToken));
-            await CaseTerminalReadinessGuard.RequireNoOpenTasksAsync(
-                context,
-                workflow.CaseId,
-                cancellationToken);
-
-            workflow.ArchivedAtUtc = now;
-            workflow.ArchivedByKind = request.Actor.Kind.ToString();
-            workflow.ArchivedBySubjectId = request.Actor.SubjectId;
-            workflow.ArchivedByRolesJson = RolesJson(request.Actor);
-            workflow.ArchiveReason = request.Reason.Trim();
-        },
-        cancellationToken,
-        refuse: workflow =>
-        {
-            CaseMutationGuard.RequireNotArchived(workflow);
-            CaseLifecycleRules.RequireCanBeArchived(StateOf(workflow));
-        });
 
     public Task<CaseDueWork> RecordManualChaseAsync(ManualChaseRecord request, CancellationToken cancellationToken) =>
         StoreConcurrencyRetry.ExecuteAsync(token => RecordManualChaseOnceAsync(request, token), cancellationToken);
@@ -2303,7 +2263,7 @@ public sealed partial class EfCaseWorkflowStore(
             ?? throw new KeyNotFoundException($"Case '{request.CaseId}' was not found.");
         StaffAuthorization.Require(request.Actor, StaffAccessRight.PerformCasework);
         // The command's state refusal, asked of the workflow read under the lock
-        // and before the archive, terminal, lease and version checks. A replay
+        // and before the terminal, lease and version checks. A replay
         // has already returned above, so it is never asked again.
         refuse?.Invoke(workflow);
         if (refuseAsync is not null)
@@ -2312,11 +2272,7 @@ public sealed partial class EfCaseWorkflowStore(
             await refuseAsync(context, workflow, cancellationToken);
         }
 
-        if (request is ReopenCaseRequest or ArchiveCaseRequest)
-        {
-            CaseMutationGuard.RequireNotArchived(workflow);
-        }
-        else
+        if (request is not ReopenCaseRequest)
         {
             CaseMutationGuard.RequireMutable(workflow);
         }
@@ -2333,16 +2289,7 @@ public sealed partial class EfCaseWorkflowStore(
         }
 
         workflow.Version = checked(workflow.Version + 1);
-        // An archived Case cannot be released or edited, so no lease outlives its archive.
-        if (workflow.ArchivedAtUtc is not null)
-        {
-            CaseMutationGuard.ClearLease(workflow);
-            CaseMutationGuard.ClearRequest(workflow);
-        }
-        else
-        {
-            CaseMutationGuard.EndWriteLease(workflow);
-        }
+        CaseMutationGuard.EndWriteLease(workflow);
         var afterJson = JsonSerializer.Serialize(HistoryValue(workflow));
         var recordedEventType = eventTypeSelector?.Invoke(workflow) ?? eventType;
         var recordedReason = eventReasonSelector?.Invoke(workflow) ?? request.Reason.Trim();
@@ -2440,8 +2387,7 @@ public sealed partial class EfCaseWorkflowStore(
         {
             return AutoLinkNotLinked("case_not_found");
         }
-        if (workflow.ArchivedAtUtc is not null
-            || !Enum.TryParse<CaseLifecycleState>(
+        if (!Enum.TryParse<CaseLifecycleState>(
                 workflow.State,
                 ignoreCase: false,
                 out var lifecycleState)
@@ -3138,48 +3084,6 @@ public sealed partial class EfCaseWorkflowStore(
             .SingleAsync(cancellationToken);
     }
 
-    internal static async Task<CaseArchiveReadiness> LoadArchiveReadinessAsync(
-        PegasusDbContext context,
-        CaseEntity caseEntity,
-        CancellationToken cancellationToken)
-    {
-        // A Case with an Audit work also needs its Audit's a. folder confirmed;
-        // a standalone Audit keeps its files in its own Case folder.
-        var hasAuditWork = await context.ActiveCaseWorks
-            .AsNoTracking()
-            .AnyAsync(
-                item => item.CaseId == caseEntity.Id && item.Kind == CaseWorkKinds.Audit,
-                cancellationToken);
-        var isCustodyConfirmed =
-            string.Equals(caseEntity.CustodyState, "confirmed", StringComparison.Ordinal)
-            && (!hasAuditWork
-                || (!string.IsNullOrWhiteSpace(caseEntity.AuditCustodyRemoteId)
-                    && caseEntity.AuditCustodyConfirmedAtUtc is not null));
-        var holdKey = EfCaseFolderHold.OperationKey(caseEntity.Id);
-        var hasBlockingExternalWork = await context.ExternalWorkItems
-            .AsNoTracking()
-            .AnyAsync(
-                item => (item.OperationKey == holdKey && item.State != "completed")
-                    || (item.CaseId == caseEntity.Id
-                    && ((item.Kind == ExternalWorkKinds.CreateCaseCustody
-                            && item.State != "completed")
-                        || (item.Kind == ExternalWorkKinds.CreateAuditReferenceCustody
-                            && item.State != "completed")
-                        || (item.Kind == ExternalWorkKinds.VehicleLookup
-                            && item.State != "completed"
-                            && item.State != "failed")
-                        // The automatic requests settle themselves on a closed
-                        // Case and never hold up its archive.
-                        || (item.Kind != ExternalWorkKinds.CreateCaseCustody
-                            && item.Kind != ExternalWorkKinds.CreateAuditReferenceCustody
-                            && item.Kind != ExternalWorkKinds.VehicleLookup
-                            && item.Kind != ExternalWorkKinds.DashboardPhoto
-                            && !EfAutomaticRequestStore.WorkKinds.Contains(item.Kind)))),
-                cancellationToken);
-        return new(isCustodyConfirmed, hasBlockingExternalWork);
-    }
-
-
     private static async Task<CaseEditLeaseOperationEntity?> FindLeaseOperationAsync(
         PegasusDbContext context,
         Guid caseId,
@@ -3444,7 +3348,6 @@ public sealed partial class EfCaseWorkflowStore(
         entity.ReplacementCaseId,
         entity.Version)
     {
-        Archive = MapArchive(entity),
         SignOffEngineerId = entity.SignOffEngineerId,
         CaseType = CaseTypeCodes.Parse(entity.Case.Type),
         AuditWorkflow = PrincipalAuditWorkflowPolicy.Parse(entity.Case.AuditWorkflow),
@@ -3467,30 +3370,6 @@ public sealed partial class EfCaseWorkflowStore(
             approval.ApprovedByRolesJson),
         approval.ApprovedAtUtc);
 
-    private static CaseArchive? MapArchive(CaseWorkflowEntity entity)
-    {
-        if (entity.ArchivedAtUtc is not { } archivedAtUtc)
-        {
-            return null;
-        }
-        if (entity.ArchivedByKind is null
-            || entity.ArchivedBySubjectId is null
-            || entity.ArchivedByRolesJson is null
-            || entity.ArchiveReason is null)
-        {
-            throw new InvalidDataException(
-                "The archived case is missing its attributable archive metadata.");
-        }
-
-        return new(
-            archivedAtUtc,
-            Actor(
-                entity.ArchivedByKind,
-                entity.ArchivedBySubjectId,
-                entity.ArchivedByRolesJson),
-            entity.ArchiveReason);
-    }
-
     private static CaseWorkflowHistoryValue HistoryValue(
         CaseWorkflowEntity entity) => new(
             entity.State,
@@ -3502,9 +3381,6 @@ public sealed partial class EfCaseWorkflowStore(
             entity.ClosureOutcome,
             entity.HasOpenQuery,
             entity.IsUrgent,
-            entity.ArchivedAtUtc,
-            entity.ArchivedBySubjectId,
-            entity.ArchiveReason,
             entity.Version,
             entity.GarageAuthorisedAtUtc);
 
@@ -3591,7 +3467,7 @@ public sealed partial class EfCaseWorkflowStore(
     }
 
     /// <summary>
-    /// The staff member or the Automation Actor who approved, archived or linked:
+    /// The staff member or the Automation Actor who approved or linked:
     /// both perform casework, so a row either recorded reads back.
     /// </summary>
     private static ActionActor Actor(string kind, string subjectId, string rolesJson)
@@ -3617,9 +3493,6 @@ public sealed partial class EfCaseWorkflowStore(
         string? ClosureOutcome,
         bool HasOpenQuery,
         bool IsUrgent,
-        DateTimeOffset? ArchivedAtUtc,
-        string? ArchivedBySubjectId,
-        string? ArchiveReason,
         long Version,
         // Left out of every Case's history that never authorised a garage.
         [property: System.Text.Json.Serialization.JsonIgnore(

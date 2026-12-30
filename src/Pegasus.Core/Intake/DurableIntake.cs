@@ -223,7 +223,7 @@ public interface IQueuedIntakeStatusQueries
 /// <summary>
 /// Recent manual uploads declared for one Case (<see cref="IntakeStagedReceipt.DeclaredCaseId"/>):
 /// how many files are still processing, how many completed without reaching
-/// the Case (e.g. archived before filing), and how many failed terminally.
+/// the Case, and how many failed terminally.
 /// </summary>
 public sealed record DeclaredCaseUploadStatus(
     int PendingCount,
@@ -1676,7 +1676,7 @@ public sealed class ProcessQueuedIntake(
     /// upload (Add evidence on a Case page) as their association, in
     /// their name, so the evidence files onto that Case like any staff link.
     /// Only a receipt with no association of its own is linked; a later staff
-    /// decision, a missing Case or an archived one leaves the receipt
+    /// decision or a missing Case leaves the receipt
     /// unlinked, and the ordinary path then holds it and registers it
     /// Unidentified for staff to place by hand. Returns whether the receipt's
     /// association changed.

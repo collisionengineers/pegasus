@@ -176,17 +176,14 @@ public sealed class LinkAndFileReadyMediaTests
     }
 
     [Theory]
-    [InlineData(CaseLifecycleState.Held, false)]
-    [InlineData(CaseLifecycleState.PrincipalCancelled, false)]
-    [InlineData(CaseLifecycleState.Review, true)]
-    public async Task WhenTheCaseBecomesHeldClosedOrArchivedBetweenWritesTheEarlierFilingStandsAndLaterFilesAreNotTried(
-        CaseLifecycleState stateAfterFirstWrite,
-        bool archivedAfterFirstWrite)
+    [InlineData(CaseLifecycleState.Held)]
+    [InlineData(CaseLifecycleState.PrincipalCancelled)]
+    public async Task WhenTheCaseBecomesHeldOrClosedBetweenWritesTheEarlierFilingStandsAndLaterFilesAreNotTried(
+        CaseLifecycleState stateAfterFirstWrite)
     {
         var h = new Harness(
             versionAfterFirstWrite: 8,
-            stateAfterFirstWrite: stateAfterFirstWrite,
-            archivedAfterFirstWrite: archivedAfterFirstWrite);
+            stateAfterFirstWrite: stateAfterFirstWrite);
         h.Hold(Pdf, "application/pdf", "blob-pdf");
         h.Hold(Photo, "image/jpeg", "blob-photo");
 
@@ -325,10 +322,9 @@ public sealed class LinkAndFileReadyMediaTests
         public Harness(
             long versionAfterFirstWrite,
             Exception? claimRefusal = null,
-            CaseLifecycleState stateAfterFirstWrite = CaseLifecycleState.Review,
-            bool archivedAfterFirstWrite = false)
+            CaseLifecycleState stateAfterFirstWrite = CaseLifecycleState.Review)
         {
-            Workflows = new FakeWorkflows(versionAfterFirstWrite, stateAfterFirstWrite, archivedAfterFirstWrite);
+            Workflows = new FakeWorkflows(versionAfterFirstWrite, stateAfterFirstWrite);
             Leases = new ScriptedCaseLeases { ClaimRefusal = claimRefusal };
             var time = new FixedTime(At);
             UseCase = new LinkWhatsAppMessagesAndFileReadyMedia(
@@ -438,8 +434,7 @@ public sealed class LinkAndFileReadyMediaTests
     /// <summary>The Case's workflow as read between writes: each read gives the version after the write before it.</summary>
     private sealed class FakeWorkflows(
         long versionAfterFirstWrite,
-        CaseLifecycleState stateAfterFirstWrite = CaseLifecycleState.Review,
-        bool archivedAfterFirstWrite = false) : ICaseWorkflowQueries
+        CaseLifecycleState stateAfterFirstWrite = CaseLifecycleState.Review) : ICaseWorkflowQueries
     {
         public int Reads { get; private set; }
 
@@ -447,7 +442,7 @@ public sealed class LinkAndFileReadyMediaTests
         {
             Reads++;
             return Task.FromResult<CaseWorkflowRecord?>(
-                CaseQueryRulesTests.Workflow(stateAfterFirstWrite, false, archivedAfterFirstWrite) with
+                CaseQueryRulesTests.Workflow(stateAfterFirstWrite, false) with
                 {
                     CaseId = caseId,
                     Version = versionAfterFirstWrite + Reads - 1

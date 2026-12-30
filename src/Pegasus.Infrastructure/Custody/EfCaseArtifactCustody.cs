@@ -453,7 +453,7 @@ internal sealed partial class EfCaseArtifactCustody(
             }
         }
 
-        // An automatic promotion's target (its association, the archive and
+        // An automatic promotion's target (its association and
         // the Case's state) was checked before the version
         // was recorded and is checked again inside the confirmation below; a
         // target that stops accepting the filing in between leaves the

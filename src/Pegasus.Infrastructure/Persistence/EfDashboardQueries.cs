@@ -166,7 +166,6 @@ internal sealed class EfDashboardQueries(IDbContextFactory<PegasusDbContext> con
                                 AND [auditWork].[Kind] = @auditWork AND [auditWork].[UndoneAtUtc] IS NULL
                         ), [workflow].[CaseId])
                 )
-                AND [workflow].[ArchivedAtUtc] IS NULL
                 AND NOT EXISTS (
                     SELECT 1
                     FROM [CaseWorkflowEvents] AS [staffEvent]
@@ -321,7 +320,6 @@ internal sealed class EfDashboardQueries(IDbContextFactory<PegasusDbContext> con
             from query in context.CaseQueries.AsNoTracking()
             where query.ClosedAtUtc == null
             join workflow in context.CaseWorkflows.AsNoTracking() on query.CaseId equals workflow.CaseId
-            where workflow.ArchivedAtUtc == null
             join caseEntity in context.Cases.AsNoTracking() on query.CaseId equals caseEntity.Id
             join receiptCandidate in context.Set<IntakeReceiptEntity>().AsNoTracking()
                 on caseEntity.OriginIntakeReceiptId equals receiptCandidate.Id into receipts

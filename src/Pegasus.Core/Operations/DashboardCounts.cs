@@ -106,7 +106,7 @@ public interface IDashboardQueries
     Task<int> GetAwaitingInstructionCountAsync(CancellationToken cancellationToken);
 
     /// <summary>
-    /// Pre-report, unarchived Cases with a merged Image-initiated Case and no
+    /// Pre-report Cases with a merged Image-initiated Case and no
     /// version-advancing staff change since that merge, one row per Case (its
     /// latest merge).
     /// </summary>
@@ -117,7 +117,7 @@ public interface IDashboardQueries
     Task<IReadOnlyList<OpenCaseTask>> ListOpenCaseTasksAsync(CancellationToken cancellationToken);
 
     /// <summary>
-    /// Every open query on a non-archived Case, one row per query. Office lists
+    /// Every open query, one row per query. Office lists
     /// the unassigned ones and Mine the viewer's; the policy makes that cut.
     /// </summary>
     Task<IReadOnlyList<OpenQueryAttentionRow>> ListOpenQueriesForAttentionAsync(CancellationToken cancellationToken);

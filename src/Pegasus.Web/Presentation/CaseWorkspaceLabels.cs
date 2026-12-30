@@ -61,7 +61,6 @@ public static class CaseWorkspaceLabels
         /// <summary>The words the hidden tab's title alternates with.</summary>
         public static string TitleFlash(string name) => $"{name} asks to edit";
         public const string Editing = "Editing";
-        public const string Archived = "Archived";
         /// <summary>The aside's Views card and its two rows, present once the Case has its Audit (v29 option 4).</summary>
         public const string Views = "Views";
         public const string InspectionView = "Inspection";
@@ -132,7 +131,6 @@ public static class CaseWorkspaceLabels
                 _ => throw new ArgumentOutOfRangeException(nameof(destination), destination, null)
             });
 
-        public const string ArchiveCase = "Archive case";
         public const string OriginalCase = "Original case";
         public const string ReplacementCase = "Replacement case";
         public const string OutstandingRequirements = "Outstanding requirements";

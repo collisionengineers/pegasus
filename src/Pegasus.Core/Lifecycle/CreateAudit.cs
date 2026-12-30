@@ -64,7 +64,6 @@ public enum AuditRefusal
     NotInspectionAndAudit,
     GarageAudit,
     CreatedInError,
-    Archived,
     AuditAlreadyExists,
     Held,
     Closed,
@@ -157,8 +156,8 @@ public static class AuditPolicy
 
     /// <summary>Anyone who may act on the Case can undo its unsent Audit outside a hold.</summary>
     public static bool CanUndo(
-        CaseLifecycleState state, bool archived, bool hasAudit, bool sentOrSending) =>
-        hasAudit && !sentOrSending && !archived
+        CaseLifecycleState state, bool hasAudit, bool sentOrSending) =>
+        hasAudit && !sentOrSending
         && state is not (CaseLifecycleState.Held or CaseLifecycleState.ReportSent)
         && !CaseLifecycleRules.IsTerminal(state);
 
@@ -174,7 +173,7 @@ public static class AuditPolicy
     /// <summary>
     /// Why the Case cannot have its Audit created, or null when it can: an
     /// Inspection + Audit Case or a standalone Audit Case on the Original
-    /// engineer report workflow, not Created in error or archived, with no
+    /// engineer report workflow, not Created in error, with no
     /// Audit work yet, in work (never Held, never under a closed disposition)
     /// and with an assigned Engineer, and not withheld by the audit limit
     /// (<paramref name="limit"/>, which applies to
@@ -188,7 +187,6 @@ public static class AuditPolicy
         return Refusal(
             caseType,
             workflow.State,
-            workflow.Archive is not null,
             works?.HasAudit == true,
             workflow.AssignedEngineerId is not null,
             limit,
@@ -202,7 +200,6 @@ public static class AuditPolicy
     public static AuditRefusal? Refusal(
         CaseType caseType,
         CaseLifecycleState state,
-        bool archived,
         bool hasAudit,
         bool hasAssignedEngineer,
         CaseAuditLimit? limit = null,
@@ -221,11 +218,6 @@ public static class AuditPolicy
         if (state == CaseLifecycleState.CreatedInError)
         {
             return AuditRefusal.CreatedInError;
-        }
-
-        if (archived)
-        {
-            return AuditRefusal.Archived;
         }
 
         if (hasAudit)
@@ -275,7 +267,6 @@ public static class AuditPolicy
         return TakesAuditStep(
             frame.Summary.CaseType,
             frame.Workflow.State,
-            frame.Workflow.Archive is not null,
             frame.Works?.HasAudit == true,
             frame.Workflow.AssignedEngineerId is not null,
             frame.Workflow.AuditWorkflow,
@@ -288,7 +279,6 @@ public static class AuditPolicy
     public static bool TakesAuditStep(
         CaseType caseType,
         CaseLifecycleState state,
-        bool archived,
         bool hasAudit,
         bool hasAssignedEngineer,
         AuditWorkflowKind auditWorkflow,
@@ -302,7 +292,7 @@ public static class AuditPolicy
             return false;
         }
 
-        if (Refusal(caseType, state, archived, hasAudit, hasAssignedEngineer, limit, auditWorkflow) is not null)
+        if (Refusal(caseType, state, hasAudit, hasAssignedEngineer, limit, auditWorkflow) is not null)
         {
             return false;
         }
@@ -321,7 +311,6 @@ public static class AuditPolicy
         AuditRefusal.NotInspectionAndAudit => "Only an Inspection + Audit or Audit case can have an audit created from it.",
         AuditRefusal.GarageAudit => "A garage audit cannot have an audit created from it.",
         AuditRefusal.CreatedInError => "A case recorded as created in error cannot have an audit created from it.",
-        AuditRefusal.Archived => "An archived case cannot have an audit created from it.",
         AuditRefusal.AuditAlreadyExists => "This case already has its audit.",
         AuditRefusal.Held => "A held case cannot have an audit created from it.",
         AuditRefusal.Closed => "A closed case cannot have an audit created from it.",

@@ -84,7 +84,7 @@ public sealed class DetailsModel(
 
     public DateTimeOffset Now { get; private set; }
 
-    public bool IsLive => PhotoCaptureAccess.IsLive(Capture, Now, Row.CaseArchived);
+    public bool IsLive => PhotoCaptureAccess.IsLive(Capture, Now);
 
     public bool IsCaseLink => Capture.Origin == PhotoCaptureOrigin.CaseLink;
 
@@ -145,7 +145,6 @@ public sealed class DetailsModel(
 
     public bool OffersLogCall => Offers.LogCall;
 
-    /// <summary>A link whose Case is archived is dead and is not extended.</summary>
     public bool OffersExtend => Offers.Extend;
 
     public bool OffersCancel => Offers.Cancel;
@@ -354,7 +353,7 @@ public sealed class DetailsModel(
             }
         }
 
-        if (state == PhotoCaptureState.Expired && !row.CaseArchived)
+        if (state == PhotoCaptureState.Expired)
         {
             lines.Add(new(Labels.State(PhotoCaptureState.Expired), capture.ExpiresAtUtc));
         }

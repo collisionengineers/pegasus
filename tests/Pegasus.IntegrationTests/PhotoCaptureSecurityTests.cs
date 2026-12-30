@@ -66,23 +66,20 @@ public sealed class PhotoCaptureSecurityTests
     }
 
     /// <summary>
-    /// Unknown, expired, revoked, paused and a Case archived are never told
-    /// apart: a cancelled capture, a revoked token on a live
-    /// capture, an expired capture, a live capture whose Case is archived and
-    /// a paused standing link each answer the unknown token's bytes.
+    /// Unknown, expired, revoked and paused are never told apart: a cancelled
+    /// capture, a revoked token on a live capture, an expired capture and a
+    /// paused standing link each answer the unknown token's bytes.
     /// </summary>
     [Fact]
-    public async Task UnknownExpiredRevokedPausedAndArchivedLinksAnswerTheSameBytes()
+    public async Task UnknownExpiredRevokedAndPausedLinksAnswerTheSameBytes()
     {
         var expired = PhotoLinkToken.Create();
         var cancelled = PhotoLinkToken.Create();
         var revokedToken = PhotoLinkToken.Create();
-        var archived = PhotoLinkToken.Create();
         var captures = new ListedCaptures();
         captures.Add(expired, Capture(expiresAtUtc: Now.AddDays(-1), revokedAtUtc: null), tokenRevoked: false);
         captures.Add(cancelled, Capture(expiresAtUtc: Now.AddDays(6), revokedAtUtc: Now.AddHours(-1)), tokenRevoked: false);
         captures.Add(revokedToken, Capture(expiresAtUtc: Now.AddDays(6), revokedAtUtc: null), tokenRevoked: true);
-        captures.Add(archived, Capture(expiresAtUtc: Now.AddDays(6), revokedAtUtc: null), tokenRevoked: false, caseArchived: true);
         var pausedSlug = PhotoLinkToken.CreateSlug();
         using var baseFactory = IntakeWebApplicationFactory.WithoutDatabase();
         using var factory = WithListedLinks(baseFactory, captures, new ListedStandingLinks(PausedLink(pausedSlug)));
@@ -93,7 +90,6 @@ public sealed class PhotoCaptureSecurityTests
         Assert.Equal(unknown, await UnavailableBytesAsync(client, $"/c/{expired.Value}"));
         Assert.Equal(unknown, await UnavailableBytesAsync(client, $"/c/{cancelled.Value}"));
         Assert.Equal(unknown, await UnavailableBytesAsync(client, $"/c/{revokedToken.Value}"));
-        Assert.Equal(unknown, await UnavailableBytesAsync(client, $"/c/{archived.Value}"));
         Assert.Equal(unknown, await UnavailableBytesAsync(client, $"/s/{pausedSlug}"));
         Assert.Empty(baseFactory.DatabaseOpenAttempts);
     }
@@ -357,22 +353,21 @@ public sealed class PhotoCaptureSecurityTests
     /// <summary>The captures a test lists by their token; a token it did not list names nothing.</summary>
     private sealed class ListedCaptures : IPhotoCaptureStore
     {
-        private readonly ConcurrentDictionary<string, (CaptureRecord Capture, bool TokenRevoked, bool CaseArchived, PhotoLinkTokenPurpose Purpose)> byDigest =
+        private readonly ConcurrentDictionary<string, (CaptureRecord Capture, bool TokenRevoked, PhotoLinkTokenPurpose Purpose)> byDigest =
             new(StringComparer.Ordinal);
 
         public void Add(
             CaptureLinkSecret token,
             CaptureRecord capture,
             bool tokenRevoked,
-            bool caseArchived = false,
             PhotoLinkTokenPurpose purpose = PhotoLinkTokenPurpose.Email) =>
-            byDigest[PhotoLinkToken.Digest(token)] = (capture, tokenRevoked, caseArchived, purpose);
+            byDigest[PhotoLinkToken.Digest(token)] = (capture, tokenRevoked, purpose);
 
-        public Task<(CaptureRecord Capture, bool TokenRevoked, bool CaseArchived, PhotoLinkTokenPurpose Purpose)?> FindByTokenDigestAsync(
+        public Task<(CaptureRecord Capture, bool TokenRevoked, PhotoLinkTokenPurpose Purpose)?> FindByTokenDigestAsync(
             string tokenDigest,
             CancellationToken cancellationToken)
         {
-            (CaptureRecord Capture, bool TokenRevoked, bool CaseArchived, PhotoLinkTokenPurpose Purpose)? found = byDigest.TryGetValue(tokenDigest, out var listed)
+            (CaptureRecord Capture, bool TokenRevoked, PhotoLinkTokenPurpose Purpose)? found = byDigest.TryGetValue(tokenDigest, out var listed)
                 ? listed
                 : null;
             return Task.FromResult(found);
@@ -524,7 +519,6 @@ public sealed class PhotoCaptureSecurityTests
             Guid captureId,
             int batch,
             Guid caseId,
-            bool bellOwed,
             DateTimeOffset nowUtc,
             CancellationToken cancellationToken) => throw Outside();
 

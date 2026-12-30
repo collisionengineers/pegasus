@@ -162,7 +162,7 @@ internal sealed class PhotoLinkPreviewMcpTools(
                     var id = AutomationMcpErrors.RequireId(askedCase, "case identifier");
                     var facts = await caseReader.GetAsync(id, cancellationToken)
                         ?? throw new McpException("The case was not found.");
-                    if (facts.IsArchived || facts.IsClosed)
+                    if (facts.IsClosed)
                     {
                         throw new McpException(IssuePhotoLink.CaseCannotTakeALink);
                     }

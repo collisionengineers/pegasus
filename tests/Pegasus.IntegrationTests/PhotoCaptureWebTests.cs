@@ -254,7 +254,7 @@ public sealed partial class PhotoCaptureWebTests
     }
 
     /// <summary>
-    /// The sender's decision files on any Case that is not archived:
+    /// The sender's decision files on a Case in any state:
     /// on a Case whose report has been sent, a Case link's photo is filed as
     /// one of its images and the receipt's filing completes, not left a link.
     /// </summary>
@@ -490,51 +490,6 @@ public sealed partial class PhotoCaptureWebTests
         Assert.DoesNotContain("/Resend", expiredRow, StringComparison.Ordinal);
         Assert.DoesNotContain("handler=Remind", list, StringComparison.Ordinal);
         Assert.DoesNotContain(">Remind<", list, StringComparison.Ordinal);
-    }
-
-    /// <summary>
-    /// Once its Case is archived a link is dead: its page is the
-    /// unknown token's, an upload is refused as unavailable, the photos it
-    /// already filed stay on the Case, Links we sent reads it Expired with no
-    /// Resend, and it is neither sent again nor extended.
-    /// </summary>
-    [Fact]
-    public async Task ALinkWhoseCaseIsArchivedIsDead()
-    {
-        using var factory = new IntakeWebApplicationFactory();
-        using var client = IntakeWebDriver.CreateClient(factory);
-        var caseId = await AssociatedMailEvidenceIntegrationTests.SeedCaseAsync(factory);
-        var link = await IssueLinkAsync(factory, caseId);
-        var filed = await SendAndDrainAsync(factory, client, link, FirstOverview, seed: 1);
-        await ArchiveCaseAsync(factory, caseId);
-
-        var unknown = await NotFoundBytesAsync(client, $"/c/{PhotoLinkToken.Create().Value}");
-        Assert.Equal(unknown, await NotFoundBytesAsync(client, $"/c/{link.Token.Value}"));
-        using (var sent = await PutItemAsync(client, link.Token, Guid.NewGuid(), FirstScene, MultiFormatFixture.Photograph(2)))
-        {
-            Assert.Equal(HttpStatusCode.NotFound, sent.StatusCode);
-            Assert.Equal(PhotoCaptureRefusals.Unavailable, (await JsonAsync(sent)).GetProperty("code").GetString());
-        }
-
-        Assert.Single(await CaseImagesAsync(factory, caseId), image => image.FileName == filed.FileName);
-        var row = ListRow(
-            await IntakeWebDriver.GetHtmlAsync(client, "/PhotoCapture?scope=all"),
-            link.Capture.Id);
-        Assert.Contains(
-            $">{OperatorLabels.PhotoCapture.State(PhotoCaptureState.Expired)}</span>",
-            row,
-            StringComparison.Ordinal);
-        Assert.DoesNotContain("/Resend", row, StringComparison.Ordinal);
-        Assert.DoesNotContain("handler=Resend", row, StringComparison.Ordinal);
-
-        await using var scope = factory.Services.CreateAsyncScope();
-        var actions = scope.ServiceProvider.GetRequiredService<PhotoLinkActions>();
-        var resend = await Assert.ThrowsAsync<PhotoCaptureRefusalException>(() => actions.ResendAsync(
-            Issuer, link.Capture.Id, PhotoLinkTokenPurpose.Copy, NewOperationKey(), CancellationToken.None));
-        Assert.Equal(PhotoCaptureRefusals.CaseUnavailable, resend.Code);
-        var extend = await Assert.ThrowsAsync<PhotoCaptureRefusalException>(() => actions.ExtendAsync(
-            Issuer, link.Capture.Id, CaptureLimits.DefaultLifetimeDays, NewOperationKey(), CancellationToken.None));
-        Assert.Equal(PhotoCaptureRefusals.CaseUnavailable, extend.Code);
     }
 
     /// <summary>
@@ -1538,33 +1493,6 @@ public sealed partial class PhotoCaptureWebTests
     }
 
     /// <summary>
-    /// A link whose Case is archived closes its batch with nothing written to
-    /// the Case: no images completed, no note, no bell.
-    /// </summary>
-    [Fact]
-    public async Task AnArchivedCasesBatchClosesWithNothingWritten()
-    {
-        using var factory = new IntakeWebApplicationFactory();
-        using var client = IntakeWebDriver.CreateClient(factory);
-        var caseId = await AssociatedMailEvidenceIntegrationTests.SeedCaseAsync(factory);
-        await StandingCaptureDriver.AssignEngineerAsync(factory, caseId);
-        var link = await IssueLinkAsync(factory, caseId);
-        await SendAndDrainAsync(factory, client, link, FirstOverview, seed: 1);
-        await StandingCaptureDriver.CompleteAsync(client, link.Token.Value, "Please call before 5pm.");
-        await ArchiveCaseAsync(factory, caseId);
-
-        await StandingCaptureDriver.SettleAsync(factory);
-
-        var capture = await StandingCaptureDriver.CaptureAsync(factory, link.Capture.Id);
-        Assert.Equal(1, capture.SettledBatches);
-        Assert.False(capture.ImagesCompletedAtUtc.HasValue, "An archived Case's images were completed.");
-        Assert.False(await StandingCaptureDriver.ImagesCompleteAsync(factory, caseId));
-        Assert.Empty(await StandingCaptureDriver.CaseEventReasonsAsync(factory, caseId, EfPhotoCaptureCaseWriter.ImagesCompletedEventType));
-        Assert.Empty(await StandingCaptureDriver.CaseEventReasonsAsync(factory, caseId, AddCaseNoteEventType));
-        Assert.Equal(0, await StandingCaptureDriver.PhotosReceivedCountAsync(factory, caseId));
-    }
-
-    /// <summary>
     /// The close records the batch with its Case and its bell owed, and the
     /// same run rings the bell and clears it: one notification for the
     /// Engineer, nothing owed. A bell still owed, as a Worker that stopped
@@ -1858,22 +1786,6 @@ public sealed partial class PhotoCaptureWebTests
         using var response = await client.GetAsync(path);
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         return await response.Content.ReadAsByteArrayAsync();
-    }
-
-    /// <summary>
-    /// Archives the Case, as <c>AssociatedMailEvidenceIntegrationTests</c>
-    /// archives one: the workflow's archive time and who archived it.
-    /// </summary>
-    private static async Task ArchiveCaseAsync(IntakeWebApplicationFactory factory, Guid caseId)
-    {
-        await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
-        var workflow = await db.CaseWorkflows.SingleAsync(value => value.CaseId == caseId);
-        workflow.ArchivedAtUtc = DateTimeOffset.UtcNow;
-        workflow.ArchivedByKind = nameof(ActorKind.Staff);
-        workflow.ArchivedBySubjectId = Guid.NewGuid().ToString();
-        workflow.ArchivedByRolesJson = "[\"Administrator\"]";
-        workflow.ArchiveReason = "Archived while a photo link was live.";
-        await db.SaveChangesAsync();
     }
 
     /// <summary>The Case's confirmed registration, as its record carries one.</summary>

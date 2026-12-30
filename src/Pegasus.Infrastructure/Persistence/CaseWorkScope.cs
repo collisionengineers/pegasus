@@ -7,7 +7,7 @@ namespace Pegasus.Infrastructure.Persistence;
 /// Resolves which work of a Case a read or write addresses, inside the
 /// caller's own context and transaction. The current work is the Audit work
 /// while it stands, else the primary work (whose id is the Case id). Writers
-/// resolve it after their version, lease, archive and lock guards. Create
+/// resolve it after their version, lease and lock guards. Create
 /// and Undo take the same workflow lock and bump the version, so a write
 /// against the old current work is refused as stale.
 /// </summary>

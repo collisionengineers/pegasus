@@ -310,7 +310,6 @@ public sealed class AssociatedMailEvidenceIntegrationTests
 
     [Theory]
     [InlineData("unlink")]
-    [InlineData("archive")]
     [InlineData("report-sent-state")]
     [InlineData("report-sent")]
     public async Task DelayedCustodyRechecksAssociationAndCaseEligibility(string change)
@@ -328,13 +327,6 @@ public sealed class AssociatedMailEvidenceIntegrationTests
             {
                 case "unlink":
                     (await db.IntakeManualAssociations.SingleAsync(value => value.IntakeReceiptId == receiptId)).IsActive = false;
-                    break;
-                case "archive":
-                    workflow.ArchivedAtUtc = DateTimeOffset.UtcNow;
-                    workflow.ArchivedByKind = nameof(ActorKind.Staff);
-                    workflow.ArchivedBySubjectId = Guid.NewGuid().ToString();
-                    workflow.ArchivedByRolesJson = "[\"Administrator\"]";
-                    workflow.ArchiveReason = "Archived during pending custody.";
                     break;
                 case "report-sent-state":
                     workflow.State = nameof(CaseLifecycleState.ReportSent);

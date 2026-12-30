@@ -626,7 +626,6 @@ public sealed class EfStaffAccountAdministration(
             .ToArray();
         return await context.CaseWorkflows.AsNoTracking().AnyAsync(
             item => (item.AssignedEngineerId == staffId || item.SignOffEngineerId == staffId)
-                && item.ArchivedAtUtc == null
                 && !closedStates.Contains(item.State),
             cancellationToken);
     }

@@ -33,7 +33,7 @@ internal sealed class EfAutomaticRequestStore(
 
     /// <summary>
     /// Every automatic request's external work kind: the Web host's own work,
-    /// which the Worker never dispatches and which never holds up an archive.
+    /// which the Worker never dispatches.
     /// </summary>
     internal static readonly string[] WorkKinds =
         [.. Enum.GetValues<AutomaticRequestKind>().Select(WorkKind)];
@@ -714,6 +714,5 @@ internal sealed class EfAutomaticRequestStore(
         AssessmentPolicy.IsWritableState(Enum.Parse<CaseLifecycleState>(workflow.State));
 
     private static bool IsOpen(CaseWorkflowEntity workflow) =>
-        workflow.ArchivedAtUtc is null
-        && !CaseLifecycleRules.IsTerminal(Enum.Parse<CaseLifecycleState>(workflow.State));
+        !CaseLifecycleRules.IsTerminal(Enum.Parse<CaseLifecycleState>(workflow.State));
 }

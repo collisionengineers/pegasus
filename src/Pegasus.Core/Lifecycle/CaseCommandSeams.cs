@@ -82,17 +82,3 @@ public sealed class TransitionCase(
                 request.EditLeaseToken),
             cancellationToken);
 }
-
-public sealed class ArchiveCase(ICaseArchiveStore store) : IArchiveCase
-{
-    private readonly ICaseArchiveStore _store =
-        store ?? throw new ArgumentNullException(nameof(store));
-
-    public async Task<CaseWorkflowRecord> ExecuteAsync(
-        ArchiveCaseRequest request,
-        CancellationToken cancellationToken)
-    {
-        CaseLifecycleRules.ValidateMutation(request);
-        return await _store.ArchiveAsync(request, cancellationToken);
-    }
-}

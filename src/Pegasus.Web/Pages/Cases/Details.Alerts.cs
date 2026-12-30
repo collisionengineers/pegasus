@@ -29,7 +29,7 @@ public sealed partial class DetailsModel
         return viewerStaffId is { } staffId && alert.AcknowledgedBy.Contains(CaseActivityActor.Staff(staffId));
     }
 
-    /// <summary>The active alerts the pop-up shows this person, oldest first; none on a closed or archived Case.</summary>
+    /// <summary>The active alerts the pop-up shows this person, oldest first; none on a closed Case.</summary>
     public IReadOnlyList<CaseAlert> UnacknowledgedAlerts =>
         viewerStaffId is null || Case is null ? [] : [.. Case.Alerts.Where(alert => !HasAcknowledged(alert))];
 

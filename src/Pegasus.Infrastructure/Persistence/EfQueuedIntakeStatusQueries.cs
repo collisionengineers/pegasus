@@ -128,8 +128,7 @@ public sealed class EfQueuedIntakeStatusQueries(
             }
             else if (!row.HasAnyManualAssociation)
             {
-                // Completed work item whose receipt never reached this Case
-                // (e.g. Case archived between POST and worker drain). A
+                // Completed work item whose receipt never reached this Case. A
                 // deliberate staff unlink leaves an inactive manual association
                 // row and is not reported as an unfiled upload.
                 retainedUnlinked++;

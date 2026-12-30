@@ -154,8 +154,7 @@ internal static class CaseGarage
         var estimates = Confirmed(db, DocumentSemanticRole.ExternalEstimate);
         var invoices = Confirmed(db, DocumentSemanticRole.RepairInvoice);
         return await db.CaseWorkflows.AsNoTracking()
-            .Where(workflow => workflow.ArchivedAtUtc == null
-                && (after == null || workflow.CaseId.CompareTo(afterId) > 0)
+            .Where(workflow => (after == null || workflow.CaseId.CompareTo(afterId) > 0)
                 && (workflow.EditLeaseExpiresAtUtc == null || workflow.EditLeaseExpiresAtUtc <= nowUtc)
                 && workflow.Case.Type == audit
                 && workflow.Case.AuditWorkflow == PrincipalAuditWorkflowPolicy.GarageAuthorisationAndInvoiceCode

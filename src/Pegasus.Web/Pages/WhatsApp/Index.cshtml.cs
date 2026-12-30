@@ -1623,7 +1623,7 @@ public sealed class IndexModel(
     }
 
     public bool CanRecordChase(Guid caseId) =>
-        LinkedCaseWorkflows.GetValueOrDefault(caseId) is { Archive: null, State: CaseLifecycleState.NotReady, DueWork.State: CaseDueWorkState.Scheduled };
+        LinkedCaseWorkflows.GetValueOrDefault(caseId) is { State: CaseLifecycleState.NotReady, DueWork.State: CaseDueWorkState.Scheduled };
 
     public bool CanOpenQuery(Guid caseId) =>
         LinkedCaseWorkflows.GetValueOrDefault(caseId) is { } workflow && CaseQueryRules.CanOpen(workflow);

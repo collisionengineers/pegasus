@@ -842,13 +842,11 @@ public sealed class EfCaseQueryStore(
             related.Result.RecordNotes,
             linkedCancellationMessageId,
             related.Result.LinkedTriage,
-            // Once Report sent is recorded the Next action lists the open tasks and
-            // they grey Mark completed and Archive (operator, 6 October 2026). A
-            // closed, unarchived Case offers Archive whether or not a report was
-            // sent, so it reads them too; any other unsent Case reads none.
+            // The Next action lists the open tasks once Report sent is recorded
+            // and on a closed Case; any other unsent Case reads none.
             frame.Workflow.ReportSentEvidence is not null
                 || frame.Works?.Current.DeclaredReportSent is not null
-                || (frame.Workflow.Archive is null && CaseLifecycleRules.IsTerminal(frame.Workflow.State))
+                || CaseLifecycleRules.IsTerminal(frame.Workflow.State)
                 ? await EfCaseTaskStore.ReadOpenAsync(context, caseId, cancellationToken)
                 : [])
         {
@@ -1865,7 +1863,6 @@ public sealed class EfCaseQueryStore(
             EditLeaseHolderKind = workflow == null ? null : workflow.EditLeaseHolderKind,
             EditLeaseExpiresAtUtc = workflow == null ? null : workflow.EditLeaseExpiresAtUtc,
             WorkflowVersion = workflow == null ? null : workflow.Version,
-            Archived = workflow != null && workflow.ArchivedAtUtc != null,
             TriageVersion = triage == null ? null : triage.Version
         };
 
@@ -2044,8 +2041,7 @@ public sealed class EfCaseQueryStore(
             EditLeaseHolder = workflow.EditLeaseHolder,
             EditLeaseHolderKind = workflow.EditLeaseHolderKind,
             EditLeaseExpiresAtUtc = workflow.EditLeaseExpiresAtUtc,
-            WorkflowVersion = workflow.Version,
-            Archived = workflow.ArchivedAtUtc != null
+            WorkflowVersion = workflow.Version
         };
 
     internal static async Task<IReadOnlyList<CaseDocument>> ReadDocumentsAsync(
@@ -2344,7 +2340,6 @@ public sealed class EfCaseQueryStore(
         EditingStaffId = EditingStaffId(item, now),
         TriageState = TriageStateOf(item.CaseType, item.State),
         WorkflowVersion = item.WorkflowVersion,
-        Archived = item.Archived,
         TriageVersion = item.TriageVersion
     };
 
@@ -2373,7 +2368,7 @@ public sealed class EfCaseQueryStore(
 
     private static CaseWorkflowRecord MapWorkflow(CaseWorkflowEntity entity)
     {
-        var workflow = new CaseWorkflowRecord(
+        return new CaseWorkflowRecord(
             entity.CaseId,
             new CaseIdentity(
                 entity.CaseId,
@@ -2431,36 +2426,6 @@ public sealed class EfCaseQueryStore(
             HoldAwaitsRepairInvoice = entity.HoldAwaitsRepairInvoice,
             HasOpenQuery = entity.HasOpenQuery,
             IsUrgent = entity.IsUrgent
-        };
-        if (entity.ArchivedAtUtc is null)
-        {
-            if (entity.ArchivedByKind is not null
-                || entity.ArchivedBySubjectId is not null
-                || entity.ArchivedByRolesJson is not null
-                || entity.ArchiveReason is not null)
-            {
-                throw new InvalidDataException("Case archive metadata is incomplete.");
-            }
-
-            return workflow;
-        }
-        if (entity.ArchivedByKind is null
-            || entity.ArchivedBySubjectId is null
-            || entity.ArchivedByRolesJson is null
-            || entity.ArchiveReason is null)
-        {
-            throw new InvalidDataException("Case archive metadata is incomplete.");
-        }
-
-        return workflow with
-        {
-            Archive = new(
-                entity.ArchivedAtUtc.Value,
-                MapStaffActor(
-                    entity.ArchivedByKind,
-                    entity.ArchivedBySubjectId,
-                    entity.ArchivedByRolesJson),
-                entity.ArchiveReason)
         };
     }
 
@@ -2533,7 +2498,7 @@ public sealed class EfCaseQueryStore(
 
     /// <summary>
     /// A staff member or the Automation Actor: both perform casework,
-    /// so an approval, archive or link either recorded reads back.
+    /// so an approval or link either recorded reads back.
     /// </summary>
     private static ActionActor MapStaffActor(string kind, string subjectId, string rolesJson)
     {
@@ -2593,7 +2558,6 @@ public sealed class EfCaseQueryStore(
         public string? EditLeaseHolderKind { get; init; }
         public DateTimeOffset? EditLeaseExpiresAtUtc { get; init; }
         public long? WorkflowVersion { get; init; }
-        public bool Archived { get; init; }
         public long? TriageVersion { get; init; }
     }
 }

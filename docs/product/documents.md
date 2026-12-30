@@ -303,7 +303,7 @@ External estimate, and a header that cannot be read leaves the type as filed.
 - The change is system work in the Case history, on the line
   "Estimate read: <file>" with the types set in its before and after. It
   waits while a member of staff is editing the Case, and records nothing on a
-  closed or archived Case.
+  closed Case.
 - The same reading fills an empty VIN and offers its mileage to the
   [mileage ladder](vehicle-checks-and-valuations.md#what-fills-the-case-mileage); see
   [estimates](estimates.md).
@@ -851,7 +851,7 @@ whole and verified.
 
 ## Video snapshots
 
-On an open Case that is not a Triage Case (not closed, not archived), staff
+On an open Case that is not a Triage Case (not closed), staff
 viewing a confirmed MP4 or MOV may press "Take snapshot", in or out of Edit
 mode.
 

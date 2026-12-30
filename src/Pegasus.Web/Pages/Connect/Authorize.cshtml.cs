@@ -36,7 +36,7 @@ public sealed class AuthorizeModel : AdministrationPageModel, Pegasus.Web.Presen
     internal static readonly IReadOnlyDictionary<string, string> ScopeDescriptions =
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            [AutomationMcp.CasesScope] = "Search and read Cases; update Case details and notes; hold, release, assign, close, reopen and archive Cases; open and work queries; dismiss Work Centre records; issue, extend and cancel photo links; take and renew edit leases.",
+            [AutomationMcp.CasesScope] = "Search and read Cases; update Case details and notes; hold, release, assign, close and reopen Cases; open and work queries; dismiss Work Centre records; issue, extend and cancel photo links; take and renew edit leases.",
             [AutomationMcp.IntakeScope] = "List the queue and submit sources; create Cases and accept received items; work Unidentified, Triage and Vehicle images records and upload groups, and register images.",
             [AutomationMcp.DocumentsScope] = "Add, download, tag, retype and remove Case documents; generate the report, Repair Spec and images; record report approval; write report wording and prepare report images.",
             [AutomationMcp.AssessmentScope] = "Read and update assessment values, valuations and estimates under an edit lease.",

@@ -656,7 +656,7 @@ public sealed class CaseNotePersistenceTests
     }
 
     [Fact]
-    public async Task UrgencyRequiresCaseworkAndAnOpenUnarchivedCase()
+    public async Task UrgencyRequiresCaseworkAndAnOpenCase()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var caseId = await SeedCaseAsync(database);
@@ -681,15 +681,7 @@ public sealed class CaseNotePersistenceTests
         await using (var read = await database.CreateContextAsync())
         {
             Assert.True((await read.CaseWorkflows.AsNoTracking().SingleAsync(item => item.CaseId == caseId)).IsUrgent);
-            await read.CaseWorkflows.Where(item => item.CaseId == caseId).ExecuteUpdateAsync(update => update
-                .SetProperty(item => item.ArchivedAtUtc, FixedUtcNow)
-                .SetProperty(item => item.ArchivedByKind, nameof(ActorKind.Staff))
-                .SetProperty(item => item.ArchivedBySubjectId, actor.SubjectId)
-                .SetProperty(item => item.ArchivedByRolesJson, "[]")
-                .SetProperty(item => item.ArchiveReason, "Archived for the fixture"));
         }
-        await Assert.ThrowsAsync<CaseArchivedException>(() => set.ExecuteAsync(
-            new(caseId, actor, "archive-clear", false, 2), CancellationToken.None));
     }
 
     private static async Task<(IReadOnlyList<CaseAlert> Alerts, IReadOnlyList<CasePinnedNote> PinnedNotes)>

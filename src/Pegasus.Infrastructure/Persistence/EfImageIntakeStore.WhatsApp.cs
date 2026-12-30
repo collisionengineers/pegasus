@@ -107,12 +107,12 @@ public sealed partial class EfImageIntakeStore
             return [];
         }
 
-        // Do not let an archive or an edit make an ambiguous choice unique:
+        // Do not let an edit make an ambiguous choice unique:
         // the Cases were judged above, before this.
         var caseIds = candidates.Select(row => row.CaseId).Distinct().ToArray();
         var held = (await db.CaseWorkflows.AsNoTracking()
             .Where(row => EF.Parameter(caseIds).Contains(row.CaseId)
-                && (row.ArchivedAtUtc != null || row.EditLeaseExpiresAtUtc > now))
+                && row.EditLeaseExpiresAtUtc > now)
             .Select(row => row.CaseId).ToArrayAsync(cancellationToken)).ToHashSet();
 
         // A receipt still settling, or one already decided, holds the record.
@@ -171,7 +171,6 @@ public sealed partial class EfImageIntakeStore
             await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, burst.CaseId, token);
             var authority = await CaseMutationGuard.LoadAsync(context, burst.CaseId, token)
                 ?? throw new IntakeVersionConflictException();
-            authority.RequireMutable(anyLifecycleState: true);
             if (authority.SystemWorkYields((timeProvider ?? TimeProvider.System).GetUtcNow()))
             {
                 throw new IntakeAssociationConflictException("The Case is being edited; image merge yields.");

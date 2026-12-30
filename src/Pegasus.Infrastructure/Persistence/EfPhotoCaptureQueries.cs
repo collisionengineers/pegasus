@@ -19,10 +19,9 @@ namespace Pegasus.Infrastructure.Persistence;
 /// and not a row; issue #2020 measured the lists at scale before this and keeps
 /// measuring them (<c>PhotoCaptureListScaleTests</c>). The statement count is
 /// fixed whatever the row count: the captures, their item facts, their contacts,
-/// which quick Case links were handed on, their Vehicle images records, the
-/// issuers' names (kept in <see cref="StaffAccountReads"/>) and which of their
-/// Cases are archived. The rows shown then read their From and their preview
-/// photographs (<see cref="ShownAsync"/>).
+/// which quick Case links were handed on, their Vehicle images records and the
+/// issuers' names (kept in <see cref="StaffAccountReads"/>). The rows shown then
+/// read their From and their preview photographs (<see cref="ShownAsync"/>).
 /// </summary>
 public sealed class EfPhotoCaptureQueries(
     IDbContextFactory<PegasusDbContext> contextFactory,
@@ -174,7 +173,7 @@ public sealed class EfPhotoCaptureQueries(
             scope,
             row.State,
             PhotoCaptureStatus.DueReminder(row.Row, now),
-            PhotoCaptureAccess.IsLive(row.Row.Capture, now, row.Row.CaseArchived));
+            PhotoCaptureAccess.IsLive(row.Row.Capture, now));
 
     public async Task<PhotoCaptureListRow?> GetRowAsync(Guid captureId, CancellationToken cancellationToken)
     {
@@ -418,20 +417,6 @@ public sealed class EfPhotoCaptureQueries(
             ? new Dictionary<Guid, string>()
             : await staffAccounts.GetNamesAsync(issuerIds, cancellationToken);
 
-        // A capture whose Case is archived reads Expired and is due nothing.
-        var caseIds = captures
-            .Where(capture => capture.CaseId is not null)
-            .Select(capture => capture.CaseId!.Value)
-            .Distinct()
-            .ToArray();
-        var archivedCases = caseIds.Length == 0
-            ? []
-            : (await context.CaseWorkflows.AsNoTracking()
-                    .Where(workflow => workflow.ArchivedAtUtc != null && EF.Parameter(caseIds).Contains(workflow.CaseId))
-                    .Select(workflow => workflow.CaseId)
-                    .ToListAsync(cancellationToken))
-                .ToHashSet();
-
         var now = timeProvider.GetUtcNow();
         var rows = new List<EvaluatedRow>(mapped.Length);
         foreach (var capture in mapped)
@@ -444,9 +429,8 @@ public sealed class EfPhotoCaptureQueries(
                 capture,
                 facts.Presence,
                 PhotoCaptureRequiredItems.VinRequired(capture, contact?.IsRepairer ?? false, handedOn.Contains(capture.Id)));
-            var caseArchived = capture.CaseId is { } caseId && archivedCases.Contains(caseId);
             var photographs = facts.Photographs;
-            var state = PhotoCaptureStatus.Evaluate(capture, missing, photographs, now, caseArchived);
+            var state = PhotoCaptureStatus.Evaluate(capture, missing, photographs, now);
             (Guid Id, string Reference)? record = capture.SubmissionGroupId is { } groupId
                 && records.TryGetValue(groupId, out var groupRecord)
                     ? groupRecord
@@ -459,7 +443,6 @@ public sealed class EfPhotoCaptureQueries(
                     record?.Id,
                     missing.Select(item => item.Label).ToArray(),
                     capture.IssuedByStaffId is { } issuer && issuers.TryGetValue(issuer, out var name) ? name : null,
-                    caseArchived,
                     photographs,
                     SentOnToCustomer: handedOn.Contains(capture.Id)),
                 state));

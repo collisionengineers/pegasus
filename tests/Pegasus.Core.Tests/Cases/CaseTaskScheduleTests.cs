@@ -45,20 +45,6 @@ public sealed class CaseTaskScheduleTests
     }
 
     [Fact]
-    public void AnArchivedCaseHasNoNextActionToReplace()
-    {
-        var caseId = Guid.NewGuid();
-        var workflow = new CaseWorkflowRecord(
-            caseId, new CaseIdentity(caseId, "QDOS", 2031, 1, "QDOS31001"), CaseLifecycleState.ReportSent,
-            null, null, null, null, null, null, null, 1)
-        {
-            Archive = new CaseArchive(DateTimeOffset.UnixEpoch, ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), "Archived")
-        };
-
-        Assert.False(CaseTaskSchedule.CanReplaceNextAction(workflow));
-    }
-
-    [Fact]
     public void ACreateRequestForAStageACaseDoesNotMoveThroughIsRefused()
     {
         var request = Create(CaseLifecycleState.Held);

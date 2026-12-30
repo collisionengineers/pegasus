@@ -34,19 +34,12 @@ internal static class CaseWorkflowModelConfiguration
                 table.HasCheckConstraint(
                     "CK_CaseWorkflows_EditRequestShape",
                     "([EditRequestId] IS NULL AND [EditRequesterKind] IS NULL AND [EditRequester] IS NULL AND [EditRequestHolder] IS NULL AND [EditRequestOperationKey] IS NULL AND [EditRequestedAtUtc] IS NULL AND [EditRequestAnswer] IS NULL) OR ([EditRequestId] IS NOT NULL AND [EditRequesterKind] IS NOT NULL AND [EditRequester] IS NOT NULL AND [EditRequestHolder] IS NOT NULL AND [EditRequestOperationKey] IS NOT NULL AND [EditRequestedAtUtc] IS NOT NULL)");
-                table.HasCheckConstraint(
-                    "CK_CaseWorkflows_ArchiveMetadata",
-                    "([ArchivedAtUtc] IS NULL AND [ArchivedByKind] IS NULL AND [ArchivedBySubjectId] IS NULL AND [ArchivedByRolesJson] IS NULL AND [ArchiveReason] IS NULL) OR ([ArchivedAtUtc] IS NOT NULL AND [ArchivedByKind] IS NOT NULL AND [ArchivedBySubjectId] IS NOT NULL AND [ArchivedByRolesJson] IS NOT NULL AND [ArchiveReason] IS NOT NULL AND [ArchiveReason] <> '')");
             });
             entity.HasKey(item => item.CaseId);
             entity.Property(item => item.State).HasMaxLength(40).IsRequired();
             entity.Property(item => item.PreHoldState).HasMaxLength(40);
             entity.Property(item => item.HoldReason).HasMaxLength(500);
             entity.Property(item => item.ClosureOutcome).HasMaxLength(40);
-            entity.Property(item => item.ArchivedByKind).HasMaxLength(40);
-            entity.Property(item => item.ArchivedBySubjectId).HasMaxLength(200);
-            entity.Property(item => item.ArchivedByRolesJson).HasMaxLength(500);
-            entity.Property(item => item.ArchiveReason).HasMaxLength(500);
             entity.Property(item => item.EditLeaseToken).HasMaxLength(64).IsFixedLength();
             entity.Property(item => item.EditLeaseTokenHash).HasMaxLength(64).IsFixedLength();
             entity.Property(item => item.EditLeaseRequestHash).HasMaxLength(64).IsFixedLength();

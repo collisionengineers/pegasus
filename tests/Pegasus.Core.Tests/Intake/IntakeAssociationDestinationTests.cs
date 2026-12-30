@@ -99,18 +99,6 @@ public sealed class IntakeAssociationDestinationTests
     }
 
     /// <summary>
-    /// Staff "Link to Case" reaches every Case in any lifecycle state (operator,
-    /// 24 September 2026); only an archived Case is refused.
-    /// </summary>
-    [Theory]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    public void AStaffDestinationIsViableInAnyStateUnlessArchived(bool archived, bool expected)
-    {
-        Assert.Equal(expected, IntakeAssociationDestinationPolicy.IsViable(archived));
-    }
-
-    /// <summary>
     /// One photograph's suggestions answer for another's in the same upload. A
     /// file that holds a document asks for itself: what a report prints offers
     /// Cases to that file alone.

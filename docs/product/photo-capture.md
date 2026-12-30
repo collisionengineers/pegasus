@@ -27,10 +27,10 @@ public capture surface, how captured items reach a Case, and what staff see.
   as 43 base64url characters; Pegasus keeps only its SHA-256.
 - A capture may hold several tokens: one per e-mail, text, copy, hand-on or
   phone session. **Resend** mints another; **Cancel** revokes them all.
-- A link lasts 3, 7 or 14 days. It is live from issue until it expires, is
-  cancelled, or its Case is archived.
+- A link lasts 3, 7 or 14 days. It is live from issue until it expires or is
+  cancelled.
 - **Extend** adds 3, 7 or 14 days from the later of now and the expiry. It
-  is offered on any link not cancelled whose Case is not archived.
+  is offered on any link not cancelled.
 - **Cancel** is offered while the link is live and stops further uploads
   only: photos already received still settle as normal.
 - A capture is add-only until it ends: the sender may reopen the link and
@@ -110,7 +110,7 @@ Each is shown beside its form:
   Permissions-Policy, no referrer, noindex and no-store; no credential is
   written to telemetry.
 - **One answer for every dead link.** Unknown, malformed, expired,
-  cancelled, paused or retired, its Case archived, or its contact inactive:
+  cancelled, paused or retired, or its contact inactive:
   the page says "This link is no longer active." and "Ask whoever sent it
   to you for a new one.", and the API answers 404. They are never told
   apart; a value not shaped like a token reads no store.
@@ -222,7 +222,7 @@ held at Send.
 - **Send photo link** (Case ribbon and Files head) opens the shared send
   dialogue over the Case ([reports-and-sending](reports-and-sending.md)
   owns it); its page without script is `/PhotoCapture/Send/{caseId}`.
-- A closed or archived Case cannot send one: the button is hidden and Send
+- A closed Case cannot send one: the button is hidden and Send
   refuses with "The Case cannot take a photo link." Links sent before it
   closed keep working.
 - One channel shows at a time: **Email**, **Text message** or **Link to
@@ -338,7 +338,7 @@ photo count counts photographs only, not paperwork or video.
 | Something missing | Sent, or expired with photos, and a required item is missing |
 | Needs a phone call | Two reminders, nothing back (no item, no opening) since the last, and no call logged |
 | Complete | Sent, or expired with photos, and nothing required is missing |
-| Expired | Expired with no photos, or its Case is archived (no reminder, Resend or Extend then) |
+| Expired | Expired with no photos |
 | Cancelled | Cancelled by staff |
 
 A capture a standing or website link started is never sent again and is not
@@ -355,8 +355,8 @@ pairing are owned by [intake](intake.md), [documents](documents.md) and
 ### Where items go
 
 - **A Direct link** files each item on its Case as it arrives. The member
-  of staff who sent it decided, so its photos file on any Case that is not
-  archived, report-sent, closed and Triage Cases included.
+  of staff who sent it decided, so its photos file on any Case,
+  report-sent, closed and Triage Cases included.
 - **A standing capture** whose typed registration matches exactly one
   eligible formal Case (within the link's Principal's Cases when the link
   belongs to a Principal; never a Triage Case), whose incident date does not
@@ -418,8 +418,8 @@ When at least one photo of the batch filed on the Case:
   that brought photos. A Case with no Engineer rings nobody, and an Engineer
   assigned later is not told; the Case history shows the photos.
 
-A batch with no photo filed, or whose Case is archived, settles with none
-of these; photos already filed stay. Photos added after a settle form the
+A batch with no photo filed settles with none
+of these. Photos added after a settle form the
 next batch, matched again when it settles, and with no Case make a further
 Vehicle images record for the same registration.
 
@@ -429,8 +429,7 @@ its own: note, fields, its kept files as Other, and one bell. The merge
 completes the images only if the capture has not completed a Case's images
 before. Image pairing from any other channel rings no bell.
 
-These narrow cases stand as built: a note can land on a Case archived as
-the settle runs; the bell can ring twice if the Worker stops between
+These narrow cases stand as built: the bell can ring twice if the Worker stops between
 ringing and recording it; a photo still uploading at cancel can form a new
 batch that rings a second bell. A fault while filling fields leaves the
 batch for the next run, typed values kept; a retried settle files nothing

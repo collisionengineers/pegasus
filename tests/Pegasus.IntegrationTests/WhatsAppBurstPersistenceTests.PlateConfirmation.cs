@@ -25,7 +25,6 @@ public sealed partial class WhatsAppBurstPersistenceTests
     [InlineData("AB12CDE", "ended-link", false)]
     [InlineData("AB12CDE", "future-link", false)]
     [InlineData("AB12CDE", "suggestion-only", false)]
-    [InlineData("AB12CDE", "archived", false)]
     [InlineData("AB12CD", "ambiguous", false)]
     public async Task OnlyOneMatchingChatRegistrationCanConfirmTheLargestPlate(
         string read, string link, bool identifies)
@@ -47,17 +46,7 @@ public sealed partial class WhatsAppBurstPersistenceTests
             await LinkAsync(database, target, "request", ended: link == "ended-link");
         }
         await using var db = await database.CreateContextAsync();
-        if (link == "archived")
-        {
-            var workflow = await db.CaseWorkflows.SingleAsync(row => row.CaseId == target);
-            workflow.ArchivedAtUtc = At;
-            workflow.ArchivedByKind = nameof(ActorKind.Staff);
-            workflow.ArchivedBySubjectId = "staff-1";
-            workflow.ArchivedByRolesJson = "[]";
-            workflow.ArchiveReason = "test";
-            await db.SaveChangesAsync();
-        }
-        else if (link == "system")
+        if (link == "system")
         {
             var automatic = await db.Set<WhatsAppMessageCaseLinkEntity>().SingleAsync();
             automatic.LinkedByActor = WhatsAppCaseAssociationPolicy.SystemActorId;

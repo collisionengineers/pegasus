@@ -47,7 +47,7 @@ internal sealed class CaseQueryMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("One query act, as on the Case page, with no edit lease, expected version or reason. open logs a query (channel one of Email, Phone, WhatsApp or Other, required categoryType and category unless Miscellaneous, optional details); a query on a linked message is pegasus_mail_open_query. A new query is Unassigned. mark_done closes one open query. reopen reopens one Done query while the Case is not archived or closed. assign sets the assignee (assigneeStaffId) or Unassigned when omitted. change_category updates the category of an open or Done query on a non-archived Case (required categoryType and category unless Miscellaneous). Needs a mcp:-prefixed operation key.")]
+    [Description("One query act, as on the Case page, with no edit lease, expected version or reason. open logs a query (channel one of Email, Phone, WhatsApp or Other, required categoryType and category unless Miscellaneous, optional details); a query on a linked message is pegasus_mail_open_query. A new query is Unassigned. mark_done closes one open query. reopen reopens one Done query while the Case is not closed. assign sets the assignee (assigneeStaffId) or Unassigned when omitted. change_category updates the category of an open or Done query (required categoryType and category unless Miscellaneous). Needs a mcp:-prefixed operation key.")]
     public async Task<CaseQueryToolResult> ActAsync(
         [Description("open, mark_done, reopen, assign or change_category.")] string action,
         [Description(AutomationToolText.OperationKey)] string operationKey,

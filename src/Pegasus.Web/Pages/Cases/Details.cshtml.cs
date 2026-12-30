@@ -507,7 +507,7 @@ public sealed partial class DetailsModel(
             : Labels.CaseWorkspace.AbsentValue;
 
     public bool CanEditCaseData => !string.IsNullOrWhiteSpace(RenderLeaseToken)
-        && CurrentWorkflow is { Archive: null } workflow
+        && CurrentWorkflow is { } workflow
         && !CaseLifecycleRules.IsTerminal(workflow.State);
 
     /// <summary>
@@ -1747,10 +1747,6 @@ public sealed partial class DetailsModel(
                     && AssessmentAccessPolicy.IsReadOnly(new(current.Workflow.State)))
                 {
                     throw new InvalidOperationException("Engineering fields are read-only in this Case state.");
-                }
-                if (preparationSubmitted && current.Workflow.Archive is not null)
-                {
-                    throw new InvalidOperationException("The case is read-only once archived.");
                 }
                 var recorded = await recordedRead;
                 string? Recorded(string path) => recorded.GetValueOrDefault(path);

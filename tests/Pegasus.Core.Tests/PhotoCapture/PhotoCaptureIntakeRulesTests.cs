@@ -56,7 +56,7 @@ public sealed class PhotoCaptureIntakeRulesTests
 
     /// <summary>
     /// A link sent from a Case is the decision of the member of staff who
-    /// sent it, so its photos file on any Case that is not archived; a
+    /// sent it, so its photos file on any Case; a
     /// capture from a standing or website link that Pegasus routed is the
     /// routing's system work. Each records its own reason.
     /// </summary>

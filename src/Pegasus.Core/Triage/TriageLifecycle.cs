@@ -128,13 +128,13 @@ public sealed class TriageCasePairing(ITriageStore store) : ITriageCasePairing
 
     /// <summary>
     /// The automatic link uses the one pre-report rule
-    /// (<see cref="CaseAssociationEligibility.IsFormalCaseEligible"/>), never
-    /// an archived Case and never one a member of staff is editing.
+    /// (<see cref="CaseAssociationEligibility.IsFormalCaseEligible"/>), and
+    /// never a Case a member of staff is editing.
     /// </summary>
     public static bool CanLinkTarget(
-        CaseLifecycleState state, bool hasReportSentEvidence, bool archived, ActorKind? leaseHolderKind,
+        CaseLifecycleState state, bool hasReportSentEvidence, ActorKind? leaseHolderKind,
         DateTimeOffset? leaseExpiresAtUtc, DateTimeOffset nowUtc) =>
-        !archived && CaseAssociationEligibility.IsFormalCaseEligible(state, hasReportSentEvidence)
+        CaseAssociationEligibility.IsFormalCaseEligible(state, hasReportSentEvidence)
         && !(leaseHolderKind == ActorKind.Staff && leaseExpiresAtUtc > nowUtc);
 }
 

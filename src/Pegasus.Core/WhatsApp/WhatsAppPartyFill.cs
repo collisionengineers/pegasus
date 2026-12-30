@@ -82,7 +82,7 @@ public interface IWhatsAppPartyFillStore
     /// </summary>
     Task<IReadOnlyList<Guid>> ListCasesAsync(Guid? afterCaseId, int maximum, CancellationToken cancellationToken);
 
-    /// <summary>The Case's evidence, or null when it is gone, archived or closed.</summary>
+    /// <summary>The Case's evidence, or null when it is gone or closed.</summary>
     Task<WhatsAppPartyEvidence?> ReadEvidenceAsync(Guid caseId, CancellationToken cancellationToken);
 
     /// <summary>

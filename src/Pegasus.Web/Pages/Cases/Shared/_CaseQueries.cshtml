@@ -1,7 +1,7 @@
 @*
     Queries: every query raised on the Case, open ones first, then the Done
     ones. Each row shows its state (with completion time and person once Done),
-    its category (editable on any non-archived Case), what raised it (for an
+    its category (editable), what raised it (for an
     e-mail: sender, received time, subject opening the Inbox e-mail dialog and
     the opening excerpt; for a WhatsApp message: chat, sender, time, message
     text and a link to that message in /WhatsApp; for a logged query: its
@@ -24,7 +24,6 @@
     var done = queries.Where(query => !query.IsOpen).ToArray();
     var viewer = Model.AssignEngineerChoices?.ViewerStaffId;
     var assignees = Model.AssignEngineerChoices;
-    var canChangeCategory = CaseQueryRules.CanChangeCategory(isNotWithdrawn: true, workflow.Archive is not null);
 }
 
 <section class="record-section panel @Model.CollapsedClass("case.queries")" id="section-queries" data-section="queries" data-collapse="case.queries" aria-labelledby="section-queries-title">
@@ -72,20 +71,13 @@
                                     }
                                 </td>
                                 <td class="queries-cell-category" data-label="@QueryLabels.Category" data-query-category="@categoryValue">
-                                    @if (canChangeCategory)
-                                    {
-                                        <button type="button" class="btn btn--small query-category-btn"
-                                                data-dialog-open="case-query-category-dialog"
-                                                data-query-category-edit="@query.Id"
-                                                data-query-category-current="@categoryValue">
-                                            <span>@categoryLabel</span>
-                                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-chevron-down")" /></svg>
-                                        </button>
-                                    }
-                                    else
-                                    {
-                                        <span class="query-category-text">@categoryLabel</span>
-                                    }
+                                    <button type="button" class="btn btn--small query-category-btn"
+                                            data-dialog-open="case-query-category-dialog"
+                                            data-query-category-edit="@query.Id"
+                                            data-query-category-current="@categoryValue">
+                                        <span>@categoryLabel</span>
+                                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-chevron-down")" /></svg>
+                                    </button>
                                 </td>
                                 <td class="queries-cell-message wrap">
                                     @if (query.Message is { } message)
@@ -179,7 +171,7 @@
                                                 <button class="btn btn--small" type="submit" data-busy-label="@OperatorLabels.Busy.Saving">@QueryLabels.MarkDone</button>
                                             </form>
                                         }
-                                        else if (query.ClosedAs == CaseQueryClosure.Resolved && workflow.Archive is null && !CaseLifecycleRules.IsTerminal(workflow.State))
+                                        else if (query.ClosedAs == CaseQueryClosure.Resolved && !CaseLifecycleRules.IsTerminal(workflow.State))
                                         {
                                             <form method="post" asp-page="/Cases/Details" asp-route-id="@caseId" asp-page-handler="ReopenQuery" class="inline-form" data-reopen-query="@query.Id">
                                                 <input type="hidden" name="queryId" value="@query.Id" />

@@ -7,8 +7,7 @@ public sealed record DueCaptureReminder(string Code, string Label);
 /// One list row with what is derived from it as it is read (never
 /// stored), the same for the Photo capture pages and the photo link tools.
 /// (#2130). <see cref="IsLive"/> is whether the link still takes
-/// photos, which Resend needs (Core refuses it on a dead link); a link whose
-/// Case is archived is dead.
+/// photos, which Resend needs (Core refuses it on a dead link).
 /// </summary>
 public sealed record PhotoCaptureRowStatus(
     PhotoCaptureListRow Source,
@@ -24,9 +23,9 @@ public sealed record PhotoCaptureRowStatus(
         ArgumentNullException.ThrowIfNull(row);
         return new(
             row,
-            PhotoCaptureStatus.Evaluate(row.Capture, PhotoCaptureStatus.MissingOf(row), row.Photographs, now, row.CaseArchived),
+            PhotoCaptureStatus.Evaluate(row.Capture, PhotoCaptureStatus.MissingOf(row), row.Photographs, now),
             PhotoCaptureStatus.DueReminder(row, now),
-            PhotoCaptureAccess.IsLive(row.Capture, now, row.CaseArchived));
+            PhotoCaptureAccess.IsLive(row.Capture, now));
     }
 }
 
@@ -51,27 +50,17 @@ public static class PhotoCaptureStatus
     /// alone, such as a hand-off's staff phone sending the form's documents,
     /// is not photos coming in.
     /// </param>
-    /// <param name="caseArchived">
-    /// Whether the capture's Case is archived: its link is dead and the
-    /// capture reads Expired.
-    /// </param>
     public static PhotoCaptureState Evaluate(
         PhotoCapture capture,
         IReadOnlyList<MissingCaptureItem> missing,
         int photographs,
-        DateTimeOffset nowUtc,
-        bool caseArchived = false)
+        DateTimeOffset nowUtc)
     {
         ArgumentNullException.ThrowIfNull(capture);
         ArgumentNullException.ThrowIfNull(missing);
         if (capture.IsRevoked)
         {
             return PhotoCaptureState.Cancelled;
-        }
-
-        if (caseArchived)
-        {
-            return PhotoCaptureState.Expired;
         }
 
         var sentOrDone = capture.SentAtUtc is not null;
@@ -134,14 +123,14 @@ public static class PhotoCaptureStatus
 
     /// <summary>
     /// A list row's due reminder: the capture's own due reminder
-    /// over the row's own missing items, photo count and Case. Only a link HQ
+    /// over the row's own missing items and photo count. Only a link HQ
     /// sent from a Case has one.
     /// </summary>
     public static DueCaptureReminder? DueReminder(PhotoCaptureListRow row, DateTimeOffset nowUtc)
     {
         ArgumentNullException.ThrowIfNull(row);
         return row.Capture.Origin == PhotoCaptureOrigin.CaseLink
-            ? DueReminder(row.Capture, MissingOf(row), row.Photographs, nowUtc, row.CaseArchived)
+            ? DueReminder(row.Capture, MissingOf(row), row.Photographs, nowUtc)
             : null;
     }
 
@@ -157,18 +146,17 @@ public static class PhotoCaptureStatus
     /// and again after 48; started but unfinished after 4 quiet hours;
     /// something missing once sent; about to expire within a day. A capture
     /// that is complete, cancelled, expired or already needs a call is due
-    /// nothing, and neither is one whose Case is archived.
+    /// nothing.
     /// </summary>
     public static DueCaptureReminder? DueReminder(
         PhotoCapture capture,
         IReadOnlyList<MissingCaptureItem> missing,
         int photographs,
-        DateTimeOffset nowUtc,
-        bool caseArchived = false)
+        DateTimeOffset nowUtc)
     {
         ArgumentNullException.ThrowIfNull(capture);
         ArgumentNullException.ThrowIfNull(missing);
-        var state = Evaluate(capture, missing, photographs, nowUtc, caseArchived);
+        var state = Evaluate(capture, missing, photographs, nowUtc);
         if (state is PhotoCaptureState.Complete or PhotoCaptureState.Cancelled
             or PhotoCaptureState.Expired or PhotoCaptureState.NeedsCall)
         {

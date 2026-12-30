@@ -59,14 +59,13 @@ public sealed class CaseQueryRulesTests
     }
 
     [Theory]
-    [InlineData("report-sent", CaseLifecycleState.ReportSent, false, true)]
-    [InlineData("report-sent-archived", CaseLifecycleState.ReportSent, true, false)]
-    [InlineData("with-engineer", CaseLifecycleState.ReportPreparation, false, false)]
-    [InlineData("review", CaseLifecycleState.Review, false, false)]
-    public void AQueryIsLoggedOnlyOnceTheReportIsSent(string name, CaseLifecycleState state, bool archived, bool expected)
+    [InlineData("report-sent", CaseLifecycleState.ReportSent, true)]
+    [InlineData("with-engineer", CaseLifecycleState.ReportPreparation, false)]
+    [InlineData("review", CaseLifecycleState.Review, false)]
+    public void AQueryIsLoggedOnlyOnceTheReportIsSent(string name, CaseLifecycleState state, bool expected)
     {
         Assert.NotEmpty(name);
-        Assert.Equal(expected, CaseQueryRules.CanOpen(Workflow(state, hasOpenQuery: false, archived)));
+        Assert.Equal(expected, CaseQueryRules.CanOpen(Workflow(state, hasOpenQuery: false)));
     }
 
     /// <summary>
@@ -112,26 +111,22 @@ public sealed class CaseQueryRulesTests
         new DateTimeOffset(2026, 10, 12, 9, 5, 0, TimeSpan.Zero),
         ActionActor.SystemWorker("poller"));
 
-    [Theory]
-    [InlineData("open", true, false, true)]
-    [InlineData("none", false, false, false)]
-    [InlineData("open-archived", true, true, false)]
-    public void MarkDoneIsLiveOnAnOpenQueryThatIsNotArchived(string name, bool isOpen, bool archived, bool expected)
+    [Fact]
+    public void OnlyAnOpenQueryIsMarkedDone()
     {
-        Assert.NotEmpty(name);
-        Assert.Equal(expected, CaseQueryRules.CanMarkDone(isOpen, archived));
+        CaseQueryRules.RequireCanMarkDone(isOpen: true);
+        Assert.Throws<InvalidOperationException>(() => CaseQueryRules.RequireCanMarkDone(isOpen: false));
     }
 
     [Theory]
-    [InlineData("done", true, false, false, true)]
-    [InlineData("withdrawn", false, false, false, false)]
-    [InlineData("archived", true, true, false, false)]
-    [InlineData("closed", true, false, true, false)]
-    public void ReopenIsLiveOnADoneQueryThatIsNotArchivedOrClosed(
-        string name, bool resolved, bool archived, bool closed, bool expected)
+    [InlineData("done", true, false, true)]
+    [InlineData("withdrawn", false, false, false)]
+    [InlineData("closed", true, true, false)]
+    public void ReopenIsLiveOnADoneQueryOfACaseThatIsNotClosed(
+        string name, bool resolved, bool closed, bool expected)
     {
         Assert.NotEmpty(name);
-        Assert.Equal(expected, CaseQueryRules.CanReopen(resolved, archived, closed));
+        Assert.Equal(expected, CaseQueryRules.CanReopen(resolved, closed));
     }
 
     [Fact]
@@ -146,7 +141,7 @@ public sealed class CaseQueryRulesTests
             CaseQueryRules.ValidateOpen(new(CaseId, actor, "neither", null, null, null, CaseQueryCategoryType.Miscellaneous, null)));
     }
 
-    internal static CaseWorkflowRecord Workflow(CaseLifecycleState state, bool hasOpenQuery, bool archived = false) => new(
+    internal static CaseWorkflowRecord Workflow(CaseLifecycleState state, bool hasOpenQuery) => new(
         CaseId,
         new(CaseId, "QDOS", 2026, 1, "QDOS260001"),
         state,
@@ -159,9 +154,6 @@ public sealed class CaseQueryRulesTests
         null,
         4)
     {
-        HasOpenQuery = hasOpenQuery,
-        Archive = archived
-            ? new(new(2026, 10, 11, 9, 0, 0, TimeSpan.Zero), Pegasus.Core.Identity.ActionActor.SystemWorker("archive"), "Done")
-            : null
+        HasOpenQuery = hasOpenQuery
     };
 }

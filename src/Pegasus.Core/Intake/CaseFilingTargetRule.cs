@@ -4,7 +4,7 @@ namespace Pegasus.Core.Intake;
 
 public enum CaseFilingTargetDisposition
 {
-    /// <summary>No filing is due: the Case's own origin receipt, an archived Case, an automatic association the Case's state no longer accepts, or a Triage Case the pipeline associated.</summary>
+    /// <summary>No filing is due: the Case's own origin receipt, an automatic association the Case's state no longer accepts, or a Triage Case the pipeline associated.</summary>
     NotApplicable,
 
     /// <summary>The Case may receive the receipt's evidence now.</summary>
@@ -28,7 +28,6 @@ public sealed record CaseFilingTargetFacts(
 
 /// <param name="State">The workflow state, or null when the stored state is not one Pegasus knows.</param>
 public sealed record CaseFilingWorkflowFacts(
-    bool IsArchived,
     CaseLifecycleState? State,
     bool HasReportSentEvidence);
 
@@ -41,7 +40,7 @@ public sealed record CaseFilingWorkflowFacts(
 /// automatic association accepts and no report has been sent
 /// (<see cref="CaseAssociationEligibility.IsFormalCaseEligible"/>), and
 /// never on a Triage Case, except where it follows a record's merge.
-/// Those files follow the choice even on a Triage or report-sent Case. An archived Case never files. No filing waits for
+/// Those files follow the choice even on a Triage or report-sent Case. No filing waits for
 /// a Case edit lease, whoever holds it: it moves the Case version under the
 /// lease like other system work.
 /// </summary>
@@ -73,11 +72,10 @@ public static class CaseFilingTargetRule
         var filesInAnyState = facts.IsStaffAssociation || facts.FollowsRecordMerge;
         if (facts.Workflow is { } workflow)
         {
-            if (workflow.IsArchived
-                || (!filesInAnyState
-                    && !(workflow.State is { } state
-                        && CaseAssociationEligibility.IsFormalCaseEligible(
-                            state, workflow.HasReportSentEvidence))))
+            if (!filesInAnyState
+                && !(workflow.State is { } state
+                    && CaseAssociationEligibility.IsFormalCaseEligible(
+                        state, workflow.HasReportSentEvidence)))
             {
                 return CaseFilingTargetDisposition.NotApplicable;
             }

@@ -17,7 +17,7 @@ namespace Pegasus.Infrastructure.Persistence;
 /// decides. The fill is system work: whoever is editing keeps their session,
 /// and its history records the value each cell held before, so a Save prepared
 /// before the fill keeps it (<see cref="EfVehicleLookupWorkStore.FilledSinceAsync"/>).
-/// A closed or archived Case is never filled.
+/// A closed Case is never filled.
 /// </summary>
 internal static class TriageFindingFillWriter
 {
@@ -43,7 +43,6 @@ internal static class TriageFindingFillWriter
         ArgumentNullException.ThrowIfNull(workflow);
         var values = TriageFindingFill.Values(roadworthiness, assessment);
         if (values.Count == 0
-            || workflow.ArchivedAtUtc is not null
             || !Enum.TryParse<CaseLifecycleState>(workflow.State, ignoreCase: false, out var state)
             || CaseLifecycleRules.IsTerminal(state))
         {

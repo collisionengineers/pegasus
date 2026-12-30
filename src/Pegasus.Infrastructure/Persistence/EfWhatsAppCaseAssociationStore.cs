@@ -159,8 +159,7 @@ internal sealed class EfWhatsAppCaseAssociationStore(
             : await context.Cases
                 .AsNoTracking()
                 .Where(item => tokens.Contains(item.Reference)
-                    && (context.CaseWorkflows.Any(workflow => workflow.CaseId == item.Id
-                            && workflow.ArchivedAtUtc == null)
+                    && (context.CaseWorkflows.Any(workflow => workflow.CaseId == item.Id)
                         || context.Triage.Any(triage => triage.CaseId == item.Id)))
                 .Select(item => new { item.Id, item.Reference })
                 .ToListAsync(cancellationToken);
@@ -335,8 +334,8 @@ internal sealed class EfWhatsAppCaseAssociationStore(
             return [];
         }
 
-        // Archived Cases still own their photographs and take part in
-        // overlaps. Only the actual write requires a linkable destination.
+        // Every merged Case takes part in overlaps. Only the actual write
+        // requires a linkable destination.
         var groupIds = records.Where(item => item.SubmissionGroupId.HasValue)
             .Select(item => item.SubmissionGroupId!.Value).Distinct().ToArray();
         var groups = await EfImageIntakeStore.ResolveGroupMemberReceiptsAsync(
@@ -544,7 +543,7 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         {
             // A caller acting only on what it read links to an open Case only,
             // and reads which under the Case's own lock, held to the end of the
-            // write: its workflow row must exist, be unarchived, be at a known
+            // write: its workflow row must exist, be at a known
             // stage and not have ended (cancelled, rejected, created in error,
             // its source e-mail unlinked). A Triage Case, which has no
             // workflow, is not its target; the state cannot change between this
@@ -790,9 +789,9 @@ internal sealed class EfWhatsAppCaseAssociationStore(
     /// <summary>
     /// The guarded link's Case, read under a lock held to the commit: the
     /// workflow row (<c>UPDLOCK, HOLDLOCK</c>, the Case's own lock as the
-    /// other Case stores take it). Only an unarchived workflow at a known,
-    /// unended stage is open; no row (a Triage Case), an unknown state, an
-    /// archived or an ended one is refused.
+    /// other Case stores take it). Only a workflow at a known,
+    /// unended stage is open; no row (a Triage Case), an unknown state or an
+    /// ended one is refused.
     /// </summary>
     private static async Task RequireOpenCaseForGuardedLinkAsync(
         PegasusDbContext context,
@@ -804,7 +803,6 @@ internal sealed class EfWhatsAppCaseAssociationStore(
             .AsNoTracking()
             .SingleOrDefaultAsync(cancellationToken);
         if (workflow is not null
-            && workflow.ArchivedAtUtc is null
             && Enum.TryParse<CaseLifecycleState>(workflow.State, out var lifecycle)
             && Enum.IsDefined(lifecycle)
             && !CaseLifecycleRules.IsTerminal(lifecycle))
@@ -818,7 +816,7 @@ internal sealed class EfWhatsAppCaseAssociationStore(
     }
 
     /// <summary>
-    /// Of the given Cases, those that can take a link: one with an open
+    /// Of the given Cases, those that can take a link: one with a
     /// workflow, or a Triage Case (a reply links to a Triage as it links to a
     /// Case).
     /// </summary>
@@ -836,8 +834,7 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         return (await context.Cases
                 .AsNoTracking()
                 .Where(item => candidates.Contains(item.Id)
-                    && (context.CaseWorkflows.Any(workflow => workflow.CaseId == item.Id
-                            && workflow.ArchivedAtUtc == null)
+                    && (context.CaseWorkflows.Any(workflow => workflow.CaseId == item.Id)
                         || context.Triage.Any(triage => triage.CaseId == item.Id)))
                 .Select(item => item.Id)
                 .ToListAsync(cancellationToken))

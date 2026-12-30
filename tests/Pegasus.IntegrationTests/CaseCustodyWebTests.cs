@@ -546,7 +546,7 @@ public sealed class CaseCustodyWebTests
     /// <summary>
     /// Issue #2615: Remove file on the Images tab follows the same edit-authority
     /// rules as the Documents tab — absent in read mode, when a colleague holds
-    /// the lease, or on a closed or archived Case; offered on open and Held
+    /// the lease, or on a closed Case; offered on open and Held
     /// Cases when the operator holds the Case edit lease.
     /// </summary>
     [Fact]
@@ -618,16 +618,6 @@ public sealed class CaseCustodyWebTests
         var closedHtml = await GetHtmlAsync(heldWorkspace.Client, $"/Cases/{store.CaseId:D}?section=files");
         Assert.DoesNotContain("data-dialog-open=\"remove-doc-", closedHtml, StringComparison.Ordinal);
         Assert.DoesNotContain("data-dialog=\"remove-doc-", closedHtml, StringComparison.Ordinal);
-
-        // Archived Case (even while non-terminal and the lease cookie is still held): neither button nor dialog is offered.
-        store.State = CaseLifecycleState.Held;
-        store.Archive = new(
-            DateTimeOffset.UtcNow,
-            ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]),
-            "Retention period reached");
-        var archivedHtml = await GetHtmlAsync(heldWorkspace.Client, $"/Cases/{store.CaseId:D}?section=files");
-        Assert.DoesNotContain("data-dialog-open=\"remove-doc-", archivedHtml, StringComparison.Ordinal);
-        Assert.DoesNotContain("data-dialog=\"remove-doc-", archivedHtml, StringComparison.Ordinal);
     }
 
     /// <summary>

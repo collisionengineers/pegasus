@@ -260,11 +260,10 @@ past retention with it and the system never links it again.
 - A completed merge takes precedence over text and quoted replies.
   A photograph follows its own merge. Where the surrounding
   message has no link and two completed merges would put it on different
-  Cases, staff decide. An archived Case still counts in this comparison
-  but takes no new link. A direct receipt link from Unidentified does
+  Cases, staff decide. A direct receipt link from Unidentified does
   not complete a Vehicle images merge or link its surrounding chat.
 - **Other automatic links** require an undecided message with evidence
-  of its own. Pegasus looks for unarchived Cases (including Triage) linked
+  of its own. Pegasus looks for Cases (including Triage) linked
   to the message it quotes, named by a Case or claim reference in its text,
   or matching its one typed vehicle registration. Sharing an album or
   arriving close together from the same sender never supplies a Case.
@@ -278,7 +277,7 @@ past retention with it and the system never links it again.
   alone. The classifier's own limits on it are under
   [Classifier](#classifier).
 - **Staff** link up to 100 messages to one Case in one request, or end one
-  message's link to a Case. A Case that is archived takes no link. A message
+  message's link to a Case. A message
   already on the Case is left as it is unless staff are confirming a nearby
   chat link or an old neighbour link as above. Repeating a request after
   staff have unlinked a message leaves it unlinked. A request that links
@@ -319,7 +318,7 @@ past retention with it and the system never links it again.
   Case link in any state, in a chat the chat list shows by default, and at the
   version read; of a type a Case can be about; a photograph only once its
   intake is finished, as the undecided listing reads that; for a link, into
-  a Case that is open: one with a workflow that is not archived, at a known
+  a Case that is open: one with a workflow, at a known
   stage and not ended (cancelled, rejected, created in error or its source
   e-mail unlinked) — a Triage Case, which has no workflow, is not; and not
   while the automatic association's own signals, read at the write, name
@@ -386,7 +385,7 @@ ready media to Case**. No duplicate notice, History line or override is
 shown. Other files and the message's Case link are unaffected.
 
 Before a set is claimed at all, automatic intake also skips a set every
-picture of which Pegasus already holds, on any Case that is not archived (a
+picture of which Pegasus already holds, on any Case (a
 confirmed copy or a pending one with its content kept; a picture staff took off
 the Case included) or among the photographs a Vehicle images record still
 awaiting instruction shows ([image-intake](image-intake.md#whatsapp-bursts)): no
@@ -399,8 +398,8 @@ received JPEG and PNG images go to Image Intake as bursts, described in
 [image-intake](image-intake.md#whatsapp-bursts), with channel *WhatsApp*.
 When a burst has no declared Case, a standing link made by staff or Automation
 on any message in the chat can confirm an unsure read of a photograph's largest plate. The read
-must match just one distinct confirmed registration among the linked,
-unarchived Cases. This identifies the vehicle without choosing a Case for
+must match just one distinct confirmed registration among the linked
+Cases. This identifies the vehicle without choosing a Case for
 filing or creating a message link.
 A set has no limit on its number of pictures. With no typed registration or
 declared Case, plates may cut it between albums or individual pictures;
@@ -637,13 +636,13 @@ what they made.
   button and modal, targeting only Cases the selected messages stand linked
   to). Because `/WhatsApp` holds no open Case edit session, Pegasus briefly
   claims the target Case's edit lease for each file and releases it
-  immediately; closed, Held, archived, and Triage Cases refuse, colleague-held
+  immediately; closed, Held, and Triage Cases refuse, colleague-held
   edit leases refuse cleanly naming the editor with **Retry**, unheld or
   refused files are listed in a warning notice, and if the edit lease is lost
   mid-batch earlier filings stand and **Retry** files only the remaining
   files without duplicating.
 - **File ready media to Case** with **Link to Case** in **All from contact**:
-  an unticked choice beside **Link to Case** on every non-archived standard
+  an unticked choice beside **Link to Case** on every standard
   Case. While an open, non-Held Case is being edited under its edit lease, the
   choice can be ticked, and a line beside it counts ready files on the
   selection (**Files ready to file on 1 of 1 selected message.** when one
@@ -654,7 +653,7 @@ what they made.
   each one's held file once, as **File to Case** files it, under the same edit
   lease (because a member of staff's write ends that lease, it is claimed again
   between files, as the holder's next write would claim it; if the Case becomes
-  closed, Held, or archived before the next file, earlier filings stand and the
+  closed or Held before the next file, earlier filings stand and the
   rest are not tried). Already-filed messages are left as they are. The outcome
   notice reads **Linked {n} message(s) to this Case.** followed by **{n}
   file(s) filed to Images** and/or **{n} file(s) filed to Documents.** when
@@ -761,7 +760,7 @@ from the contact of the chats its messages stand linked from.
   options) as facts whose source is *WhatsApp chat
   contact*, advances the Case once for each party filled and leaves a history
   entry, `whatsapp_party_filled`, for each. Whoever is editing keeps their session, and a Save
-  prepared before the fill keeps it. A Case that is archived, ended without a
+  prepared before the fill keeps it. A Case that ended without a
   report (cancelled, rejected, created in error or its source e-mail
   unlinked), or a Triage Case, takes none.
 
@@ -904,7 +903,7 @@ from the contact of the chats its messages stand linked from.
   from contact**,
   **Select** shows a tick beside each message not on the Case, and the bar's
   **Link to Case** links every ticked message at once; a message already on
-  the Case, or a deleted one, takes no tick. On a non-archived standard Case,
+  the Case, or a deleted one, takes no tick. On a standard Case,
   an unticked **File ready media to Case** choice stands beside **Link to
   Case**: tickable while editing an open, non-Held Case with a live ready-file
   count line and an outcome notice naming what was filed and any unfiled file
@@ -917,8 +916,7 @@ from the contact of the chats its messages stand linked from.
   WhatsApp** opens the
   chat of the newest message shown; an Engineer's inspection-day details
   (gate codes, keys, who is on site) are read by opening the chat that way,
-  and the Case has no separate section for them. On a standard open,
-  non-archived Case,
+  and the Case has no separate section for them. On a standard open Case,
   linked messages also
   offer **File to Case** (under the Case's edit lease; JPEG/PNG filed to Images,
   other files to Documents), **Record chase** on outbound messages of a *Not

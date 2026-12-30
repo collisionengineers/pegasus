@@ -23,7 +23,6 @@ internal record CaseSummaryToolItem(
     DateTimeOffset ReceivedAtUtc,
     string Origin,
     [property: Description("Whether the Case holds an open query (operator, 11 October 2026); such a Case reads as the Query stage.")] bool HasOpenQuery = false,
-    [property: Description("Whether the Case is archived: it takes no WhatsApp link and no new work.")] bool Archived = false,
     [property: Description("Whether the row is a Triage Case: it has a Triage state (triageState) and no Case stage, and caseId is the id pegasus_triage_get takes as caseId.")] bool IsTriage = false,
     [property: Description("A Triage Case's Triage state (Open, AwaitingInformation, FindingRecorded, Completed or Cancelled); null for every other Case.")] string? TriageState = null);
 
@@ -528,7 +527,6 @@ internal sealed class CaseMcpTools(
         item.ReceivedAtUtc,
         item.Origin,
         item.HasOpenQuery,
-        item.Archived,
         item.CaseType == CaseType.Triage,
         item.TriageState?.ToString());
 }

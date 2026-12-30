@@ -148,10 +148,9 @@ public sealed class InstructionCaseFillTests
     }
 
     [Theory]
-    [InlineData("archived")]
     [InlineData("report-sent")]
     [InlineData("cancelled")]
-    public async Task ACaseWhoseReportIsSentOrThatIsClosedOrArchivedIsLeftAlone(string scenario)
+    public async Task ACaseWhoseReportIsSentOrThatIsClosedIsLeftAlone(string scenario)
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var (caseId, receiptId) = await SeedAsync(database);
@@ -160,14 +159,6 @@ public sealed class InstructionCaseFillTests
             var workflow = await seed.CaseWorkflows.SingleAsync(item => item.CaseId == caseId);
             switch (scenario)
             {
-                case "archived":
-                    // Archiving records who archived the Case and why with the time.
-                    workflow.ArchivedAtUtc = new DateTimeOffset(2031, 5, 6, 11, 0, 0, TimeSpan.Zero);
-                    workflow.ArchivedByKind = "Staff";
-                    workflow.ArchivedBySubjectId = "33333333-3333-3333-3333-333333333333";
-                    workflow.ArchivedByRolesJson = "[\"User\"]";
-                    workflow.ArchiveReason = "Archived for the instruction fill test.";
-                    break;
                 case "report-sent":
                     workflow.State = nameof(CaseLifecycleState.ReportSent);
                     break;

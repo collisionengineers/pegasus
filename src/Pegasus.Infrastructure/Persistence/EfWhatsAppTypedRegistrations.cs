@@ -70,8 +70,7 @@ internal static class EfWhatsAppTypedRegistrations
             : await context.Cases
                 .AsNoTracking()
                 .Where(item => allTokens.Contains(item.Reference)
-                    && (context.CaseWorkflows.Any(workflow => workflow.CaseId == item.Id
-                            && workflow.ArchivedAtUtc == null)
+                    && (context.CaseWorkflows.Any(workflow => workflow.CaseId == item.Id)
                         || context.Triage.Any(triage => triage.CaseId == item.Id)))
                 .Select(item => item.Reference)
                 .ToListAsync(cancellationToken);

@@ -222,7 +222,7 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
     }
 
     [Fact]
-    public async Task ManyMessagesAreLinkedTogetherOrNotAtAllAndAnArchivedOrUnknownCaseTakesNone()
+    public async Task ManyMessagesAreLinkedTogetherOrNotAtAllAndAnUnlinkableOrUnknownCaseTakesNone()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var caseId = await SeedCaseAsync(database, 41);
@@ -573,21 +573,15 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
     }
 
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, false)]
-    [InlineData(false, true)]
-    public async Task ANewMergeChecksEarlierWindowsForAChatMessageThatHasNotYetBeenSwept(bool sameCase, bool archived)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ANewMergeChecksEarlierWindowsForAChatMessageThatHasNotYetBeenSwept(bool sameCase)
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var first = await SeedCaseAsync(database, 81, registration: "ST34 UVW");
         var second = sameCase ? first : await SeedCaseAsync(database, 82, registration: "AB12 CDE");
         await ApplyAsync(database, Image("earlier", At, null));
         await AddMergedRecordAsync(database, "earlier", first);
-        if (archived)
-        {
-            await database.ExecuteAsync(
-                $"UPDATE CaseWorkflows SET ArchivedAtUtc = '2031-05-06', ArchivedByKind = 'Staff', ArchivedBySubjectId = '{Guid.NewGuid():D}', ArchivedByRolesJson = '[]', ArchiveReason = 'Archived for test' WHERE CaseId = '{first:D}'");
-        }
         // The first merge is on disk. Its photograph still has no link.
         // Now another burst merges before the next sweep.
         await ApplyAsync(database,
@@ -613,17 +607,9 @@ public sealed class WhatsAppCaseAssociationPersistenceTests
         Assert.True(reads.BurstSearches >= 2);
         Assert.Equal(0, reads.SearchesInTransaction);
         Assert.Equal(IsolationLevel.Serializable, reads.LockIsolation);
-        var prior = await LinksOfAsync(database, "earlier");
-        if (archived)
-        {
-            Assert.Empty(prior);
-        }
-        else
-        {
-            var earlier = Assert.Single(prior);
-            Assert.Equal(first, earlier.CaseId);
-            Assert.Equal("image_on_case", earlier.LinkReason);
-        }
+        var earlier = Assert.Single(await LinksOfAsync(database, "earlier"));
+        Assert.Equal(first, earlier.CaseId);
+        Assert.Equal("image_on_case", earlier.LinkReason);
         var newer = Assert.Single(await LinksOfAsync(database, "newer"));
         Assert.Equal(second, newer.CaseId);
         Assert.Equal("image_on_case", newer.LinkReason);

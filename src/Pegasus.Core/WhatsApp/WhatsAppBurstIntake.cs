@@ -144,7 +144,7 @@ public static class WhatsAppBurstIntake
 
     /// <summary>
     /// The mark a message takes when every picture of its set is already held
-    /// (on a Case that is not archived, or on an open Vehicle images record), so
+    /// (on a Case, or on an open Vehicle images record), so
     /// the automatic route creates nothing for it. Unlike <see cref="SkippedKey"/>
     /// (a file that can never be filed), staff can still send such a picture by
     /// hand.

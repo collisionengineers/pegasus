@@ -93,17 +93,16 @@ public static class GarageAuthorisationPolicy
     /// Undo garage authorisation is offered on such an Audit once its garage
     /// is authorised, while the Case is open and not held.
     /// </summary>
-    public static bool CanUndo(CaseLifecycleState state, bool isArchived, CaseGarageFacts garage) =>
+    public static bool CanUndo(CaseLifecycleState state, CaseGarageFacts garage) =>
         garage is { Applies: true, Authorised: true }
-        && !isArchived
         && state is CaseLifecycleState.NotReady
             or CaseLifecycleState.Review
             or CaseLifecycleState.ReportPreparation
             or CaseLifecycleState.ReportSent;
 
-    public static void RequireCanUndo(CaseLifecycleState state, bool isArchived, CaseGarageFacts garage)
+    public static void RequireCanUndo(CaseLifecycleState state, CaseGarageFacts garage)
     {
-        if (!CanUndo(state, isArchived, garage))
+        if (!CanUndo(state, garage))
         {
             throw new InvalidOperationException(UndoNotOffered);
         }
@@ -131,7 +130,7 @@ public static class GarageAuthorisationPolicy
     /// Whether an accepted send puts the Case on its automatic hold for the
     /// repairer's invoice: the send is a Case report send of an initial
     /// report, Submitted or observed Sent; the Case is a Garage authorisation
-    /// and invoice Audit With Engineer, not archived, with no confirmed Repair
+    /// and invoice Audit With Engineer, with no confirmed Repair
     /// invoice filed. A send the provider refused places no hold.
     /// </summary>
     public static bool HoldsForRepairInvoice(
@@ -139,13 +138,11 @@ public static class GarageAuthorisationPolicy
         StaffMailState sendState,
         bool initialReport,
         CaseLifecycleState state,
-        bool isArchived,
         CaseGarageFacts garage) =>
         purpose == StaffMailPurpose.CaseReport
         && sendState is StaffMailState.Submitted or StaffMailState.Sent
         && initialReport
         && state == CaseLifecycleState.ReportPreparation
-        && !isArchived
         && garage is { Applies: true, RepairInvoiceFiled: false };
 
     /// <summary>

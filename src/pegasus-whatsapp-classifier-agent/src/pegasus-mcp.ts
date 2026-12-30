@@ -341,7 +341,6 @@ interface WireCaseSearchToolItem {
   receivedAtUtc?: string | null;
   origin?: string;
   hasOpenQuery?: boolean;
-  archived?: boolean;
   isTriage?: boolean;
 }
 
@@ -1106,8 +1105,6 @@ function parseDisposition(raw: string | undefined, label: string): WhatsAppTriag
 
 function mapCaseSearchItem(item: WireCaseSearchToolItem): WhatsAppCandidateCase {
   const state = typeof item.state === "string" && item.state.trim().length > 0 ? item.state : "Unknown";
-  // Fail closed if archived is absent on the wire (CS1/CS2: #2520 always serializes boolean archived).
-  const archived = typeof item.archived === "boolean" ? item.archived : true;
   return {
     caseId: item.caseId,
     caseReference: item.reference,
@@ -1117,7 +1114,6 @@ function mapCaseSearchItem(item: WireCaseSearchToolItem): WhatsAppCandidateCase 
     principalCode: item.principal ?? null,
     caseType: item.caseType ?? null,
     state,
-    archived,
     isTriage: item.isTriage === true || item.caseType?.trim().toLowerCase() === "triage",
     ...(item.receivedAtUtc !== undefined ? { receivedAtUtc: item.receivedAtUtc } : {}),
   };

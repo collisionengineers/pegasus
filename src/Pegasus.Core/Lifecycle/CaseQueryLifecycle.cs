@@ -121,29 +121,26 @@ public static class CaseQueryRules
         }
     }
 
-    /// <summary>A query may be opened only once the report is sent, on a Case that is not archived.</summary>
+    /// <summary>A query may be opened only once the report is sent.</summary>
     public static bool CanOpen(CaseWorkflowRecord workflow)
     {
         ArgumentNullException.ThrowIfNull(workflow);
-        return CaseLifecycleRules.ReportIsSent(workflow) && workflow.Archive is null;
+        return CaseLifecycleRules.ReportIsSent(workflow);
     }
 
     /// <summary><see cref="CanOpen"/> asked of the facts the transition store reads under its lock.</summary>
-    public static void RequireCanOpen(bool reportIsSent, bool archived)
+    public static void RequireCanOpen(bool reportIsSent)
     {
-        if (!reportIsSent || archived)
+        if (!reportIsSent)
         {
             throw new InvalidOperationException(ReportNotSentRefusal);
         }
     }
 
-    /// <summary>Mark done is live on an open query of a Case that is not archived.</summary>
-    public static bool CanMarkDone(bool isOpen, bool archived) => isOpen && !archived;
-
-    /// <summary><see cref="CanMarkDone"/> asked of the facts the store reads under its lock.</summary>
-    public static void RequireCanMarkDone(bool isOpen, bool archived)
+    /// <summary>Mark done is live on an open query, asked of the facts the store reads under its lock.</summary>
+    public static void RequireCanMarkDone(bool isOpen)
     {
-        if (!CanMarkDone(isOpen, archived))
+        if (!isOpen)
         {
             throw new InvalidOperationException("The query is not open.");
         }
@@ -151,28 +148,25 @@ public static class CaseQueryRules
 
     /// <summary>
     /// Reopen is live on a Done query (resolved, not withdrawn) while the Case
-    /// is neither archived nor closed. Any staff role and Automation may call
+    /// is not closed. Any staff role and Automation may call
     /// it; the store does not add a further role gate.
     /// </summary>
-    public static bool CanReopen(bool isResolvedNotWithdrawn, bool archived, bool closed) =>
-        isResolvedNotWithdrawn && !archived && !closed;
+    public static bool CanReopen(bool isResolvedNotWithdrawn, bool closed) =>
+        isResolvedNotWithdrawn && !closed;
 
     /// <summary><see cref="CanReopen"/> asked of the facts the store reads under its lock.</summary>
-    public static void RequireCanReopen(bool isResolvedNotWithdrawn, bool archived, bool closed)
+    public static void RequireCanReopen(bool isResolvedNotWithdrawn, bool closed)
     {
-        if (!CanReopen(isResolvedNotWithdrawn, archived, closed))
+        if (!CanReopen(isResolvedNotWithdrawn, closed))
         {
             throw new InvalidOperationException("The query cannot be reopened.");
         }
     }
 
-    /// <summary>Category change is live on any open or Done query (not withdrawn) of a Case that is not archived.</summary>
-    public static bool CanChangeCategory(bool isNotWithdrawn, bool archived) => isNotWithdrawn && !archived;
-
-    /// <summary><see cref="CanChangeCategory"/> asked of the facts the store reads under its lock.</summary>
-    public static void RequireCanChangeCategory(bool isNotWithdrawn, bool archived)
+    /// <summary>Category change is live on any open or Done query (not withdrawn), asked of the facts the store reads under its lock.</summary>
+    public static void RequireCanChangeCategory(bool isNotWithdrawn)
     {
-        if (!CanChangeCategory(isNotWithdrawn, archived))
+        if (!isNotWithdrawn)
         {
             throw new InvalidOperationException("The query category cannot be changed.");
         }
@@ -374,7 +368,7 @@ public sealed class AssignCaseQuery(ICaseWorkflowStore store) : IAssignCaseQuery
     }
 }
 
-/// <summary>Changes the category of one open or Done query on a non-archived Case.</summary>
+/// <summary>Changes the category of one open or Done query.</summary>
 public sealed class ChangeCaseQueryCategory(ICaseWorkflowStore store) : IChangeCaseQueryCategory
 {
     private readonly ICaseWorkflowStore _store = store ?? throw new ArgumentNullException(nameof(store));

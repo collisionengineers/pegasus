@@ -292,7 +292,6 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
                 receivedAtUtc: "2026-12-01T09:00:00+00:00",
                 origin: "Email",
                 hasOpenQuery: false,
-                archived: false,
                 isTriage: false,
               },
               {
@@ -309,7 +308,6 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
                 receivedAtUtc: "2026-11-01T09:00:00+00:00",
                 origin: "Email",
                 hasOpenQuery: false,
-                archived: true,
                 isTriage: false,
               },
             ],
@@ -369,10 +367,10 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
     assert.ok(pdfMsg);
     assert.equal(pdfMsg.pdfText, "Page 1 of 2:\nAUDATEX ESTIMATE AB12CDE");
 
-    // Case archive state preserved from server.
+    // Case state preserved from server.
     assert.equal(detail.candidateCases.length, 2);
-    assert.equal(detail.candidateCases[0]?.archived, false);
-    assert.equal(detail.candidateCases[1]?.archived, true);
+    assert.equal(detail.candidateCases[0]?.state, "NotReady");
+    assert.equal(detail.candidateCases[1]?.state, "PrincipalCancelled");
   });
 
   it("reads real mark_no_case `messages` and link_case `messages` (including burst_pending/ineligible_type) and fails closed on unknown responses", async () => {
@@ -482,7 +480,7 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
     );
   });
 
-  it("fails closed on unavailable chat header, withheld PDF evidence, flat window rows, and checks terminal archive history", async () => {
+  it("fails closed on unavailable chat header, withheld PDF evidence, flat window rows, and reads the terminal state", async () => {
     const chatId = "20000000-0000-4000-8000-000000000030";
     const msgId = "40000000-0000-4000-8000-000000000030";
 
@@ -646,7 +644,6 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
                   principal: "SYN",
                   state: "PrincipalCancelled",
                   registration: "XY21ABC",
-                  archived: false,
                   isTriage: false,
                 },
                 {
@@ -656,7 +653,6 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
                   principal: "SYN",
                   state: "Open",
                   registration: "TR26AGE",
-                  archived: false,
                   isTriage: true,
                 },
               ],
@@ -672,9 +668,7 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
     const stateHits = await directStateClient.searchCases("XY21ABC", 10);
     assert.equal(stateHits.length, 2);
     assert.equal(stateHits[0]?.state, "PrincipalCancelled");
-    assert.equal(stateHits[0]?.archived, false);
     assert.equal(stateHits[1]?.isTriage, true);
-    assert.equal(stateHits[1]?.archived, false);
 
     // Malformed plateReads entry fails closed with EvidenceUnavailableError (not raw TypeError).
     const badPlateClient = new PegasusWhatsAppClient(
@@ -940,7 +934,6 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
     assert.equal(cases.length, 1);
     assert.equal(cases[0]?.caseReference, "QDOS26001");
     assert.equal(cases[0]?.state, "NotReady");
-    assert.equal(cases[0]?.archived, false);
     assert.equal(cases[0]?.isTriage, false);
 
     // 5. link-case.json

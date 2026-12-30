@@ -190,8 +190,7 @@ public sealed class PhotoLinkActionsTests
     /// <summary>
     /// The acts a link offers, the one rule its page, its handlers and the
     /// photo link tools follow (#2130): a live Case link offers all
-    /// four; a cancelled one none; an expired one Log call and Extend; one
-    /// whose Case is archived Log call alone; a live website capture
+    /// four; a cancelled one none; an expired one Log call and Extend; a live website capture
     /// Extend and Cancel, since only a Case link is sent again or called.
     /// </summary>
     [Fact]
@@ -206,9 +205,6 @@ public sealed class PhotoLinkActionsTests
         Assert.Equal(
             new PhotoLinkOffers(Resend: false, LogCall: true, Extend: true, Cancel: false),
             PhotoLinkOffers.For(Row(Capture(createdAtUtc: Now.AddDays(-8))), Now));
-        Assert.Equal(
-            new PhotoLinkOffers(Resend: false, LogCall: true, Extend: false, Cancel: false),
-            PhotoLinkOffers.For(Row(Capture(), caseArchived: true), Now));
         Assert.Equal(
             new PhotoLinkOffers(Resend: false, LogCall: false, Extend: true, Cancel: true),
             PhotoLinkOffers.For(Row(Capture(origin: PhotoCaptureOrigin.Website)), Now));
@@ -286,24 +282,6 @@ public sealed class PhotoLinkActionsTests
         await Actions(captures, capture).RevokeAsync(Staff, capture.Id, "cancel-operation", CancellationToken.None);
 
         Assert.Contains(nameof(IPhotoCaptureStore.RevokeAsync), captures.Calls);
-        Assert.DoesNotContain(nameof(IPhotoCaptureStore.HasRecordedActAsync), captures.Calls);
-    }
-
-    /// <summary>
-    /// Extend on a link whose Case is archived still says the Case cannot
-    /// take a photo link, before the offers are asked.
-    /// </summary>
-    [Fact]
-    public async Task ALinkWhoseCaseIsArchivedStillSaysTheCaseCannotTakeALink()
-    {
-        var capture = Capture();
-        var captures = ActStore(capture);
-
-        var refusal = await Assert.ThrowsAsync<PhotoCaptureRefusalException>(() => Actions(captures, capture, caseArchived: true).ExtendAsync(
-            Staff, capture.Id, CaptureLimits.DefaultLifetimeDays, "extend-operation", CancellationToken.None));
-
-        Assert.Equal(PhotoCaptureRefusals.CaseUnavailable, refusal.Code);
-        Assert.Equal("The Case cannot take a photo link.", refusal.Message);
         Assert.DoesNotContain(nameof(IPhotoCaptureStore.HasRecordedActAsync), captures.Calls);
     }
 
@@ -403,20 +381,18 @@ public sealed class PhotoLinkActionsTests
 
     private static PhotoLinkActions Actions(
         AutomaticImageIntakeTests.Forwarder captures,
-        Core.PhotoCapture.PhotoCapture capture,
-        bool caseArchived = false)
+        Core.PhotoCapture.PhotoCapture capture)
     {
         var queries = AutomaticImageIntakeTests.Forwarder.For<IPhotoCaptureQueries>(null);
         queries.Overrides[nameof(IPhotoCaptureQueries.GetRowAsync)] =
-            _ => Task.FromResult<PhotoCaptureListRow?>(Row(capture, caseArchived));
+            _ => Task.FromResult<PhotoCaptureListRow?>(Row(capture));
         return new PhotoLinkActions(
             (IPhotoCaptureStore)captures.Proxy,
-            Cases(Facts(isClosed: false, caseArchived)),
             (IPhotoCaptureQueries)queries.Proxy,
             new FixedClock(Now));
     }
 
-    private static PhotoCaptureListRow Row(Core.PhotoCapture.PhotoCapture capture, bool caseArchived = false) =>
+    private static PhotoCaptureListRow Row(Core.PhotoCapture.PhotoCapture capture) =>
         new(
             capture,
             OrganizationName: null,
@@ -424,7 +400,6 @@ public sealed class PhotoLinkActionsTests
             ImageIntakeId: null,
             MissingItems: [],
             IssuedByName: null,
-            CaseArchived: caseArchived,
             Photographs: 0,
             SentOnToCustomer: false);
 
@@ -436,7 +411,7 @@ public sealed class PhotoLinkActionsTests
         return (IPhotoCaptureCaseReader)cases.Proxy;
     }
 
-    private static PhotoCaptureCaseFacts Facts(bool isClosed, bool isArchived = false) =>
+    private static PhotoCaptureCaseFacts Facts(bool isClosed) =>
         new(
             CaseId,
             "QDOS26001",
@@ -447,7 +422,6 @@ public sealed class PhotoLinkActionsTests
             PrincipalName: "QDOS",
             PrincipalId: null,
             PrincipalOrganizationId: null,
-            IsArchived: isArchived,
             IsTriage: false,
             isClosed);
 

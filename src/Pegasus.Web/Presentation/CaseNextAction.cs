@@ -66,7 +66,7 @@ public static class CaseNextAction
     /// initial report while it is the one. Once a send of the
     /// report is accepted the step is its open tasks while it has any
     /// (operator, 6 October 2026), else none (operator, 12 October 2026). A
-    /// closed or archived Case has none. Null when no step remains: the Case
+    /// closed Case has none. Null when no step remains: the Case
     /// page draws no Next action card for it and the Cases quick detail no
     /// Current work row.
     /// </summary>
@@ -232,9 +232,9 @@ public static class CaseNextAction
         return workflow.State == CaseLifecycleState.NotReady;
     }
 
-    // A closed or archived Case has no step and reads no report.
+    // A closed Case has no step and reads no report.
     private static bool HasNoStep(CaseWorkflowRecord workflow) =>
-        workflow.Archive is not null || CaseLifecycleRules.IsTerminal(workflow.State);
+        CaseLifecycleRules.IsTerminal(workflow.State);
 
     // The steps the Case takes before the report is its next concern.
     private static CaseNextActionStep? BeforeTheReport(CaseWorkflowRecord workflow, string? firstRequirement)

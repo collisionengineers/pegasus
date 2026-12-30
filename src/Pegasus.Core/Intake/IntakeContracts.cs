@@ -1603,8 +1603,8 @@ public interface IIntakeMutationStore
     /// writes only the receipt's own association and history rows, never the
     /// Case row, and takes no edit lease, like automatic association. Replays
     /// by operation key. A prior association of any kind wins
-    /// (<see cref="DeclaredDestinationLinkOutcome.Superseded"/>); a missing or
-    /// archived Case yields <see cref="DeclaredDestinationLinkOutcome.CaseUnavailable"/>.
+    /// (<see cref="DeclaredDestinationLinkOutcome.Superseded"/>); a missing
+    /// Case yields <see cref="DeclaredDestinationLinkOutcome.CaseUnavailable"/>.
     /// </summary>
     Task<DeclaredDestinationLinkOutcome> LinkDeclaredDestinationAsync(
         DeclaredDestinationLinkRequest request,

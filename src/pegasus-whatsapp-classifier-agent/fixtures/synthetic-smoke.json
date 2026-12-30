@@ -16,7 +16,6 @@
       "principalCode": "SYN",
       "caseType": "Inspection",
       "state": "NotReady",
-      "archived": false,
       "isTriage": false,
       "receivedAtUtc": "2026-12-01T09:00:00Z"
     },
@@ -29,7 +28,6 @@
       "principalCode": "SYN",
       "caseType": "Inspection",
       "state": "Review",
-      "archived": false,
       "isTriage": false,
       "receivedAtUtc": "2026-12-02T10:00:00Z"
     },
@@ -42,7 +40,6 @@
       "principalCode": "SYN",
       "caseType": "Inspection",
       "state": "NotReady",
-      "archived": false,
       "isTriage": false,
       "receivedAtUtc": "2026-12-03T11:00:00Z"
     },
@@ -55,22 +52,8 @@
       "principalCode": "SYN2",
       "caseType": "Inspection",
       "state": "NotReady",
-      "archived": false,
       "isTriage": false,
       "receivedAtUtc": "2026-12-04T12:00:00Z"
-    },
-    {
-      "caseId": "10000000-0000-4000-8000-000000000005",
-      "caseReference": "SYN26005",
-      "registration": "GH78JKL",
-      "claimant": "Robin Lee",
-      "claimNumber": "CLM-1005",
-      "principalCode": "SYN",
-      "caseType": "Inspection",
-      "state": "Closed",
-      "archived": true,
-      "isTriage": false,
-      "receivedAtUtc": "2026-11-01T08:00:00Z"
     }
   ],
   "windows": [
@@ -124,7 +107,6 @@
           "principalCode": "SYN",
           "caseType": "Inspection",
           "state": "NotReady",
-          "archived": false,
           "isTriage": false
         }
       ],
@@ -197,7 +179,6 @@
           "principalCode": "SYN",
           "caseType": "Inspection",
           "state": "Review",
-          "archived": false,
           "isTriage": false
         }
       ],
@@ -372,7 +353,6 @@
           "principalCode": "SYN",
           "caseType": "Inspection",
           "state": "NotReady",
-          "archived": false,
           "isTriage": false
         }
       ],
@@ -438,7 +418,6 @@
           "principalCode": "SYN",
           "caseType": "Inspection",
           "state": "NotReady",
-          "archived": false,
           "isTriage": false
         },
         {
@@ -450,7 +429,6 @@
           "principalCode": "SYN2",
           "caseType": "Inspection",
           "state": "NotReady",
-          "archived": false,
           "isTriage": false
         }
       ],
@@ -517,7 +495,6 @@
           "principalCode": "SYN",
           "caseType": "Inspection",
           "state": "NotReady",
-          "archived": false,
           "isTriage": false
         }
       ],

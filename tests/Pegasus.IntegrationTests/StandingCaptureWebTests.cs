@@ -882,8 +882,8 @@ public sealed partial class StandingCaptureWebTests
 
     /// <summary>
     /// A record a member of staff merged takes its batch's kept paperwork as
-    /// that member of staff's decision, which files on a Case in any state
-    /// that is not archived: here the Case's report was sent between
+    /// that member of staff's decision, which files on a Case in any state:
+    /// here the Case's report was sent between
     /// the merge and the settle.
     /// </summary>
     [Fact]

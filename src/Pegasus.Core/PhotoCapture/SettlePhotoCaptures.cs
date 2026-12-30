@@ -23,8 +23,7 @@ public sealed record SettlePhotoCapturesResult(int Examined, int Settled, int Re
 /// appended), the empty fields fill. The close then commits the batch and,
 /// in its own transaction, records the Engineer's bell as owed; the bell
 /// rings after and is cleared once rung, so it is never lost. A batch with no
-/// photo filed, and one whose Case is archived, closes with nothing
-/// written. A Vehicle images batch waits until every photo is evaluated and
+/// photo filed closes with nothing written. A Vehicle images batch waits until every photo is evaluated and
 /// is then matched again with the link's Principal and the typed accident
 /// date: one eligible Case takes the batch straight onto that Case,
 /// with no group and no record; none or several close the batch as one
@@ -120,18 +119,13 @@ public sealed class SettlePhotoCaptures(
             cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                // A Case archived since the bell was owed is not rung for.
-                if (!owed.CaseArchived)
-                {
-                    await notifier.NotifyAsync(
-                        StaffNotificationCause.PhotosReceived,
-                        owed.CaseId,
-                        SettleActor,
-                        section: "files",
-                        owed.Registration,
-                        cancellationToken);
-                }
-
+                await notifier.NotifyAsync(
+                    StaffNotificationCause.PhotosReceived,
+                    owed.CaseId,
+                    SettleActor,
+                    section: "files",
+                    owed.Registration,
+                    cancellationToken);
                 await captures.ClearBellAsync(owed.CaptureId, owed.Batch, cancellationToken);
             }
             catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
@@ -243,7 +237,7 @@ public sealed class SettlePhotoCaptures(
         return capture.Destination switch
         {
             PhotoCaptureDestination.Case when candidate.CaseId is { } caseId =>
-                SettleOnCaseAsync(capture, caseId, candidate.CaseArchived, candidate.CaseIsTriage, now, cutoff, cancellationToken),
+                SettleOnCaseAsync(capture, caseId, candidate.CaseIsTriage, now, cutoff, cancellationToken),
             PhotoCaptureDestination.VehicleImages => SettleVehicleImagesAsync(capture, now, cutoff, cancellationToken),
             _ => Task.FromResult(false)
         };
@@ -259,22 +253,12 @@ public sealed class SettlePhotoCaptures(
     private async Task<bool> SettleOnCaseAsync(
         PhotoCapture capture,
         Guid caseId,
-        bool caseArchived,
         bool caseIsTriage,
         DateTimeOffset now,
         DateTimeOffset cutoff,
         CancellationToken cancellationToken)
     {
         var batch = capture.CurrentBatch;
-        if (caseArchived)
-        {
-            // The link is dead and the photos already filed stay;
-            // nothing more is written to an archived Case.
-            var archived = await captures.CloseBatchAsync(
-                capture.Id, batch, new(now, cutoff, CaseId: null, Group: null, BellOwed: false, CaseSideNote: null), cancellationToken);
-            return archived.Outcome == PhotoCaptureBatchClose.Closed;
-        }
-
         var filings = await captures.ListBatchFilingsAsync(capture.Id, batch, caseId, cancellationToken);
         if (await FileOnCaseAsync(
                 filings,
@@ -340,7 +324,7 @@ public sealed class SettlePhotoCaptures(
             // closed, so two settles never split the batch.
             var recorded = await captures.RecordCaseAsync(capture.Id, batch, matched, decision.Reason, cancellationToken);
             return recorded.Changed
-                && await SettleOnCaseAsync(recorded.Capture, matched, caseArchived: false, caseIsTriage: false, now, cutoff, cancellationToken);
+                && await SettleOnCaseAsync(recorded.Capture, matched, caseIsTriage: false, now, cutoff, cancellationToken);
         }
 
         var closed = await captures.CloseBatchAsync(
@@ -374,8 +358,7 @@ public sealed class SettlePhotoCaptures(
     /// as Other. Once each has filed or its filing has ended for good, the
     /// note and the fill run, and the reach is recorded with its bell owed.
     /// The record's merge completed the images unless the capture
-    /// already had. An archived Case is recorded and nothing is
-    /// written to it.
+    /// already had.
     /// </summary>
     private async Task<bool> ReachCaseAsync(
         PhotoCaptureBatchReach reach,
@@ -384,35 +367,31 @@ public sealed class SettlePhotoCaptures(
         CancellationToken cancellationToken)
     {
         var capture = reach.Capture;
-        if (!reach.CaseArchived)
+        var decider = reach.RecordLinkedByStaffId is { } staffId
+            ? ActionActor.Staff(staffId, [StaffRole.User])
+            : ActionActor.SystemWorker(PhotoCaptureIntakeRules.ReachActorId);
+        var reason = reach.RecordLinkedByStaffId is not null && !string.IsNullOrWhiteSpace(reach.RecordLinkReason)
+            ? reach.RecordLinkReason
+            : PhotoCaptureIntakeRules.RoutedDestinationReason;
+        var kept = (await captures.ListBatchFilingsAsync(capture.Id, reach.Batch, reach.CaseId, cancellationToken))
+            .Where(filing => !PhotoCaptureStory.IsPhotographKind(filing.Item.Kind))
+            .ToArray();
+        if (await FileOnCaseAsync(kept, reach.CaseId, decider, reason, now, cutoff, cancellationToken))
         {
-            var decider = reach.RecordLinkedByStaffId is { } staffId
-                ? ActionActor.Staff(staffId, [StaffRole.User])
-                : ActionActor.SystemWorker(PhotoCaptureIntakeRules.ReachActorId);
-            var reason = reach.RecordLinkedByStaffId is not null && !string.IsNullOrWhiteSpace(reach.RecordLinkReason)
-                ? reach.RecordLinkReason
-                : PhotoCaptureIntakeRules.RoutedDestinationReason;
-            var kept = (await captures.ListBatchFilingsAsync(capture.Id, reach.Batch, reach.CaseId, cancellationToken))
+            kept = (await captures.ListBatchFilingsAsync(capture.Id, reach.Batch, reach.CaseId, cancellationToken))
                 .Where(filing => !PhotoCaptureStory.IsPhotographKind(filing.Item.Kind))
                 .ToArray();
-            if (await FileOnCaseAsync(kept, reach.CaseId, decider, reason, now, cutoff, cancellationToken))
-            {
-                kept = (await captures.ListBatchFilingsAsync(capture.Id, reach.Batch, reach.CaseId, cancellationToken))
-                    .Where(filing => !PhotoCaptureStory.IsPhotographKind(filing.Item.Kind))
-                    .ToArray();
-            }
-
-            if (!PhotoCaptureFiling.KeptFilesSettled(kept, reach.CaseId, cutoff))
-            {
-                // A kept file has no receipt yet, or has not filed yet.
-                return false;
-            }
-
-            await CaseSideAsync(capture, reach.CaseId, reach.CaseIsTriage, completeImages: false, cancellationToken);
         }
 
+        if (!PhotoCaptureFiling.KeptFilesSettled(kept, reach.CaseId, cutoff))
+        {
+            // A kept file has no receipt yet, or has not filed yet.
+            return false;
+        }
+
+        await CaseSideAsync(capture, reach.CaseId, reach.CaseIsTriage, completeImages: false, cancellationToken);
         return await captures.RecordBatchReachedAsync(
-            capture.Id, reach.Batch, reach.CaseId, bellOwed: !reach.CaseArchived, now, cancellationToken);
+            capture.Id, reach.Batch, reach.CaseId, now, cancellationToken);
     }
 
     /// <summary>

@@ -74,7 +74,6 @@ internal static class IntakePromotionTarget
                     .Select(row => new
                     {
                         row.Version,
-                        row.ArchivedAtUtc,
                         row.State,
                         row.ReportSentEvidenceId,
                         HasActiveDeclaredSend = db.CaseDeclaredReportSends.Any(declaration =>
@@ -110,7 +109,6 @@ internal static class IntakePromotionTarget
                 workflow is null
                     ? null
                     : new(
-                        workflow.ArchivedAtUtc is not null,
                         Enum.TryParse<CaseLifecycleState>(workflow.State, out var state) ? state : null,
                         workflow.ReportSentEvidenceId is not null || workflow.HasActiveDeclaredSend),
                 triageVersion is not null,
@@ -183,7 +181,7 @@ internal static class IntakePromotionTarget
 
     /// <summary>
     /// Whether the Case may receive the receipt's evidence now: the
-    /// association, the archive and the Case's state are read again; an edit
+    /// association and the Case's state are read again; an edit
     /// lease is not a reason to wait. The Case version is not
     /// read either: it only rises, so a sibling's filing never makes this one
     /// stale.

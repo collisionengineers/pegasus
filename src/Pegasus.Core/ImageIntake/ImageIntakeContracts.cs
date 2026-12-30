@@ -140,7 +140,7 @@ public sealed class ImageIntakeCaseNotEligibleException(Guid caseId)
 /// When true (the system worker's automatic manual-upload registration), the
 /// store rechecks under the group lock whether the upload is already discarded,
 /// staff-touched, or has every image member's bytes held by currently-associated
-/// receipts on one common non-archived Case; if so it settles without
+/// receipts on one common Case; if so it settles without
 /// registering an Image intake (discarding the group when every member is
 /// accounted for on that Case, or suppressing image registration alone when an
 /// unmatched non-image sibling remains for staff).
@@ -624,7 +624,7 @@ public interface IImageIntakeStore : IImageIntakeQueries
     /// Checks a manual upload's submission group under its lock in a
     /// serializable transaction and settles it without holding, Unidentified
     /// routing, or Image intake registration when it is already discarded,
-    /// staff-touched, or superseded by an existing non-archived Case. When
+    /// staff-touched, or superseded by an existing Case. When
     /// <paramref name="requireFullGroupCoverage"/> is true, settles only when
     /// already discarded, staff-touched, or every immutable member hash in the
     /// group roster is covered on one common Case (discarding the group).
@@ -724,7 +724,7 @@ public interface IImageIntakeOriginResolver
 /// <see cref="VrmRegistrationMatching"/> (exact, or the read missing exactly
 /// one character of the confirmed value) — candidates for a reasoned staff
 /// pick and for the automatic unambiguous match. Eligibility
-/// (<see cref="Intake.CaseAssociationEligibility"/>, not archived) is enforced
+/// (<see cref="Intake.CaseAssociationEligibility"/>) is enforced
 /// by the query.
 /// </summary>
 public interface IImageIntakeCaseCandidates

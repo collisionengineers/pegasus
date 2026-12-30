@@ -27,7 +27,7 @@ public sealed class EfDashboardMileageCandidateSink(
         await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, caseId.Value, cancellationToken);
         var workflow = await context.CaseWorkflows.Include(item => item.Case)
             .SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken);
-        if (workflow is null || workflow.ArchivedAtUtc is not null
+        if (workflow is null
             || !Enum.TryParse<CaseLifecycleState>(workflow.State, false, out var state)
             || CaseLifecycleRules.IsTerminal(state)) return;
         var workId = await CaseWorkScope.CurrentIdAsync(context, caseId.Value, cancellationToken);

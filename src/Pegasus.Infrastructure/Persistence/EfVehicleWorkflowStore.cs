@@ -435,7 +435,7 @@ internal sealed class EfVehicleWorkflowStore(
         CancellationToken cancellationToken)
     {
         var activeWorkflows = context.CaseWorkflows.AsNoTracking()
-            .Where(workflow => workflow.ArchivedAtUtc == null && !terminalStates.Contains(workflow.State));
+            .Where(workflow => !terminalStates.Contains(workflow.State));
         // A registration field is its Case's current one when its work is the
         // standing Audit, or the primary work (whose id is the Case id) of a Case
         // with no standing Audit. Two left joins to the standing Audits decide

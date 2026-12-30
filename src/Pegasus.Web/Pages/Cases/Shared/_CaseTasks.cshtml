@@ -24,8 +24,8 @@
     var names = section?.AssigneeNames;
     var assigneeChoices = section?.AssigneeChoices ?? [];
     var leaseToken = Model.RenderLeaseToken;
-    // Task actions act in and out of an edit session; a Held or closed Case, an
-    // archived one and a Case a colleague is editing show the list without them.
+    // Task actions act in and out of an edit session; a Held or closed Case
+    // and a Case a colleague is editing show the list without them.
     var mayChange = Model.TasksMayChange;
     var openOnLoad = Model.OpenDialog == "tasks"
         ? Html.Raw(" data-dialog-open-on-load=\"true\"")

@@ -7,7 +7,7 @@
 //   or non-Undecided triage disposition), and never act on revoked messages.
 // - Always abstain when cancellation wording is present in target messages or
 //   their surrounding window context.
-// - Never link to an unknown or archived Case, and never pass link follow-ons.
+// - Never link to an unknown Case, and never pass link follow-ons.
 // - Generate bounded, deterministic mcp: operation keys (<= 60 chars).
 
 import { createHash } from "node:crypto";
@@ -50,7 +50,6 @@ export type GuardrailRefusalCode =
   | "vehicle_bearing_post_cutover"
   | "picture_left_to_grouping"
   | "unknown_case"
-  | "archived_case"
   | "ineligible_case_destination"
   | "invalid_decision"
   | "empty_messages"
@@ -438,13 +437,6 @@ export function checkLinkCaseDestination(
       message: `Case ${caseId} was not returned as a candidate or search result for this window.`,
     };
   }
-  if (found.archived) {
-    return {
-      ok: false,
-      code: "archived_case",
-      message: `Case ${found.caseReference} (${found.caseId}) is archived and cannot accept classifier links; abstain for staff.`,
-    };
-  }
   if (found.isTriage || found.caseType?.trim().toLowerCase() === "triage") {
     return {
       ok: false,
@@ -456,7 +448,7 @@ export function checkLinkCaseDestination(
     return {
       ok: false,
       code: "ineligible_case_destination",
-      message: `Case ${found.caseReference} (${found.caseId}) is in non-linkable state '${found.state}'; classifier links only to non-terminal, non-Triage, non-archived Cases.`,
+      message: `Case ${found.caseReference} (${found.caseId}) is in non-linkable state '${found.state}'; classifier links only to non-terminal, non-Triage Cases.`,
     };
   }
   return { ok: true };

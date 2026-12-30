@@ -440,7 +440,6 @@ internal sealed partial class EfDocumentCustodyStore(
             .Include(value => value.Case)
             .SingleOrDefaultAsync(value => value.CaseId == caseId, cancellationToken);
         if (workflow is null
-            || workflow.ArchivedAtUtc is not null
             || workflow.Case.ImagesComplete)
         {
             return;
@@ -1491,10 +1490,9 @@ internal sealed partial class EfDocumentCustodyStore(
             return;
         }
 
-        // A closed or archived Case, and a Triage Case, are not changed.
+        // A closed Case, and a Triage Case, are not changed.
         var authority = await CaseMutationGuard.LoadAsync(context, candidate.CaseId, cancellationToken);
         if (authority?.Workflow is not { } workflow
-            || workflow.ArchivedAtUtc is not null
             || CaseLifecycleRules.IsTerminal(LifecycleStateOf(workflow)))
         {
             return;
@@ -1867,7 +1865,6 @@ internal sealed partial class EfDocumentCustodyStore(
             CaseTypeCodes.Parse(workflow.Case.Type),
             PrincipalAuditWorkflowPolicy.Parse(workflow.Case.AuditWorkflow),
             LifecycleStateOf(workflow),
-            workflow.ArchivedAtUtc is not null,
             workflow.Case.StandaloneAuditEvidenceId,
             await CurrentAuditReports(context, workflow.CaseId).AnyAsync(cancellationToken));
 

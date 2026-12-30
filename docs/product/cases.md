@@ -234,8 +234,7 @@ received item; creation from a received item is [intake](intake.md)'s.
 - Damage, valuation, estimates, settlement and the report are always
   viewable, and editable by staff with casework rights in Not ready, Review,
   With Engineer and Report sent; read-only while Held or Closed.
-- A closed Case is read-only until returned to work; an archived one for
-  good.
+- A closed Case is read-only until returned to work.
 - Each lifecycle act is one Core use case whoever calls it (Web, Worker,
   Principal API, MCP). It needs casework rights, the current version and an
   edit lease
@@ -382,7 +381,7 @@ ready**, **Moved to With Engineer**, **Assigned to {engineer}**, **Unassigned**,
 Reopened is used for every destination; Closed covers each terminal outcome.
 An Engineer taking a Case reads Assigned to {engineer}. A Case that enters
 With Engineer without a new assignment reads Moved to With Engineer. A
-past-work report evidence link that leaves the Case's stage alone does not count. Initial report sends without a hold, archive, report evidence
+past-work report evidence link that leaves the Case's stage alone does not count. Initial report sends without a hold, report evidence
 unlink and garage authorisation undo do not count.
 
 The date is the office day and month, with the year when it differs from the
@@ -478,7 +477,7 @@ Query and Client Query one of its allowed categories:
 | Client Query (the claimant's query, not the Principal's) | PAV, Salvage, Repair Costs |
 | Miscellaneous | none |
 
-**Opening**, only while the Case is Report sent and not archived:
+**Opening**, only while the Case is Report sent:
 
 - a received e-mail whose classification sets Opens query (a criterion, not
   a mail category: [mailbox](mailbox.md)) joining the Case by automatic
@@ -502,8 +501,8 @@ classification correction neither opens nor withdraws one.
   lease, version or reason; the assignee must be enabled and, if not the
   actor, is notified ([work-centre](work-centre.md)).
 - Staff and the Automation Actor (`pegasus_case_query` `change_category`)
-  may change the category of any open or Done (non-withdrawn) query on a
-  Case that is not archived, with no edit lease, expected version or reason;
+  may change the category of any open or Done (non-withdrawn) query,
+  with no edit lease, expected version or reason;
   the change is recorded in the Case's history.
 - While any query is open a Case that is not closed reads Query, including
   after it leaves Report sent. Its Next action is **Answer query** once no
@@ -513,9 +512,9 @@ classification correction neither opens nor withdraws one.
   ticked (`pegasus_mail_send` markQueryDone), which marks that message's
   query done when the reply's Sent item is observed; a reply without the
   tick marks nothing done. The Case reads Query until none is open.
-- Mark done and Assign need an open query on a non-archived Case. Any staff
+- Mark done and Assign need an open query. Any staff
   role and the Automation Actor may reopen a Done query (resolved, not
-  withdrawn), with no reason, while the Case is neither archived nor closed.
+  withdrawn), with no reason, while the Case is not closed.
 - Unlinking an e-mail withdraws the open query it raised and no other.
   Withdrawn queries are not listed.
 - The received query and the actual reply are kept as Case correspondence.
@@ -528,7 +527,7 @@ Report sent, whether or not its primary report is sent. No reason or
 outcome. Core refuses, in this order: another Case type ("Only an
 Inspection + Audit or Audit case can have an audit created from it."); a
 Garage authorisation & invoice Audit ("A garage audit cannot have an audit
-created from it."); Created in error; archived; the Audit already exists;
+created from it."); Created in error; the Audit already exists;
 Held ("A held case cannot have an audit created from it."); closed ("A
 closed case cannot have an audit created from it."); no assigned Engineer
 ("Report preparation requires an assigned Engineer."); then, on Inspection +
@@ -613,7 +612,7 @@ stale. Each Audit work bills its own fee.
 Anyone who may change Case data can undo the Audit that Create audit added,
 before its report is sent. Undo needs a reason, the id of that Audit's work,
 the current Case version and its edit lease. It is unavailable while Held,
-Report sent, closed or archived. A standing send, mark or operation that can
+Report sent or closed. A standing send, mark or operation that can
 still send that report, even as the second attachment, prevents Undo. A
 failed or cancelled send leaves the choice open.
 
@@ -684,7 +683,7 @@ repair invoice hold stays held until staff release it. Repairable and
 Contract repair need both.
 
 **Undo garage authorisation** (reason) runs once authorised, on a Case not
-Held, closed or archived. Only the authorisation is taken back: the Case
+Held or closed. Only the authorisation is taken back: the Case
 keeps its state and Engineer, and a current initial report goes stale.
 
 **Fixed wording.** Report readiness lists "Authorise garage" with "Case
@@ -736,8 +735,8 @@ rejected". Closing deletes no evidence and stops the chase schedule.
 
 ### Correct principal
 
-The only wrong-Principal correction (reason), on a Case not closed or
-archived, naming an active, different Principal code.
+The only wrong-Principal correction (reason), on a Case not closed,
+naming an active, different Principal code.
 
 - In one transaction the original becomes Created in error, linked to a new
   replacement Case under the corrected Principal, same type, own number. The
@@ -758,7 +757,7 @@ archived, naming an active, different Principal code.
 
 ### Return to work
 
-A closed Case other than Created in error, not archived (reason). The
+A closed Case other than Created in error (reason). The
 destination is required; Core refuses a request without one.
 
 | Destination | Rule |
@@ -767,15 +766,6 @@ destination is required; Core refuses a request without one.
 | Review | Refused unless the instruction and images are complete, as the switches require. |
 | With Engineer | Keeps its Engineer; with none, Unassigned. |
 | Report sent | Only with retained report Sent evidence or an active report-sent mark; otherwise Core refuses. |
-
-### Archive
-
-- Only a closed Case (reason), once its required custody is confirmed and
-  no required durable work is outstanding. An open task blocks it:
-  "Complete or cancel every open task first." A second archive is refused.
-- An archived Case is read-only for good: no Return to work, no edits, no
-  queries; automatic association and staff Link to case never link material
-  to it. Nothing is deleted; it stays viewable.
 
 ## Due by and chasing
 
@@ -803,7 +793,7 @@ destination is required; Core refuses a request without one.
 A task has a description (no length limit), an optional enabled assignee
 and the states Scheduled, Open, Completed and Cancelled, worked in the Tasks
 dialog ([case-workspace](case-workspace.md)). It has no due date or reminder.
-An open task blocks only Archive; Correct principal cancels the original's
+Correct principal cancels the original's
 Scheduled and open tasks; after-send tasks start at
 [Report sent](#report-sent), after which the Next action lists the open
 tasks.
@@ -813,7 +803,7 @@ tasks.
   is Open at once when the Case is at that stage or past it (Not ready before
   Review before With Engineer before Report sent); otherwise it is Scheduled
   and opens in the save that moves the Case into that stage or beyond it. A
-  Scheduled task is not an open task: it blocks no Archive and is not
+  Scheduled task is not an open task and is not
   counted as outstanding work. It can be assigned or cancelled, not
   completed. A task that was completed or cancelled is never reopened by a
   later stage.
@@ -861,5 +851,4 @@ the Case, each file the reader passed over gets its own line, in the words
 | Not ready, Review, With Engineer | Primary work's standing | Undo audit (reason), before the Audit's report is sent |
 | Not ready, Review, With Engineer, Held | Principal cancelled, Collision Engineers rejected | Close case |
 | Any open state | Created in error; Source e-mail unlinked | Correct principal; unlinking the e-mail that created the Case |
-| Closed (not Created in error), not archived | Chosen stage | Return to work |
-| Closed | Archived | Archive |
+| Closed (not Created in error) | Chosen stage | Return to work |

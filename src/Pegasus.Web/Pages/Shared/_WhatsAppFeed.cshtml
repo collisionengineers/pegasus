@@ -88,7 +88,7 @@
                     @if (Model.Case is { } current)
                     {
                         <div class="wa-msg-actions">
-                            @if (!current.IsTriage && !current.IsArchived && !msg.Revoked && caseChip is not null)
+                            @if (!current.IsTriage && !msg.Revoked && caseChip is not null)
                             {
                                 if (current.CanEditCase && msg.FileKept && !caseChip.IsFiledOnCase)
                                 {
@@ -166,20 +166,17 @@
                                     </details>
                                 }
                             }
-                            @if (!current.IsArchived)
-                            {
-                                <form method="post"
-                                      asp-page="/Cases/Details"
-                                      asp-page-handler="UnlinkWhatsApp"
-                                      asp-route-id="@current.CaseId"
-                                      id="wa-unlink-@msg.MessageId"
-                                      class="inline-form">
-                                    <input type="hidden" name="messageId" value="@msg.MessageId" />
-                                    <input type="hidden" name="caseReference" value="@current.CaseReference" />
-                                    <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
-                                    <button type="submit" class="btn btn--small" data-case-wa-unlink="@msg.MessageId" data-busy-label="@OperatorLabels.Busy.Unlinking">@Wa.Unlink</button>
-                                </form>
-                            }
+                            <form method="post"
+                                  asp-page="/Cases/Details"
+                                  asp-page-handler="UnlinkWhatsApp"
+                                  asp-route-id="@current.CaseId"
+                                  id="wa-unlink-@msg.MessageId"
+                                  class="inline-form">
+                                <input type="hidden" name="messageId" value="@msg.MessageId" />
+                                <input type="hidden" name="caseReference" value="@current.CaseReference" />
+                                <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+                                <button type="submit" class="btn btn--small" data-case-wa-unlink="@msg.MessageId" data-busy-label="@OperatorLabels.Busy.Unlinking">@Wa.Unlink</button>
+                            </form>
                         </div>
                     }
                 </div>

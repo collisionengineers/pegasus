@@ -63,7 +63,7 @@ public sealed partial class UploadModel(
     /// <summary>The declared destination's facts, drawn above the picker; null for an ordinary upload.</summary>
     public UploadReviewDestination? Destination { get; private set; }
 
-    /// <summary>A Case was asked for but is unknown or archived: the picker still works, for an upload whose destination is chosen after.</summary>
+    /// <summary>A Case was asked for but is unknown: the picker still works, for an upload whose destination is chosen after.</summary>
     public bool DestinationUnavailable { get; private set; }
 
     public async Task<IActionResult> OnGetAsync(Guid? caseId, CancellationToken cancellationToken)

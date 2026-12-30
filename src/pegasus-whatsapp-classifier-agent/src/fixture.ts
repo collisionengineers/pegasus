@@ -626,9 +626,6 @@ export class FixtureWhatsAppPegasus implements WhatsAppClassifierPegasus {
     const hits: WhatsAppCandidateCase[] = [];
 
     for (const item of this.casesById.values()) {
-      if (item.archived) {
-        continue;
-      }
       const refMatch = item.caseReference.toLowerCase().includes(needle);
       const regMatch = item.registration !== null
         && item.registration.toLowerCase().replace(/[\s-]+/g, "").includes(compact);
@@ -1126,7 +1123,6 @@ function cloneCase(item: WhatsAppCandidateCase): WhatsAppCandidateCase {
     principalCode: item.principalCode,
     caseType: item.caseType,
     state: item.state,
-    archived: item.archived,
     isTriage: item.isTriage,
     ...(item.receivedAtUtc !== undefined ? { receivedAtUtc: item.receivedAtUtc } : {}),
   };

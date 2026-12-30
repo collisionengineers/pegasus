@@ -106,11 +106,11 @@ public sealed partial class DetailsModel
     public bool MayPrepareImages => CanEditCaseFields;
 
     /// <summary>
-    /// Whether the Case viewer offers Take snapshot on a video: any open,
-    /// non-archived Case, in or out of Edit mode.
+    /// Whether the Case viewer offers Take snapshot on a video: any open
+    /// Case, in or out of Edit mode.
     /// </summary>
     public bool CanSnapshotVideos =>
-        CurrentWorkflow is { Archive: null } workflow
+        CurrentWorkflow is { } workflow
         && !CaseLifecycleRules.IsTerminal(workflow.State);
     /// <summary>The inline preview the viewer reads (the original bytes, no history row).</summary>
     public string PreviewUrl(CaseFile file) => CaseFileAddresses.Preview(CurrentCaseId, file);
@@ -175,11 +175,10 @@ public sealed partial class DetailsModel
 
     /// <summary>
     /// Whether a photo link on the Case still takes photos, so its story
-    /// offers Cancel and, with nothing yet, Resend the link. A
-    /// link on an archived Case is dead.
+    /// offers Cancel and, with nothing yet, Resend the link.
     /// </summary>
     public bool IsPhotoLinkLive(Pegasus.Core.PhotoCapture.PhotoCapture capture) =>
-        Pegasus.Core.PhotoCapture.PhotoCaptureAccess.IsLive(capture, clock.GetUtcNow(), CurrentWorkflow?.Archive is not null);
+        Pegasus.Core.PhotoCapture.PhotoCaptureAccess.IsLive(capture, clock.GetUtcNow());
 
     /// <summary>
     /// A photo link's derived status beside it on the Case, the way
@@ -191,7 +190,7 @@ public sealed partial class DetailsModel
         ArgumentNullException.ThrowIfNull(story);
         var photographs = story.Items.Count(item => Pegasus.Core.PhotoCapture.PhotoCaptureStory.IsPhotographKind(item.Kind));
         return Pegasus.Core.PhotoCapture.PhotoCaptureStatus.Evaluate(
-            story.Capture, PhotoLinkMissing(story), photographs, clock.GetUtcNow(), CurrentWorkflow?.Archive is not null);
+            story.Capture, PhotoLinkMissing(story), photographs, clock.GetUtcNow());
     }
 
     /// <summary>
