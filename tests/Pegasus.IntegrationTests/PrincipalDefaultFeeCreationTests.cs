@@ -82,16 +82,20 @@ public sealed class PrincipalDefaultFeeCreationTests
     }
 
     [Theory]
-    [InlineData("04/12/2026", false, "2026-12-04")]
-    [InlineData(null, false, null)]
-    [InlineData("", false, null)]
-    [InlineData("04/12/2026", true, null)]
-    [InlineData("not a date", false, null)]
-    public async Task MpAcceptanceFillsOnlyAnUnambiguousReviewedReportDate(
-        string? reviewed, bool conflict, string? expected)
+    [InlineData("MP", MpInstructionExtractionPolicy.Key, "04/12/2026", false, "2026-12-04")]
+    [InlineData("MP", MpInstructionExtractionPolicy.Key, null, false, null)]
+    [InlineData("MP", MpInstructionExtractionPolicy.Key, "", false, null)]
+    [InlineData("MP", MpInstructionExtractionPolicy.Key, "04/12/2026", true, null)]
+    [InlineData("MP", MpInstructionExtractionPolicy.Key, "not a date", false, null)]
+    [InlineData("AX", AxInstructionExtractionPolicy.Key, "05/01/2027", false, "2027-01-05")]
+    [InlineData("AX", AxInstructionExtractionPolicy.Key, null, false, null)]
+    [InlineData("AX", AxInstructionExtractionPolicy.Key, "05/01/2027", true, null)]
+    [InlineData("AX", MpInstructionExtractionPolicy.Key, "05/01/2027", false, null)]
+    public async Task AcceptanceFillsOnlyAnUnambiguousReviewedReportDate(
+        string principalCode, string policyKey, string? reviewed, bool conflict, string? expected)
     {
         using var factory = new IntakeWebApplicationFactory(initializeDevelopmentOffline: false);
-        var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(factory.Services, CaseType.Inspection, "MP");
+        var receipt = await AllocationTestData.StoreDefinitiveReceiptAsync(factory.Services, CaseType.Inspection, principalCode);
         var fields = receipt.Fields.ToList();
         if (reviewed is not null)
         {
@@ -104,11 +108,11 @@ public sealed class PrincipalDefaultFeeCreationTests
             var fieldsJson = EfIntakeReceiptStore.SerializeFields(fields);
             await setup.IntakeReceipts.Where(item => item.Id == receipt.Id).ExecuteUpdateAsync(setters => setters
                 .SetProperty(item => item.FieldsJson, fieldsJson)
-                .SetProperty(item => item.ExtractionPolicyKey, MpInstructionExtractionPolicy.Key));
+                .SetProperty(item => item.ExtractionPolicyKey, policyKey));
         }
         var outcome = await scope.ServiceProvider.GetRequiredService<IAcceptIntake>().ExecuteAsync(
             new(receipt.Id, 0, ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]),
-                $"case-accept:{Guid.NewGuid():N}", CaseType.Inspection, "MP", new(true, true)), CancellationToken.None);
+                $"case-accept:{Guid.NewGuid():N}", CaseType.Inspection, principalCode, new(true, true)), CancellationToken.None);
         await using var context = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
         var field = await context.CaseAssessmentFields.AsNoTracking().SingleOrDefaultAsync(item =>
             item.WorkId == outcome.Identity.CaseId && item.FieldPath == AssessmentVocabulary.ReportDate);

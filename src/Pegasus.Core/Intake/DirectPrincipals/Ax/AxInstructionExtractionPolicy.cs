@@ -7,12 +7,12 @@ public sealed class AxInstructionExtractionPolicy
     : IInstructionExtractionPolicy, IInstructionDocumentProfile, IInstructionFieldRoles
 {
     public const string Key = "ax_instruction";
-    public const int Version = 1;
+    public const int Version = 2;
     public const string SupportedPrincipalCode = "AX";
     public const string DocumentProfileKeyValue = "ax_instruction_document";
     public const int DocumentProfileVersionValue = 1;
 
-    private const string DeadlineField = "Report deadline";
+    private const string ReportDateField = "Report date";
     private const string RepairerAddressField = "Repairer address";
     private const string RepairerTelephoneField = "Repairer telephone";
     private const char ProtectedNarrativeHyphen = '\u2011';
@@ -41,7 +41,7 @@ public sealed class AxInstructionExtractionPolicy
         new("Repairer name", ["Repairer name"], IsRequired: false, PartyRole: "repairer"),
         new(RepairerAddressField, [RepairerAddressField], IsRequired: false, PartyRole: "repairer"),
         new(RepairerTelephoneField, [RepairerTelephoneField], IsRequired: false, PartyRole: "repairer"),
-        new(DeadlineField, [DeadlineField], IsRequired: false, PartyRole: "deadline")
+        new(ReportDateField, [ReportDateField], IsRequired: false, PartyRole: "deadline")
     ];
 
     private static readonly InstructionFieldEngine.LabelRegexCache Cache = new(Definitions);
@@ -62,6 +62,14 @@ public sealed class AxInstructionExtractionPolicy
     public IReadOnlyDictionary<string, InstructionFieldRole> FieldRoles { get; } = Definitions.ToDictionary(
         definition => definition.Name,
         definition => new InstructionFieldRole(definition.PartyRole, definition.ReferenceRole), StringComparer.Ordinal);
+
+    /// <summary>The reviewed "Inspection &amp; Report Due on" date, which AX asks the report to carry, if unambiguous and valid.</summary>
+    public static DateOnly? ReportDate(IReadOnlyList<InstructionReviewField> fields)
+    {
+        ArgumentNullException.ThrowIfNull(fields);
+        var field = fields.FirstOrDefault(item => string.Equals(item.Name, ReportDateField, StringComparison.Ordinal));
+        return field is null || field.HasConflict ? null : InstructionFieldEngine.ParseDate(field.SuggestedValue);
+    }
 
     public InstructionExtractionResult Extract(IntakeSourceReadResult readResult, InstructionExtractionTiming timing,
         EstablishedPrincipalContext principalContext)
@@ -107,11 +115,14 @@ public sealed class AxInstructionExtractionPolicy
         var thirdParty = text.IndexOf("Third Party Details", StringComparison.OrdinalIgnoreCase);
         var clientEnd = NextSection(text.Length, client, bodyshop, thirdParty);
         var header = text[..client];
-        var deadline = header.Split('\n').FirstOrDefault(line => line.Contains("Report Due on", StringComparison.OrdinalIgnoreCase));
+        // The letter prints "Inspection & Report Due on" beside the reference. A PDF's
+        // text gives that line above Client Details or beneath it, so the whole
+        // document is searched for it.
+        var reportDue = text.Split('\n').FirstOrDefault(line => line.Contains("Report Due on", StringComparison.OrdinalIgnoreCase));
         yield return fragment with { Text = text[client..clientEnd] };
         yield return fragment with { Text = $"AX Reference: {WrappedValueAfter(header, "AX Reference", endsAtRightColumn: true)}" };
-        if (deadline is not null && DateToken(deadline) is { } deadlineDate)
-            yield return fragment with { Text = $"{DeadlineField}: {deadlineDate}" };
+        if (reportDue is not null && DateToken(reportDue) is { } reportDate)
+            yield return fragment with { Text = $"{ReportDateField}: {reportDate}" };
         if (Circumstances(text[client..clientEnd]) is { } circumstances)
             yield return fragment with
             {
