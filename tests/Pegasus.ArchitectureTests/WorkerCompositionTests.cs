@@ -79,9 +79,6 @@ public sealed class WorkerCompositionTests
                 "Pegasus.Infrastructure.Persistence.EfIncomingArtifactRetentionStore",
                 scopedServices.GetRequiredService<IIncomingArtifactRetentionStore>().GetType().FullName);
             Assert.NotNull(scopedServices.GetRequiredService<ProcessQueuedIntake>());
-            Assert.NotNull(scopedServices.GetRequiredService<VehicleRegistrationCandidateLookup>());
-            var analysis = scopedServices.GetRequiredService<AnalyzeRetainedInstruction>();
-            Assert.Same(analysis, scopedServices.GetRequiredService<IAnalyzeRetainedInstruction>());
             // The sweep settles a report whose file custody filed after its request ended.
             Assert.IsType<EfSettleFiledCaseReportArtifacts>(
                 scopedServices.GetRequiredService<ISettleFiledCaseReportArtifacts>());
@@ -309,9 +306,6 @@ public sealed class WorkerCompositionTests
             Assert.Null(scopedServices.GetService<IProcessIntakeOcr>());
             Assert.NotNull(scopedServices.GetRequiredService<PollSentEvidence>());
             Assert.NotNull(scopedServices.GetRequiredService<RunDueChasers>());
-            Assert.NotNull(scopedServices.GetRequiredService<VehicleRegistrationCandidateLookup>());
-            var analysis = scopedServices.GetRequiredService<AnalyzeRetainedInstruction>();
-            Assert.Same(analysis, scopedServices.GetRequiredService<IAnalyzeRetainedInstruction>());
             Assert.Same(
                 scopedServices.GetRequiredService<IIntakeWorkStore>(),
                 scopedServices.GetRequiredService<IStagedArtifactAuthority>());

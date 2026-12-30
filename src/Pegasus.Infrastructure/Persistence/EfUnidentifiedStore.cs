@@ -499,6 +499,36 @@ public sealed class EfUnidentifiedStore(
         return entity is null ? null : Map(entity);
     }
 
+    /// <summary>One statement whatever the number of origins.</summary>
+    public async Task<IReadOnlyDictionary<UnidentifiedOrigin, UnidentifiedItem>> GetByOriginsAsync(
+        IReadOnlyCollection<UnidentifiedOrigin> origins,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(origins);
+        foreach (var origin in origins)
+        {
+            UnidentifiedOrigin.Validate(origin);
+        }
+        var wanted = origins.ToHashSet();
+        if (wanted.Count == 0)
+        {
+            return new Dictionary<UnidentifiedOrigin, UnidentifiedItem>();
+        }
+
+        var receiptKind = nameof(UnidentifiedOriginKind.Receipt);
+        var groupKind = nameof(UnidentifiedOriginKind.SubmissionGroup);
+        var receiptIds = wanted.Where(item => item.Kind == UnidentifiedOriginKind.Receipt).Select(item => item.Id).ToArray();
+        var groupIds = wanted.Where(item => item.Kind == UnidentifiedOriginKind.SubmissionGroup).Select(item => item.Id).ToArray();
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var entities = await context.Set<UnidentifiedItemEntity>().AsNoTracking()
+            .Where(item => item.OriginKind == receiptKind && receiptIds.Contains(item.OriginId)
+                || item.OriginKind == groupKind && groupIds.Contains(item.OriginId))
+            .ToArrayAsync(cancellationToken);
+        return entities.Select(Map)
+            .Where(item => wanted.Contains(item.Origin))
+            .ToDictionary(item => item.Origin);
+    }
+
     public async Task<IReadOnlyList<UnidentifiedItem>> ListAsync(UnidentifiedState? state = UnidentifiedState.Open, CancellationToken cancellationToken = default)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);

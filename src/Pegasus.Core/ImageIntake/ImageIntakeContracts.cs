@@ -299,10 +299,10 @@ public sealed record CloseImageInitiatedCaseRequest(
 /// <summary>
 /// Records, replaces or clears the optional known principal on an Image
 /// Intake. A null <see cref="PrincipalId"/> is the `Not known` state — a
-/// legitimate value staff may return to, not an error. There is no operation
-/// key: the value is replaceable and clearable, so a replay probe returning
-/// the current record (which is only correct for a terminal transition) would
-/// be wrong here; <see cref="ExpectedVersion"/> alone guards the write.
+/// legitimate value staff may return to, not an error. The value is
+/// replaceable and clearable, so <see cref="ExpectedVersion"/> guards the
+/// write; an <see cref="OperationKey"/>, when the caller has one, is recorded
+/// with what was asked, so that a repeat of the call is told from a new one.
 /// </summary>
 public sealed record SetImageIntakePrincipalRequest(
     Guid ImageIntakeId,
@@ -311,13 +311,15 @@ public sealed record SetImageIntakePrincipalRequest(
     long ExpectedVersion)
 {
     public string EditLeaseToken { get; init; } = string.Empty;
+
+    public string? OperationKey { get; init; }
 }
 
 /// <summary>
 /// Corrects the registration an Image intake carries when the plate reader
 /// misread it. The Image reference is kept, so the record's Box folder and
 /// history keep their name. Guarded by <see cref="ExpectedVersion"/> and the
-/// record's edit scope, as <see cref="SetImageIntakePrincipalRequest"/> is.
+/// record's edit scope, and keyed, as <see cref="SetImageIntakePrincipalRequest"/> is.
 /// </summary>
 public sealed record CorrectImageIntakeRegistrationRequest(
     Guid ImageIntakeId,
@@ -326,6 +328,8 @@ public sealed record CorrectImageIntakeRegistrationRequest(
     long ExpectedVersion)
 {
     public string EditLeaseToken { get; init; } = string.Empty;
+
+    public string? OperationKey { get; init; }
 }
 
 /// <summary>
@@ -479,6 +483,27 @@ public interface IImageIntakeQueries
         }
 
         return new(found, first);
+    }
+
+    /// <summary>
+    /// <see cref="GetByOriginReceiptAsync"/> in full for each of a set of
+    /// receipts; a receipt that reaches no record is left out. The default asks
+    /// each receipt in turn.
+    /// </summary>
+    async Task<IReadOnlyDictionary<Guid, ImageIntakeDetail>> GetDetailsByOriginReceiptsAsync(
+        IReadOnlyList<Guid> intakeReceiptIds,
+        CancellationToken cancellationToken)
+    {
+        var details = new Dictionary<Guid, ImageIntakeDetail>();
+        foreach (var intakeReceiptId in intakeReceiptIds.Distinct())
+        {
+            if (await GetByOriginReceiptAsync(intakeReceiptId, cancellationToken) is { } detail)
+            {
+                details.Add(intakeReceiptId, detail);
+            }
+        }
+
+        return details;
     }
 
     /// <summary>
@@ -655,6 +680,25 @@ public interface IImageIntakeStore : IImageIntakeQueries
         CancellationToken cancellationToken) =>
         Task.FromException<ImageIntakeRecord>(
             new NotSupportedException("Image intake registration correction is not available."));
+
+    /// <summary>
+    /// Whether the request repeats a close already recorded under its operation key. The key
+    /// recorded with anything else is refused with
+    /// <see cref="ImageIntakeOperationConflictException"/>.
+    /// </summary>
+    Task<bool> IsRecordedAsync(
+        CloseImageInitiatedCaseRequest request,
+        CancellationToken cancellationToken) => Task.FromResult(false);
+
+    /// <summary>As the close's, for a Principal; a request with no key is never recorded.</summary>
+    Task<bool> IsRecordedAsync(
+        SetImageIntakePrincipalRequest request,
+        CancellationToken cancellationToken) => Task.FromResult(false);
+
+    /// <summary>As the close's, for a correction; a request with no key is never recorded.</summary>
+    Task<bool> IsRecordedAsync(
+        CorrectImageIntakeRegistrationRequest request,
+        CancellationToken cancellationToken) => Task.FromResult(false);
 
     Task<IReadOnlyList<ImageIntakeLifecycleEvent>> ListHistoryAsync(
         Guid imageIntakeId,

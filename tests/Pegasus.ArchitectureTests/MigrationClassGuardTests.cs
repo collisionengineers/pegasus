@@ -85,6 +85,75 @@ public sealed class MigrationClassGuardTests : IDisposable
     }
 
     [Fact]
+    public void RejectsDropDeclaredWithoutItsOperationName()
+    {
+        var migration = WriteMigration("20261108120000_DropsColumn.cs", DropUp);
+
+        var result = RunGuard(migration, """
+            ## Migration
+            Non-additive: drops Cases.Old, on the destructive route.
+            """);
+
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains("DropColumn", result.Output);
+    }
+
+    [Fact]
+    public void AllowsDropAndRawSqlDeclaredWithTheDropNamed()
+    {
+        var migration = WriteMigration("20261108120000_MovesColumn.cs", $"{SqlUp}\n{DropUp}");
+
+        var result = RunGuard(migration, DestructiveDeclaration);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("declared for the destructive route", result.Output);
+    }
+
+    [Fact]
+    public void RejectsDroppedIndexDeclaredWithoutItsOperationName()
+    {
+        var migration = WriteMigration("20261108120000_DropsIndex.cs",
+            """migrationBuilder.DropIndex(name: "IX_Cases_Old", table: "Cases");""");
+
+        var result = RunGuard(migration, """
+            ## Migration
+            Additive: the index is unused.
+            """);
+
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains("DropIndex", result.Output);
+    }
+
+    [Fact]
+    public void AllowsIndexRecreatedUnderItsNameWithoutDeclaration()
+    {
+        var migration = WriteMigration("20261108120000_FiltersIndex.cs", """
+            migrationBuilder.DropIndex(name: "IX_Cases_New", table: "Cases");
+            migrationBuilder.CreateIndex(name: "IX_Cases_New", table: "Cases", column: "New", filter: "[New] IS NOT NULL");
+            """);
+
+        var result = RunGuard(migration);
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Contains("20261108120000_FiltersIndex additive", result.Output);
+    }
+
+    [Fact]
+    public void RejectsIndexReplacedUnderAnotherNameWithoutDeclaration()
+    {
+        var migration = WriteMigration("20261108120000_WidensIndex.cs", """
+            migrationBuilder.CreateIndex(name: "IX_Cases_Wider", table: "Cases", column: "New");
+            migrationBuilder.DropIndex(name: "IX_Cases_Old", table: "Cases");
+            """);
+
+        var result = RunGuard(migration);
+
+        Assert.NotEqual(0, result.ExitCode);
+        Assert.Contains("DropIndex", result.Output);
+        Assert.Contains("cannot be classified by keyword", result.Output);
+    }
+
+    [Fact]
     public void RejectsRawSqlWithoutDeclaration()
     {
         var migration = WriteMigration("20261108120000_RewritesRows.cs", SqlUp);

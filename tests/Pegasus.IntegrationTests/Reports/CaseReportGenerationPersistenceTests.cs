@@ -1665,15 +1665,31 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         }
 
         var change = Task.Run(() => harness.ChangeSignatoryAsync("name"));
-        await confirming.SaveChangesAsync();
-        await transaction.CommitAsync();
+        // The database can end the confirmation as a deadlock instead of
+        // making the change wait; the application repeats it.
+        var stopped = false;
+        try
+        {
+            await confirming.SaveChangesAsync();
+            await transaction.CommitAsync();
+        }
+        catch (Exception exception) when (StoreConcurrencyRetry.IsRetryable(exception))
+        {
+            stopped = true;
+        }
+
         await change.WaitAsync(TimeSpan.FromSeconds(60));
+        if (stopped)
+        {
+            await harness.Store.ConfirmArtifactAsync(request, CancellationToken.None);
+        }
 
         var current = Assert.Single(await harness.GenerationRowsAsync());
         Assert.Equal(CaseReportGenerationState.Stale, current.State);
         Assert.Equal(CaseReportStaleReasons.SignatoryChanged, await harness.StaleReasonAsync());
-        // The confirmation committed first, when the generation was ready.
-        Assert.Single(await harness.ReadyEventsAsync());
+        // A confirmation that committed first announced a ready generation; a
+        // repeated one found it Stale and announced nothing.
+        Assert.Equal(stopped ? 0 : 1, (await harness.ReadyEventsAsync()).Count);
     }
 
     /// <summary>

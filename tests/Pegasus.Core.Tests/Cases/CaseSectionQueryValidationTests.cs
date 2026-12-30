@@ -517,6 +517,9 @@ public sealed class CaseSectionQueryValidationTests
         /// <summary>The page frame read's answer; unset, a page frame read is not supported.</summary>
         public Func<Task<CasePageFrameData?>>? PageFrame { get; init; }
 
+        public Task<IReadOnlyList<CaseSuggestion>> SuggestAsync(string term, int limit, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task<SearchCasesResult> SearchAsync(SearchCasesQuery query, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 

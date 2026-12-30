@@ -1,4 +1,6 @@
+using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.WhatsApp;
 using Pegasus.Core.Workflow;
 
@@ -126,4 +128,21 @@ public static class IntakeAssociationDestinationPolicy
     /// as every write to it is. Automatic association keeps its own rules.
     /// </summary>
     public static bool IsViable(bool archived) => !archived;
+
+    /// <summary>
+    /// Whether this file's suggestions come from its upload's photographs
+    /// alone: an images-only manual upload still waiting to be sorted, whose
+    /// evaluation recorded no candidate of its own and which holds no file
+    /// read as a report (<see cref="OriginalReportPolicy.IsRecognitionCandidate"/>,
+    /// whose printed registration and claim reference offer Cases to that file
+    /// alone). Every such file of one upload is offered the same Cases, so one
+    /// of them answers for all.
+    /// </summary>
+    public static bool SuggestsFromUploadAlone(IntakeReceipt receipt) =>
+        CanOffer(receipt)
+        && receipt.Decision == IntakeDecision.NeedsSorting
+        && receipt.SourceIdentity.Channel == IntakeSourceChannel.ManualUpload
+        && receipt.CaseMatchDecision is null or { MatchedCaseId: null, Candidates.Count: 0 }
+        && ImageIntakeLifecycleRules.IsImageOnlyMaterial(receipt)
+        && !receipt.AssetRecords.Any(OriginalReportPolicy.IsRecognitionCandidate);
 }

@@ -28,7 +28,8 @@ public sealed class ProcessIntake(
     RecordThirdPartyReportReading? recordThirdPartyReportReading = null,
     RetainIncomingArtifact? retainIncomingArtifact = null,
     IRetainedMailboxMessageStore? retainedMessages = null,
-    PhotoCapture.IPhotoCaptureStore? photoCaptures = null)
+    PhotoCapture.IPhotoCaptureStore? photoCaptures = null,
+    IIntakeOcrOperationStore? ocrOperations = null)
 {
     private readonly AsyncLocal<GroupedHoldingFolderSweep?> groupedHoldingFolderSweep = new();
 
@@ -221,6 +222,12 @@ public sealed class ProcessIntake(
             .ToDictionary(item => item.Content, InstructionEvidenceImages.SameBytes);
         assets.AddRange(candidates.Select(candidate => AssetRecord(candidate, stored[candidate.Content])));
 
+        // The decision and the search text read a scan by its OCR text. What is
+        // retained, and which pages are scans, stays what the source itself says.
+        var evaluated = replaceExisting && existing is not null
+            ? await WithCompletedOcrAsync(readResult, existing, cancellationToken)
+            : readResult;
+
         var processedAtUtc = timeProvider.GetUtcNow();
         // A file whose Case the uploading member of staff chose first has
         // nothing left to identify: it is read and its photographs kept like
@@ -231,11 +238,12 @@ public sealed class ProcessIntake(
         var assessment = WithReadLimit(safeSource.DeclaredCaseId is null
             && safeSource.SourceIdentity.Channel is not (IntakeSourceChannel.PhotoCapture or IntakeSourceChannel.WhatsApp)
             ? await AssessAsync(
-                readResult,
+                evaluated,
                 capture,
                 safeSource.SourceIdentity,
                 safeSource.ReceivedAtUtc,
                 retainedClassification,
+                replaceExisting ? existing : null,
                 cancellationToken)
             : DeclaredDestinationAssessment(
                 readResult,
@@ -271,7 +279,7 @@ public sealed class ProcessIntake(
             assessment.MailClassificationDecision,
             assessment.CaseMatchDecision,
             safeSource.SourceIdentity.Channel == IntakeSourceChannel.Mailbox
-                ? IntakeSearchProjection.Create(readResult, assessment.MailRouteDecision)
+                ? IntakeSearchProjection.Create(evaluated, assessment.MailRouteDecision)
                 : [],
             safeSource.DeclaredCaseId,
             safeSource.DeclaredDocumentType);
@@ -279,6 +287,17 @@ public sealed class ProcessIntake(
         var receipt = replaceExisting
             ? await receiptStore.ReplaceEvaluationAsync(draft, cancellationToken)
             : await receiptStore.StoreAsync(draft, cancellationToken);
+        // OCR can end after the decision above was made and before it was
+        // stored. Its end then found a receipt that did not yet say it waits and
+        // queued nothing, so the evaluation is made again from what OCR left.
+        if (replaceExisting
+            && ReferenceEquals(evaluated, readResult)
+            && await WaitsForEndedOcrAsync(readResult, receipt, cancellationToken))
+        {
+            return await ExecuteCoreAsync(
+                source, retainedSourceStorageKey, replaceExisting, isFinalAttempt, cancellationToken);
+        }
+
         await RetainUploadedCorrespondenceAsync(safeSource, sourceHash, readResult, cancellationToken);
         // Holding custody waits for the destination: only a receipt that no
         // automatic destination files is held (RequiresHolding).
@@ -290,6 +309,37 @@ public sealed class ProcessIntake(
         await RegisterUnidentifiedIfTerminalAsync(receipt, cancellationToken);
         return recorded;
     }
+
+    /// <summary>
+    /// The reading a re-evaluation decides from: the source's one scanned
+    /// document read by its completed OCR text, in the place of the scan. The
+    /// reading is unchanged while that OCR has not completed, and where the
+    /// source carries more than one scanned document, because text from
+    /// separate scans is never joined into one instruction.
+    /// </summary>
+    private async Task<IntakeSourceReadResult> WithCompletedOcrAsync(
+        IntakeSourceReadResult readResult,
+        IntakeReceipt receipt,
+        CancellationToken cancellationToken)
+    {
+        if (ocrOperations is null
+            || OnlyScannedDocument(readResult) is not { } label
+            || IntakeOcrOperations.ResolveQualifiedAsset(receipt, label) is not { } scan
+            || await ocrOperations.FindCompletedBySourceAsync(scan.ContentHash, cancellationToken)
+                is not { Result: { } ocr } operation)
+        {
+            return readResult;
+        }
+
+        return IntakeOcrText.Merge(readResult, label, operation.SourceSha256, operation.QualifiedPages, ocr);
+    }
+
+    /// <summary>The label of the source's one scanned document; null when it has none or more than one.</summary>
+    private static string? OnlyScannedDocument(IntakeSourceReadResult readResult) =>
+        readResult.ScannedPdfPages.Select(candidate => candidate.SourceLabel)
+            .Distinct(StringComparer.Ordinal).Take(2).ToArray() is [var label]
+                ? label
+                : null;
 
     /// <summary>
     /// An uploaded email is correspondence: it is retained the way a polled
@@ -971,6 +1021,12 @@ public sealed class ProcessIntake(
     private const string IncompleteReadReason =
         "The source was retained, but processing could not be completed safely and requires manual sorting.";
 
+    private const string PrincipalAwaitsOcrReason =
+        "Readable content is insufficient to establish a principal and scanned PDF pages require OCR.";
+
+    private const string ScannedPagesWithoutTextReason =
+        "The PDF appears to contain scanned pages without enough embedded text for review.";
+
     private const string PrincipalSubmissionNotFoundReason = "The submission this source belongs to was not found.";
 
     /// <summary>
@@ -1018,6 +1074,7 @@ public sealed class ProcessIntake(
         IntakeSourceIdentity sourceIdentity,
         DateTimeOffset receivedAtUtc,
         MailClassificationResult? retainedClassification,
+        IntakeReceipt? reevaluated,
         CancellationToken cancellationToken)
     {
         var sourceChannel = sourceIdentity.Channel;
@@ -1143,9 +1200,11 @@ public sealed class ProcessIntake(
         if (mailRouteDecision is not null
             && mailRouteDecision.Disposition != MailRouteDisposition.Accepted)
         {
+            var awaitsOcr = await RouteAwaitsOcrAsync(
+                readResult, sourceChannel, instructionSelection, mailRouteDecision, reevaluated, cancellationToken);
             return new(
-                IntakeDecision.NeedsSorting,
-                mailRouteDecision.Reason,
+                awaitsOcr ? IntakeDecision.OcrRequired : IntakeDecision.NeedsSorting,
+                awaitsOcr ? PrincipalAwaitsOcrReason : mailRouteDecision.Reason,
                 AppendImageAutomationBlockerEvidence(
                     readerEvidence,
                     extractionPolicies.RecognisesInstructionInBody(readResult)
@@ -1154,8 +1213,8 @@ public sealed class ProcessIntake(
                 [],
                 null,
                 [],
-                null,
-                null,
+                awaitsOcr ? "ocr_required" : null,
+                awaitsOcr ? ScannedPagesWithoutTextReason : null,
                 null,
                 null,
                 mailRouteDecision,
@@ -1210,9 +1269,9 @@ public sealed class ProcessIntake(
             cancellationToken);
         // A candidate label names its retained source asset, not a page: every
         // page from one PDF carries that asset label. This is the same
-        // source-identity distinction enforced by the OCR scheduler and
-        // retained-instruction analysis. OCR can resolve one scanned source;
-        // more than one requires a staff decision rather than a merged result.
+        // source-identity distinction enforced by the OCR scheduler. OCR can
+        // resolve one scanned source; more than one requires a staff decision
+        // rather than a merged result.
         var requiresExplicitMultiSourceScanReview = readResult.RequiresOcr
             && sourceChannel is IntakeSourceChannel.Mailbox or IntakeSourceChannel.ManualUpload
             && readResult.ScannedPdfPages.Select(candidate => candidate.SourceLabel)
@@ -1241,13 +1300,13 @@ public sealed class ProcessIntake(
             {
                 return new(
                     IntakeDecision.OcrRequired,
-                    "Readable content is insufficient to establish a principal and scanned PDF pages require OCR.",
+                    PrincipalAwaitsOcrReason,
                     readerEvidence,
                     [],
                     null,
                     [],
                     "ocr_required",
-                    "The PDF appears to contain scanned pages without enough embedded text for review.",
+                    ScannedPagesWithoutTextReason,
                     null,
                     null,
                     mailRouteDecision,
@@ -1323,7 +1382,7 @@ public sealed class ProcessIntake(
                 IntakeDecision.OcrRequired,
                 "Readable content is insufficient to decide which principal instruction policy applies.",
                 "ocr_required",
-                "The PDF appears to contain scanned pages without enough embedded text for review."),
+                ScannedPagesWithoutTextReason),
             InstructionPolicyApplicability.NotApplicable or InstructionPolicyApplicability.Indeterminate => (
                 IntakeDecision.NeedsSorting,
                 "The readable content does not provide enough evidence to suggest a principal.",
@@ -1381,7 +1440,7 @@ public sealed class ProcessIntake(
             decision,
             reason,
             evidence,
-            policyResult.Fields,
+            IntakeOcrText.WithoutPageOutput(policyResult.Fields),
             policyResult.InstructionDraft,
             policyResult.MissingFields,
             failureCode,
@@ -1675,6 +1734,60 @@ public sealed class ProcessIntake(
         EnsureConsistentMailRouteResult(result);
         return result;
     }
+
+    /// <summary>
+    /// Whether a message no route accepts yet waits for its scan. An
+    /// intermediary's route is proved by the Principal its letter names, so
+    /// while no letter is recognised and OCR has yet to read the source's one
+    /// scanned document, the route is not settled. A scan OCR does not read, or
+    /// ended without reading, is waited for no longer. Any other sender's route
+    /// does not depend on what a document says.
+    /// </summary>
+    private async Task<bool> RouteAwaitsOcrAsync(
+        IntakeSourceReadResult readResult,
+        IntakeSourceChannel sourceChannel,
+        InstructionPolicySelection instruction,
+        MailRouteEvaluationResult route,
+        IntakeReceipt? reevaluated,
+        CancellationToken cancellationToken) =>
+        route is { Disposition: MailRouteDisposition.NoMatch, EffectiveSender: { } sender }
+        && instruction.Outcome == InstructionPolicySelectionOutcome.NotApplicable
+        && IntakeOcrOperations.IsEligibleChannel(sourceChannel)
+        && OnlyScannedDocument(readResult) is { } label
+        && (await intermediaryRegistry.LoadAsync(cancellationToken)).PrincipalCodesFor(sender.Address).Count > 0
+        && (reevaluated is null
+            || await FindScanOperationAsync(readResult, label, reevaluated, cancellationToken)
+                is not { EndedWithoutText: true });
+
+    /// <summary>Whether a stored evaluation waits, by its route, for OCR that has already ended or read the scan.</summary>
+    private async Task<bool> WaitsForEndedOcrAsync(
+        IntakeSourceReadResult readResult,
+        IntakeReceipt stored,
+        CancellationToken cancellationToken) =>
+        stored is
+        {
+            Decision: IntakeDecision.OcrRequired,
+            MailRouteDecision.Disposition: MailRouteDisposition.NoMatch
+        }
+        && OnlyScannedDocument(readResult) is { } label
+        && await FindScanOperationAsync(readResult, label, stored, cancellationToken) is { } operation
+        && (operation.EndedWithoutText || operation.Result is not null);
+
+    /// <summary>The OCR operation an earlier evaluation began for the source's one scanned document.</summary>
+    private async Task<IntakeOcrOperation?> FindScanOperationAsync(
+        IntakeSourceReadResult readResult,
+        string label,
+        IntakeReceipt receipt,
+        CancellationToken cancellationToken) =>
+        ocrOperations is not null
+        && IntakeOcrOperations.ResolveQualifiedAsset(receipt, label) is { } scan
+            ? await IntakeOcrOperations.FindAsync(
+                ocrOperations,
+                receipt.Id,
+                scan,
+                readResult.ScannedPdfPages.Select(candidate => candidate.PageNumber),
+                cancellationToken)
+            : null;
 
     private static void EnsureConsistentMailRouteResult(MailRouteEvaluationResult result)
     {

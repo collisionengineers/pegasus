@@ -344,13 +344,7 @@ public sealed partial class IndexModel(
 
         try
         {
-            var caseSearchTask = searchCases.ExecuteAsync(
-                new(
-                    actor,
-                    new CaseSearchFilters(Query: term, IncludeTriage: true),
-                    Page: 1,
-                    PageSize: QuickOptionsLimit),
-                cancellationToken);
+            var caseSearchTask = searchCases.SuggestAsync(actor, term, QuickOptionsLimit, cancellationToken);
 
             var exactReference = ImageIntakeReferenceFormat.LooksLikeReference(term)
                 ? term.ToUpperInvariant()
@@ -363,7 +357,7 @@ public sealed partial class IndexModel(
 
             await Task.WhenAll(caseSearchTask, imageMatchesTask);
 
-            var caseOptions = ComposeQuickCaseOptions((await caseSearchTask).Items);
+            var caseOptions = ComposeQuickCaseOptions(await caseSearchTask);
             var imageOptions = ComposeQuickImageOptions(await imageMatchesTask);
             var combined = CombineQuickOptions(caseOptions, imageOptions);
             var searchHref = QueryHelpers.AddQueryString("/Search", "query", term);
@@ -416,13 +410,13 @@ public sealed partial class IndexModel(
             .Where(character => char.IsAsciiLetterUpper(character) || char.IsAsciiDigit(character))
             .ToArray());
 
-    private static List<QuickOption> ComposeQuickCaseOptions(IReadOnlyList<CaseSearchItem> items)
+    private static List<QuickOption> ComposeQuickCaseOptions(IReadOnlyList<CaseSuggestion> items)
     {
         var options = new List<QuickOption>(items.Count);
         foreach (var item in items)
         {
             var detail = Join(item.Registration, item.Claimant);
-            var chip = StateLabel(item);
+            var chip = StateLabel(item.CaseType, item.TriageState, item.State, item.HasOpenQuery);
             if (item.AuditReference is { } auditReference)
             {
                 var primaryView = Cases.DetailsModel.PrimaryViewKeyOf(item.CaseType);
@@ -672,7 +666,7 @@ public sealed partial class IndexModel(
                 view is null ? $"/Cases/{item.CaseId:D}" : $"/Cases/{item.CaseId:D}?view={view}",
                 Href(selected: item.CaseId, selectedView: view),
                 Join(item.Claimant, item.Principal),
-                StateLabel(item),
+                StateLabel(item.CaseType, item.TriageState, item.State, item.HasOpenQuery),
                 string.Join(
                     " ",
                     new[] { item.VehicleMake, item.VehicleModel }
@@ -696,10 +690,14 @@ public sealed partial class IndexModel(
     /// The state chip's words: a Triage Case's own lifecycle
     /// (<see cref="OperatorLabels.TriageState"/>), otherwise the Case stage.
     /// </summary>
-    private static string StateLabel(CaseSearchItem item) =>
-        item.CaseType == CaseType.Triage && item.TriageState is { } triageState
+    private static string StateLabel(
+        CaseType caseType,
+        Pegasus.Core.Triage.TriageState? triage,
+        CaseLifecycleState state,
+        bool hasOpenQuery) =>
+        caseType == CaseType.Triage && triage is { } triageState
             ? OperatorLabels.TriageState(triageState)
-            : OperatorLabels.CaseStage(item.State, item.HasOpenQuery);
+            : OperatorLabels.CaseStage(state, hasOpenQuery);
 
     /// <summary>
     /// This page's address with the given overrides. Every bound filter

@@ -543,7 +543,8 @@ public sealed class AzureDocumentIntelligenceOcr(
                             // A cell states its own bounding region, on its own
                             // page, so a person can be shown WHERE a value was
                             // printed and not only which cell held it.
-                            CellBounds(cell, units)))
+                            CellBounds(cell, units),
+                            Int(cell, "columnSpan") ?? 1))
                         .ToArray()
                     : [];
             if (!grouped.TryGetValue(page, out var list))

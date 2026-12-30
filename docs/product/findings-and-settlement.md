@@ -73,7 +73,7 @@ valuations from providers) is in
 - The report's narratives (value, deductions, outcome, salvage,
   roadworthiness) are composed from these figures, never retyped
   ([reports-and-sending](reports-and-sending.md)).
-- There is no separate Engineer's comments field. The Engineer's Comments
+- The Engineer's Comments
   block composes the mileage sentence, the unroadworthy sentence when the
   vehicle is unroadworthy and the charges sentence when a storage per day or
   recovery charge is above zero, and the Engineer writes any comments as that
@@ -82,8 +82,7 @@ valuations from providers) is in
 ### Pre-incident condition
 
 Pre-incident condition is Poor, Below average, Average, Good or Excellent.
-Every new Case records Good, shown untagged as if picked; there is no Not
-recorded choice. Staff pick another condition when the vehicle's differs.
+Every new Case records Good, shown untagged as if picked. Staff pick another condition when the vehicle's differs.
 
 ## Damage
 
@@ -93,10 +92,10 @@ Staff enter the impacts by hand.
 
 - Each impact is a row with a **severity** (Light, Light to moderate,
   Moderate, Moderate to heavy, Heavy), a **location** and a free-text
-  **note** of up to 200 characters. There is no damage type.
+  **note** of up to 200 characters.
 - The locations are Front, LH Front, RH Front, LH Side, RH Side, Rear, LH
-  Rear, RH Rear, Underside, Interior and Mechanical. There is no Multiple:
-  each impact is its own row.
+  Rear, RH Rear, Underside, Interior and Mechanical. Each
+  impact is its own row.
 - Rows are added as needed ("Add impact"); a new row starts with nothing
   chosen, and each row's × removes it.
 - A row naming both a severity and a location is an impact the report

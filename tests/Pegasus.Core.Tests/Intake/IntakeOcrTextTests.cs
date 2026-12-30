@@ -1,4 +1,5 @@
 using Pegasus.Core.Intake;
+using Pegasus.Core.Tests.Support;
 
 namespace Pegasus.Core.Tests.Intake;
 
@@ -32,6 +33,7 @@ public sealed class IntakeOcrTextTests
             {
                 Assert.Equal("uploaded mail.eml, attachment 2: report.pdf, page 1", first.SourceLabel);
                 Assert.Equal("Page one", first.Text);
+                Assert.Equal(IntakeEvidenceSource.PdfContent, first.Source);
                 Assert.Equal(1, first.Locator!.Page);
                 Assert.Equal(IntakeOcrText.DocumentRole, first.Locator.DocumentRole);
                 Assert.Equal(SourceHash, first.Locator.Sha256);
@@ -111,15 +113,58 @@ public sealed class IntakeOcrTextTests
             IntakeSourceReadStatus.Readable,
             [],
             [],
-            [],
+            [
+                new(IntakeOcrText.ScannedPageIssueCode, "Page 1 is a scan.", IntakeEvidenceSource.PdfContent),
+                new("another-issue", "Kept.", IntakeEvidenceSource.PdfContent)
+            ],
             true,
-            OcrCandidates: [new("uploaded scan.pdf", 1)]);
+            OcrCandidates: [new("uploaded scan.pdf", 1)],
+            Pdfs: [new("uploaded scan.pdf", IsRoot: true, PageCount: 1, HasTextLayer: false)]);
 
         var merged = IntakeOcrText.Merge(ordinary, "uploaded scan.pdf", SourceHash, [1], Result(new IntakeOcrPage(1, "Text", [], [])));
 
         Assert.False(merged.RequiresOcr);
         Assert.Empty(merged.ScannedPdfPages);
         Assert.Single(merged.Content);
+        // It is a readable document now, and no page is reported as a scan.
+        Assert.True(Assert.Single(merged.PdfReadings).HasTextLayer);
+        Assert.Equal("another-issue", Assert.Single(merged.Issues).Code);
+    }
+
+    /// <summary>
+    /// A cell's column is its place among its row's cells, as in a Word table:
+    /// one running across two columns takes one place, one running down from
+    /// the row above keeps its place, and a blank one yields nothing.
+    /// </summary>
+    [Fact]
+    public void TableCellsFollowTheirPageAndArePlacedAsTheWordReaderPlacesThem()
+    {
+        var page = Assert.Single(OcrScan.Page(
+            "Heading Other\nBeside",
+            [
+                new(1, 1, "Heading", null, ColumnSpan: 2),
+                new(1, 3, "Other", null),
+                new(2, 2, "Beside", null),
+                new(2, 3, " ", null)
+            ]));
+
+        var content = IntakeOcrText.WithTableCells([page]);
+
+        Assert.Same(page, content[0]);
+        Assert.Equal(
+            [("T1R1C1", "Heading"), ("T1R1C2", "Other"), ("T1R2C2", "Beside")],
+            content.Skip(1).Select(cell => (cell.Locator!.Cell, cell.Text)));
+        Assert.Equal("uploaded scan.pdf, page 1, table 1 row 1 column 2", content[2].SourceLabel);
+        Assert.All(content, fragment => Assert.Equal(1, fragment.Locator!.Page));
+    }
+
+    [Fact]
+    public void EmbeddedTextGainsNoTableCells()
+    {
+        IntakeContentFragment[] typed =
+            [new(IntakeEvidenceSource.PdfContent, "uploaded letter.pdf, page 1", "Text", IntakeSourceLocator.ForPage(1))];
+
+        Assert.Equal(typed, IntakeOcrText.WithTableCells(typed));
     }
 
     [Fact]

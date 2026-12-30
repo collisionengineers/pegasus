@@ -907,6 +907,13 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)");
 
+                    b.Property<DateTimeOffset?>("SubscriptionFailedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("SubscriptionFailureCode")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
                     b.Property<int>("Version")
                         .HasColumnType("int");
 

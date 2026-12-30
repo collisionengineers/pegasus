@@ -38,6 +38,12 @@ public sealed record ApprovedMailbox(
         && IdentityIsBound
         && SentFolderIdentity is not null
         && Generation > 0;
+
+    /// <summary>
+    /// Why the last try to make the mailbox's first subscription failed, until
+    /// one is made. Told only by <see cref="IApprovedMailboxStore.ListAsync"/>.
+    /// </summary>
+    public string? SubscriptionFailureCode { get; init; }
 }
 
 public static class ApprovedMailboxSending

@@ -94,6 +94,28 @@ public sealed class BlackInstructionExtractionPolicyTests
         Assert.Equal(vehicle, draft.VehicleMake);
     }
 
+    [Fact]
+    public void ALetterThatClosesOnASecondPageIsRead()
+    {
+        var letter = BlackLiveLetterFixture.Letter();
+        var cut = letter.IndexOf("Mobile:", StringComparison.Ordinal);
+
+        var result = new BlackInstructionExtractionPolicy().Extract(
+            Pages(letter[..cut], letter[cut..]),
+            new(2026, 9, 6, 12, 0, 0, TimeSpan.Zero),
+            new("BLACK", BlackInstructionExtractionPolicy.DocumentProfileKeyValue, 1));
+
+        var draft = Assert.IsType<InstructionDraft>(result.InstructionDraft);
+        Assert.Equal("Mr A Example", draft.ClaimantName);
+        Assert.Equal("AB12CDE", draft.VehicleRegistration);
+        Assert.Equal("Toyota Prius", draft.VehicleMake);
+        Assert.Equal("2026-10-01", Date(draft.DateOfIncident));
+        Assert.Equal(BlackLiveLetterFixture.Reference, draft.ClaimNumber);
+        Assert.Equal(1, Assert.Single(Field(result, "Claimant name").Candidates).Locator?.Page);
+        Assert.Equal(2, Assert.Single(Field(result, "Vehicle registration").Candidates).Locator?.Page);
+        Assert.Equal(2, Assert.Single(Field(result, "Claim reference").Candidates).Locator?.Page);
+    }
+
     private static InstructionExtractionResult Extract(string text) =>
         new BlackInstructionExtractionPolicy().Extract(
             new(IntakeSourceReadStatus.Readable,
@@ -101,6 +123,14 @@ public sealed class BlackInstructionExtractionPolicyTests
                 [], [], RequiresOcr: false),
             new(2026, 9, 6, 12, 0, 0, TimeSpan.Zero),
             new("BLACK", BlackInstructionExtractionPolicy.DocumentProfileKeyValue, 1));
+
+    private static IntakeSourceReadResult Pages(string first, string second) => new(
+        IntakeSourceReadStatus.Readable,
+        [
+            new(IntakeEvidenceSource.PdfContent, "letter.pdf, page 1", first, IntakeSourceLocator.ForPage(1)),
+            new(IntakeEvidenceSource.PdfContent, "letter.pdf, page 2", second, IntakeSourceLocator.ForPage(2))
+        ],
+        [], [], RequiresOcr: false);
 
     private static InstructionReviewField Field(InstructionExtractionResult result, string name) =>
         Assert.Single(result.Fields, field => field.Name == name);

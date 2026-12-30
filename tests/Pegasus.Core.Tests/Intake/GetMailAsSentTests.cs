@@ -53,7 +53,21 @@ public sealed class GetMailAsSentTests
         var call = Assert.Single(fixture.Renderer.Calls);
         Assert.Equal(Mime, call.Original);
         Assert.True(call.IsStaffForward);
+        Assert.False(call.IsStaffCopy);
         Assert.Equal(0, fixture.Artifacts.Reads);
+    }
+
+    [Fact]
+    public async Task AStaffCopyIsRenderedAsOne()
+    {
+        var fixture = new Fixture(new(null, SentHash, MailFolderScope.Inbox, false, HasHtmlBody: true) { IsStaffCopy = true });
+        fixture.Artifacts.Kept[SentHash] = Mime;
+
+        await fixture.Use.ExecuteAsync(Caseworker(), Guid.NewGuid());
+
+        var call = Assert.Single(fixture.Renderer.Calls);
+        Assert.True(call.IsStaffCopy);
+        Assert.False(call.IsStaffForward);
     }
 
     [Fact]
@@ -282,13 +296,13 @@ public sealed class GetMailAsSentTests
     {
         public MailAsSentRendering? Rendering { get; set; } = new("<p>as sent</p>");
 
-        public List<(byte[] Original, bool IsStaffForward)> Calls { get; } = [];
+        public List<(byte[] Original, bool IsStaffForward, bool IsStaffCopy)> Calls { get; } = [];
 
         public string Version => "r1";
 
         public MailAsSentRendering? Render(ReadOnlyMemory<byte> original, bool isStaffForward, bool isStaffCopy)
         {
-            Calls.Add((original.ToArray(), isStaffForward));
+            Calls.Add((original.ToArray(), isStaffForward, isStaffCopy));
             return Rendering;
         }
     }

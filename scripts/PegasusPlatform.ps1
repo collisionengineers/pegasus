@@ -72,26 +72,30 @@ function Get-PegasusMigrationClass {
         Classifies a migration source by the operations its Up method runs.
 
         .DESCRIPTION
-        Returns Class, one of Additive, NonAdditive or Undetermined, and
-        Operations, the operations that made it other than additive in the
-        order Up first runs them (engineering#migrations; #1845).
+        Returns Class, one of Additive, NonAdditive or Undetermined; Operations,
+        the operations that made it other than additive in the order Up first
+        runs them; and NamedOperations, those of them a declaration must name:
+        the Drop, Rename and AlterColumn operations and an unrecreated
+        DropIndex (engineering#migrations; #1845).
         Only Up is read: a Down routinely drops what its Up added, and a
         forward-only Down throws. Comments and string literals are blanked
         first, so SQL text and a commented-out call are never read as an
         operation and a brace inside them never unbalances the body; SQL held
-        in a constant outside Up is reached only through Up's Sql call.
-        A Drop, Rename or AlterColumn is non-additive whatever else Up runs;
-        Sql, and any operation not named below, cannot be classified by
-        keyword and leaves the class Undetermined.
+        in a constant outside Up is reached only through Up's Sql call. An
+        index's name and table are read from the source itself.
+        A Drop, Rename or AlterColumn of the list below is non-additive
+        whatever else Up runs. A DropIndex is additive only when Up later
+        creates an index of the same name on the same table. Any other
+        DropIndex, Sql, and any
+        operation not named below cannot be classified by keyword and leave the
+        class Undetermined.
     #>
     param([Parameter(Mandatory)][string] $Path)
 
     # Adds a table, column, index, key, constraint, sequence, schema or rows.
-    # DropIndex is here too: a DropIndex and CreateIndex pair that swaps an
-    # index for its filtered form is additive.
     $additive = @(
         'AddCheckConstraint', 'AddColumn', 'AddForeignKey', 'AddPrimaryKey', 'AddUniqueConstraint',
-        'CreateIndex', 'CreateSequence', 'CreateTable', 'DropIndex', 'EnsureSchema', 'InsertData')
+        'CreateIndex', 'CreateSequence', 'CreateTable', 'EnsureSchema', 'InsertData')
     # Drops, renames or may narrow: an AlterColumn's name cannot tell a
     # narrowing from a widening.
     $nonAdditive = @(
@@ -102,9 +106,12 @@ function Get-PegasusMigrationClass {
     $source = Get-Content -LiteralPath $Path -Raw
     if ($null -eq $source) { $source = '' }
     # Comments, then raw ("""), verbatim (@", $@, @$), regular and character
-    # literals; each becomes one space.
+    # literals; each is blanked.
     $literal = '//[^\r\n]*|/\*[\s\S]*?\*/|(?<quotes>"{3,})[\s\S]*?\k<quotes>|(?:@\$*|\$+@)"(?:[^"]|"")*"|"(?:[^"\\\r\n]|\\.)*"|''(?:[^''\\\r\n]|\\.)+'''
-    $code = [regex]::Replace($source, $literal, ' ')
+    # Blanked character for character, so a position in the code is the same
+    # position in the source.
+    $code = [regex]::Replace($source, $literal,
+        [Text.RegularExpressions.MatchEvaluator] { param($blanked) ' ' * $blanked.Length })
 
     $signatures = [regex]::Matches($code, '\bvoid\s+Up\s*\(\s*MigrationBuilder\s+(?<builder>[A-Za-z_]\w*)\s*\)')
     if ($signatures.Count -ne 1) {
@@ -126,11 +133,27 @@ function Get-PegasusMigrationClass {
     # (AddColumn<string>(...)), including calls inside a loop or a condition.
     $builder = [regex]::Escape($signature.Groups['builder'].Value)
     $calls = [regex]::Matches($body.Value, "\b$builder\s*\.\s*(?<operation>[A-Za-z_]\w*)\s*(?:<[^<>()]*>\s*)?\(")
+    # A call's index is its name and table, the first two arguments, each a
+    # literal or a constant; one that cannot be read matches nothing.
+    $indexArguments = [regex]::new('\G\s*(?:name\s*:\s*)?(?<name>"[^"\r\n]*"|[A-Za-z_][\w.]*)\s*,\s*(?:table\s*:\s*)?(?<table>"[^"\r\n]*"|[A-Za-z_][\w.]*)(?=\s*[,)])')
+    $readIndex = {
+        param($call)
+        $read = $indexArguments.Match($source, $body.Index + $call.Index + $call.Length)
+        if ($read.Success) { "$($read.Groups['name'].Value) on $($read.Groups['table'].Value)" }
+    }
+    $createdIndexes = @($calls | Where-Object { $_.Groups['operation'].Value -ceq 'CreateIndex' } |
+        ForEach-Object { [pscustomobject]@{ Index = & $readIndex $_; Position = $_.Index } })
     $class = 'Additive'
     $operations = [Collections.Generic.List[string]]::new()
     foreach ($call in $calls) {
         $operation = $call.Groups['operation'].Value
-        if ($operation -cin $additive -or $operations.Contains($operation)) { continue }
+        if ($operation -cin $additive) { continue }
+        if ($operation -ceq 'DropIndex') {
+            $dropped = & $readIndex $call
+            $recreated = @($createdIndexes | Where-Object { $_.Position -gt $call.Index -and $_.Index -ceq $dropped })
+            if ($dropped -and $recreated.Count -gt 0) { continue }
+        }
+        if ($operations.Contains($operation)) { continue }
         $operations.Add($operation)
         if ($operation -cin $nonAdditive) { $class = 'NonAdditive' }
         elseif ($class -ne 'NonAdditive') { $class = 'Undetermined' }
@@ -139,6 +162,7 @@ function Get-PegasusMigrationClass {
     return [pscustomobject]@{
         Class = $class
         Operations = [string[]] $operations.ToArray()
+        NamedOperations = [string[]] @($operations | Where-Object { $_ -cin $nonAdditive -or $_ -ceq 'DropIndex' })
     }
 }
 
@@ -275,6 +299,8 @@ function Test-PegasusArtifactManifest {
     Assert-ZipRootFile -ArchivePath (Join-Path $manifestDirectory 'classifier.zip') -RequiredFile 'host.json'
     Assert-ZipRootFile -ArchivePath (Join-Path $manifestDirectory 'classifier.zip') -RequiredFile 'package.json'
     Assert-ZipRootFile -ArchivePath (Join-Path $manifestDirectory 'classifier.zip') -RequiredFile (Get-PegasusClassifierNativeEntry)
+    # Without it the classifier answers no SHA and the release cannot finish.
+    Assert-ZipRootFile -ArchivePath (Join-Path $manifestDirectory 'classifier.zip') -RequiredFile 'dist/build-version.json'
 
     $webPackage = $manifest.PSObject.Properties['webPackage']
     if (
@@ -602,6 +628,100 @@ function Get-PegasusTemplateSecretReferences {
     }
 
     return $references.ToArray()
+}
+
+function Read-PegasusVersionEndpoint {
+    <#
+        .SYNOPSIS
+        One anonymous GET, cut off with its body after TimeoutSeconds. Returns
+        the status and body, or status 0 and the error when nothing answered.
+    #>
+    param(
+        [Parameter(Mandatory)][uri] $Uri,
+        [Parameter(Mandatory)][int] $TimeoutSeconds
+    )
+
+    $client = [Net.Http.HttpClient]::new()
+    $client.Timeout = [TimeSpan]::FromSeconds($TimeoutSeconds)
+    try {
+        $response = $client.GetAsync($Uri).GetAwaiter().GetResult()
+        $body = $response.Content.ReadAsStringAsync().GetAwaiter().GetResult()
+        return [pscustomobject]@{ Status = [int]$response.StatusCode; Body = $body; Error = '' }
+    }
+    catch {
+        $failure = if ($_.Exception.InnerException) { $_.Exception.InnerException } else { $_.Exception }
+        return [pscustomobject]@{ Status = 0; Body = ''; Error = $failure.Message }
+    }
+    finally { $client.Dispose() }
+}
+
+function Assert-PegasusFunctionAppVersions {
+    <#
+        .SYNOPSIS
+        Reads the running version and source SHA back from the Worker and, when
+        it exists, the classifier, waiting a bounded time for each to report the
+        release.
+
+        .DESCRIPTION
+        Each app answers it anonymously at api/diagnostics/version. A Flex
+        Consumption app can be slow to answer its first request and can answer
+        with its previous package for a short while after a deployment, so
+        every other answer is read again until that app's bound is spent. One
+        read is limited to 30 seconds, or to what is left of the bound (at
+        least 5).
+    #>
+    param(
+        [Parameter(Mandatory)][string] $SubscriptionId,
+        [Parameter(Mandatory)][string] $ResourceGroupName,
+        [Parameter(Mandatory)][string] $ExpectedSourceRevision,
+        [Parameter(Mandatory)][string] $ExpectedVersion,
+        [Parameter(Mandatory)][uri] $WorkerBaseUri,
+        [Parameter(Mandatory)][string] $ClassifierAppName,
+        [Parameter(Mandatory)][uri] $ClassifierBaseUri,
+        [Parameter(Mandatory)][int] $TimeoutSeconds,
+        [Parameter(Mandatory)][int] $PollSeconds
+    )
+
+    $apps = [ordered]@{ Worker = $WorkerBaseUri }
+    $classifierNames = @(& az functionapp list --subscription $SubscriptionId --resource-group $ResourceGroupName `
+        --query "[?name=='$ClassifierAppName'].name" --output tsv)
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to read whether the classifier Function App exists.' }
+    if ($classifierNames -ccontains $ClassifierAppName) { $apps['Classifier'] = $ClassifierBaseUri }
+    else { Write-Output 'Classifier Function App absent; no version to read.' }
+
+    foreach ($app in $apps.GetEnumerator()) {
+        $url = [uri]::new([uri]$app.Value, 'api/diagnostics/version').AbsoluteUri
+        $waited = [Diagnostics.Stopwatch]::StartNew()
+        while ($true) {
+            $limit = [int][Math]::Max(5, [Math]::Min(30, [Math]::Ceiling($TimeoutSeconds - $waited.Elapsed.TotalSeconds)))
+            $read = Read-PegasusVersionEndpoint -Uri $url -TimeoutSeconds $limit
+            $served = ''
+            $servedVersion = ''
+            if ($read.Status -eq 200) {
+                try {
+                    $answer = $read.Body | ConvertFrom-Json
+                    $served = [string]$answer.sourceSha
+                    $servedVersion = [string]$answer.version
+                }
+                catch { $served = '' }
+            }
+            # Both, as for the Web App: one commit can be released twice under
+            # two versions.
+            if ($served -ceq $ExpectedSourceRevision -and $servedVersion -ceq $ExpectedVersion) { break }
+            if ($waited.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
+                # An error page is named by its status and first line only.
+                $firstLine = ($read.Body.Trim() -split '\r?\n')[0]
+                if ($firstLine.Length -gt 200) { $firstLine = $firstLine.Substring(0, 200) }
+                $seen = if ($read.Status -eq 0) { "the error $($read.Error)" }
+                    elseif ($served) { "version $servedVersion, source SHA $served" }
+                    elseif ($read.Status -eq 200) { 'an answer without a version and source SHA' }
+                    else { "HTTP status $($read.Status) $firstLine".TrimEnd() }
+                throw "The $($app.Key) did not report version $ExpectedVersion at source SHA $ExpectedSourceRevision at $url within $TimeoutSeconds seconds; last seen: $seen."
+            }
+            if ($PollSeconds -gt 0) { Start-Sleep -Seconds $PollSeconds }
+        }
+        Write-Output "$($app.Key) version read-back passed: $ExpectedSourceRevision (version $ExpectedVersion) at $url."
+    }
 }
 
 function Get-PegasusLiveKeyVaultReferences {

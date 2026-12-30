@@ -8,7 +8,6 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
-using Pegasus.Core.CaseExport;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Operations;
 using Pegasus.Infrastructure.Custody;
@@ -62,7 +61,6 @@ public sealed class WebCompositionTests
         Assert.NotNull(services.GetRequiredService<IAddCaseDocument>());
         Assert.NotNull(services.GetRequiredService<ISnapshotCaseVideo>());
         Assert.NotNull(services.GetRequiredService<IDownloadCaseDocument>());
-        Assert.NotNull(services.GetRequiredService<IExportCaseBundle>());
     }
 }
 

@@ -83,7 +83,11 @@ internal sealed record MailToolClassification(
     string CurrentActor,
     DateTimeOffset CurrentDecidedAtUtc,
     IReadOnlyList<MailToolCorrectionHistoryEntry> History,
-    IReadOnlyList<MailClassificationSelection.SelectionOption> CorrectionOptions);
+    IReadOnlyList<MailClassificationSelection.SelectionOption> CorrectionOptions)
+{
+    /// <summary>Whether a correction's key had already recorded it; null on a read.</summary>
+    public bool? IsReplay { get; init; }
+}
 
 internal sealed record MailToolAttachment(
     string FileName,
@@ -115,7 +119,11 @@ internal sealed record MailToolDetail(
     bool CanChangeLinkedCase,
     long? LinkedCaseVersion,
     string CorrelationId,
-    IReadOnlyList<string> FilesAlreadyHeld);
+    IReadOnlyList<string> FilesAlreadyHeld)
+{
+    /// <summary>Whether a link act's key had already recorded it; null on a read.</summary>
+    public bool? IsReplay { get; init; }
+}
 
 /// <summary>One attachment's extracted text, as pegasus_mail_attachment_text returns it.</summary>
 internal sealed record MailToolAttachmentText(
@@ -476,7 +484,7 @@ internal sealed class MailMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Corrects one retained message's type as the staff workspace does. Accepts correspondence, new-instruction, triage-request, cancellation, pre-pegasus-case, or the combined new-instruction:Inspection form (and Audit, InspectionAndAudit). A split new-instruction also needs workType. Requires a reason, the expected classification version, and a mcp:-prefixed operation key.")]
+    [Description("Corrects one retained message's type as the staff workspace does. Accepts correspondence, new-instruction, triage-request, cancellation, pre-pegasus-case, or the combined new-instruction:Inspection form (and Audit, InspectionAndAudit). A split new-instruction also needs workType. Requires a reason, the expected classification version, and a mcp:-prefixed operation key. The same key repeating a recorded correction returns the classification as it stands, with isReplay true; the key with other details is refused.")]
     public async Task<MailToolClassification> CorrectClassificationAsync(
         [Description(MessageIdDescription)] Guid messageId,
         [Description("The classification version last read, for optimistic concurrency.")] int expectedClassificationVersion,
@@ -498,18 +506,37 @@ internal sealed class MailMcpTools(
                     throw new McpException(MailClassificationSelection.UnknownSelectionMessage);
                 }
 
-                var dossier = await correctClassification.ExecuteAsync(
-                    context.Actor,
-                    new(
-                        AutomationMcpErrors.RequireId(messageId, "retained message identifier"),
-                        expectedClassificationVersion,
-                        category,
-                        reason,
-                        caseType),
-                    cancellationToken)
-                    ?? throw new McpException(
-                        "The retained message was not found or has no classification decision to correct.");
-                return Map(dossier);
+                var request = new CorrectMailClassificationRequest(
+                    AutomationMcpErrors.RequireId(messageId, "retained message identifier"),
+                    expectedClassificationVersion,
+                    category,
+                    reason,
+                    caseType)
+                { OperationKey = key };
+                var replayed = await correctClassification.FindReplayAsync(context.Actor, request, cancellationToken);
+                var dossier = replayed;
+                if (dossier is null)
+                {
+                    try
+                    {
+                        dossier = await correctClassification.ExecuteAsync(context.Actor, request, cancellationToken);
+                    }
+                    catch (MailClassificationConcurrencyException)
+                    {
+                        // The same call may have been recorded since the key was looked up.
+                        replayed = await correctClassification.FindReplayAsync(context.Actor, request, cancellationToken);
+                        if (replayed is null)
+                        {
+                            throw;
+                        }
+
+                        dossier = replayed;
+                    }
+                }
+
+                return Map(dossier ?? throw new McpException(
+                    "The retained message was not found or has no classification decision to correct."))
+                    with { IsReplay = replayed is not null };
             },
             cancellationToken);
     }
@@ -627,7 +654,7 @@ internal sealed class MailMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("One link act on a retained message, as on the staff message page. link (the default) is Link to case: the message joins the Case's or Triage Case's files and, for a Case, takes the classification the Case state gives it. unlink is Unlink: it separates the message from the Case it is linked to, named by caseId. change is Change linked Case: the message is unlinked from its linked Case and linked to caseId, with the one reason for both; the new Case's lease is held before anything is unlinked, so a refused new Case leaves the message linked. Requires the intake version from pegasus_mail_get, the version of the Case caseId names (from pegasus_mail_link_destinations, or for unlink pegasus_mail_get's linkedCaseVersion), a reason and a mcp:-prefixed operation key; change also takes linkedCaseVersion.")]
+    [Description("One link act on a retained message, as on the staff message page. link (the default) is Link to case: the message joins the Case's or Triage Case's files and, for a Case, takes the classification the Case state gives it. unlink is Unlink: it separates the message from the Case it is linked to, named by caseId. change is Change linked Case: the message is unlinked from its linked Case and linked to caseId in one write, with the one reason for both, so a refused change leaves the message linked. The same key repeating a recorded act returns the message as it stands, with isReplay true; the key with other details is refused. Requires the intake version from pegasus_mail_get, the version of the Case caseId names (from pegasus_mail_link_destinations, or for unlink pegasus_mail_get's linkedCaseVersion), a reason and a mcp:-prefixed operation key; change also takes linkedCaseVersion.")]
     public async Task<MailToolDetail> LinkCaseAsync(
         [Description(MessageIdDescription)] Guid messageId,
         [Description("link and change: the Case or Triage Case identifier from pegasus_mail_link_destinations; unlink: the Case the message is linked to (pegasus_mail_get's caseId).")] Guid caseId,
@@ -656,113 +683,123 @@ internal sealed class MailMcpTools(
 
                 var receipt = await RequireReceiptAsync(context, messageId, cancellationToken);
                 var id = AutomationMcpErrors.RequireId(caseId, "case identifier");
-                switch (parsed)
+                // Each act answers a repeat of its key before the versions and the leases are
+                // looked at: the act itself moved them on.
+                var isReplay = parsed switch
                 {
-                    case MailLinkAction.Unlink:
-                        await UnlinkAsync(
-                            context.Actor, receipt, id, expectedIntakeVersion, expectedCaseVersion,
-                            caseEditLeaseToken, key, reason, cancellationToken);
-                        break;
-                    case MailLinkAction.Change:
-                        await ChangeLinkedCaseAsync(
-                            context.Actor, receipt, id, expectedIntakeVersion, expectedCaseVersion,
-                            caseEditLeaseToken,
+                    MailLinkAction.Unlink => await UnlinkAsync(
+                        receipt,
+                        new(receipt.Id, id, expectedIntakeVersion, expectedCaseVersion,
+                            caseEditLeaseToken ?? string.Empty, context.Actor, key, reason),
+                        cancellationToken),
+                    MailLinkAction.Change => await ChangeLinkedCaseAsync(
+                        receipt,
+                        new(receipt.Id, id, expectedIntakeVersion, expectedCaseVersion,
+                            caseEditLeaseToken ?? string.Empty,
                             linkedCaseVersion ?? throw new McpException("change needs linkedCaseVersion, the linked Case's version from pegasus_mail_get."),
-                            linkedCaseEditLeaseToken, key, reason, cancellationToken);
-                        break;
-                    default:
-                        var destination = await destinations.GetAsync(receipt, id, context.Actor, cancellationToken)
-                            ?? throw new McpException("The selected case is not available for association.");
-                        await RunOnDestinationAsync(
-                            destination,
-                            expectedCaseVersion,
-                            caseEditLeaseToken,
-                            context.Actor,
-                            key,
-                            token => linkIntake.ExecuteAsync(
-                                new(receipt.Id, id, expectedIntakeVersion, expectedCaseVersion, token, context.Actor, key, reason),
-                                cancellationToken),
-                            cancellationToken);
-                        break;
-                }
+                            linkedCaseEditLeaseToken ?? string.Empty, context.Actor, key, reason),
+                        cancellationToken),
+                    _ => await LinkAsync(
+                        receipt,
+                        new(receipt.Id, id, expectedIntakeVersion, expectedCaseVersion,
+                            caseEditLeaseToken ?? string.Empty, context.Actor, key, reason),
+                        cancellationToken)
+                };
 
-                return await ReadDetailAsync(context, messageId, cancellationToken);
+                return await ReadDetailAsync(context, messageId, cancellationToken) with { IsReplay = isReplay };
             }),
             cancellationToken);
+    }
+
+    /// <summary>Link to case; whether the key had already recorded this link.</summary>
+    private async Task<bool> LinkAsync(
+        IntakeReceipt receipt,
+        LinkIntakeRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (await linkIntake.IsRecordedAsync(request, cancellationToken))
+        {
+            return true;
+        }
+
+        var destination = await destinations.GetAsync(receipt, request.CaseId, request.Actor, cancellationToken)
+            ?? throw new McpException("The selected case is not available for association.");
+        await RunOnDestinationAsync(
+            destination,
+            request.ExpectedCaseVersion,
+            request.EditLeaseToken,
+            request.Actor,
+            request.OperationKey,
+            token => linkIntake.ExecuteAsync(request with { EditLeaseToken = token }, cancellationToken),
+            cancellationToken);
+        return false;
     }
 
     /// <summary>
     /// Unlink, as the message page runs it: the message must be at the version
     /// read and linked to the Case named, whose authority row gives the lease
     /// to hold (a Triage Case's Triage edit scope, a Case's edit lease).
+    /// Returns whether the key had already recorded this unlink.
     /// </summary>
-    private async Task UnlinkAsync(
-        ActionActor actor,
+    private async Task<bool> UnlinkAsync(
         IntakeReceipt receipt,
-        Guid caseId,
-        long expectedIntakeVersion,
-        long expectedCaseVersion,
-        string? caseEditLeaseToken,
-        string key,
-        string reason,
+        ReverseIntakeLinkRequest request,
         CancellationToken cancellationToken)
     {
-        if (receipt.Version != expectedIntakeVersion || receipt.CurrentCaseId != caseId)
+        if (await reverseLink.IsRecordedAsync(request, cancellationToken))
+        {
+            return true;
+        }
+
+        if (receipt.Version != request.ExpectedIntakeVersion || receipt.CurrentCaseId != request.CaseId)
         {
             throw new IntakeVersionConflictException();
         }
 
-        var current = await destinations.GetAuthorityAsync(caseId, actor, cancellationToken)
+        var current = await destinations.GetAuthorityAsync(request.CaseId, request.Actor, cancellationToken)
             ?? throw new IntakeVersionConflictException();
         await RunOnDestinationAsync(
             current,
-            expectedCaseVersion,
-            caseEditLeaseToken,
-            actor,
-            key,
-            token => reverseLink.ExecuteAsync(
-                new(receipt.Id, caseId, receipt.Version, expectedCaseVersion, token, actor, key, reason),
-                cancellationToken),
+            request.ExpectedCaseVersion,
+            request.EditLeaseToken,
+            request.Actor,
+            request.OperationKey,
+            token => reverseLink.ExecuteAsync(request with { EditLeaseToken = token }, cancellationToken),
             cancellationToken);
+        return false;
     }
 
     /// <summary>
-    /// Change linked Case, as the message page runs it: the existing Unlink and
-    /// the existing Link in one act with the one reason, each under its own
-    /// edit authority and keeping its own history entry. The new Case's
-    /// authority is held before anything is unlinked, so a Case someone is
-    /// editing refuses with nothing written; the link is then made against the
-    /// receipt as the unlink left it. The two writes take keys derived from the
-    /// caller's, so neither replays the other.
+    /// Change linked Case: the unlink and the link are one write with the one
+    /// reason, each under its own edit authority and keeping its own history
+    /// entry, so the message is never left with no Case. Returns whether the
+    /// key had already recorded this change.
     /// </summary>
-    private async Task ChangeLinkedCaseAsync(
-        ActionActor actor,
+    private async Task<bool> ChangeLinkedCaseAsync(
         IntakeReceipt receipt,
-        Guid caseId,
-        long expectedIntakeVersion,
-        long expectedCaseVersion,
-        string? caseEditLeaseToken,
-        long linkedCaseVersion,
-        string? linkedCaseEditLeaseToken,
-        string key,
-        string reason,
+        ChangeIntakeLinkRequest request,
         CancellationToken cancellationToken)
     {
-        if (receipt.Version != expectedIntakeVersion || receipt.CurrentCaseId is not { } currentCaseId)
+        if (await linkIntake.IsChangeRecordedAsync(request, cancellationToken))
+        {
+            return true;
+        }
+
+        if (receipt.Version != request.ExpectedIntakeVersion || receipt.CurrentCaseId is not { } currentCaseId)
         {
             throw new IntakeVersionConflictException();
         }
 
-        // The unlink is made first and the link then needs a message the policy
-        // lets be linked, so a message it does not is refused before anything
-        // is held or unlinked.
+        // A message the policy does not let be linked is refused before
+        // anything is held.
         if (!IntakeAssociationDestinationPolicy.CanOfferToChange(receipt))
         {
             throw new McpException(OperatorLabels.IntakeCannotBecomeCaseReason(receipt.Decision));
         }
 
-        var target = caseId != currentCaseId
-            ? await destinations.GetAuthorityAsync(caseId, actor, cancellationToken)
+        var actor = request.Actor;
+        var target = request.CaseId != currentCaseId
+            ? await destinations.GetAuthorityAsync(request.CaseId, actor, cancellationToken)
             : null;
         if (target is null)
         {
@@ -771,33 +808,24 @@ internal sealed class MailMcpTools(
 
         var current = await destinations.GetAuthorityAsync(currentCaseId, actor, cancellationToken)
             ?? throw new IntakeVersionConflictException();
-        var unlinkKey = OneCommandEditAuthority.DeriveOperationKey(key, ":unlink");
-        var linkKey = OneCommandEditAuthority.DeriveOperationKey(key, ":link");
         await RunOnDestinationAsync(
             target,
-            expectedCaseVersion,
-            caseEditLeaseToken,
+            request.ExpectedCaseVersion,
+            request.EditLeaseToken,
             actor,
-            linkKey,
-            async targetToken =>
-            {
-                await RunOnDestinationAsync(
-                    current,
-                    linkedCaseVersion,
-                    linkedCaseEditLeaseToken,
-                    actor,
-                    unlinkKey,
-                    token => reverseLink.ExecuteAsync(
-                        new(receipt.Id, currentCaseId, receipt.Version, linkedCaseVersion, token, actor, unlinkKey, reason),
-                        cancellationToken),
-                    cancellationToken);
-                var unlinked = await getIntake.ExecuteAsync(new(receipt.Id, actor), cancellationToken)
-                    ?? throw new IntakeVersionConflictException();
-                await linkIntake.ExecuteAsync(
-                    new(unlinked.Id, target.CaseId, unlinked.Version, expectedCaseVersion, targetToken, actor, linkKey, reason),
-                    cancellationToken);
-            },
+            IntakeLinkChangeKeys.Link(request.OperationKey),
+            targetToken => RunOnDestinationAsync(
+                current,
+                request.ExpectedLinkedCaseVersion,
+                request.LinkedCaseEditLeaseToken,
+                actor,
+                IntakeLinkChangeKeys.Unlink(request.OperationKey),
+                currentToken => linkIntake.ChangeAsync(
+                    request with { EditLeaseToken = targetToken, LinkedCaseEditLeaseToken = currentToken },
+                    cancellationToken),
+                cancellationToken),
             cancellationToken);
+        return false;
     }
 
     /// <summary>

@@ -301,9 +301,6 @@ public sealed partial class DetailsModel(
 
     public AssignEngineerViewModel? AssignEngineerChoices { get; private set; }
 
-    /// <summary>The operation key the Actions menu's Export case posts.</summary>
-    public string ExportOperationKey { get; } = NewOperationKey();
-
     /// <summary>
     /// The requirements the current configured policy reports as unmet,
     /// accompanied by the Case's due-work reason where available, each with

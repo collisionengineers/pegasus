@@ -47,8 +47,7 @@ breakpoints, and there is one Pegasus, whose pages also fit a phone.
   word in a small `src-tag` pill in the cell's label line, the same in read
   and edit: Extracted, E-mail, Lookup, Matrix, Principal, Principal API,
   Automatic, Photo link, Triage or AI. Lookup reads blue, AI navy, every other word
-  neutral. A value staff typed or corrected carries no tag. There is no
-  provenance icon or hover tooltip.
+  neutral. A value staff typed or corrected carries no tag.
 - **Read and edit look the same.** A Case field renders in the same place
   in both modes as a box: greyed where it cannot be edited (every field
   while reading; derived, identity or locked fields while editing) and a
@@ -143,8 +142,6 @@ hint, the primary **New case** link to the creation form, and the bell, whose
 the Pegasus mark, search without the "Ctrl K" hint, New case as its plus icon
 (its words are read aloud) and the bell. What the bell, search and
 command palette do is owned by [Work Centre](../product/work-centre.md).
-
-There is no strip of open-record tabs under the utility bar on any page.
 
 ### Main column and dialogs
 
@@ -241,8 +238,7 @@ column and its actions run in a row.
 ## Tokens
 
 `src/Pegasus.Web/wwwroot/css/site.css` declares every token once on
-`:root`. No page declares a literal colour, radius or size, and there is no
-second token file.
+`:root`. No page declares a literal colour, radius or size.
 
 ### Colour
 
@@ -374,7 +370,7 @@ buttons in `CanvasText` and `ButtonText`.
 
 ### Motion
 
-There is no motion system and no duration or easing tokens. Hover and focus
+Hover and focus
 transitions run about 140ms (`.13s` to `.14s ease`); dialog and toast
 entrance is one opacity and translate step. The one spin (`pegasus-spin`,
 linear, 0.8 to 1 s) turns the Refresh icon, the loader glyph on a busy button and a
@@ -480,7 +476,7 @@ match Lucide v0.468.0.
 | log-out | 3FD7B9C0DA0180F45E195BD78DEE6C7616830D5108B7D06C71095073C66498B3 | Sign out |
 | history | 0A079AF07AF7B2180D62C54555376688E9E59B76ECE6B00069882C2D6B7608CF | Timeline, History |
 | copy | 57C19CB0D47669A9209EE0E97D952D169EC16340A50A1A5F6E0C48300A3FD45D | Copy reference, copy link |
-| download | 23C34A5D75EE3B4256A7EC2D89C92E7FF20F83C500D753D878AC6956795D8710 | Save as, Export case |
+| download | 23C34A5D75EE3B4256A7EC2D89C92E7FF20F83C500D753D878AC6956795D8710 | Save as |
 | folder | AA09149FD90B101E57C3EE895B3B8E26A637DE49054FC3934ADB04D44391129B | Folder scopes, Case Files |
 | info | F8A3505045B576526C28DD34580C9F5FCE03E8162A44439B54FF3013729AA5E5 | Informational notice |
 | car | 95D81365198304961775C6F6D8AF7336155B479E0B83999ECF2DDEB3B6385659 | Vehicle section; Administration: Unroadworthy reasons |

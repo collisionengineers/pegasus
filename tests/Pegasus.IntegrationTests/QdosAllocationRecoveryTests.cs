@@ -1067,7 +1067,7 @@ public sealed class QdosAllocationRecoveryTests
     /// The staff link goes through the real command: its lease, its locks and
     /// its receipt version bump.
     /// </summary>
-    private static async Task LinkAsync(IServiceProvider services, Guid receiptId, Guid caseId)
+    internal static async Task LinkAsync(IServiceProvider services, Guid receiptId, Guid caseId)
     {
         await using var scope = services.CreateAsyncScope();
         var actor = GuardStaff();

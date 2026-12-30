@@ -7,12 +7,16 @@ namespace Pegasus.IntegrationTests.Support;
 /// <summary>
 /// The guide valuation ask ledger's contract in memory, for a host whose Case
 /// is a recording fake with no Cases row for the ledger's key and no cards: a
-/// key is one row, and an answered key is not asked again.
+/// key is one row, and an answered key is not asked again. Its answer is given
+/// back unless <see cref="CardsHoldAnswers"/>.
 /// </summary>
 internal sealed class MemoryGuideValuationFetchLedger : IGuideValuationFetchLedger
 {
-    private readonly Dictionary<GuideValuationFetchKey, (string Token, bool Answered, DateTimeOffset Expires)> rows = [];
+    private readonly Dictionary<GuideValuationFetchKey, (string Token, GuideValuationAnswer? Answer, DateTimeOffset Expires)> rows = [];
     private readonly Lock gate = new();
+
+    /// <summary>The figures given so far were saved on the work's cards.</summary>
+    public bool CardsHoldAnswers { get; set; }
 
     public Task<string?> TryClaimAsync(
         GuideValuationFetchKey key,
@@ -24,13 +28,13 @@ internal sealed class MemoryGuideValuationFetchLedger : IGuideValuationFetchLedg
         key = GuideValuationFetchPolicy.Canonical(key);
         lock (gate)
         {
-            if (rows.TryGetValue(key, out var row) && (row.Answered || row.Expires > nowUtc))
+            if (rows.TryGetValue(key, out var row) && (row.Answer is not null || row.Expires > nowUtc))
             {
                 return Task.FromResult<string?>(null);
             }
 
             var token = Guid.NewGuid().ToString("N");
-            rows[key] = (token, false, claimExpiresAtUtc);
+            rows[key] = (token, null, claimExpiresAtUtc);
             return Task.FromResult<string?>(token);
         }
     }
@@ -50,8 +54,11 @@ internal sealed class MemoryGuideValuationFetchLedger : IGuideValuationFetchLedg
         {
             if (rows.TryGetValue(key, out var row) && row.Token == claimToken)
             {
-                rows[key] = row with { Answered = true };
-                return Task.FromResult<Guid?>(Guid.NewGuid());
+                var answer = new GuideValuationAnswer(
+                    Guid.NewGuid(), key.Source, quotedMonth, key.Registration, key.Mileage, key.MileageUnit,
+                    retailValue, tradeValue, nowUtc, []);
+                rows[key] = (claimToken, answer, nowUtc);
+                return Task.FromResult<Guid?>(answer.Id);
             }
         }
 
@@ -63,7 +70,7 @@ internal sealed class MemoryGuideValuationFetchLedger : IGuideValuationFetchLedg
         key = GuideValuationFetchPolicy.Canonical(key);
         lock (gate)
         {
-            if (rows.TryGetValue(key, out var row) && row.Token == claimToken && !row.Answered)
+            if (rows.TryGetValue(key, out var row) && row.Token == claimToken && row.Answer is null)
             {
                 rows.Remove(key);
             }
@@ -79,7 +86,14 @@ internal sealed class MemoryGuideValuationFetchLedger : IGuideValuationFetchLedg
         Guid caseId, ValuationSource source, ActionActor actor, CancellationToken cancellationToken) =>
         Task.FromResult<GuideValuationAnswer?>(null);
 
-    public Task<GuideValuationAnswer?> FindClearedAnswerAsync(
-        GuideValuationFetchKey key, CaseWorkSelector work, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
-        Task.FromResult<GuideValuationAnswer?>(null);
+    public Task<GuideValuationAnswer?> FindUnheldAnswerAsync(
+        GuideValuationFetchKey key, CaseWorkSelector work, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+    {
+        key = GuideValuationFetchPolicy.Canonical(key);
+        lock (gate)
+        {
+            return Task.FromResult(
+                !CardsHoldAnswers && rows.TryGetValue(key, out var row) ? row.Answer : null);
+        }
+    }
 }

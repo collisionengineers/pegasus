@@ -83,7 +83,7 @@ public sealed partial class OakInstructionExtractionPolicy
             Definitions,
             Cache,
             timing);
-        var header = AssertAlignedHeader(readResult.Content);
+        var header = AssertAlignedHeader(IntakeOcrText.WithTableCells(readResult.Content));
         var fields = extracted.Where(field => field.Name != HeaderAlignmentField).Select(RestoreApostrophe).ToList();
         fields.Add(HeaderField("Claim reference", header.Reference, header.Candidate));
         var missing = engineMissing.Where(name => name != HeaderAlignmentField).ToList();

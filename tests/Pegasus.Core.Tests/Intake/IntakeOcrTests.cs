@@ -36,7 +36,7 @@ public sealed class IntakeOcrTests
     }
 
     [Fact]
-    public async Task AnUnstartedOperationIsSubmittedCompletedAndReanalysedExactlyOnce()
+    public async Task AnUnstartedOperationIsSubmittedCompletedAndItsReceiptReevaluatedExactlyOnce()
     {
         var harness = new Harness();
         harness.Provider.OnAnalyze = () => Harness.Completed([2, 5]);
@@ -51,26 +51,29 @@ public sealed class IntakeOcrTests
         Assert.Equal(1, harness.Provider.Analyses);
         Assert.Equal(0, harness.Provider.Reconciliations);
 
-        // Re-analysis runs after the completion is stored, once, under a key
-        // derived from the operation's own key.
-        var request = Assert.Single(harness.Analysis.Requests);
-        Assert.Equal($"ocr:{harness.WorkItemId:N}:{harness.Receipt.Version}", request.OperationKey);
+        // The receipt's evaluation is queued after the completion is stored,
+        // once, under a key derived from the operation alone.
+        var request = Assert.Single(harness.Reevaluations.Requests);
+        Assert.Equal($"intake-ocr-completed:{harness.WorkItemId:N}", request.OperationKey);
         Assert.Equal(harness.Receipt.Id, request.ReceiptId);
-        Assert.Equal(harness.Receipt.Version, request.ExpectedReceiptVersion);
-        Assert.Equal(harness.SourceAssetId, request.IntakeAssetId);
+        Assert.Equal(harness.Receipt.Version, request.ExpectedVersion);
         Assert.Equal(ActorKind.Automation, request.Actor.Kind);
-        var evidence = Assert.IsType<CompletedOcrEvidence>(request.OcrEvidence);
-        Assert.Equal(SourceHash, evidence.SourceSha256);
-        Assert.Equal([2, 5], evidence.QualifiedPages);
-        Assert.Equal(ResponseHash, evidence.Result.ResponseSha256);
     }
 
-    [Fact]
-    public async Task ACompletedOperationAlwaysRecordsTheReportReadingAndReadsTheInstructionOnlyWhenAPrincipalIsStillNeeded()
+    /// <summary>
+    /// A receipt that is not waiting for OCR, or whose Case already exists, is
+    /// not evaluated again; the scanned document may still be a report, so the
+    /// report reader reads it all the same.
+    /// </summary>
+    [Theory]
+    [InlineData(IntakeDecision.CaseCreated, true)]
+    [InlineData(IntakeDecision.NeedsSorting, false)]
+    [InlineData(IntakeDecision.OcrRequired, true)]
+    public async Task ACompletedOperationReadsTheReportAndLeavesASettledReceiptAlone(
+        IntakeDecision decision,
+        bool hasCase)
     {
-        // The Case was created from the message, so there is no Principal left
-        // to find; the scanned document may still be a report.
-        var harness = new Harness(decision: IntakeDecision.CaseCreated);
+        var harness = new Harness(decision: decision, caseId: hasCase ? Guid.NewGuid() : null);
         harness.Provider.OnAnalyze = () => Harness.Completed([2, 5], ConnexusPage);
 
         await harness.ExecuteAsync();
@@ -83,7 +86,21 @@ public sealed class IntakeOcrTests
         Assert.Equal(harness.Receipt.Id, reading.ReceiptId);
         Assert.Equal(RetainedInstructionAnalysisOutcome.Analyzed, reading.Outcome);
         Assert.Contains(reading.Candidates, candidate => candidate.SourceLabel == "uploaded instruction.pdf, page 2");
-        Assert.Empty(harness.Analysis.Requests);
+        Assert.Empty(harness.Reevaluations.Requests);
+    }
+
+    /// <summary>An e-mail staff linked and then unlinked waits for OCR with no Case, and is theirs to sort.</summary>
+    [Fact]
+    public async Task ACompletedOperationLeavesAReceiptStaffUnlinkedAlone()
+    {
+        var harness = new Harness(manualAssociationVersion: 1);
+        harness.Provider.OnAnalyze = () => Harness.Completed([2, 5], ConnexusPage);
+
+        await harness.ExecuteAsync();
+
+        Assert.True(harness.Store.Single().AnalysisCompleted);
+        Assert.Single(harness.Reports.Records);
+        Assert.Empty(harness.Reevaluations.Requests);
     }
 
     [Fact]
@@ -139,35 +156,6 @@ public sealed class IntakeOcrTests
         Assert.True(operation.AnalysisCompleted);
         Assert.Equal(1, harness.Provider.Analyses);
         Assert.Single(harness.Recognition.Recorded);
-    }
-
-    /// <summary>
-    /// The scan was read but the receipt's own message was neither in custody
-    /// nor held by intake when the reading after OCR asked for it: that cause
-    /// is recorded, not a conflict, and the next run completes from the kept
-    /// output without a second submission.
-    /// </summary>
-    [Fact]
-    public async Task AMessageAwaitingCustodyAfterOcrIsRecordedAsSuchAndCompletesWithoutResubmitting()
-    {
-        var harness = new Harness();
-        harness.Analysis.AwaitingCustodyRemaining = 1;
-        harness.Provider.OnAnalyze = () => Harness.Completed([2, 5]);
-
-        await harness.ExecuteAsync();
-
-        var waiting = harness.Store.Single();
-        Assert.Equal(IntakeOcrState.RetryScheduled, waiting.State);
-        Assert.StartsWith(ProcessIntakeOcr.SourceAwaitingCustodyCode, waiting.LastError, StringComparison.Ordinal);
-        Assert.NotNull(waiting.Result);
-
-        await harness.ExecuteAsync();
-
-        var operation = harness.Store.Single();
-        Assert.Equal(IntakeOcrState.Completed, operation.State);
-        Assert.True(operation.AnalysisCompleted);
-        Assert.Equal(1, harness.Provider.Analyses);
-        Assert.Equal(2, harness.Analysis.Requests.Count);
     }
 
     [Fact]
@@ -226,7 +214,7 @@ public sealed class IntakeOcrTests
         Assert.StartsWith("ocr_source_ineligible", harness.Store.Single().LastError, StringComparison.Ordinal);
         Assert.Equal(0, harness.Provider.Analyses);
         Assert.Equal(0, harness.Provider.Reconciliations);
-        Assert.Empty(harness.Analysis.Requests);
+        Assert.Empty(harness.Reevaluations.Requests);
     }
 
     [Fact]
@@ -240,10 +228,135 @@ public sealed class IntakeOcrTests
 
             Assert.Equal(0, harness.Provider.Analyses);
             Assert.Equal(0, harness.Provider.Reconciliations);
-            Assert.Empty(harness.Analysis.Requests);
+            Assert.Empty(harness.Reevaluations.Requests);
             Assert.Equal(terminal, harness.Store.Single().State);
         }
     }
+
+    /// <summary>
+    /// A receipt held only because its route waited for the text is evaluated
+    /// again when OCR ends without it. Any other scan keeps waiting for a
+    /// person, and a redelivery of the end asks under the same key.
+    /// </summary>
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    public async Task OcrThatEndsWithoutTextSettlesOnlyAReceiptWhoseRouteWaitedForIt(
+        bool uncertain,
+        bool routeWaited)
+    {
+        var harness = new Harness(mailRoute: routeWaited ? NoRoute : null);
+        harness.Provider.OnAnalyze = () => uncertain
+            ? throw new HttpRequestException("connection reset")
+            : Harness.Failure(IntakeOcrState.Failed, new("ocr_provider_refused", "refused", Retryable: false));
+
+        await harness.ExecuteAsync();
+
+        var ended = harness.Store.Single();
+        Assert.Equal(uncertain ? IntakeOcrState.Unknown : IntakeOcrState.Failed, ended.State);
+        if (!routeWaited)
+        {
+            Assert.Empty(harness.Reevaluations.Requests);
+            return;
+        }
+
+        var request = Assert.Single(harness.Reevaluations.Requests);
+        Assert.Equal($"intake-ocr-ended:{harness.WorkItemId:N}:{ended.Version}", request.OperationKey);
+        Assert.True(IntakeOcrOperations.IsReevaluationKey(request.OperationKey));
+        Assert.Equal(harness.Receipt.Id, request.ReceiptId);
+        Assert.Equal(harness.Receipt.Version, request.ExpectedVersion);
+        Assert.Equal(uncertain ? "ocr_dependency_failure" : "ocr_provider_refused", request.Reason);
+    }
+
+    [Fact]
+    public async Task ARetryStillToComeLeavesTheReceiptWaiting()
+    {
+        var harness = new Harness(mailRoute: NoRoute);
+        harness.Provider.OnAnalyze = () => Harness.Failure(
+            IntakeOcrState.Failed,
+            new("ocr_provider_unavailable", "timed out", Retryable: true));
+
+        await harness.ExecuteAsync();
+
+        Assert.Equal(IntakeOcrState.RetryScheduled, harness.Store.Single().State);
+        Assert.Empty(harness.Reevaluations.Requests);
+    }
+
+    /// <summary>The first pass may still hold the receipt when OCR ends: the delivery fails, and the next one settles it.</summary>
+    [Fact]
+    public async Task AReceiptBusyWhenOcrEndsIsSettledByTheNextDelivery()
+    {
+        var harness = new Harness(mailRoute: NoRoute);
+        harness.Provider.OnAnalyze = () => Harness.Failure(
+            IntakeOcrState.Failed,
+            new("ocr_provider_refused", "refused", Retryable: false));
+        harness.Reevaluations.Failures.Enqueue(new IntakeAlreadyEvaluatingException());
+
+        await Assert.ThrowsAsync<IntakeAlreadyEvaluatingException>(harness.ExecuteAsync);
+        Assert.Equal(IntakeOcrState.Failed, harness.Store.Single().State);
+        await harness.ExecuteAsync();
+
+        Assert.Equal(1, harness.Provider.Analyses);
+        Assert.Equal(2, harness.Reevaluations.Requests.Count);
+        Assert.Single(harness.Reevaluations.Requests.Select(request => request.OperationKey).Distinct());
+    }
+
+    /// <summary>An e-mail staff linked and then unlinked is theirs to sort, however its OCR ends.</summary>
+    [Fact]
+    public async Task OcrThatEndsWithoutTextLeavesAReceiptStaffUnlinkedAlone()
+    {
+        var harness = new Harness(manualAssociationVersion: 1, mailRoute: NoRoute);
+        harness.Provider.OnAnalyze = () => Harness.Failure(
+            IntakeOcrState.Failed,
+            new("ocr_provider_refused", "refused", Retryable: false));
+
+        await harness.ExecuteAsync();
+
+        Assert.Equal(IntakeOcrState.Failed, harness.Store.Single().State);
+        Assert.Empty(harness.Reevaluations.Requests);
+    }
+
+    /// <summary>
+    /// OCR that reads the scan after an earlier end left the e-mail for sorting
+    /// has it evaluated as a first completion would, unless it was settled,
+    /// changed, linked or unlinked since.
+    /// </summary>
+    [Theory]
+    [InlineData(true, null, true)]
+    [InlineData(false, null, false)]
+    [InlineData(true, 1L, false)]
+    public async Task OcrThatReadsAScanReleasedForSortingHasItEvaluated(
+        bool released,
+        long? manualAssociationVersion,
+        bool evaluated)
+    {
+        var harness = new Harness(
+            decision: IntakeDecision.NeedsSorting,
+            manualAssociationVersion: manualAssociationVersion,
+            mailRoute: NoRoute);
+        harness.Store.Released = released;
+        harness.Provider.OnAnalyze = () => Harness.Completed([2, 5]);
+
+        await harness.ExecuteAsync();
+
+        Assert.True(harness.Store.Single().AnalysisCompleted);
+        if (evaluated)
+        {
+            Assert.Equal(
+                IntakeOcrOperations.ReevaluationKey(harness.WorkItemId),
+                Assert.Single(harness.Reevaluations.Requests).OperationKey);
+        }
+        else
+        {
+            Assert.Empty(harness.Reevaluations.Requests);
+        }
+    }
+
+    /// <summary>The route decision of a message no route accepts.</summary>
+    private static readonly MailRouteEvaluationResult NoRoute = new(
+        MailRouteDisposition.NoMatch, null, [], "No route accepts the sender.", "test-route", 1, [], [], null);
 
     [Fact]
     public async Task ATimeoutSchedulesASafeRetryAndDoesNotResubmitWithinTheAttempt()
@@ -260,15 +373,15 @@ public sealed class IntakeOcrTests
         Assert.Equal(Now.AddSeconds(30), operation.RetryAtUtc);
         Assert.Equal(1, operation.AttemptCount);
         Assert.Equal(1, harness.Provider.Analyses);
-        Assert.Empty(harness.Analysis.Requests);
+        Assert.Empty(harness.Reevaluations.Requests);
     }
 
     [Fact]
-    public async Task AnalysisFailureRetriesRetainedOutputWithoutAnotherProviderCall()
+    public async Task AFailureToQueueTheEvaluationRetriesRetainedOutputWithoutAnotherProviderCall()
     {
         var harness = new Harness();
         harness.Provider.OnAnalyze = () => Harness.Completed([2, 5]);
-        harness.Analysis.FailuresRemaining = 1;
+        harness.Reevaluations.Failures.Enqueue(new TimeoutException("Injected outage."));
 
         await harness.ExecuteAsync();
         var pending = harness.Store.Single();
@@ -282,33 +395,59 @@ public sealed class IntakeOcrTests
         Assert.Equal(IntakeOcrState.Completed, harness.Store.Single().State);
         Assert.Equal(1, harness.Provider.Analyses);
         Assert.Equal(0, harness.Provider.Reconciliations);
-        Assert.Equal(2, harness.Analysis.Requests.Count);
-        Assert.Single(harness.Analysis.Requests.Select(request => request.OperationKey).Distinct());
+        Assert.Equal(2, harness.Reevaluations.Requests.Count);
+        Assert.Single(harness.Reevaluations.Requests.Select(request => request.OperationKey).Distinct());
 
         await harness.ExecuteAsync();
-        Assert.Equal(2, harness.Analysis.Requests.Count);
+        Assert.Equal(2, harness.Reevaluations.Requests.Count);
     }
 
+    /// <summary>The receipt is being evaluated, or changed, at the moment OCR completes: the completion is applied again later.</summary>
     [Theory]
-    [InlineData(RetainedInstructionAnalysisOutcome.SourceUnavailable)]
-    [InlineData(RetainedInstructionAnalysisOutcome.Conflict)]
-    public async Task IncompleteAnalysisIsNotAcknowledged(RetainedInstructionAnalysisOutcome outcome)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AReceiptBusyWhenOcrCompletesIsAskedAboutAgain(bool alreadyEvaluating)
     {
         var harness = new Harness();
         harness.Provider.OnAnalyze = () => Harness.Completed([2, 5]);
-        harness.Analysis.Outcome = outcome;
+        harness.Reevaluations.Failures.Enqueue(alreadyEvaluating
+            ? new IntakeAlreadyEvaluatingException()
+            : new IntakeVersionConflictException());
+
         await harness.ExecuteAsync();
         Assert.Equal(IntakeOcrState.RetryScheduled, harness.Store.Single().State);
         Assert.False(harness.Store.Single().AnalysisCompleted);
 
-        harness.Analysis.Outcome = RetainedInstructionAnalysisOutcome.NoProfile;
         await harness.ExecuteAsync();
         Assert.True(harness.Store.Single().AnalysisCompleted);
         Assert.Equal(1, harness.Provider.Analyses);
     }
 
+    /// <summary>The evaluation was already queued by an earlier delivery, or staff settled the receipt: nothing is left to do.</summary>
+    [Theory]
+    [InlineData("queued")]
+    [InlineData("case")]
+    [InlineData("closed")]
+    public async Task AReceiptSettledBeforeTheEvaluationIsQueuedCompletesTheOperation(string settledAs)
+    {
+        var harness = new Harness();
+        harness.Provider.OnAnalyze = () => Harness.Completed([2, 5]);
+        harness.Reevaluations.Failures.Enqueue(settledAs switch
+        {
+            "queued" => new IntakeOperationConflictException(),
+            "case" => new IntakeReceiptBecameCaseException(),
+            _ => new IntakeUnidentifiedClosedException()
+        });
+
+        await harness.ExecuteAsync();
+
+        Assert.Equal(IntakeOcrState.Completed, harness.Store.Single().State);
+        Assert.True(harness.Store.Single().AnalysisCompleted);
+        Assert.Single(harness.Reevaluations.Requests);
+    }
+
     [Fact]
-    public async Task CrashAfterProviderCompletionReplaysOnlyAnalysis()
+    public async Task CrashAfterProviderCompletionQueuesOnlyTheEvaluation()
     {
         var harness = new Harness();
         var result = Harness.Completed([2, 5]);
@@ -323,7 +462,7 @@ public sealed class IntakeOcrTests
 
         await harness.ExecuteAsync();
         Assert.True(harness.Store.Single().AnalysisCompleted);
-        Assert.Single(harness.Analysis.Requests);
+        Assert.Single(harness.Reevaluations.Requests);
         Assert.Equal(0, harness.Provider.Analyses);
         Assert.Equal(0, harness.Provider.Reconciliations);
     }
@@ -388,7 +527,7 @@ public sealed class IntakeOcrTests
         Assert.Equal(1, harness.Provider.Analyses);
         Assert.Equal(1, harness.Provider.Reconciliations);
         Assert.Equal("provider-op-1", harness.Provider.ReconciledId);
-        Assert.Single(harness.Analysis.Requests);
+        Assert.Single(harness.Reevaluations.Requests);
     }
 
     [Fact]
@@ -407,7 +546,7 @@ public sealed class IntakeOcrTests
         Assert.Null(operation.RetryAtUtc);
         Assert.Null(operation.ProviderOperationId);
         Assert.Contains("ocr_dependency_failure", operation.LastError, StringComparison.Ordinal);
-        Assert.Empty(harness.Analysis.Requests);
+        Assert.Empty(harness.Reevaluations.Requests);
     }
 
     [Fact]
@@ -436,7 +575,7 @@ public sealed class IntakeOcrTests
         Assert.Contains("ocr_operation_unidentified", operation.LastError, StringComparison.Ordinal);
         Assert.Equal(0, harness.Provider.Analyses);
         Assert.Equal(0, harness.Provider.Reconciliations);
-        Assert.Empty(harness.Analysis.Requests);
+        Assert.Empty(harness.Reevaluations.Requests);
     }
 
     [Fact]
@@ -472,7 +611,7 @@ public sealed class IntakeOcrTests
         // candidate and no Case can come of it.
         Assert.Empty(operation.PageResults);
         Assert.Null(operation.ResponseSha256);
-        Assert.Empty(harness.Analysis.Requests);
+        Assert.Empty(harness.Reevaluations.Requests);
     }
 
     [Fact]
@@ -488,7 +627,7 @@ public sealed class IntakeOcrTests
             "ocr_api_version_unexpected",
             harness.Store.Single().LastError,
             StringComparison.Ordinal);
-        Assert.Empty(harness.Analysis.Requests);
+        Assert.Empty(harness.Reevaluations.Requests);
     }
 
     [Fact]
@@ -581,10 +720,16 @@ public sealed class IntakeOcrTests
             string? sourceSha256 = null,
             IntakeSourceChannel sourceChannel = IntakeSourceChannel.ManualUpload,
             IntakeDecision decision = IntakeDecision.OcrRequired,
-            Guid? caseId = null)
+            Guid? caseId = null,
+            long? manualAssociationVersion = null,
+            MailRouteEvaluationResult? mailRoute = null)
         {
             SourceAssetId = Guid.NewGuid();
-            Receipt = BuildReceipt(SourceAssetId, sourceChannel, decision, caseId);
+            Receipt = BuildReceipt(SourceAssetId, sourceChannel, decision, caseId) with
+            {
+                ManualAssociationVersion = manualAssociationVersion,
+                MailRouteDecision = mailRoute
+            };
             WorkItemId = Guid.NewGuid();
             Store.Seed(new(
                 WorkItemId,
@@ -603,7 +748,7 @@ public sealed class IntakeOcrTests
                 Store,
                 Provider,
                 Documents,
-                Analysis,
+                Reevaluations,
                 new RecordThirdPartyReportReading(Reports, new FixedTime(Now)),
                 new FakeReceipts(Receipt),
                 new FixedTime(Now),
@@ -622,7 +767,7 @@ public sealed class IntakeOcrTests
 
         public FakeDocuments Documents { get; } = new();
 
-        public FakeAnalysis Analysis { get; } = new();
+        public FakeReevaluations Reevaluations { get; } = new();
 
         public RecordingAnalysisStore Reports { get; } = new();
 
@@ -714,6 +859,12 @@ public sealed class IntakeOcrTests
         public void Seed(IntakeOcrOperation operation) => this.operations[operation.Id] = operation;
 
         public IntakeOcrOperation Single() => this.operations.Values.Single();
+
+        /// <summary>Whether an earlier end of OCR released the receipt and it is unchanged since.</summary>
+        public bool Released { get; set; }
+
+        public Task<bool> IsReleasedAsync(Guid receiptId, CancellationToken cancellationToken) =>
+            Task.FromResult(Released);
 
         public Task<IntakeOcrOperation?> FindAsync(Guid operationId, CancellationToken cancellationToken) =>
             Task.FromResult(this.operations.TryGetValue(operationId, out var operation) ? operation : null);
@@ -1028,38 +1179,43 @@ public sealed class IntakeOcrTests
                 : new OriginalReportRecognition(OriginalReportRecognitionOutcome.NotRecognised));
     }
 
-    private sealed class FakeAnalysis : IAnalyzeRetainedInstruction
+    private sealed class FakeReevaluations : IIntakeMutationStore
     {
-        public List<AnalyzeRetainedInstructionRequest> Requests { get; } = [];
-        public int FailuresRemaining { get; set; }
-        public int AwaitingCustodyRemaining { get; set; }
-        public RetainedInstructionAnalysisOutcome Outcome { get; set; } = RetainedInstructionAnalysisOutcome.NoProfile;
+        public List<ReevaluateIntakeRequest> Requests { get; } = [];
 
-        public Task<AnalyzeRetainedInstructionResult> ExecuteAsync(
-            AnalyzeRetainedInstructionRequest request,
-            CancellationToken cancellationToken = default)
+        public Queue<Exception> Failures { get; } = new();
+
+        public Task<IntakeReceipt> ScheduleReevaluationAsync(
+            ReevaluateIntakeRequest request, DateTimeOffset occurredAtUtc, CancellationToken cancellationToken)
         {
             Requests.Add(request);
-            if (FailuresRemaining-- > 0)
-            {
-                throw new TimeoutException("Injected analysis outage.");
-            }
-            if (AwaitingCustodyRemaining-- > 0)
-            {
-                return Task.FromResult(new AnalyzeRetainedInstructionResult(
-                    RetainedInstructionAnalysisOutcome.SourceUnavailable,
-                    null,
-                    "source awaiting custody",
-                    [],
-                    false,
-                    AwaitingCustody: true));
-            }
-            return Task.FromResult(new AnalyzeRetainedInstructionResult(
-                Outcome,
-                null,
-                "no profile",
-                [],
-                false));
+            return Failures.TryDequeue(out var failure)
+                ? Task.FromException<IntakeReceipt>(failure)
+                : Task.FromResult<IntakeReceipt>(null!);
         }
+
+        public Task<IntakeReceipt> ScheduleOcrRetryAsync(
+            RetryIntakeOcrRequest request, DateTimeOffset occurredAtUtc, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<IntakeReceipt> ResolveAsync(
+            ResolveIntakeRequest request, DateTimeOffset occurredAtUtc, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task LinkAsync(
+            LinkIntakeRequest request, DateTimeOffset occurredAtUtc, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task LinkGroupAsync(
+            LinkIntakeGroupRequest request, DateTimeOffset occurredAtUtc, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task ReverseLinkAsync(
+            ReverseIntakeLinkRequest request, DateTimeOffset occurredAtUtc, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<long> AutoLinkAsync(
+            AutomaticIntakeLinkRequest request, DateTimeOffset occurredAtUtc, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
     }
 }

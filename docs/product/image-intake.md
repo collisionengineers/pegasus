@@ -231,7 +231,7 @@ supplies suggestions ([intake](intake.md) owns the upload pages).
 
 - A single image or a group whose photographs read one registration registers
   an Image intake record straight away with its Box folder, even when one or
-  more eligible Cases already carry that registration; there is no match wait.
+  more eligible Cases already carry that registration.
   The record carries the registration as read, and staff correct a misread
   registration on the record.
 - The upload still offers **Add to an existing case** with the matched Cases,
@@ -391,12 +391,18 @@ filed by the Worker's minute step as one submission per burst, channel
   unsure read can take the confirmed registration of the chat's Cases linked
   by staff or Automation as described below. The plate cut never divides an
   album; one album with two accepted registrations goes to Unidentified. A
-  later album whose plate reads are all unaccepted starts a set of its own
-  when the open set has one accepted registration and none of the album's
-  reads matches it under the existing registration match rule. An album with
-  no plate reads, or with only unaccepted reads of which one matches, stays
-  with the open set. An open set without an accepted registration takes a
-  later album. A later picture or album whose accepted read matches the earlier
+  later album that has plate reads, all of them unaccepted, starts a set of its
+  own when the open set has one accepted registration and none of the album's
+  reads matches it under the existing registration match rule; when one of
+  them matches, the album stays with the open set, however near in time another
+  vehicle is. An open set without an accepted registration takes a later album
+  with unaccepted reads. An album with no plate read is counted with the nearest
+  accepted plate in time, the earlier of two exactly as near: it joins the open
+  set when that is the open set's vehicle and otherwise starts a new set. A set
+  that an unsure album started counts as the vehicle of the set it was cut from,
+  so a later album with no plate read joins it unless another accepted vehicle
+  is nearer in time. A later
+  picture or album whose accepted read matches the earlier
   set rejoins that set across the separated unsure album, before any other
   accepted vehicle; the unsure album stays separate. A loose picture without an
   accepted read follows the nearest accepted read, with a tie going to the
@@ -408,11 +414,14 @@ filed by the Worker's minute step as one submission per burst, channel
   Consecutive pictures of one vehicle are one
   burst; a different vehicle starts a new one, and a vehicle that appears
   again after another starts one of its own. A truncated read of a longer
-  plate is the same vehicle. Subject to the later-album rule, a picture or
-  album without an accepted read goes with the nearest accepted plate in time;
-  when it is exactly as near two vehicles it goes with the earlier one. Subject
-  to that rule, a run whose pictures read no plate or one vehicle stays one
-  burst, and a run with no plate is one Unidentified item. If any
+  plate is the same vehicle. A picture or album without an accepted read is
+  counted with the nearest accepted plate in time, the earlier of two exactly as
+  near. For an album the later-album rule then decides the set: one with
+  unaccepted reads stays with the open set or starts its own, and one with no
+  plate read joins the open set, an unsure album's own set included, when it is
+  counted with that set's vehicle. Subject to the later-album rule, a run whose
+  pictures read no plate or one vehicle stays one burst, and a run with no
+  plate is one Unidentified item. If any
   picture's read failed or the reader was unavailable, the run is not cut: it
   is claimed whole and the group reports the failure. A run is read for at
   most 20 pictures a minute across all bursts; a burst with pictures still
@@ -525,8 +534,8 @@ Instruction-initiated Case".
 
 - Registration is the pipeline's automatic act (system worker) or a reasoned
   staff act. Merge and closure are named, reasoned history events.
-- Staff closure needs a reason and is never automatic. There is no generic
-  Close control. Merged and Staff-closed records are read-only.
+- Staff closure needs a reason and is never automatic. Merged and
+  Staff-closed records are read-only.
 - While the record awaits instruction, staff with the casework right and
   the Automation Actor may record, replace or clear the known Principal.
   "Not known" is a real choice. This needs no reason. Both may close the
@@ -606,7 +615,7 @@ Instruction-initiated Case".
   Suggested Principal separately from the known Principal
   ([whatsapp](whatsapp.md#where-it-appears)). Open Triage appears when a
   Triage Case shares the origin receipt. A link to a Case without its
-  reference reads "Open case". There is no Box link.
+  reference reads "Open case".
 
 ### The two record pages
 
@@ -706,7 +715,7 @@ below find exactly one target. Otherwise staff decide.
 - **Pictures already held.** When a Vehicle images merge or a direct link
   from an Unidentified item leaves out pictures, it adds one line to the
   [destination's History](case-workspace.md#files), including when staff
-  started it. There is no Upload override for a merge. WhatsApp is silent.
+  started it. WhatsApp is silent.
 - **What the Case keeps.** In Files, Images keeps the Image reference
   linking back to the record and a Summary of its source, even after the
   photographs have joined the Case's gallery. The known and suggested
@@ -742,7 +751,6 @@ reference, the source relationships and the chronology all stay.
 ## Unidentified items
 
 Unidentified is the one place for images Pegasus has kept but cannot place.
-There is no separate "blocked" outcome.
 
 - **What becomes Unidentified.** Image-only material from any channel whose
   identity, meaning, owner or destination cannot be established, and an
@@ -877,9 +885,10 @@ right can prepare them on a record awaiting instruction or an open item,
 while they are editing it. A save checks the owner's state and edit scope,
 and the crop checks the image's version.
 When Register images resolves the item, the Vehicle images record owns
-preparation. A pre-Case tile shows the image as cropped and rotated. The
+preparation, and keeps it when the item is reopened: the reopened item offers
+no crop and no tag. A pre-Case tile shows the image as cropped and rotated. The
 viewer and Open file still read the original. When the image becomes a Case
-document (a Case created from its
-message, a merge, or a linked message's photographs filed on its Case) its
-crop, rotation and tags travel with it. A Triage Case's page offers no crop
-and no tag. Tag meanings are [documents](documents.md)'.
+document (a Case created from its message, a merge, or a linked message's
+photographs filed on its Case) its crop, rotation and tags travel with it. A
+Triage Case's page offers no crop and no tag. Tag meanings are
+[documents](documents.md)'.

@@ -108,12 +108,17 @@ public static class AssessmentReportContract
     /// Report wording to show read-only beside the switches that choose them
     /// (v45 D, I): the two court declarations Include statement of truth
     /// prints, the guide sentence Disclose guide source prints (null unless a
-    /// Glass's guide was used) and the two paragraphs every report prints.
-    /// Available before a report can be projected.
+    /// Glass's guide was used) and the two paragraphs every other report
+    /// prints. Null when the report leaves its statement page out. Available
+    /// before a report can be projected.
     /// </summary>
-    public static ReportStatementParts StatementPartsOf(AssessmentReportProjectionInput input)
+    public static ReportStatementParts? StatementPartsOf(AssessmentReportProjectionInput input)
     {
         ArgumentNullException.ThrowIfNull(input);
+        if ((AssessmentReportProjection.OmittedCourtPartsOf(input) & ReportCourtParts.StatementPage) != 0)
+        {
+            return null;
+        }
         var guides = input.Guides ?? ReportGuideSources.None;
         return new(
             [StatementOfTruth1, StatementOfTruth2],

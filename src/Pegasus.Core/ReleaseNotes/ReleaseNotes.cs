@@ -1,4 +1,5 @@
 using Pegasus.Core.Identity;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -7,9 +8,39 @@ namespace Pegasus.Core.ReleaseNotes;
 /// <summary>
 /// The build the application is running: its product version and the source
 /// SHA stamped into the assembly. Publishing a release note records both, so
-/// a note is tied to the deployment it describes.
+/// a note is tied to the deployment it describes, and the Web App and the
+/// Worker answer both at their version endpoints.
 /// </summary>
-public sealed record ApplicationBuild(string Version, string SourceSha);
+public sealed record ApplicationBuild(string Version, string SourceSha)
+{
+    /// <summary>
+    /// Reads the build from an assembly's informational version,
+    /// <c>&lt;version&gt;+&lt;source SHA&gt;</c>.
+    /// </summary>
+    public static ApplicationBuild Of(Assembly assembly)
+    {
+        ArgumentNullException.ThrowIfNull(assembly);
+        var informationalVersion = assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
+            .InformationalVersion
+            ?? throw new InvalidOperationException("Assembly informational version is required.");
+        var buildMetadataSeparator = informationalVersion.IndexOf('+', StringComparison.Ordinal);
+        if (buildMetadataSeparator <= 0 || buildMetadataSeparator == informationalVersion.Length - 1)
+        {
+            throw new InvalidOperationException(
+                "Assembly informational version must contain the product version and source SHA.");
+        }
+
+        var sourceSha = informationalVersion[(buildMetadataSeparator + 1)..].ToLowerInvariant();
+        if (sourceSha.Length != 40 || sourceSha.Any(character => !char.IsAsciiHexDigit(character)))
+        {
+            throw new InvalidOperationException(
+                "Assembly informational version must contain a 40-character hexadecimal source SHA.");
+        }
+
+        return new ApplicationBuild(informationalVersion[..buildMetadataSeparator], sourceSha);
+    }
+}
 
 public enum ReleaseNoteStatus
 {

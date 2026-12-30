@@ -467,8 +467,8 @@ public sealed record GetCaseSectionQuery(
 /// The Case page's first-response frame. It keeps the identity, workflow,
 /// accepted data and report files that the permanently rendered page consumes,
 /// but deliberately excludes deferred section bodies. <see cref="OpenTasks"/>
-/// are the Case's open tasks, oldest first, once Report sent is recorded; none
-/// (null or empty) before.
+/// are the Case's open tasks, oldest first, once Report sent is recorded or
+/// while the Case is closed and not archived; none (null or empty) otherwise.
 /// </summary>
 public sealed record CasePageFrame(
     CaseSectionFrame Frame,
@@ -512,7 +512,8 @@ public sealed record CasePageFrame(
 /// cref="LinkedCancellationMessageId"/> is the newest retained message currently
 /// linked to the Case whose current classification is a received cancellation;
 /// the store reads it only while <see cref="CaseCancellationNotice.Applies"/>.
-/// The store reads <see cref="OpenTasks"/> only once Report sent is recorded.
+/// The store reads <see cref="OpenTasks"/> only once Report sent is recorded or
+/// while the Case is closed and not archived.
 /// </summary>
 public sealed record CasePageFrameData(
     CaseSectionFrame Frame,
@@ -713,6 +714,22 @@ public static class CaseLastUpdateDate
                 : stateEnteredAt ?? createdAt;
 }
 
+/// <summary>
+/// One Case as a type-ahead suggestion: only what a suggestion shows and links
+/// to. <see cref="TriageState"/> is set for a Triage Case alone, whose
+/// <see cref="State"/> says nothing.
+/// </summary>
+public sealed record CaseSuggestion(
+    Guid CaseId,
+    string Reference,
+    string? AuditReference,
+    CaseType CaseType,
+    CaseLifecycleState State,
+    Pegasus.Core.Triage.TriageState? TriageState,
+    bool HasOpenQuery,
+    string? Registration,
+    string? Claimant);
+
 public interface ICaseQueryStore
 {
     /// <summary>The newest qualifying stage or assignment act, or staff note, for each supplied Case.</summary>
@@ -721,6 +738,17 @@ public interface ICaseQueryStore
 
     Task<SearchCasesResult> SearchAsync(
         SearchCasesQuery query,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The narrow sibling of <see cref="SearchAsync"/> for type-ahead
+    /// suggestions: the first <paramref name="limit"/> Cases, Triage Cases
+    /// among them, that it finds for <paramref name="term"/>, newest received
+    /// first, without the columns a suggestion does not show.
+    /// </summary>
+    Task<IReadOnlyList<CaseSuggestion>> SuggestAsync(
+        string term,
+        int limit,
         CancellationToken cancellationToken);
 
     /// <summary>
@@ -838,6 +866,16 @@ public interface ISearchCases
 {
     Task<SearchCasesResult> ExecuteAsync(
         SearchCasesQuery query,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The type-ahead suggestions for one term
+    /// (<see cref="ICaseQueryStore.SuggestAsync"/>).
+    /// </summary>
+    Task<IReadOnlyList<CaseSuggestion>> SuggestAsync(
+        ActionActor actor,
+        string term,
+        int limit,
         CancellationToken cancellationToken);
 }
 
@@ -1686,6 +1724,26 @@ public sealed class SearchCases(ICaseQueryStore store) : ISearchCases
         };
 
         return _store.SearchAsync(normalized, cancellationToken);
+    }
+
+    public Task<IReadOnlyList<CaseSuggestion>> SuggestAsync(
+        ActionActor actor,
+        string term,
+        int limit,
+        CancellationToken cancellationToken)
+    {
+        StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
+        ArgumentException.ThrowIfNullOrWhiteSpace(term);
+        if (limit is < 1 or > 100)
+        {
+            throw new ArgumentOutOfRangeException(nameof(limit), "The requested page size is outside the supported range.");
+        }
+
+        var filters = CaseSearchQueryValidation.ValidateAndNormalize(
+            new CaseSearchFilters(Query: term),
+            CaseSearchOrder.ReceivedDesc);
+
+        return _store.SuggestAsync(filters.Query!, limit, cancellationToken);
     }
 }
 

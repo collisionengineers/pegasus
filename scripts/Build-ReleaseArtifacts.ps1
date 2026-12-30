@@ -159,6 +159,11 @@ try {
     }
     & dotnet publish ./src/Pegasus.Worker/Pegasus.Worker.csproj -c Release -r linux-x64 --self-contained false --no-restore -o $workerPublish @buildProperties
     if ($LASTEXITCODE -ne 0) { throw 'Worker publish failed.' }
+    # The Worker answers its build from the same attribute, and the release
+    # reads it back.
+    if ((Get-PegasusInformationalVersion -AssemblyPath (Join-Path $workerPublish 'Pegasus.Worker.dll')) -cne "$Version+$SourceRevision") {
+        throw 'Worker publish informational version does not match the exact release version and source revision.'
+    }
     & dotnet ef migrations bundle --self-contained -r $migrationRuntimeIdentifier --project ./src/Pegasus.Infrastructure/Pegasus.Infrastructure.csproj --startup-project ./src/Pegasus.Web/Pegasus.Web.csproj --configuration Release -o (Join-Path $releaseRoot $migrationBundleName) --force
     if ($LASTEXITCODE -ne 0) { throw 'EF migration bundle creation failed.' }
 
@@ -181,6 +186,9 @@ try {
         Copy-Item -LiteralPath (Join-Path $classifierSource $classifierFile) -Destination $classifierPublish
     }
     Copy-Item -LiteralPath (Join-Path $classifierSource 'dist') -Destination $classifierPublish -Recurse
+    # The build the classifier answers at diagnostics/version (build-version.ts).
+    [ordered]@{ version = $Version; sourceSha = $SourceRevision } | ConvertTo-Json -Compress |
+        Set-Content -LiteralPath (Join-Path $classifierPublish 'dist/build-version.json') -Encoding utf8NoBOM
     Push-Location $classifierPublish
     try {
         & npm ci --omit=dev --os=linux --cpu=x64 --libc=glibc --ignore-scripts --no-audit --no-fund

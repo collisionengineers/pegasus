@@ -86,9 +86,29 @@ public sealed class OneCommandEditAuthorityTests
     {
         var derived = OneCommandEditAuthority.DeriveOperationKey(new string('k', 120), ":release");
 
-        Assert.Equal(OneCommandEditAuthority.MaximumOperationKeyLength, derived.Length);
+        Assert.InRange(derived.Length, 1, OneCommandEditAuthority.MaximumOperationKeyLength);
         Assert.EndsWith(":release", derived, StringComparison.Ordinal);
         Assert.Equal("key:lease", OneCommandEditAuthority.DeriveOperationKey("key", ":lease"));
+    }
+
+    [Theory]
+    [InlineData(":link")]
+    [InlineData(":unlink")]
+    [InlineData(":lease")]
+    public void TwoLongKeysThatShareABeginningDeriveDifferentKeys(string suffix)
+    {
+        var beginning = new string('k', OneCommandEditAuthority.MaximumOperationKeyLength - 1);
+
+        var first = OneCommandEditAuthority.DeriveOperationKey(beginning + "1", suffix);
+        var second = OneCommandEditAuthority.DeriveOperationKey(beginning + "2", suffix);
+
+        Assert.NotEqual(first, second, StringComparer.OrdinalIgnoreCase);
+        Assert.Equal(first, OneCommandEditAuthority.DeriveOperationKey(beginning + "1", suffix));
+        // A claim made under a derived key derives its own release from it.
+        Assert.NotEqual(
+            OneCommandEditAuthority.DeriveOperationKey(first, ":release"),
+            OneCommandEditAuthority.DeriveOperationKey(second, ":release"),
+            StringComparer.OrdinalIgnoreCase);
     }
 
     private sealed class RecordingLeases(CaseEditLease? claimResult = null) : ILeaseCaseForEdit

@@ -3,7 +3,6 @@ using System.Net;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
-using Pegasus.Core.CaseExport;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Lifecycle;
@@ -2103,41 +2102,6 @@ public sealed class CaseViewsWebTests
 
         Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
         Assert.Empty(store.EvidenceUnlinks);
-    }
-
-    [Fact]
-    public async Task AnExportNamingTheInspectionViewOfAStandaloneAuditIsNotRun()
-    {
-        var store = PairedStandaloneAudit();
-        var export = new CountingExport();
-        using var workspace = await EnterEditModeAsync(store, services =>
-        {
-            Substitute<IExportCaseBundle>(services, export);
-            Substitute<IGetCaseKind>(services, new FixedCaseKind(CaseType.Audit));
-        });
-
-        using var refused = await workspace.Client.PostAsync(
-            $"/Cases/{store.CaseId:D}/Documents/Export?handler=Bundle",
-            Form(
-                workspace.AntiforgeryToken,
-                ("operationKey", "export-wrong-view"),
-                ("view", "inspection")));
-
-        Assert.Equal(HttpStatusCode.NotFound, refused.StatusCode);
-        Assert.Equal(0, export.Calls);
-    }
-
-    private sealed class CountingExport : IExportCaseBundle
-    {
-        public int Calls { get; private set; }
-
-        public Task<ExportCaseBundleResult?> ExecuteAsync(
-            ExportCaseBundleRequest request,
-            CancellationToken cancellationToken = default)
-        {
-            Calls++;
-            return Task.FromResult<ExportCaseBundleResult?>(null);
-        }
     }
 
     private sealed class FixedCaseKind(CaseType kind) : IGetCaseKind

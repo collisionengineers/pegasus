@@ -753,9 +753,10 @@ public sealed class DispatchPendingExternalWork(
 
 public sealed class ReconcilePoisonedExternalWork(
     IExternalWorkStore workStore,
-    TimeProvider timeProvider)
+    TimeProvider timeProvider,
+    SettleReceiptAwaitingOcr settleReceipt)
 {
-    public Task ExecuteAsync(
+    public async Task ExecuteAsync(
         Guid workItemId,
         CancellationToken cancellationToken = default)
     {
@@ -766,10 +767,11 @@ public sealed class ReconcilePoisonedExternalWork(
                 nameof(workItemId));
         }
 
-        return workStore.MarkPoisonedAsync(
+        await workStore.MarkPoisonedAsync(
             workItemId,
             timeProvider.GetUtcNow(),
             cancellationToken);
+        await settleReceipt.ExecuteAsync(workItemId, cancellationToken);
     }
 }
 

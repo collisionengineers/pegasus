@@ -494,7 +494,7 @@ public sealed class ThirdPartyReportProvenanceWebTests
 
         return rows.Select(row =>
         {
-            var (sourceLabel, page, locator) = AnalyzeRetainedInstruction.ReadLocator(row.LocatorJson);
+            var (sourceLabel, page, locator) = RetainedInstructionLocator.ReadLocator(row.LocatorJson);
             return new SourceFieldCandidate(
                 row.Id,
                 receiptId,
@@ -528,7 +528,7 @@ public sealed class ThirdPartyReportProvenanceWebTests
 
     /// <summary>
     /// Composes the retained-analysis store the retention pass records a
-    /// report's reading through, and the command that analyses it.
+    /// report's reading through.
     ///
     /// The logical-document reader is A04's port, which standalone C composes
     /// nowhere: A owns the concrete adapters and the combined host supplies
@@ -549,7 +549,6 @@ public sealed class ThirdPartyReportProvenanceWebTests
             services.AddScoped<InstructionExtractionPolicySelector>();
             services.AddSingleton<IReadLogicalDocumentVersion>(
                 retainedReader ?? RecordingLogicalDocumentVersionReader.Refusing());
-            services.AddScoped<AnalyzeRetainedInstruction>();
         }));
 
     private static (byte[] Bytes, string Hash) ReadOriginal(string name)

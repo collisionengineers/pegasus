@@ -253,6 +253,37 @@ public sealed partial class OakInstructionExtractionPolicyTests
         Assert.Equal(CaseType.Inspection, classification.CaseType);
     }
 
+    private const string ScannedHeaderLetter =
+        "Collision Engineers\nOur Ref:\nYour Ref:\nDate:\nABC/EXAMPLE/S500000.001\n09/11/26\n"
+        + "URGENT VEHICLE INSPECTION REQUIRED\nDear Sirs\nOur Client: Mr Ainsley Example\n"
+        + "Accident: 5th November 2026\nClient reg: AB12 CDE\nYours sincerely\nOakwood Scotland Solicitors Limited";
+
+    /// <summary>A scan's reference is read from the header cells OCR found, as the Word letter's is from its own.</summary>
+    [Fact]
+    public void AScannedHeaderTableGivesTheReference()
+    {
+        var result = Extract(ScannedRead());
+
+        Assert.Equal("ABC/EXAMPLE/S500000.001", Assert.IsType<InstructionDraft>(result.InstructionDraft).ClaimNumber);
+        Assert.Empty(result.MissingFields);
+        var locator = Assert.Single(Field(result, "Claim reference").Candidates).Locator!;
+        Assert.Equal("T1R1C3", locator.Cell);
+        Assert.Equal(1, locator.Page);
+    }
+
+    private static IntakeSourceReadResult ScannedRead() => new(
+        IntakeSourceReadStatus.Readable,
+        OcrScan.Page(
+            ScannedHeaderLetter,
+            [
+                new(1, 1, "Collision Engineers", null),
+                new(1, 2, "Our Ref:\nYour Ref:\nDate:", null),
+                new(1, 3, "ABC/EXAMPLE/S500000.001\n09/11/26", null)
+            ]),
+        [],
+        [],
+        RequiresOcr: false);
+
     private static InstructionExtractionResult Extract(IntakeSourceReadResult read) =>
         new OakInstructionExtractionPolicy().Extract(
             read,

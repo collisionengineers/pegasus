@@ -17,8 +17,11 @@ public static class IntakeOcrOperations
     public static bool IsEligibleSource(IntakeReceipt receipt)
     {
         ArgumentNullException.ThrowIfNull(receipt);
-        return receipt.SourceIdentity.Channel != IntakeSourceChannel.Automation;
+        return IsEligibleChannel(receipt.SourceIdentity.Channel);
     }
+
+    /// <inheritdoc cref="IsEligibleSource"/>
+    public static bool IsEligibleChannel(IntakeSourceChannel channel) => channel != IntakeSourceChannel.Automation;
 
     public static Task<IntakeOcrOperation> BeginAsync(
         IIntakeOcrOperationStore store,
@@ -45,6 +48,21 @@ public static class IntakeOcrOperations
             cancellationToken);
     }
 
+    /// <summary>The operation <see cref="BeginAsync"/> recorded for these pages; null when it has not begun.</summary>
+    internal static Task<IntakeOcrOperation?> FindAsync(
+        IIntakeOcrOperationStore store,
+        Guid receiptId,
+        IntakeAssetRecord asset,
+        IEnumerable<int> qualifiedPages,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(asset);
+        return store.FindAsync(
+            OperationId(receiptId, asset.Id, asset.ContentHash, [.. qualifiedPages.Distinct().Order()]),
+            cancellationToken);
+    }
+
     /// <summary>
     /// The reader's label for a retained document: the one its page fragments
     /// and OCR candidates carry, and the one an OCR reading of it must carry
@@ -58,6 +76,31 @@ public static class IntakeOcrOperations
         return asset.Kind == IntakeAssetKind.Source && asset.Disposition == IntakeAssetDisposition.Source
             ? UploadedSourceLabel(receipt)
             : asset.SourceLabel;
+    }
+
+    private const string ReevaluationKeyPrefix = "intake-ocr-completed:";
+
+    /// <summary>The key of the one evaluation a completed operation queues.</summary>
+    internal static string ReevaluationKey(Guid operationId) => $"{ReevaluationKeyPrefix}{operationId:N}";
+
+    /// <summary>What the key of every evaluation an operation's end queued starts with.</summary>
+    public const string SettlementKeyPrefix = "intake-ocr-ended:";
+
+    /// <summary>
+    /// The key of the evaluation an operation's end queues. It names the
+    /// recorded outcome by the operation's version. A redelivery of a Failed end
+    /// records nothing and asks under the same key; a redelivery of an Unknown
+    /// end can record its outcome again, and that one has a key of its own.
+    /// </summary>
+    internal static string SettlementKey(IntakeOcrOperation ended) =>
+        FormattableString.Invariant($"{SettlementKeyPrefix}{ended.Id:N}:{ended.Version}");
+
+    /// <summary>Whether a queued evaluation was asked for by an OCR operation, not by staff.</summary>
+    public static bool IsReevaluationKey(string operationKey)
+    {
+        ArgumentNullException.ThrowIfNull(operationKey);
+        return operationKey.StartsWith(ReevaluationKeyPrefix, StringComparison.Ordinal)
+            || operationKey.StartsWith(SettlementKeyPrefix, StringComparison.Ordinal);
     }
 
     private static string UploadedSourceLabel(IntakeReceipt receipt) =>
@@ -187,11 +230,13 @@ public sealed record IntakeOcrLine(
     IntakeOcrBounds? Bounds,
     IReadOnlyList<IntakeOcrWord> Words);
 
+/// <param name="ColumnSpan">How many of the table's columns the cell runs across.</param>
 public sealed record IntakeOcrCell(
     int Row,
     int Column,
     string Text,
-    IntakeOcrBounds? Bounds);
+    IntakeOcrBounds? Bounds,
+    int ColumnSpan = 1);
 
 public sealed record IntakeOcrTable(
     int Ordinal,
@@ -315,6 +360,10 @@ public sealed record IntakeOcrOperation(
     /// </summary>
     public bool SubmissionUnaccountedFor =>
         SubmitAttemptedAtUtc is not null && SubmittedAtUtc is null;
+
+    /// <summary>Whether the operation ended with no text, and runs again only if a person asks.</summary>
+    public bool EndedWithoutText =>
+        State is IntakeOcrState.Failed or IntakeOcrState.Unknown && Result is null;
 }
 
 /// <summary>
@@ -344,6 +393,13 @@ public interface IIntakeOcrOperationStore
     Task<IntakeOcrOperation?> FindCompletedBySourceAsync(
         string sourceSha256,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Whether the receipt was evaluated because its OCR ended without text
+    /// (<see cref="SettleReceiptAwaitingOcr"/>) and has not been settled or
+    /// changed since. A Retry OCR and a Re-evaluate change nothing by themselves.
+    /// </summary>
+    Task<bool> IsReleasedAsync(Guid receiptId, CancellationToken cancellationToken);
 
     /// <summary>
     /// A person's Retry OCR, carried out by the Worker. Web only re-queues the
@@ -472,7 +528,7 @@ public static class IntakeOcrPolicy
     /// output cannot be attributed to the pages it claims to describe. Nothing
     /// here judges a value BY ITS CONFIDENCE: a field is never accepted because
     /// a number was high, and a page is never discarded because a number was
-    /// low. Poor text becomes staff review, which is a person's judgement.
+    /// low.
     /// </summary>
     public static IntakeOcrFailure? Validate(IntakeOcrRequest request, IntakeOcrResult result)
     {
@@ -550,10 +606,12 @@ public interface IProcessIntakeOcr
 /// Identity is recorded before the HTTP call; the provider's own operation id is
 /// recorded as soon as the provider accepts the work and before its result is
 /// awaited; the response hash and the page output are stored atomically with the
-/// completion; and only then is the instruction re-analysed, exactly once. A
+/// completion; and only then is the receipt queued to be evaluated again, exactly
+/// once, with the OCR text in the place of the scan. A
 /// timeout, a throttle or an outage schedules a safe retry. Anything malformed,
-/// inconsistent or unattributable fails closed to staff review and creates no
-/// candidate. An operation whose side effect is uncertain becomes Unknown and is
+/// inconsistent or unattributable fails closed to staff review, and only a
+/// receipt whose route waited for the text is evaluated again, without it
+/// (<see cref="SettleReceiptAwaitingOcr"/>). An operation whose side effect is uncertain becomes Unknown and is
 /// reconciled by asking the provider about the recorded operation — never by
 /// sending the pages again.
 /// </summary>
@@ -561,7 +619,7 @@ public sealed class ProcessIntakeOcr(
     IIntakeOcrOperationStore store,
     IIntakeOcrProvider provider,
     IReadLogicalDocumentVersion documentReader,
-    IAnalyzeRetainedInstruction analyzeRetainedInstruction,
+    IIntakeMutationStore mutationStore,
     RecordThirdPartyReportReading reportReading,
     IIntakeReceiptQueries receiptQueries,
     TimeProvider timeProvider,
@@ -573,6 +631,9 @@ public sealed class ProcessIntakeOcr(
     /// </summary>
     private static readonly ActionActor OcrActor =
         ActionActor.Automation(ReconcileUnidentifiedDestinations.AutomationActorId);
+
+    /// <summary>The reason the receipt's history records for the evaluation OCR completion queues.</summary>
+    internal const string ReevaluationReason = "OCR completed.";
 
     /// <summary>The source was neither in Box custody nor held by intake when OCR asked for it.</summary>
     public const string SourceAwaitingCustodyCode = "ocr_source_awaiting_custody";
@@ -602,6 +663,9 @@ public sealed class ProcessIntakeOcr(
             var resumed = await store.ResumeRequestedRetryAsync(operation.Id, operation.Version, cancellationToken);
             if (resumed is null)
             {
+                // An earlier delivery may have stopped between recording the
+                // end and queueing the evaluation it calls for.
+                await SettleAsync(operation, cancellationToken);
                 return;
             }
 
@@ -611,15 +675,13 @@ public sealed class ProcessIntakeOcr(
         var receipt = await receiptQueries.GetAsync(operation.IntakeReceiptId, cancellationToken);
         if (receipt is not null && !IntakeOcrOperations.IsEligibleSource(receipt))
         {
-            await store.RecordOutcomeAsync(
-                operation.Id,
-                operation.Version,
+            await EndAsync(
+                operation,
                 IntakeOcrState.Failed,
                 new(
                     "ocr_source_ineligible",
                     "OCR is not run for automation sources.",
                     Retryable: false),
-                retryAtUtc: null,
                 cancellationToken);
             return;
         }
@@ -630,15 +692,13 @@ public sealed class ProcessIntakeOcr(
         if (sourceLength != operation.SourceContentLength
             || !string.Equals(sourceHash, operation.SourceSha256, StringComparison.OrdinalIgnoreCase))
         {
-            await store.RecordOutcomeAsync(
-                operation.Id,
-                operation.Version,
+            await EndAsync(
+                operation,
                 IntakeOcrState.Failed,
                 new(
                     "ocr_source_unavailable",
                     "The retained source named by the operation is not available under the hash it was recorded with.",
                     Retryable: false),
-                retryAtUtc: null,
                 cancellationToken);
             return;
         }
@@ -654,7 +714,7 @@ public sealed class ProcessIntakeOcr(
 
         if (operation.Result is { } retainedResult)
         {
-            await ApplyCompletedOutputAsync(operation, receipt, request, retainedResult, cancellationToken);
+            await ApplyCompletedOutputAsync(operation, receipt, retainedResult, cancellationToken);
             return;
         }
 
@@ -683,15 +743,13 @@ public sealed class ProcessIntakeOcr(
         if (operation.SubmissionUnaccountedFor
             || operation.State is IntakeOcrState.Unknown or IntakeOcrState.Processing)
         {
-            await store.RecordOutcomeAsync(
-                operation.Id,
-                operation.Version,
+            await EndAsync(
+                operation,
                 IntakeOcrState.Unknown,
                 new(
                     "ocr_operation_unidentified",
                     "A submission was begun for this operation and the provider returned no identity for it, so it can be neither looked up nor safely repeated.",
                     Retryable: false),
-                retryAtUtc: null,
                 CancellationToken.None);
             return;
         }
@@ -899,18 +957,12 @@ public sealed class ProcessIntakeOcr(
                 // Fail closed. A response that cannot be attributed to the pages
                 // it claims is not partially accepted: no page output is stored,
                 // no candidate is created and staff see the refusal.
-                await store.RecordOutcomeAsync(
-                    current.Id,
-                    current.Version,
-                    IntakeOcrState.Failed,
-                    refusal,
-                    retryAtUtc: null,
-                    CancellationToken.None);
+                await EndAsync(current, IntakeOcrState.Failed, refusal, CancellationToken.None);
                 return;
             }
 
             current = await store.CompleteAsync(current.Id, current.Version, result, CancellationToken.None);
-            await ApplyCompletedOutputAsync(current, receipt, request, result, cancellationToken);
+            await ApplyCompletedOutputAsync(current, receipt, result, cancellationToken);
             return;
         }
 
@@ -925,13 +977,7 @@ public sealed class ProcessIntakeOcr(
         // for a person.
         if (result.State == IntakeOcrState.Unknown && current.ProviderOperationId is null)
         {
-            await store.RecordOutcomeAsync(
-                current.Id,
-                current.Version,
-                IntakeOcrState.Unknown,
-                failure,
-                retryAtUtc: null,
-                CancellationToken.None);
+            await EndAsync(current, IntakeOcrState.Unknown, failure, CancellationToken.None);
             return;
         }
 
@@ -956,30 +1002,41 @@ public sealed class ProcessIntakeOcr(
         // Out of attempts, or not retryable. An uncertain side effect stays
         // Unknown — a person decides what happened to it — while a definite
         // refusal is Failed.
-        await store.RecordOutcomeAsync(
-            current.Id,
-            current.Version,
+        await EndAsync(
+            current,
             result.State == IntakeOcrState.Unknown ? IntakeOcrState.Unknown : IntakeOcrState.Failed,
             failure,
-            retryAtUtc: null,
             CancellationToken.None);
     }
+
+    /// <summary>Records an outcome nothing retries, then settles a receipt that waited only for this text.</summary>
+    private async Task EndAsync(
+        IntakeOcrOperation operation,
+        IntakeOcrState state,
+        IntakeOcrFailure failure,
+        CancellationToken cancellationToken) =>
+        await SettleAsync(
+            await store.RecordOutcomeAsync(
+                operation.Id, operation.Version, state, failure, retryAtUtc: null, cancellationToken),
+            cancellationToken);
+
+    private Task SettleAsync(IntakeOcrOperation ended, CancellationToken cancellationToken) =>
+        new SettleReceiptAwaitingOcr(store, receiptQueries, mutationStore, timeProvider)
+            .ExecuteAsync(ended, cancellationToken);
 
     /// <summary>
     /// Applies retained output idempotently to the current receipt version.
     ///
     /// The report reader always reads the text: the OCR'd document may be a
     /// third-party engineer report whatever the receipt decided from the
-    /// message around it. The instruction reader reads it only when the
-    /// receipt still needs a Principal, which is what OcrRequired says; a
-    /// receipt whose Case was created or filed from the message has nothing
-    /// left to identify. Incomplete work keeps its external work retryable
-    /// without resubmission.
+    /// message around it. A receipt still waiting for OCR is then evaluated
+    /// again (<see cref="QueueReevaluationAsync"/>); one whose Case was created
+    /// or filed from the message has nothing left to identify. Incomplete work
+    /// keeps its external work retryable without resubmission.
     /// </summary>
     private async Task ApplyCompletedOutputAsync(
         IntakeOcrOperation operation,
         IntakeReceipt? receipt,
-        IntakeOcrRequest ocrRequest,
         IntakeOcrResult ocrResult,
         CancellationToken cancellationToken)
     {
@@ -1002,29 +1059,9 @@ public sealed class ProcessIntakeOcr(
             {
                 failure = new("ocr_report_reading_incomplete", "The OCR text could not be recorded as a report reading.", Retryable: true);
             }
-            else if (receipt.Decision == IntakeDecision.OcrRequired)
+            else if (!await QueueReevaluationAsync(operation, cancellationToken))
             {
-                var key = $"ocr:{operation.Id:N}:{receipt.Version}";
-                var analysis = await analyzeRetainedInstruction.ExecuteAsync(
-                    new(
-                        OcrActor,
-                        receipt.Id,
-                        receipt.Version,
-                        key,
-                        operation.IntakeAssetId,
-                        new(operation.SourceSha256, ocrRequest.QualifiedPages, ocrResult)),
-                    cancellationToken);
-                if (analysis is { Outcome: RetainedInstructionAnalysisOutcome.SourceUnavailable, AwaitingCustody: true })
-                {
-                    // The receipt's own source (the message) is not yet in
-                    // custody nor held by intake: the same cause as at submit.
-                    failure = new(SourceAwaitingCustodyCode, "The receipt's source is neither in Box custody nor held by intake yet.", Retryable: true);
-                }
-                else if (analysis.Outcome is RetainedInstructionAnalysisOutcome.Conflict
-                    or RetainedInstructionAnalysisOutcome.SourceUnavailable)
-                {
-                    failure = new("ocr_analysis_incomplete", "The retained OCR result could not be applied to the current receipt.", Retryable: true);
-                }
+                failure = new("ocr_analysis_incomplete", "The retained OCR result could not be applied to the current receipt.", Retryable: true);
             }
 
             // The Case already exists when OCR completes: it was created from the
@@ -1053,10 +1090,130 @@ public sealed class ProcessIntakeOcr(
             return;
         }
 
-        var delay = IntakeOcrPolicy.NextAttemptDelay(operation.AttemptCount + 1, failure);
-        await store.RecordOutcomeAsync(operation.Id, operation.Version,
-            delay is null ? IntakeOcrState.Failed : IntakeOcrState.RetryScheduled,
-            failure, delay is { } retryIn ? timeProvider.GetUtcNow().Add(retryIn) : null,
-            CancellationToken.None);
+        if (IntakeOcrPolicy.NextAttemptDelay(operation.AttemptCount + 1, failure) is not { } retryIn)
+        {
+            await EndAsync(operation, IntakeOcrState.Failed, failure, CancellationToken.None);
+            return;
+        }
+
+        await store.RecordOutcomeAsync(operation.Id, operation.Version, IntakeOcrState.RetryScheduled,
+            failure, timeProvider.GetUtcNow().Add(retryIn), CancellationToken.None);
+    }
+
+    /// <summary>
+    /// Queues the receipt's ordinary re-evaluation, whose decision reads the
+    /// OCR text (<see cref="ProcessIntake"/>), when the receipt as it stands now
+    /// still waits for OCR, or waited until an earlier end of it and is unchanged
+    /// since, and staff never linked it to a Case: one they linked
+    /// and unlinked is theirs to sort. Its Case, once it has one, is never
+    /// touched. The store asks again when the evaluation runs
+    /// (<see cref="IntakeOcrEvaluationSupersededException"/>). The
+    /// operation is the re-evaluation's key, so a retry or a redelivery of the
+    /// completion queues nothing more. False when the receipt is being evaluated
+    /// or changed at this moment: the completion is applied again on its retry
+    /// schedule.
+    /// </summary>
+    private async Task<bool> QueueReevaluationAsync(
+        IntakeOcrOperation operation,
+        CancellationToken cancellationToken)
+    {
+        var receipt = await receiptQueries.GetAsync(operation.IntakeReceiptId, cancellationToken);
+        if (receipt is not { CurrentCaseId: null, ManualAssociationVersion: null }
+            || receipt.Decision != IntakeDecision.OcrRequired
+                && !(receipt is
+                    {
+                        Decision: IntakeDecision.NeedsSorting,
+                        MailRouteDecision.Disposition: MailRouteDisposition.NoMatch
+                    }
+                    && await store.IsReleasedAsync(receipt.Id, cancellationToken)))
+        {
+            return true;
+        }
+
+        try
+        {
+            await mutationStore.ScheduleReevaluationAsync(
+                new(receipt.Id, receipt.Version, OcrActor, IntakeOcrOperations.ReevaluationKey(operation.Id), ReevaluationReason),
+                timeProvider.GetUtcNow(),
+                cancellationToken);
+            return true;
+        }
+        catch (Exception exception) when (exception is IntakeAlreadyEvaluatingException or IntakeVersionConflictException)
+        {
+            return false;
+        }
+        catch (Exception exception) when (exception
+            is IntakeOperationConflictException
+            or IntakeReceiptBecameCaseException
+            or IntakeUnidentifiedClosedException)
+        {
+            // Already queued by an earlier delivery, or settled by staff since.
+            return true;
+        }
+    }
+}
+
+/// <summary>
+/// Settles a receipt held only because its route waited for OCR, once that OCR
+/// has ended: its ordinary evaluation is queued, and decides without the wait
+/// (<see cref="ProcessIntake"/>). Any other receipt stays as its evaluation
+/// left it, and so does one staff have linked, now or before.
+/// </summary>
+public sealed class SettleReceiptAwaitingOcr(
+    IIntakeOcrOperationStore operations,
+    IIntakeReceiptQueries receiptQueries,
+    IIntakeMutationStore mutationStore,
+    TimeProvider timeProvider)
+{
+    private static readonly ActionActor OcrActor =
+        ActionActor.Automation(ReconcileUnidentifiedDestinations.AutomationActorId);
+
+    /// <summary>For external work the queue gave up on; work that is not OCR has no operation and is left alone.</summary>
+    public async Task ExecuteAsync(Guid workItemId, CancellationToken cancellationToken)
+    {
+        if (await operations.FindAsync(workItemId, cancellationToken) is { AnalysisCompleted: false } ended)
+        {
+            await ExecuteAsync(ended, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// A receipt being evaluated or changed at this moment throws, so the queue
+    /// delivers the ended operation again.
+    /// </summary>
+    internal async Task ExecuteAsync(IntakeOcrOperation ended, CancellationToken cancellationToken)
+    {
+        var receipt = await receiptQueries.GetAsync(ended.IntakeReceiptId, cancellationToken);
+        if (receipt is not
+            {
+                Decision: IntakeDecision.OcrRequired,
+                MailRouteDecision.Disposition: MailRouteDisposition.NoMatch,
+                CurrentCaseId: null,
+                ManualAssociationVersion: null
+            })
+        {
+            return;
+        }
+
+        try
+        {
+            await mutationStore.ScheduleReevaluationAsync(
+                new(
+                    receipt.Id,
+                    receipt.Version,
+                    OcrActor,
+                    IntakeOcrOperations.SettlementKey(ended),
+                    // The recorded failure's code is the reason.
+                    ended.LastError?.Split(':', 2)[0] ?? ended.State.ToString()),
+                timeProvider.GetUtcNow(),
+                cancellationToken);
+        }
+        catch (Exception exception) when (exception
+            is IntakeOperationConflictException
+            or IntakeReceiptBecameCaseException
+            or IntakeUnidentifiedClosedException)
+        {
+            // Already queued by an earlier delivery, or settled by staff since.
+        }
     }
 }

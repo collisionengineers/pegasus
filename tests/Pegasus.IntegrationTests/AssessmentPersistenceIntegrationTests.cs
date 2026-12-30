@@ -2172,14 +2172,13 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
     }
 
     /// <summary>
-    /// A mileage that goes from A to B and back to A is asked again at A once
-    /// the Case's card holds B's answer, and every answer stays with the mileage
+    /// A mileage that goes from A to B and back to A is given A's stored answer
+    /// once the Case's card holds B's, and every answer stays with the mileage
     /// and unit it was asked at and the figures it gave. A card is tied to the
-    /// answer it is recorded with; the answer the card holds, and an answer
-    /// asked after the card, are not asked again.
+    /// answer it is recorded with, and an answered ask is never claimed again.
     /// </summary>
     [Fact]
-    public async Task AGuideValuationAskAtAnEarlierMileageIsAskedAgainOnceTheCardMovedOn()
+    public async Task AGuideValuationAskAtAnEarlierMileageGivesItsStoredAnswerOnceTheCardMovedOn()
     {
         await using var harness = await Harness.CreateAsync();
         var outcome = await harness.AcceptAsync("guide-valuation-reask-accept-case");
@@ -2209,7 +2208,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         async Task<IReadOnlyList<GuideValuationAnswer>> AnswersAsync() =>
             await ledger.AnswersAsync(caseId, CancellationToken.None);
 
-        // Nobody has saved A: asking it again is refused, as it always was.
+        // A is answered: it is not claimed again.
         Assert.NotNull(await AnswerAsync(a, 17_000m, 0));
         Assert.Null(await AnswerAsync(a, 17_000m, 1));
 
@@ -2237,8 +2236,7 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         var cardId = Assert.Single(first.CardIds);
         Assert.Null(await AnswerAsync(a, 17_000m, 2));
 
-        // B is asked at another mileage, and not asked again while nobody saves it,
-        // nor is A asked for while the card still holds A.
+        // B is asked at another mileage, and neither answer is claimed again.
         Assert.NotNull(await AnswerAsync(b, 16_500m, 3));
         Assert.Null(await AnswerAsync(b, 16_500m, 4));
         Assert.Null(await AnswerAsync(a, 17_000m, 5));
@@ -2247,22 +2245,18 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         var second = (await AnswersAsync()).Single(answer => answer.Mileage == 43_000);
         await harness.Database.ExecuteAsync(
             $"UPDATE CaseValuations SET RetailValue = 16500, TradeValue = 15500, PricedAtFetchId = '{second.Id:D}' WHERE Id = '{cardId:D}'");
-        // A live claim holds back an ask of the same key, and an ask that
-        // answered no figures leaves the answer it was taken over from.
-        var reasked = await ledger.TryClaimAsync(a, actor, now.AddMinutes(6), now.AddMinutes(16), CancellationToken.None);
-        Assert.NotNull(reasked);
-        Assert.Null(await ledger.TryClaimAsync(a, actor, now.AddMinutes(7), now.AddMinutes(17), CancellationToken.None));
-        await ledger.ReleaseAsync(a, reasked, CancellationToken.None);
-        Assert.Contains(await AnswersAsync(), answer => answer.Mileage == 42_000 && answer.RetailValue == 17_000m);
-        Assert.NotNull(await AnswerAsync(a, 17_100m, 8));
-        Assert.Null(await AnswerAsync(a, 17_100m, 9));
+        Assert.Null(await AnswerAsync(a, 17_100m, 6));
+        var stored = await ledger.FindUnheldAnswerAsync(
+            a, CaseWorkSelector.Current, now.AddMinutes(6), CancellationToken.None);
+        Assert.Equal(first.Id, stored?.Id);
+        Assert.Equal(17_000m, stored?.RetailValue);
 
         // Another ask giving the card's own figures does not tie the card: only a save does.
         Assert.NotNull(await AnswerAsync(c, 16_500m, 10));
         var answers = await AnswersAsync();
-        long[] mileages = [43_000, 42_000, 44_000];
+        long[] mileages = [42_000, 43_000, 44_000];
         Assert.Equal(mileages, answers.Select(answer => answer.Mileage));
-        decimal[] retails = [16_500m, 17_100m, 16_500m];
+        decimal[] retails = [17_000m, 16_500m, 16_500m];
         Assert.Equal(retails, answers.Select(answer => answer.RetailValue!.Value));
         Assert.All(answers, answer => Assert.Equal("miles", answer.MileageUnit));
         Assert.Equal([cardId], answers.Single(answer => answer.Mileage == 43_000).CardIds);
@@ -2415,9 +2409,9 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
     }
 
     /// <summary>
-    /// An answer a card of either work still holds is never asked again: an
-    /// Inspection's card at A stays when its copy on the Audit moves on to B, so
-    /// pressing A does not pay for A again until no card holds it.
+    /// An answer is given back to the work whose cards do not hold it, whatever
+    /// the other work's card holds: an Inspection's card at A stays when its copy
+    /// on the Audit moves on to B. Pressing A never pays for A again.
     /// </summary>
     [Fact]
     public async Task AnAnswerAnyWorksCardStillHoldsIsNotAskedAgain()
@@ -2489,11 +2483,18 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         await harness.Database.ExecuteAsync(
             $"UPDATE CaseValuations SET RetailValue = 16500, TradeValue = 15500, PricedAtFetchId = '{answerB:D}' WHERE WorkId = '{auditId:D}'");
         Assert.Null(await AskAsync(a, 17_000m, 2));
+        // The Audit, whose card is B's, is given A's stored answer; the Inspection holds it.
+        Assert.Equal(answerA, (await ledger.FindUnheldAnswerAsync(
+            a, CaseWorkSelector.Current, now.AddMinutes(2), CancellationToken.None))?.Id);
+        Assert.Null(await ledger.FindUnheldAnswerAsync(
+            a, CaseWorkSelector.Primary, now.AddMinutes(2), CancellationToken.None));
 
-        // Once the Inspection's card has moved on too, A is asked again.
+        // Once the Inspection's card has moved on too, it is given A's answer as well.
         await harness.Database.ExecuteAsync(
             $"UPDATE CaseValuations SET RetailValue = 16500, TradeValue = 15500, PricedAtFetchId = '{answerB:D}' WHERE WorkId = '{caseId:D}'");
-        Assert.NotNull(await AskAsync(a, 17_100m, 3));
+        Assert.Null(await AskAsync(a, 17_100m, 3));
+        Assert.Equal(answerA, (await ledger.FindUnheldAnswerAsync(
+            a, CaseWorkSelector.Primary, now.AddMinutes(3), CancellationToken.None))?.Id);
     }
 
     /// <summary>
@@ -3487,53 +3488,6 @@ public sealed partial class AssessmentPersistenceIntegrationTests(AssessmentData
         Assert.True(await store.RecordAutomaticAsync(
             caseId, caseId, autoActor, "find-by-actor-recorded-card", card, now.AddMinutes(2), null, CancellationToken.None));
         Assert.Null(await ledger.FindLatestAnswerByActorAsync(caseId, ValuationSource.Glasses, autoActor, CancellationToken.None));
-    }
-
-    [Fact]
-    public async Task TakeoverAndReleaseOfAnAnsweredRowDoesNotAttributeItsFiguresToTheAutomaticActor()
-    {
-        await using var harness = await Harness.CreateAsync();
-        var accepted = await harness.AcceptAsync("automatic-valuation-takeover-release-case");
-        var caseId = accepted.Identity.CaseId;
-        var ledger = new EfGuideValuationFetchLedger(harness.Factory);
-        var store = new EfAutomaticRequestStore(harness.Factory);
-        var autoActor = AutomaticRequestPolicy.Actor(AutomaticRequestKind.GlassesValuation);
-        var now = harness.Clock.GetUtcNow();
-        var may = new DateOnly(2031, 5, 1);
-
-        // Staff asks at mileage A, then asks at mileage B and saves card B so row A can be taken over.
-        var keyA = new GuideValuationFetchKey(caseId, ValuationSource.Glasses, may, "AB12CDE", 42_000, "miles");
-        var tokenA = await ledger.TryClaimAsync(keyA, harness.EngineerActor, now, now.AddMinutes(10), CancellationToken.None);
-        Assert.NotNull(await ledger.MarkAnsweredAsync(keyA, tokenA!, harness.EngineerActor, 17_000m, 15_000m, may, now, CancellationToken.None));
-
-        var keyB = keyA with { Mileage = 43_000 };
-        var tokenB = await ledger.TryClaimAsync(keyB, harness.EngineerActor, now.AddMinutes(1), now.AddMinutes(11), CancellationToken.None);
-        var answerB = await ledger.MarkAnsweredAsync(keyB, tokenB!, harness.EngineerActor, 16_500m, 14_500m, may, now.AddMinutes(1), CancellationToken.None);
-        Assert.NotNull(answerB);
-        var cardB = new ValuationDetails(
-            ValuationSource.Glasses, new DateOnly(2031, 5, 6), new TimeOnly(11, 31), null, 16_500m, 14_500m, may, answerB);
-        Assert.True(await store.RecordAutomaticAsync(
-            caseId, caseId, harness.EngineerActor, "takeover-release-card-b", cardB, now.AddMinutes(1), null, CancellationToken.None));
-
-        // Automatic actor takes over the old answered row A, then releases when the provider is down.
-        var takeoverAt = now.AddMinutes(2);
-        var takeoverToken = await ledger.TryClaimAsync(keyA, autoActor, takeoverAt, takeoverAt.AddMinutes(10), CancellationToken.None);
-        Assert.NotNull(takeoverToken);
-        await ledger.ReleaseAsync(keyA, takeoverToken!, CancellationToken.None);
-
-        // Row A's old staff figures must never be attributed to the automatic actor.
-        Assert.Null(await ledger.FindLatestAnswerByActorAsync(caseId, ValuationSource.Glasses, autoActor, CancellationToken.None));
-
-        // Once the automatic actor takes over and commits new figures, MarkAnsweredAsync attributes the row to it.
-        var answeredAt = now.AddMinutes(3);
-        var secondTakeover = await ledger.TryClaimAsync(keyA, autoActor, answeredAt, answeredAt.AddMinutes(10), CancellationToken.None);
-        Assert.NotNull(secondTakeover);
-        var autoAnswerId = await ledger.MarkAnsweredAsync(keyA, secondTakeover!, autoActor, 17_250m, 15_250m, may, answeredAt, CancellationToken.None);
-        Assert.NotNull(autoAnswerId);
-        var attributed = await ledger.FindLatestAnswerByActorAsync(caseId, ValuationSource.Glasses, autoActor, CancellationToken.None);
-        Assert.NotNull(attributed);
-        Assert.Equal(autoAnswerId, attributed!.Id);
-        Assert.Equal(17_250m, attributed.RetailValue);
     }
 
     [Fact]

@@ -34,6 +34,32 @@ public sealed class DurableIntakeLinkTests
         Assert.Equal([harness.StagedReceiptId], harness.Enqueuer.StagedReceiptIds);
     }
 
+    /// <summary>A change of linked Case is one store write, never an unlink and then a link.</summary>
+    [Fact]
+    public async Task AChangeOfLinkedCaseIsOneStoreWriteAndHandsFilingToTheWorker()
+    {
+        var receipt = LinkedReceipt(Guid.NewGuid(), Guid.NewGuid());
+        var harness = new Harness(receipt.Id);
+        var request = new ChangeIntakeLinkRequest(
+            receipt.Id,
+            Guid.NewGuid(),
+            receipt.Version,
+            7,
+            new string('l', 32),
+            3,
+            new string('m', 32),
+            ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]),
+            $"change:{receipt.Id:N}",
+            "Linked to the wrong Case.");
+
+        await harness.Link.ChangeAsync(request);
+
+        Assert.Equal(request, Assert.Single(harness.MutationStore.Changes));
+        Assert.Empty(harness.MutationStore.Links);
+        Assert.Empty(harness.MutationStore.Reversals);
+        Assert.Equal([harness.StagedReceiptId], harness.Enqueuer.StagedReceiptIds);
+    }
+
     [Fact]
     public async Task StaffLinkStandsWhenTheHandOverCannotBeEnqueued()
     {
@@ -303,6 +329,8 @@ public sealed class DurableIntakeLinkTests
 
         public List<ReverseIntakeLinkRequest> Reversals { get; } = [];
 
+        public List<ChangeIntakeLinkRequest> Changes { get; } = [];
+
         public List<ResolveIntakeRequest> Resolutions { get; } = [];
 
         public IntakeReceipt? Resolved { get; init; }
@@ -329,6 +357,13 @@ public sealed class DurableIntakeLinkTests
         public Task LinkAsync(LinkIntakeRequest request, DateTimeOffset occurredAtUtc, CancellationToken cancellationToken)
         {
             Links.Add(request);
+            return Task.CompletedTask;
+        }
+
+        public Task ChangeLinkAsync(
+            ChangeIntakeLinkRequest request, DateTimeOffset occurredAtUtc, CancellationToken cancellationToken)
+        {
+            Changes.Add(request);
             return Task.CompletedTask;
         }
 

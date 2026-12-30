@@ -223,7 +223,6 @@ public static class WorkerDependencyInjection
         services.AddScoped<IProcessQueuedVehicleLookup, ProcessQueuedVehicleLookup>();
         services.AddScoped<IProcessQueuedExternalWork, ProcessQueuedExternalWork>();
         services.AddScoped<Pegasus.Core.ImageIntake.IProcessDashboardPhoto, Pegasus.Core.ImageIntake.ProcessDashboardPhoto>();
-        services.AddScoped<VehicleRegistrationCandidateLookup>();
 
         services.AddSingleton<IIntakeWorkEnqueuer>(serviceProvider =>
         {
@@ -259,6 +258,7 @@ public static class WorkerDependencyInjection
         });
         services.AddScoped<ICommittedExternalWorkPublisher>(serviceProvider =>
             serviceProvider.GetRequiredService<DispatchPendingExternalWork>());
+        services.AddScoped<SettleReceiptAwaitingOcr>();
         services.AddScoped<ReconcilePoisonedExternalWork>();
         services.AddScoped<ReconcilePoisonedQueueWork>();
         services.AddScoped<DispatchPendingWork>();

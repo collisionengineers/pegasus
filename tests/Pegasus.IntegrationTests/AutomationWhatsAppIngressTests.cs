@@ -762,18 +762,20 @@ public sealed class AutomationWhatsAppIngressTests
         var token = await RequestTokenAsync(client, AutomationMcp.WhatsAppScope);
         var messageId = await MessageIdAsync(factory, "m-pdf");
 
-        // Page 1 fits the 150 characters whole, page 2 is cut at the limit, and page 3 is left out.
+        // The header, two pages with their headings and the notice fit the 500 bytes; page 3 does not.
         using var download = await PostMcpAsync(
             client,
             token,
-            ToolCallPayload(1, "pegasus_whatsapp_media_download", new { messageId, maxInlineBytes = 150 }));
+            ToolCallPayload(1, "pegasus_whatsapp_media_download", new { messageId, maxInlineBytes = 500 }));
         var (blocks, structured) = await ReadToolResultAsync(download);
-        const string notice = "Only 2 of 3 pages fit the inline limit of 150 characters; raise maxInlineBytes.";
+        const string notice = "Only 2 of 3 pages fit the inline limit of 500 bytes; raise maxInlineBytes.";
         Assert.True(structured.GetProperty("contentIncluded").GetBoolean());
         Assert.Equal(notice, structured.GetProperty("notice").GetString());
         var texts = blocks.EnumerateArray().Select(block => block.GetProperty("text").GetString()!).ToArray();
         Assert.EndsWith(" 3 page(s); text follows per page.", texts[0], StringComparison.Ordinal);
         Assert.Equal(notice, texts[^1]);
+        Assert.Equal(4, texts.Length);
+        Assert.InRange(texts.Sum(text => System.Text.Encoding.UTF8.GetByteCount(text)), 1, 500);
         Assert.DoesNotContain(texts, text => text.Contains("contentUrl", StringComparison.Ordinal));
     }
 

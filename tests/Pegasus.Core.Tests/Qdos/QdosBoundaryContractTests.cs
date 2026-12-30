@@ -1,5 +1,4 @@
 using Pegasus.Core.Address;
-using Pegasus.Core.CaseExport;
 using Pegasus.Core.Intake;
 using Pegasus.Core.PrincipalApi;
 
@@ -107,145 +106,6 @@ public sealed class QdosBoundaryContractTests
         Assert.Equal(["One workshop", "Two workshop"], conflicting.ConflictingEvidence.Select(item => item.Value));
     }
 
-    [Fact]
-    public void TheExportMappingCarriesVersionedProvenanceForEveryField()
-    {
-        var export = CaseExportMapping.MapForOperatorExport(
-            AcceptedExportEvidence(),
-            new DateOnly(2031, 5, 4));
-
-        Assert.NotNull(export.Source);
-        Assert.Equal("AB12CDE", export.Source.Fields.Vrm);
-        Assert.Equal(
-            $"{CaseExportMapping.ImageBasedAssessmentExportValue}\n\n\n\n\n",
-            export.Source.Fields.InspectionAddress);
-        Assert.Equal(13, export.Source.Provenance.Count);
-        Assert.All(export.Source.Provenance, item =>
-        {
-            Assert.False(string.IsNullOrWhiteSpace(item.Source));
-            Assert.False(string.IsNullOrWhiteSpace(item.SourceVersion));
-        });
-    }
-
-    [Fact]
-    public void ARealInspectionAddressPutsItsPostcodeOnTheSixthLine()
-    {
-        // The importing system requires six lines — five body
-        // lines then the postcode — and rejects a bare string. The case stores
-        // the address as one collapsed line, so commas separate lines here.
-        var accepted = AcceptedExportEvidence();
-        var export = CaseExportMapping.MapForOperatorExport(accepted with
-        {
-            Inspection = new(
-                CaseExportInspectionMode.PhysicalAddress,
-                accepted.Inspection.Evidence with { Value = "109 Valley View, Hoole, CH490DJ" })
-        }, new DateOnly(2031, 5, 4));
-
-        Assert.NotNull(export.Source);
-        Assert.Equal(
-            "109 Valley View\nHoole\n\n\n\nCH490DJ",
-            export.Source.Fields.InspectionAddress);
-        Assert.Equal(6, export.Source.Fields.InspectionAddress!.Split('\n').Length);
-    }
-
-    [Fact]
-    public void SurplusInspectionAddressLinesJoinTheFifthRatherThanPushOutThePostcode()
-    {
-        var accepted = AcceptedExportEvidence();
-        var export = CaseExportMapping.MapForOperatorExport(accepted with
-        {
-            Inspection = new(
-                CaseExportInspectionMode.PhysicalAddress,
-                accepted.Inspection.Evidence with
-                {
-                    Value = "One, Two, Three, Four, Five, Six, Seven, CH49 0DJ"
-                })
-        }, new DateOnly(2031, 5, 4));
-
-        Assert.NotNull(export.Source);
-        var lines = export.Source.Fields.InspectionAddress!.Split('\n');
-        Assert.Equal(6, lines.Length);
-        Assert.Equal("Five Six Seven", lines[4]);
-        Assert.Equal("CH49 0DJ", lines[5]);
-    }
-
-    [Fact]
-    public void AnAddressWithoutAPostcodeLeavesTheSixthLineBlank()
-    {
-        var accepted = AcceptedExportEvidence();
-        var export = CaseExportMapping.MapForOperatorExport(accepted with
-        {
-            Inspection = new(
-                CaseExportInspectionMode.PhysicalAddress,
-                accepted.Inspection.Evidence with { Value = "Unit 4, Riverside Depot" })
-        }, new DateOnly(2031, 5, 4));
-
-        Assert.NotNull(export.Source);
-        Assert.Equal("Unit 4\nRiverside Depot\n\n\n\n", export.Source.Fields.InspectionAddress);
-    }
-
-    [Fact]
-    public void VatStatusStaysBlankForQdosRatherThanBeingDefaulted()
-    {
-        // Pinned deliberately: QDOS's presence-check config in the
-        // original extractor is empty, so this field is blank by design and
-        // not by failure. Nothing should "fix" it with a default or a prompt.
-        var accepted = AcceptedExportEvidence();
-        var export = CaseExportMapping.MapForOperatorExport(
-            accepted with
-            {
-                VatStatus = new(null, CaseExportEvidenceStatus.Unrecorded, "unrecorded", "unrecorded")
-            },
-            new DateOnly(2031, 5, 4));
-
-        Assert.NotNull(export.Source);
-        Assert.Null(export.Source.Fields.VatStatus);
-        Assert.Contains("VAT Status", export.UnrecordedFields);
-    }
-
-    [Fact]
-    public void ASuggestedMileageStillReachesAnOperatorExport()
-    {
-        // Pinned deliberately: Pegasus fills mileage from the DVLA and
-        // DVSA lookup where the original extractor emitted "". That
-        // divergence is what the operator asked for; nobody should "restore
-        // parity" by dropping it.
-        var accepted = AcceptedExportEvidence();
-        var export = CaseExportMapping.MapForOperatorExport(
-            accepted with
-            {
-                Mileage = new("208602", CaseExportEvidenceStatus.Suggested, "vehicle-lookup", "mot/v1")
-            },
-            new DateOnly(2031, 5, 4));
-
-        Assert.NotNull(export.Source);
-        Assert.Equal("208602", export.Source.Fields.Mileage);
-        Assert.DoesNotContain("Mileage", export.UnrecordedFields);
-        var mileage = Assert.Single(export.Source.Provenance, field => field.Name == "Mileage");
-        Assert.Equal(CaseExportEvidenceStatus.Suggested, mileage.Status);
-    }
-
-    [Fact]
-    public void CompletenessAndSuggestionStatusAreOwnedByReviewRatherThanTheMapper()
-    {
-        var accepted = AcceptedExportEvidence();
-        var export = CaseExportMapping.MapForOperatorExport(accepted with
-        {
-            Inspection = accepted.Inspection with
-            {
-                Evidence = accepted.Inspection.Evidence with
-                {
-                    Status = CaseExportEvidenceStatus.Suggested
-                }
-            }
-        }, new DateOnly(2031, 5, 4));
-
-        Assert.NotNull(export.Source);
-        Assert.Equal(CaseExportEvidenceStatus.Suggested, Assert.Single(
-            export.Source.Provenance,
-            field => field.Name == "Inspection Address").Status);
-    }
-
     private static InstructionReviewField Field(
         string name,
         bool hasConflict,
@@ -255,27 +115,6 @@ public sealed class QdosBoundaryContractTests
         Assert.NotNull(suggestedCandidate);
 
         return new(name, suggestedCandidate.Value, candidates, false, hasConflict);
-    }
-
-    private static CaseExportEvidence AcceptedExportEvidence()
-    {
-        var accepted = new CaseExportEvidenceValue("confirmed", CaseExportEvidenceStatus.Accepted, "staff", "1");
-        return new(
-            accepted with { Value = "QDOS-001", Source = "case", SourceVersion = "1" },
-            accepted,
-            accepted with { Value = "AB12 CDE" },
-            accepted with { Value = "Model" },
-            accepted with { Value = "Claimant" },
-            accepted with { Value = "2031-05-01" },
-            new DateOnly(2031, 5, 2),
-            accepted with { Value = "2031-05-03" },
-            new(
-                CaseExportInspectionMode.ImageBasedAssessment,
-                accepted with { Value = CaseExportMapping.ImageBasedAssessment }),
-            accepted with { Value = "Impact" },
-            accepted with { Value = "VAT registered" },
-            accepted with { Value = "12000" },
-            accepted with { Value = "miles" });
     }
 
     private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider

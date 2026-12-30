@@ -49,6 +49,8 @@ public sealed class PhotoCaptureStatusTests
 
         Assert.Equal(PhotoCaptureState.Expired, PhotoCaptureStatus.Evaluate(Capture(), Plate, 0, later));
         Assert.Equal(PhotoCaptureState.Complete, PhotoCaptureStatus.Evaluate(Capture(acceptedItemCount: 9), Nothing, 9, later));
+        // Paperwork and video are accepted items but no photographs.
+        Assert.Equal(PhotoCaptureState.Expired, PhotoCaptureStatus.Evaluate(Capture(acceptedItemCount: 2), Plate, 0, later));
     }
 
     [Fact]

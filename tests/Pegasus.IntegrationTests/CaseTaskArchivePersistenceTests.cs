@@ -172,6 +172,38 @@ public sealed class CaseTaskArchivePersistenceTests
         Assert.Equal(1L, await harness.CountStateAsync(CaseTaskState.Open));
     }
 
+    /// <summary>
+    /// Archive is refused while a task is open, so a closed Case's page reads
+    /// the task in the way although no report was ever sent.
+    /// </summary>
+    [Fact]
+    public async Task AClosedUnsentCaseReadsItsOpenTasksOnItsPageFrame()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var taskId = Guid.NewGuid();
+        await harness.SeedOpenTaskAsync(taskId);
+        var queries = harness.Services.GetRequiredService<ICaseQueryStore>();
+        var open = await queries.GetPageFrameAsync(harness.TaskCaseId, default);
+        Assert.Empty(open!.OpenTasks!);
+
+        var lease = await harness.Leases.ClaimAsync(
+            new(harness.TaskCaseId, 0, harness.UserActor, "claim-close-read"),
+            default);
+        await harness.WorkflowStore.CloseAsync(
+            new(
+                harness.TaskCaseId,
+                0,
+                harness.UserActor,
+                "close-read",
+                "Close a Case that still has an open task",
+                lease.Token,
+                CaseClosureOutcome.PrincipalCancelled),
+            default);
+
+        var closed = await queries.GetPageFrameAsync(harness.TaskCaseId, default);
+        Assert.Equal(taskId, Assert.Single(closed!.OpenTasks!).Id);
+    }
+
     [Fact]
     public async Task CloseAsCreatedInErrorStillRequiresTheCorrectedPrincipalReplacement()
     {

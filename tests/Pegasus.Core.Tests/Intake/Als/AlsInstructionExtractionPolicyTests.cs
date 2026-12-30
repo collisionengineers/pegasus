@@ -87,6 +87,75 @@ public sealed class AlsInstructionExtractionPolicyTests
         Assert.Contains("Claimant name", result.MissingFields);
     }
 
+    /// <summary>
+    /// A scan's vehicle is read from the client's cells of the table OCR found.
+    /// Its headings each run across a label and a value column.
+    /// </summary>
+    [Fact]
+    public void AScannedVehicleTableGivesTheClientsVehicle()
+    {
+        var result = ExtractScan(
+            [
+                new(1, 1, "Clients Vehicle", null, ColumnSpan: 2),
+                new(1, 3, "Third Party Vehicle", null, ColumnSpan: 2),
+                new(2, 1, "Vehicle Reg:", null), new(2, 2, "AB12CDE", null),
+                new(2, 3, "Vehicle Reg:", null), new(2, 4, "ZZ99ZZZ", null),
+                new(3, 1, "Vehicle Make:", null), new(3, 2, "Ford", null),
+                new(3, 3, "Vehicle Make:", null), new(3, 4, "Audi", null)
+            ]);
+
+        Assert.Equal("AB12CDE", Field(result, "Vehicle registration"));
+        Assert.Equal("Ford", Field(result, "Vehicle make"));
+    }
+
+    /// <summary>A label and its value in one cell name no vehicle: the cell beside them is the third party's.</summary>
+    [Fact]
+    public void AScannedVehicleTableWithLabelAndValueTogetherReadsNoVehicle()
+    {
+        var result = ExtractScan(
+            [
+                new(1, 1, "Clients Vehicle", null), new(1, 2, "Third Party Vehicle", null),
+                new(2, 1, "Vehicle Reg: AB12CDE", null), new(2, 2, "Vehicle Reg: ZZ99ZZZ", null),
+                new(3, 1, "Vehicle Make: Ford", null), new(3, 2, "Vehicle Make: Audi", null)
+            ]);
+
+        Assert.Null(Field(result, "Vehicle registration"));
+        Assert.Null(Field(result, "Vehicle make"));
+    }
+
+    private static InstructionExtractionResult ExtractScan(IntakeOcrCell[] cells)
+    {
+        const string text =
+            "Our Reference: REF-0001\nDear Sirs\nAccident Date: 05/05/2026\nClients Vehicle\nThird Party Vehicle\n"
+            + "Vehicle Reg:\nAB12CDE\nVehicle Reg:\nZZ99ZZZ\nVehicle Make:\nFord\nVehicle Make:\nAudi\n"
+            + "Yours faithfully\nAuto Logistic Solutions Ltd";
+        return new AlsInstructionExtractionPolicy().Extract(
+            new(IntakeSourceReadStatus.Readable, OcrScan.Page(text, cells), [], [], false),
+            new(2026, 9, 6, 12, 0, 0, TimeSpan.Zero),
+            new("ALS", AlsInstructionExtractionPolicy.DocumentProfileKeyValue, 1));
+    }
+
+    [Fact]
+    public void ALetterThatClosesOnASecondPageIsRead()
+    {
+        var letter = Instruction(clientRows: true, vatRow: true);
+        var cut = letter.IndexOf("Client Details", StringComparison.Ordinal);
+
+        var result = new AlsInstructionExtractionPolicy().Extract(
+            Pages(letter[..cut], letter[cut..]),
+            new(2026, 9, 6, 12, 0, 0, TimeSpan.Zero),
+            new("ALS", AlsInstructionExtractionPolicy.DocumentProfileKeyValue, 1));
+
+        var draft = Assert.IsType<InstructionDraft>(result.InstructionDraft);
+        Assert.Equal("REF-0001", draft.ClaimNumber);
+        Assert.Equal("Mr Example", draft.ClaimantName);
+        Assert.Equal("AB12CDE", draft.VehicleRegistration);
+        Assert.Equal("2026-05-05", Date(draft.DateOfIncident));
+        Assert.Equal("Invented circumstances.", draft.AccidentCircumstances);
+        Assert.Equal(1, Assert.Single(Assert.Single(result.Fields, field => field.Name == "Claim reference").Candidates).Locator?.Page);
+        Assert.Equal(2, Assert.Single(Assert.Single(result.Fields, field => field.Name == "Claimant name").Candidates).Locator?.Page);
+    }
+
     // Invented text in the layout the Party regex describes: the tab-separated Client/Owner header, the
     // Name, Address and Tel rows with the owner's Name across a tab on the client's Tel row, then the vehicle table.
     private static string Instruction(bool clientRows, bool vatRow)
@@ -119,6 +188,14 @@ public sealed class AlsInstructionExtractionPolicyTests
         new(IntakeSourceReadStatus.Readable, [new(IntakeEvidenceSource.DocumentContent, "ALS instruction", text)], [], [], false),
         new(2026, 9, 6, 12, 0, 0, TimeSpan.Zero),
         new("ALS", AlsInstructionExtractionPolicy.DocumentProfileKeyValue, 1));
+
+    private static IntakeSourceReadResult Pages(string first, string second) => new(
+        IntakeSourceReadStatus.Readable,
+        [
+            new(IntakeEvidenceSource.PdfContent, "letter.pdf, page 1", first, IntakeSourceLocator.ForPage(1)),
+            new(IntakeEvidenceSource.PdfContent, "letter.pdf, page 2", second, IntakeSourceLocator.ForPage(2))
+        ],
+        [], [], RequiresOcr: false);
 
     private static string? Field(InstructionExtractionResult result, string name) =>
         Assert.Single(result.Fields, field => field.Name == name).SuggestedValue;

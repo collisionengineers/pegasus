@@ -148,8 +148,7 @@
                     ["expectedIntakeVersion"] = intakeVersion,
                     ["leaseOperationKey"] = leaseKey,
                     ["operationKey"] = operationKey,
-                    ["linkLeaseOperationKey"] = Guid.NewGuid().ToString("N"),
-                    ["linkOperationKey"] = Guid.NewGuid().ToString("D")
+                    ["linkLeaseOperationKey"] = Model.RetainedLinkLeaseOperationKey ?? Guid.NewGuid().ToString("N")
                 }
             };
             <partial name="Shared/_ReasonDialog" view-data="changeDialogData" />

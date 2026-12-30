@@ -1343,21 +1343,16 @@ public sealed class UploadConfirmationWebTests
     }
 
     /// <summary>
-    /// A terminal group poll reads each member's whole receipt once, and the
-    /// case suggestions may read them again. It once read each member's
-    /// receipt a second time to build the member's outcome, which is why a
-    /// three-file group cost seven whole-receipt reads here (three for the
-    /// members, three for their outcomes and one for the suggestions' first
-    /// receipt, which finds no candidate and stops). It now costs four: the
-    /// three members' reads and that one suggestion read. This fixture's
-    /// images have no readable registration, so no Case is a candidate and
-    /// the suggestions stop at the first receipt. The drawn page adds one
-    /// batched read of the members for the Register images offer,
-    /// whose Unidentified item context reads every member in one statement,
-    /// so the ceiling is five whatever the group's size.
+    /// A terminal group page reads the members' whole receipts in one read, and
+    /// the case suggestions may read them again. This fixture's images have no
+    /// readable registration, so no Case is a candidate and the suggestions
+    /// stop at the first receipt. The drawn page adds one batched read of the
+    /// members for the Register images offer, whose Unidentified item context
+    /// reads every member in one statement, so the ceiling is three whatever
+    /// the group's size.
     /// </summary>
     [Fact]
-    public async Task ATerminalGroupPollReadsEachMembersReceiptOnce()
+    public async Task ATerminalGroupPageReadsTheMembersReceiptsTogether()
     {
         var counter = new SqlStatementCounter();
         using var factory = new IntakeWebApplicationFactory(
@@ -1389,7 +1384,7 @@ public sealed class UploadConfirmationWebTests
         var page = await IntakeWebDriver.GetHtmlAsync(client, $"/Upload/Group/{groupId:D}");
 
         Assert.Contains("data-upload-phase=\"decision\"", page, StringComparison.Ordinal);
-        Assert.InRange(counter.WholeReceiptReads(), 0, 5);
+        Assert.InRange(counter.WholeReceiptReads(), 0, 3);
     }
 
     [Fact]

@@ -159,6 +159,30 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
     }
 }
 '@
+    # The name alone does not make a replacement: the table must match and the
+    # index must be created after it is dropped.
+    Assert-MigrationClass -Case 'same index name on another table' -Expected 'Undetermined' -Operations 'DropIndex' -Source @'
+public partial class Probe : Migration
+{
+    protected override void Up(MigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.DropIndex(name: "IX_Status", table: "Cases");
+        migrationBuilder.CreateIndex(name: "IX_Status", table: "Reports", column: "Status");
+    }
+}
+'@
+
+    Assert-MigrationClass -Case 'index created and then dropped' -Expected 'Undetermined' -Operations 'DropIndex' -Source @'
+public partial class Probe : Migration
+{
+    protected override void Up(MigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.CreateIndex(name: "IX_Status", table: "Cases", column: "Status");
+        migrationBuilder.DropIndex(name: "IX_Status", table: "Cases");
+    }
+}
+'@
+
     Assert-MigrationClass -Case 'block-body drop' -Expected 'NonAdditive' -Operations 'DropColumn' -Source @'
 namespace Pegasus.Infrastructure.Persistence.Migrations
 {
@@ -256,6 +280,45 @@ public partial class Probe : Migration
         throw new NotSupportedException("Forward only.");
 }
 '@
+    # A dropped index is additive only when Up creates one of the same name,
+    # written as a literal or as a constant.
+    Assert-MigrationClass -Case 'index recreated under a constant name' -Expected 'Additive' -Source @'
+namespace Pegasus.Infrastructure.Persistence.Migrations;
+
+public partial class Probe : Migration
+{
+    private const string Index = "IX_Cases_New";
+
+    protected override void Up(MigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.DropIndex(name: Index, table: "Cases");
+        migrationBuilder.CreateIndex(name: Index, table: "Cases", column: "New");
+    }
+}
+'@
+    Assert-MigrationClass -Case 'index dropped and not recreated' -Expected 'Undetermined' -Operations 'DropIndex' -Source @'
+namespace Pegasus.Infrastructure.Persistence.Migrations;
+
+public partial class Probe : Migration
+{
+    protected override void Up(MigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.DropIndex(name: "IX_Cases_Old", table: "Cases");
+    }
+}
+'@
+    Assert-MigrationClass -Case 'index replaced under another name' -Expected 'Undetermined' -Operations 'DropIndex' -Source @'
+namespace Pegasus.Infrastructure.Persistence.Migrations;
+
+public partial class Probe : Migration
+{
+    protected override void Up(MigrationBuilder migrationBuilder)
+    {
+        migrationBuilder.CreateIndex(name: "IX_Cases_Wider", table: "Cases", column: "New");
+        migrationBuilder.DropIndex(name: "IX_Cases_Old", table: "Cases");
+    }
+}
+'@
     Write-Output 'Migration class contract passed.'
 }
 finally {
@@ -334,6 +397,7 @@ try {
     New-Item -ItemType Directory -Path (Join-Path $workerArchiveSource '.azurefunctions') -Force | Out-Null
     $classifierNativePath = Join-Path $classifierArchiveSource (Get-PegasusClassifierNativeEntry)
     New-Item -ItemType Directory -Path (Split-Path -Parent $classifierNativePath) -Force | Out-Null
+    New-Item -ItemType Directory -Path (Join-Path $classifierArchiveSource 'dist') -Force | Out-Null
     New-Item -ItemType Directory -Path $missingRootSource -Force | Out-Null
     New-Item -ItemType Directory -Path (Join-Path $nestedWebSource 'web') -Force | Out-Null
     Set-Content -LiteralPath (Join-Path $webArchiveSource 'Pegasus.Web.dll') -Value 'fixture' -Encoding utf8NoBOM
@@ -342,6 +406,7 @@ try {
     Set-Content -LiteralPath (Join-Path $classifierArchiveSource 'host.json') -Value '{}' -Encoding utf8NoBOM
     Set-Content -LiteralPath (Join-Path $classifierArchiveSource 'package.json') -Value '{}' -Encoding utf8NoBOM
     Set-Content -LiteralPath $classifierNativePath -Value 'fixture' -Encoding utf8NoBOM
+    Set-Content -LiteralPath (Join-Path $classifierArchiveSource 'dist/build-version.json') -Value '{}' -Encoding utf8NoBOM
     Set-Content -LiteralPath (Join-Path $missingRootSource 'fixture.txt') -Value 'fixture' -Encoding utf8NoBOM
     # A publish zipped one directory too high: the files exist but not at the root.
     Set-Content -LiteralPath (Join-Path $nestedWebSource 'web/Pegasus.Web.dll') -Value 'fixture' -Encoding utf8NoBOM

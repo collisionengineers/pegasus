@@ -16,7 +16,6 @@ using Microsoft.Extensions.Options;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Documents;
-using Pegasus.Core.CaseExport;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Operations;
@@ -395,12 +394,11 @@ public sealed class ProductionCompositionTests
         Assert.NotNull(services.GetRequiredService<IUntagCaseImage>());
         Assert.NotNull(services.GetRequiredService<ICreateImageTag>());
         Assert.NotNull(services.GetRequiredService<IReadImageTagVocabulary>());
-        Assert.NotNull(services.GetRequiredService<IExportCaseBundle>());
         Assert.NotNull(services.GetRequiredService<IProcessQueuedCustody>());
     }
 
     [Fact]
-    public void ProductionCustodyAndExportPortsResolveOnlyApprovedAdaptersAndCoreUseCases()
+    public void ProductionCustodyPortsResolveOnlyApprovedAdaptersAndCoreUseCases()
     {
         using var provider = BuildProduction();
         using var scope = provider.CreateScope();
@@ -409,7 +407,6 @@ public sealed class ProductionCompositionTests
         Assert.IsType<BoxCaseCustody>(services.GetRequiredService<ICaseCustody>());
         Assert.IsType<BoxDocumentContentStore>(services.GetRequiredService<IDocumentContentStore>());
         Assert.IsType<RetryCaseCustody>(services.GetRequiredService<IRetryCaseCustody>());
-        Assert.IsType<EfCaseExportStore>(services.GetRequiredService<IExportCaseBundle>());
     }
 
     [Fact]
@@ -476,8 +473,6 @@ public sealed class ProductionCompositionTests
 
         Assert.NotNull(services.GetRequiredService<ProcessIntake>());
         Assert.NotNull(services.GetRequiredService<InstructionExtractionPolicySelector>());
-        var analysis = services.GetRequiredService<AnalyzeRetainedInstruction>();
-        Assert.Same(analysis, services.GetRequiredService<IAnalyzeRetainedInstruction>());
     }
 
     [Fact]

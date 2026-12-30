@@ -949,6 +949,65 @@ public sealed partial class DocumentCustodyDurabilityTests
     }
 
     /// <summary>
+    /// The type change moves the figure's kept row, an update Web's runtime
+    /// role must be allowed to make.
+    /// </summary>
+    [Fact]
+    public async Task TheWebRuntimeRoleCanTypeAReadEstimateOurs()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "Pegasus.IntegrationTests", Guid.NewGuid().ToString("N"));
+        try
+        {
+            await using var database = await LocalDbTestDatabase.CreateAsync(localArtifactRootFactory: _ => root);
+            var caseId = await SeedCaseAsync(database, "audit");
+            await SeedLookupMileageAsync(database, caseId);
+            var occurrenceId = await SeedCurrentDocumentAsync(
+                database, caseId, 0, "estimate.pdf",
+                role: DocumentSemanticRole.Correspondence, source: DocumentSource.ExternalCorrespondence);
+            var candidate = await EstimateCandidateAsync(database, occurrenceId);
+            await RecordReadingAsync(database, candidate,
+                new FiledEstimateReading(DocumentSemanticRole.ExternalEstimate, null, 36194, "miles"));
+            await using var scope = database.CreateAsyncScope();
+            var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+            var lease = await ClaimLeaseAsync(database, scope.ServiceProvider, caseId, actor);
+            await database.ExecuteAsync("""
+                CREATE USER [pegasus_test_retype_web] WITHOUT LOGIN;
+                ALTER ROLE [pegasus_web_runtime_role] ADD MEMBER [pegasus_test_retype_web];
+                """);
+
+            await database.AsDatabaseUserAsync("pegasus_test_retype_web", async connection =>
+            {
+                ISetDocumentTypeStore store = new EfDocumentCustodyStore(
+                    new ConnectedContextFactory(connection),
+                    scope.ServiceProvider.GetRequiredService<IDocumentContentStore>(),
+                    TimeProvider.System,
+                    scope.ServiceProvider.GetRequiredService<IMemoryCache>());
+                await store.SetDocumentTypeAsync(
+                    new SetDocumentTypeCommand(
+                        caseId, occurrenceId, candidate.VersionId, DocumentSemanticRole.CeEstimate, actor,
+                        "This is our own estimate.", $"document-type:{Guid.NewGuid():N}", lease.Version, lease.Token),
+                    null,
+                    CancellationToken.None);
+            });
+
+            await using var verification = await database.CreateContextAsync();
+            var own = await verification.WorkMileageCandidates.SingleAsync(item => item.WorkId == caseId
+                && item.SourceIdentity == candidate.VersionId.ToString("D"));
+            Assert.Equal(nameof(MileageCandidateSource.OwnEstimate), own.SourceKind);
+            Assert.Equal("30000", await verification.CaseDataFields
+                .Where(item => item.WorkId == caseId && item.FieldName == CaseDataFieldNames.VehicleMileage)
+                .Select(item => item.Value).SingleAsync());
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    /// <summary>
     /// Our own estimate A fills the empty mileage; estimate B, read as an
     /// outside firm's, replaces it; B typed later as ours gives the Case A's
     /// figure and source back, the figure that stood before B. Both files

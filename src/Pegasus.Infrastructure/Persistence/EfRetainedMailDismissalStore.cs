@@ -17,7 +17,7 @@ internal sealed class EfRetainedMailDismissalStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
     TimeProvider timeProvider) : IRetainedMailDismissalStore, IRetainedMailResponseTagStore
 {
-    private const string AggregateType = "retained_mail";
+    internal const string AggregateType = "retained_mail";
     private const string DismissedEventKind = "retained_mail_dismissed";
     private const string RestoredEventKind = "retained_mail_restored";
     private const string MarkedEventKind = "retained_mail_response_needed";
@@ -186,11 +186,12 @@ internal sealed class EfRetainedMailDismissalStore(
     }
 
     /// <summary>
-    /// The committed act of this operation key, refusing a key used for another
-    /// act. The index matches a key whatever its case, so what was recorded is
-    /// compared again exactly.
+    /// The committed act of this operation key on any message, refusing a key used for
+    /// another act. The index matches a key whatever its case, so what was recorded is
+    /// compared again exactly. Nothing makes a key unique across messages, so two acts made
+    /// under it at once can both be recorded; the key then answers neither.
     /// </summary>
-    private static async Task<ActionHistoryEntity?> FindReplayAsync(
+    internal static async Task<ActionHistoryEntity?> FindReplayAsync(
         PegasusDbContext context,
         Guid messageId,
         ActionActor actor,
@@ -199,10 +200,16 @@ internal sealed class EfRetainedMailDismissalStore(
         string? reason,
         CancellationToken cancellationToken)
     {
-        var replay = await context.ActionHistory.AsNoTracking()
-            .SingleOrDefaultAsync(
-                item => item.AggregateType == AggregateType && item.CorrelationId == operationKey,
-                cancellationToken);
+        var recorded = await context.ActionHistory.AsNoTracking()
+            .Where(item => item.AggregateType == AggregateType && item.CorrelationId == operationKey)
+            .Take(2)
+            .ToArrayAsync(cancellationToken);
+        if (recorded.Length > 1)
+        {
+            throw UsedForAnotherAct();
+        }
+
+        var replay = recorded.SingleOrDefault();
         if (replay is not null
             && (replay.AggregateId != messageId.ToString("D")
                 || replay.EventKind != eventKind
@@ -211,12 +218,14 @@ internal sealed class EfRetainedMailDismissalStore(
                 || !string.Equals(replay.CorrelationId, operationKey, StringComparison.Ordinal)
                 || !string.Equals(replay.Reason, reason, StringComparison.Ordinal)))
         {
-            throw new InvalidOperationException(
-                "The operation key was already used for a different act on a message.");
+            throw UsedForAnotherAct();
         }
 
         return replay;
     }
+
+    internal static InvalidOperationException UsedForAnotherAct() =>
+        new("The operation key was already used for a different act on a message.");
 
     private static ActionHistoryEntity History<TState>(
         Guid messageId,

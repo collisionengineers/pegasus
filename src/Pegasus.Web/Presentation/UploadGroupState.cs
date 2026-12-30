@@ -67,11 +67,11 @@ public sealed record UploadGroupState(
     public bool AlreadyLeft => Group.ImageMatchDeclined is not null;
 
     /// <summary>
-    /// Reads the upload, each member concurrently: its status, its receipt and, once
-    /// terminal, its outcome (every store behind these ports is
-    /// IDbContextFactory-backed, so the reads share no context). Without an actor no
-    /// receipt or outcome is read and nothing may be discarded. Null when no upload
-    /// has this identity.
+    /// Reads the upload: every member's status together, then every member's receipt
+    /// together, then the terminal members' outcomes together
+    /// (<see cref="IUploadOutcomeQueries.BuildManyAsync"/>), so the reads do not grow
+    /// with the number of files. Without an actor no receipt or outcome is read and
+    /// nothing may be discarded. Null when no upload has this identity.
     /// </summary>
     public static async Task<UploadGroupState?> LoadAsync(
         IIntakeSubmissionGroupStore groups,
@@ -92,24 +92,43 @@ public sealed record UploadGroupState(
             return null;
         }
 
-        var members = await Task.WhenAll(group.Members.Select(async member =>
+        var statusById = (await statuses.GetManyAsync(
+                group.Members.Select(member => member.StagedReceiptId).ToArray(), cancellationToken))
+            .ToDictionary(status => status.StagedReceiptId);
+        Guid ReceiptIdOf(IntakeSubmissionGroupMember member) =>
+            statusById.GetValueOrDefault(member.StagedReceiptId)?.ProcessedReceiptId ?? member.StagedReceiptId;
+        // One receipt read serves both the outcome and the page.
+        var receiptById = new Dictionary<Guid, IntakeReceipt>();
+        if (actor is not null)
         {
-            var status = await statuses.GetAsync(member.StagedReceiptId, cancellationToken);
-            UploadOutcomeView? outcome = null;
-            IntakeReceipt? receipt = null;
-            if (actor is not null)
-            {
-                // One receipt read serves both the outcome and the page.
-                receipt = await intake.ExecuteAsync(
-                    new(status?.ProcessedReceiptId ?? member.StagedReceiptId, actor), cancellationToken);
-                if (status is { Status: QueuedIntakeStatusKind.Complete or QueuedIntakeStatusKind.Failed })
-                {
-                    outcome = await outcomeQueries.BuildAsync(status, receipt, group.Id, actor, cancellationToken);
-                }
-            }
+            var receipts = await intake.ExecuteManyAsync(
+                group.Members.Select(ReceiptIdOf).ToArray(), actor, cancellationToken);
+            receiptById = receipts.ToDictionary(receipt => receipt.Id);
+        }
 
-            return new UploadGroupMemberState(member, status, receipt, outcome);
-        }));
+        var outcomeById = new Dictionary<Guid, UploadOutcomeView>();
+        if (actor is not null)
+        {
+            var terminal = group.Members
+                .Where(member => statusById.GetValueOrDefault(member.StagedReceiptId) is
+                    { Status: QueuedIntakeStatusKind.Complete or QueuedIntakeStatusKind.Failed })
+                .ToArray();
+            var outcomes = await outcomeQueries.BuildManyAsync(
+                terminal.Select(member =>
+                    (statusById[member.StagedReceiptId], receiptById.GetValueOrDefault(ReceiptIdOf(member)))).ToArray(),
+                group,
+                actor,
+                cancellationToken);
+            outcomeById = terminal.Zip(outcomes)
+                .ToDictionary(pair => pair.First.StagedReceiptId, pair => pair.Second);
+        }
+
+        var members = group.Members.Select(member => new UploadGroupMemberState(
+                member,
+                statusById.GetValueOrDefault(member.StagedReceiptId),
+                receiptById.GetValueOrDefault(ReceiptIdOf(member)),
+                outcomeById.GetValueOrDefault(member.StagedReceiptId)))
+            .ToArray();
 
         // A registered image group is reported once but AwaitingInstruction still
         // has one submission-level destination decision. Its Image record's origin

@@ -25,28 +25,24 @@ public InstructionExtractionResult Extract(IntakeSourceReadResult readResult, In
         ArgumentNullException.ThrowIfNull(readResult); ArgumentNullException.ThrowIfNull(principalContext);
         if (readResult.Status != IntakeSourceReadStatus.Readable || readResult.IsIncomplete) throw new ArgumentException("YML extraction requires complete readable content.", nameof(readResult));
         if (!string.Equals(principalContext.PrincipalCode, SupportedPrincipalCode, StringComparison.Ordinal)) throw new ArgumentException("The established principal is not YML.", nameof(principalContext));
-        var (fields, missing, extracted) = InstructionFieldEngine.ExtractFields(readResult.Content.SelectMany(Fields).ToArray(), Definitions, Cache, timing);
+        var (fields, missing, extracted) = InstructionFieldEngine.ExtractFields(WholeLetter.Find(readResult.Content, DearRegex(), SignatureRegex(), closingFollowsSalutation: true).SelectMany(Fields).ToArray(), Definitions, Cache, timing);
         var v = fields.ToDictionary(x => x.Name, x => x.SuggestedValue, StringComparer.Ordinal);
         var draft = new InstructionDraft(SupportedPrincipalCode, InstructionFieldEngine.TypedString(v["Claimant name"], 300), InstructionFieldEngine.TypedString(v["Claim reference"], 100), InstructionFieldEngine.NormalizeRegistration(v["Vehicle registration"]), InstructionFieldEngine.TypedString(v["Vehicle make and model"], 100), null, InstructionFieldEngine.ParseMileage(v["Vehicle mileage"]), InstructionFieldEngine.TypedString(v["Accident circumstances"], 2000), InstructionFieldEngine.ParseDate(v["Incident date"]), InstructionFieldEngine.TypedString(v["Inspection address"], 1000), InstructionFieldEngine.ParseDate(v["Inspection date"]), null, InstructionFieldEngine.TypedString(v["VAT status"], 100), null, null);
         var evidence = new List<IntakeEvidence>(extracted) { new(IntakeEvidenceSource.Sender, IntakeEvidenceStrength.Strong, IntakeEvidenceFinding.SupportsPrincipal, "established-principal", $"Principal YML was established by {principalContext.PolicyKey} v{principalContext.PolicyVersion}; the document issuer remains HD UK Network.") };
         return new(InstructionPolicyApplicability.Applicable, evidence, fields, draft, missing, Key, Version);
     }
-    private static IEnumerable<IntakeContentFragment> Fields(IntakeContentFragment f)
+    // The issuer also appears in the letterhead; only its closing line after
+    // the salutation bounds the instruction body.
+    private static IEnumerable<IntakeContentFragment> Fields(WholeLetter letter)
     {
-        var t=f.Text.Replace("\r\n","\n",StringComparison.Ordinal).Replace('\r','\n');
-        var dear=DearRegex().Match(t);
-        if(!dear.Success) yield break;
-        // The issuer also appears in the letterhead; only its closing line
-        // after the salutation bounds the instruction body.
-        var sign=SignatureRegex().Match(t, dear.Index + dear.Length);
-        if(!sign.Success) yield break;
-        var h=t[..dear.Index]; var b=t[dear.Index..sign.Index];
-        yield return L(f,"Document issuer","HD UK Network");
-        foreach(Match m in RefRegex().Matches(h)) yield return L(f,"Our Ref",m.Groups["value"].Value);
-        foreach(var (r,l) in Lines) foreach(Match m in r.Matches(b)) yield return L(f,l,m.Groups["value"].Value);
-        foreach(Match m in CircRegex().Matches(b)) yield return L(f,"Accident circumstances",m.Groups["value"].Value.Trim(' ','\'', '’'));
-        foreach(Match m in LocRegex().Matches(b)) yield return L(f,"Vehicle location",m.Groups["value"].Value); foreach(Match m in ContactRegex().Matches(b)) yield return L(f,"Inspection contact",m.Groups["value"].Value);
-        foreach(Match m in MileageRegex().Matches(b)) yield return L(f,"Mileage",m.Groups["value"].Value);
+        var h=letter.Header; var b=letter.Body;
+        IntakeContentFragment InBody(Match m,string label,string value)=>L(letter.PageInBody(m.Groups["value"]),label,value);
+        yield return L(letter.FirstPage,"Document issuer","HD UK Network");
+        foreach(Match m in RefRegex().Matches(h)) yield return L(letter.FirstPage,"Our Ref",m.Groups["value"].Value);
+        foreach(var (r,l) in Lines) foreach(Match m in r.Matches(b)) yield return InBody(m,l,m.Groups["value"].Value);
+        foreach(Match m in CircRegex().Matches(b)) yield return InBody(m,"Accident circumstances",m.Groups["value"].Value.Trim(' ','\'', '’'));
+        foreach(Match m in LocRegex().Matches(b)) yield return InBody(m,"Vehicle location",m.Groups["value"].Value); foreach(Match m in ContactRegex().Matches(b)) yield return InBody(m,"Inspection contact",m.Groups["value"].Value);
+        foreach(Match m in MileageRegex().Matches(b)) yield return InBody(m,"Mileage",m.Groups["value"].Value);
     }
     private static readonly (Regex,string)[] Lines=[(ClientRegex(),"Our Client"),(VehicleRegex(),"Our Client's Vehicle"),(RegistrationRegex(),"Registration"),(AccidentRegex(),"Date of Accident")];
     private static IntakeContentFragment L(IntakeContentFragment f,string l,string v)=>f with{Text=$"{l}: {WsRegex().Replace(v," ").Trim()}"};

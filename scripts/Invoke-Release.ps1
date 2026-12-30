@@ -141,8 +141,10 @@ $webApp = 'pegasus-prod-web-252ow37gij'
 $webOrigin = 'https://pegasus-prod-web-252ow37gij.azurewebsites.net/'
 $webIdentity = 'pegasus-prod-web-id-252ow37gij'
 $workerApp = 'pegasus-prod-worker-252ow37gij'
+$workerOrigin = 'https://pegasus-prod-worker-252ow37gij.azurewebsites.net/'
 $workerIdentity = 'pegasus-prod-worker-id-252ow37gij'
 $classifierApp = 'pegasus-prod-classifier-252ow37gij'
+$classifierOrigin = 'https://pegasus-prod-classifier-252ow37gij.azurewebsites.net/'
 $classifierIdentity = 'pegasus-prod-classifier-id-252ow37gij'
 # Engineering bound past EndsAt: matches ShutdownScheduleReader.SafetyCeilingMinutes
 # in src/Pegasus.Web/Maintenance/ShutdownScheduleReader.cs.
@@ -789,7 +791,7 @@ function Invoke-FullSmoke {
     $arguments = @('-BaseUri', $webOrigin, '-ExpectedSourceRevision', $Sha, '-ExpectedVersion', $Version,
         '-ExpectedWebPackageSha256', $WebPackageSha256, '-ResourceGroupName', $resourceGroup,
         '-SubscriptionId', $subscriptionId, '-ExpectedWorkerActivation', 'approved-live-worker',
-        '-KeyVaultPollSeconds', $kvPollSeconds)
+        '-KeyVaultPollSeconds', $kvPollSeconds, '-WorkerBaseUri', $workerOrigin, '-ClassifierBaseUri', $classifierOrigin)
     if ($ClassifierPresent) { $arguments += @('-ExpectedClassifierState', 'Running') }
     Invoke-ReleaseScript -Root $Root -Name 'Invoke-ProductionSmoke.ps1' -Arguments $arguments -Failure 'Exact release smoke failed.'
     Set-RecordValue 'Smoke' ("passed at $([DateTimeOffset]::UtcNow.ToString('HH:mm:ss'))Z")
@@ -1668,7 +1670,7 @@ function Write-ApprovalRequest {
     Write-Host "  Migration          head $($Preflight.Head) -> $($Build.MigrationIdentity)"
     Write-Host "  Route              $($Preflight.Route)"
     Write-Host "  Provision          $(if ($Preflight.ProvisionNeeded) { 'yes' } else { 'no' })"
-    if ($Preflight.ProvisionNeeded -and $Preflight.Route -eq 'Normal') {
+    if ($Preflight.ProvisionNeeded) {
         Write-Host '  Web App stopped    on the normal route, for the package deploy and provision'
         if (@($Preflight.LostStartupSettings).Count -gt 0) {
             Write-Host "  Settings changed   $($Preflight.LostStartupSettings -join ', '), which the live package cannot start under"
@@ -1786,12 +1788,14 @@ function Invoke-DestructiveRoute {
         Set-RecordValue 'Migration' ("head $head, applied before this run")
     }
 
+    $workerStaged = $false
     if ($stage -eq 'contain') {
         Set-WorkerCensus -Value 'true'
         # Proves every function is disabled before the new package is staged.
         # (staged with all functions disabled, not activated).
         Invoke-WorkerSmoke -Root $Root -Activation 'disabled'
         Publish-FunctionApp -Name $workerApp -PackagePath $workerPackagePath -Label 'Worker'
+        $workerStaged = $true
         # The classifier is a client of the Web App: it stops first.
         if ($classifierPresent) { Stop-FunctionApp -Name $classifierApp }
         Stop-FunctionApp -Name $workerApp
@@ -1821,9 +1825,11 @@ function Invoke-DestructiveRoute {
         Publish-Web -PackagePath $WebPackagePath -Restart $false
         if ([string](Get-WebSite).state -cne 'Stopped') { throw 'The Web App did not remain Stopped after the package deployment.' }
         # One provision with both activations approved (operator, 30 October
-        # 2026): the new Worker bytes were staged before SQL, so enabling the
-        # census here starts nothing but the approved release. A resumed run
-        # may find the census already enabled by the run before it.
+        # 2026): new Worker bytes were staged before SQL, so enabling the
+        # census here starts nothing from before the release. A resumed run
+        # may find the census already enabled by the run before it, and a
+        # resume with a new build runs that run's Worker until worker.zip is
+        # published below.
         Invoke-Provision -Root $Root -ExpectedLiveWorkerActivation (Get-LiveWorkerActivation) -NoState
         Invoke-Az -Failure 'Web App start failed.' -Arguments @('webapp', 'start', '--subscription', $subscriptionId, '--resource-group', $resourceGroup, '--name', $webApp, '--output', 'none') | Out-Null
         Wait-PegasusExpectedWebSite -ExpectedSourceRevision $ApprovedReleaseSha -ExpectedVersion $Version
@@ -1836,6 +1842,9 @@ function Invoke-DestructiveRoute {
     if ($workerState -ceq 'Stopped') { Start-FunctionApp -Name $workerApp }
     elseif ($workerState -cne 'Running') { throw "Worker state after activation is neither Running nor Stopped: '$workerState'." }
     else { Wait-FunctionAppState -Name $workerApp -Expected 'Running' }
+    # A run resumed past containment staged nothing, and a resume with a new
+    # build would otherwise keep the package of the run before it.
+    if (-not $workerStaged) { Publish-FunctionApp -Name $workerApp -PackagePath $workerPackagePath -Label 'Worker' }
     if ($classifierPresent) {
         if ((Get-FunctionAppState $classifierApp) -cne 'Running') { Start-FunctionApp -Name $classifierApp }
         Publish-FunctionApp -Name $classifierApp -PackagePath (Join-Path $Root "artifacts/releases/$Version/classifier.zip") -Label 'Classifier'

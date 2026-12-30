@@ -601,7 +601,9 @@ public sealed partial class DetailsModel(
             : null;
         await ApplyEditReadAsync(editRead, id, actor, cancellationToken);
         // What only the edit controls offer is read only while they are drawn.
-        var tagsRead = IsEditing && imageAssetIds.Length > 0 ? reads.Start(tagVocabulary.ListAsync) : null;
+        var tagsRead = IsEditing && context.OffersPreparation && imageAssetIds.Length > 0
+            ? reads.Start(tagVocabulary.ListAsync)
+            : null;
         var query = CaseQuery?.Trim();
         var destinationsRead = IsEditing && CanLinkCase && Receipt is { } receipt
             ? reads.Start(token => string.IsNullOrWhiteSpace(query) || query.Length < 2

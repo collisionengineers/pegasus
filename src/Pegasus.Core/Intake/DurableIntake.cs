@@ -63,7 +63,8 @@ public sealed record IntakeWorkItem(
     string? FailureCode,
     bool IsReevaluation = false,
     bool HasPendingEvaluation = false,
-    long ObservedLinkStamp = 0);
+    long ObservedLinkStamp = 0,
+    bool HasCompleted = false);
 
 public enum StagedArtifactAuthorityState
 {
@@ -171,6 +172,27 @@ public interface IQueuedIntakeStatusQueries
     Task<QueuedIntakeStatus?> GetAsync(
         Guid stagedReceiptId,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The statuses of <paramref name="stagedReceiptIds"/>, each once; an id
+    /// with no staged receipt is left out. A store that can read them together
+    /// overrides this; the default reads them one by one.
+    /// </summary>
+    async Task<IReadOnlyList<QueuedIntakeStatus>> GetManyAsync(
+        IReadOnlyCollection<Guid> stagedReceiptIds,
+        CancellationToken cancellationToken = default)
+    {
+        var statuses = new List<QueuedIntakeStatus>();
+        foreach (var stagedReceiptId in stagedReceiptIds.Distinct())
+        {
+            if (await GetAsync(stagedReceiptId, cancellationToken) is { } status)
+            {
+                statuses.Add(status);
+            }
+        }
+
+        return statuses;
+    }
 
     /// <summary>The status of the source retained under this identity, or null when none was.</summary>
     Task<QueuedIntakeStatus?> FindBySourceIdentityAsync(
@@ -1212,24 +1234,35 @@ public sealed class ProcessQueuedIntake(
                     ? await PollApprovedInbox.ArrivalMailboxAsync(
                         approvedMailboxes, stagedReceipt.SourceIdentity.ExternalReceiptToken, cancellationToken)
                     : null;
-                processed = await processIntake.ExecuteRetainedAsync(
-                    new IntakeSource(
-                        stagedReceipt.SourceFileName,
-                        stagedReceipt.MediaType,
-                        content,
-                        stagedReceipt.ReceivedAtUtc,
-                        stagedReceipt.Actor,
-                        stagedReceipt.SourceIdentity,
-                        stagedReceipt.DeclaredCaseId,
-                        stagedReceipt.DeclaredDocumentType)
-                    {
-                        DeclaredRegistration = declaredRegistration,
-                        ArrivedInMailbox = arrivedInMailbox
-                    },
-                    durableStorageKey,
-                    workItem.IsReevaluation,
-                    isFinalAttempt,
-                    cancellationToken);
+                try
+                {
+                    processed = await processIntake.ExecuteRetainedAsync(
+                        new IntakeSource(
+                            stagedReceipt.SourceFileName,
+                            stagedReceipt.MediaType,
+                            content,
+                            stagedReceipt.ReceivedAtUtc,
+                            stagedReceipt.Actor,
+                            stagedReceipt.SourceIdentity,
+                            stagedReceipt.DeclaredCaseId,
+                            stagedReceipt.DeclaredDocumentType)
+                        {
+                            DeclaredRegistration = declaredRegistration,
+                            ArrivedInMailbox = arrivedInMailbox
+                        },
+                        durableStorageKey,
+                        workItem.IsReevaluation,
+                        isFinalAttempt,
+                        cancellationToken);
+                }
+                catch (IntakeOcrEvaluationSupersededException)
+                {
+                    // Handled inside the outer try, so a failed hand-over is
+                    // retried or parked as any other is. The retry is this same
+                    // evaluation and comes here again.
+                    await FinishSupersededEvaluationAsync(workItem, cancellationToken);
+                    return new(QueuedIntakeProcessingOutcome.NoOp);
+                }
             }
             await BeginOcrOperationsAsync(processed, cancellationToken);
             evaluation = await workStore.RecordEvaluationAsync(
@@ -1364,6 +1397,47 @@ public sealed class ProcessQueuedIntake(
         return pendingGroup is null
             ? new(QueuedIntakeProcessingOutcome.Completed)
             : new(QueuedIntakeProcessingOutcome.RetryScheduled, pendingGroup);
+    }
+
+    /// <summary>
+    /// Finishes the work of an evaluation the receipt no longer takes. The
+    /// receipt keeps what it holds, and no Case, link or Triage follows. Where
+    /// an earlier pass stopped short of completing, what that pass still owed
+    /// is done first: its evaluation is on record, and the files are filed on
+    /// the Case staff linked or held.
+    /// </summary>
+    private async Task FinishSupersededEvaluationAsync(
+        IntakeWorkItem workItem,
+        CancellationToken cancellationToken)
+    {
+        if (!workItem.HasCompleted)
+        {
+            var receipt = await receiptQueries.GetAsync(workItem.ProcessedReceiptId!.Value, cancellationToken)
+                ?? throw new InvalidDataException("The pending evaluation receipt is missing.");
+            await workStore.RecordEvaluationAsync(
+                workItem.Id,
+                workItem.LeaseToken!,
+                receipt.Id,
+                timeProvider.GetUtcNow(),
+                isReevaluation: false,
+                cancellationToken);
+            // A discarded upload is held nowhere.
+            if (!await IsDiscardedSubmissionMemberAsync(receipt, cancellationToken))
+            {
+                await HoldAndSynchronizeUnidentifiedAsync(
+                    receipt,
+                    await PromoteAssociatedCaseEvidenceAsync(receipt, cancellationToken),
+                    TriageCreationOutcome.NotQualifying,
+                    new(receipt),
+                    cancellationToken);
+            }
+        }
+
+        await workStore.CompleteProcessingAsync(
+            workItem.Id,
+            workItem.LeaseToken!,
+            timeProvider.GetUtcNow(),
+            cancellationToken);
     }
 
     private async Task BeginOcrOperationsAsync(
@@ -2213,6 +2287,46 @@ public sealed class LinkIntake(
         return await store.IsLinkRecordedAsync(request, cancellationToken);
     }
 
+    public async Task ChangeAsync(
+        ChangeIntakeLinkRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        RequireChange(request);
+        IntakeCommandValidation.RequireCase(
+            request.CaseId,
+            request.ExpectedCaseVersion,
+            request.EditLeaseToken);
+        IntakeCommandValidation.RequireLease(
+            request.ExpectedLinkedCaseVersion,
+            request.LinkedCaseEditLeaseToken);
+        await IntakeCommandValidation.RequireSortableAsync(
+            receiptQueries, request.ReceiptId, request.Actor, cancellationToken);
+        await RequireMaterialFreeAsync([request.ReceiptId], request.Actor, cancellationToken);
+        await store.ChangeLinkAsync(request, timeProvider.GetUtcNow(), cancellationToken);
+        await NotifyAndPairAsync(request.CaseId, request.ReceiptId, request.Actor, cancellationToken);
+        await ResolveUnidentifiedAsync(request.ReceiptId, cancellationToken);
+        await HandFilingToWorkerAsync(request.ReceiptId, cancellationToken);
+    }
+
+    public async Task<bool> IsChangeRecordedAsync(
+        ChangeIntakeLinkRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        RequireChange(request);
+        return await store.IsLinkChangeRecordedAsync(request, cancellationToken);
+    }
+
+    // A change unlinks, so it needs the reason an unlink does.
+    private static void RequireChange(ChangeIntakeLinkRequest request) =>
+        IntakeCommandValidation.RequireStaffMutation(
+            request.ReceiptId,
+            request.ExpectedIntakeVersion,
+            request.Actor,
+            request.OperationKey,
+            request.Reason);
+
     public async Task ExecuteGroupAsync(
         LinkIntakeGroupRequest request,
         CancellationToken cancellationToken = default)
@@ -2346,6 +2460,20 @@ public sealed class ReverseIntakeLink(
             receiptQueries, request.ReceiptId, request.Actor, cancellationToken);
         await store.ReverseLinkAsync(request, timeProvider.GetUtcNow(), cancellationToken);
     }
+
+    public async Task<bool> IsRecordedAsync(
+        ReverseIntakeLinkRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        IntakeCommandValidation.RequireStaffMutation(
+            request.ReceiptId,
+            request.ExpectedIntakeVersion,
+            request.Actor,
+            request.OperationKey,
+            request.Reason);
+        return await store.IsLinkReversalRecordedAsync(request, cancellationToken);
+    }
 }
 
 internal static class IntakeCommandValidation
@@ -2439,6 +2567,11 @@ internal static class IntakeCommandValidation
         {
             throw new ArgumentException("A case identifier is required.", nameof(caseId));
         }
+        RequireLease(expectedVersion, editLeaseToken);
+    }
+
+    public static void RequireLease(long expectedVersion, string editLeaseToken)
+    {
         ArgumentOutOfRangeException.ThrowIfNegative(expectedVersion);
         ArgumentException.ThrowIfNullOrWhiteSpace(editLeaseToken);
         if (editLeaseToken.Length > CaseEditAuthority.LeaseTokenLength)
