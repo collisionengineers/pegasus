@@ -1968,6 +1968,56 @@ public sealed class CreateAuditPersistenceTests
             item => item.WorkId == harness.CaseId && item.FieldName == CaseDataFieldNames.VehicleMake));
     }
 
+    /// <summary>
+    /// While the Audit stands the sweep reads the Audit alone: a registration
+    /// left on the Inspection is not looked up, though the Audit holds none.
+    /// </summary>
+    [Fact]
+    public async Task ARegistrationLeftOnTheInspectionIsNotLookedUpWhileTheAuditStands()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var created = await harness.CreateAudit.ExecuteAsync(
+            await harness.RequestAsync("create-audit-inspection-plate"), default);
+        await harness.ExecuteSqlAsync(
+            $"UPDATE CaseDataFields SET Value = 'CC33CCC' WHERE WorkId = '{harness.CaseId:D}' AND FieldName = '{CaseDataFieldNames.VehicleRegistration}'");
+        await harness.ExecuteSqlAsync(
+            $"DELETE FROM CaseDataFields WHERE WorkId = '{created.AuditWorkId:D}' AND FieldName = '{CaseDataFieldNames.VehicleRegistration}'");
+
+        Assert.Equal(0, await LookupSweep(harness).ExecuteAsync(50, default));
+
+        await using var after = await harness.ContextAsync();
+        Assert.False(await after.Set<VehicleLookupRequestEntity>().AnyAsync(item => item.CaseId == harness.CaseId));
+    }
+
+    /// <summary>
+    /// Once the Audit is undone the sweep reads the Inspection again: its
+    /// registration is looked up, and the one the undone Audit held is not.
+    /// </summary>
+    [Fact]
+    public async Task AnUndoneAuditsRegistrationIsNotLookedUp()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var created = await harness.CreateAudit.ExecuteAsync(
+            await harness.RequestAsync("create-audit-undone-plate"), default);
+        await harness.ExecuteSqlAsync(
+            $"UPDATE CaseDataFields SET Value = 'BB22BBB' WHERE WorkId = '{created.AuditWorkId:D}' AND FieldName = '{CaseDataFieldNames.VehicleRegistration}'");
+        await harness.Services.GetRequiredService<UndoAudit>().ExecuteAsync(
+            await harness.UndoRequestAsync(created.AuditWorkId, "undo-audit-undone-plate"), default);
+
+        await LookupSweep(harness).ExecuteAsync(50, default);
+
+        await using var after = await harness.ContextAsync();
+        var requested = await after.Set<VehicleLookupRequestEntity>()
+            .Where(item => item.CaseId == harness.CaseId)
+            .Select(item => item.Registration)
+            .ToListAsync();
+        Assert.Equal("AB12CDE", Assert.Single(requested));
+    }
+
+    private static ReconcileAutomaticVehicleLookups LookupSweep(Harness harness) => new(
+        harness.Services.GetRequiredService<IAutomaticVehicleLookupStore>(),
+        VehicleLookupAvailability.DevelopmentOfflineReplay);
+
     /// <summary>A queued lookup request is checked against the Audit's registration too.</summary>
     [Fact]
     public async Task AQueuedLookupRequestReadsTheAuditsRegistration()
