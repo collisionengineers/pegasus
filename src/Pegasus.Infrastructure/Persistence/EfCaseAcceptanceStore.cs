@@ -269,12 +269,18 @@ public sealed class EfCaseAcceptanceStore(
         InstructionReviewField[] reviewFields = receipt.InstructionDraft is null
             ? []
             : EfIntakeReceiptStore.DeserializeFields(receipt.FieldsJson);
+        // The profiles whose instruction states the date the report is to carry.
         var reportDateField = reviewFields.FirstOrDefault(field => field.Name == "Report date");
-        var instructionReportDate = receipt.ExtractionPolicyKey == MpInstructionExtractionPolicy.Key
-            && principal.Code == MpInstructionExtractionPolicy.SupportedPrincipalCode
-            && CaseDataSnapshotFactory.HasClearSource(receipt, reportDateField)
-                ? MpInstructionExtractionPolicy.ReportDate(reviewFields)
-                : null;
+        DateOnly? instructionReportDate = !CaseDataSnapshotFactory.HasClearSource(receipt, reportDateField)
+            ? null
+            : (receipt.ExtractionPolicyKey, principal.Code) switch
+            {
+                (MpInstructionExtractionPolicy.Key, MpInstructionExtractionPolicy.SupportedPrincipalCode) =>
+                    MpInstructionExtractionPolicy.ReportDate(reviewFields),
+                (AxInstructionExtractionPolicy.Key, AxInstructionExtractionPolicy.SupportedPrincipalCode) =>
+                    AxInstructionExtractionPolicy.ReportDate(reviewFields),
+                _ => null
+            };
         NewCaseAssessmentDefaults.Apply(context, caseId, principal, acceptedAtUtc, instructionReportDate);
         Pegasus.Core.Assessment.OriginalReportReading? reportReading = null;
         if (standaloneAuditEvidence is not null)
