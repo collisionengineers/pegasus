@@ -322,8 +322,13 @@ public sealed class CaseClosureWebTests
         bool offersClosure)
     {
         var store = new RecordingCaseDetailsStore { State = state };
-        using var workspace = await EnterEditModeAsync(store, services =>
-            Substitute<ICloseCase>(services, new CoreCheckedCloseCase(store)));
+        void Ports(IServiceCollection services) =>
+            Substitute<ICloseCase>(services, new CoreCheckedCloseCase(store));
+        // The page offers no Edit on a closed Case, so a closed one is read as
+        // staff find it, with no edit session.
+        using var workspace = CaseLifecycleRules.IsTerminal(state)
+            ? await OpenEngineerWorkspaceAsync(store, Ports, StaffRole.Administrator)
+            : await EnterEditModeAsync(store, Ports);
 
         var html = await workspace.GetWorkspaceAsync();
         var bar = RecordBar(html);
