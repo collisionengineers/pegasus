@@ -46,6 +46,12 @@ never creates a Case.
   records each reader's first and most recent receipt of a message for as long
   as the message is retained; messages kept before this record existed have no
   known reader attribution.
+  WhatsApp sends an HD photograph as two messages: the standard copy, then a
+  larger HD copy attached to it, a picture message whose parent is that
+  picture's own message in the same chat. Pegasus keeps the standard copy
+  only. An album is kept as its pictures, each a message of its own; the
+  message that stands for the album itself, which carries no words and no
+  file, is not kept.
 - **Images and documents** from chats whose files are wanted (below) and those
   of messages that stand linked to a Case, held in the intake staging
   container by their SHA-256 until they are filed on a Case or expire.
@@ -88,7 +94,10 @@ allows 120 calls a minute from one address.
   message that already exists is updated, never stored twice, whichever
   reader sent it first; an edit, a reaction, a
   delivery state or a revocation changes the stored message, and a revocation
-  or an edit time is never cleared by a later batch. A timestamped edit takes
+  or an edit time is never cleared by a later batch. An HD copy or an album's
+  own message in a batch is taken without being stored
+  ([what Pegasus keeps](#what-pegasus-keeps)); a file sent for one is answered
+  as for a message Pegasus does not hold. A timestamped edit takes
   precedence over an unversioned one, and a later edit time takes precedence
   over an earlier one. At the same edit time, each supplied non-null value
   replaces that field while omitted fields stay as stored; an older or
@@ -704,7 +713,9 @@ what they made.
   unless changed, and then deleted. A message whose link staff ended still
   has a link row and is kept. The check runs about hourly and deletes
   at most 500 messages at a time, with the staged files no remaining message
-  names.
+  names. The same check deletes, whatever its age, an HD copy or an album's
+  own message that Pegasus still holds: one stored before its standard copy
+  arrived, or before Pegasus stopped keeping them.
 - A message that has a Case link in any state, a message an Image Intake
   item was made from, the files filed from them, and everything in the
   directory are kept permanently. A merge link protects surrounding chat

@@ -43,4 +43,19 @@ public sealed class WhatsAppContentTypesTests
     [InlineData(null, null, false)]
     public void OnlyAnImageOrAnImageFileIsAPicture(string? messageType, string? mimeType, bool picture) =>
         Assert.Equal(picture, WhatsAppContentTypes.IsPicture(messageType, mimeType));
+
+    [Theory]
+    [InlineData("image", null, true)]
+    [InlineData("image", "album", true)]
+    [InlineData("image", "video", true)]
+    [InlineData("image", "image", false)]
+    [InlineData("IMAGE", "Image", false)]
+    [InlineData("album", null, false)]
+    [InlineData("album", "image", false)]
+    [InlineData("chat", "image", true)]
+    [InlineData("unknown", "image", true)]
+    [InlineData("video", "video", true)]
+    [InlineData(null, "image", true)]
+    public void AnAlbumsOwnMessageAndAPicturesHdCopyAreNotKept(string? messageType, string? parentMessageType, bool kept) =>
+        Assert.Equal(kept, WhatsAppContentTypes.IsKept(messageType, parentMessageType));
 }

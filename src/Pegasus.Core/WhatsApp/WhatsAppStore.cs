@@ -66,8 +66,10 @@ public interface IWhatsAppStore
 
     /// <summary>
     /// Deletes up to <paramref name="maximumMessages"/> messages sent before
-    /// <paramref name="cutoffUtc"/> that no Case link and no Image Intake item
-    /// names, oldest first, and says which staged files nothing now names.
+    /// <paramref name="cutoffUtc"/>, or of a kind Pegasus does not keep
+    /// (<see cref="WhatsAppContentTypes.IsKept"/>) whatever their age, that no
+    /// Case link and no Image Intake item names, oldest first, and says which
+    /// staged files nothing now names.
     /// </summary>
     Task<WhatsAppPurgeResult> PurgeExpiredAsync(
         DateTimeOffset cutoffUtc,
