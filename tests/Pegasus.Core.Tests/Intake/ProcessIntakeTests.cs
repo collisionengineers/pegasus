@@ -902,12 +902,14 @@ public sealed class ProcessIntakeTests
         }
     }
 
-    /// <summary>OCR does not read what Automation submits, so its scan is never waited for.</summary>
-    [Fact]
-    public async Task AnAutomationSubmittedScanFromAnIntermediaryIsLeftForSortingAtOnce()
+    /// <summary>OCR does not read what Automation submits, so its scans are never waited for.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnAutomationSubmittedScanFromAnIntermediaryIsLeftForSortingAtOnce(bool second)
     {
         var sut = PchSut(
-            Scan(ScannedLabel),
+            second ? Scan(ScannedLabel, SecondLabel) : Scan(ScannedLabel),
             "handler@connexus.co.uk",
             new IntermediaryDomains([("desk@connexus.co.uk", "PCH")]),
             new CompletedOcr(null));
@@ -976,35 +978,261 @@ public sealed class ProcessIntakeTests
         IntakeSourceReadResult read,
         string sender,
         IntermediaryDomains intermediaries,
-        CompletedOcr? ocr = null) =>
+        CompletedOcr? ocr = null,
+        RecordingStore? store = null) =>
         CreateSut(
             new StubReader(read with
             {
                 TransportEvidence =
                     [new(IntakeEvidenceSource.Sender, sender, IntakeSenderIdentityKind.Transport, "outer message")]
             }),
-            new RecordingStore(),
+            store ?? new RecordingStore(),
             extractionPolicies: [new PchInstructionExtractionPolicy()],
             classificationPolicies: [new PrincipalMailClassificationPolicy("PCH")],
             intermediaryRegistry: new FixedIntermediaryRegistry(intermediaries),
             ocrOperations: ocr);
 
-    /// <summary>Two scans are two documents: neither one's OCR text is read as the instruction.</summary>
-    [Fact]
-    public async Task SeparateScansAreNotReadAsOneLetterAfterTheirOcr()
+    public enum ScanSender
     {
-        var ocr = new CompletedOcr(OcrPage(ScannedLetter));
-        var sut = CreateSut(
-            new StubReader(Scan(ScannedLabel, "uploaded second.pdf")),
-            new RecordingStore(),
-            ocrOperations: ocr);
+        Principal,
+        Intermediary,
+        Upload
+    }
 
-        await sut.ExecuteAsync(CreateSource());
-        var read = await sut.ExecuteRetainedAsync(CreateSource(), "retained-storage-key", replaceExisting: true);
+    private const string SecondLabel = "uploaded second.pdf";
 
+    private const string OrdinaryPage = "Please could you call me about this vehicle.";
+
+    /// <summary>
+    /// Two scanned documents are decided as the same two typed. Until both have
+    /// been read the source waits, whichever finishes first and whoever sent it.
+    /// </summary>
+    [Theory]
+    [InlineData(ScanSender.Principal, true)]
+    [InlineData(ScanSender.Principal, false)]
+    [InlineData(ScanSender.Intermediary, true)]
+    [InlineData(ScanSender.Intermediary, false)]
+    [InlineData(ScanSender.Upload, true)]
+    [InlineData(ScanSender.Upload, false)]
+    public async Task TwoScannedDocumentsAreDecidedAsTheSameTwoTyped(ScanSender sender, bool letterFinishesFirst)
+    {
+        var letter = LetterFrom(sender);
+        var scans = new ScannedPair(sender);
+        var typed = await scans.DecideTypedAsync(letter, OrdinaryPage);
+        var waiting = await scans.ReceiveAsync();
+
+        var half = letterFinishesFirst
+            ? await scans.EndAsync(ScannedLabel, letter)
+            : await scans.EndAsync(SecondLabel, OrdinaryPage);
+        var read = letterFinishesFirst
+            ? await scans.EndAsync(SecondLabel, OrdinaryPage)
+            : await scans.EndAsync(ScannedLabel, letter);
+
+        Assert.Equal(IntakeDecision.OcrRequired, waiting.Decision);
+        AssertDecidedAlike(waiting, half);
+        Assert.NotNull(typed.InstructionDraft?.VehicleRegistration);
+        AssertDecidedAlike(typed, read);
+        Assert.DoesNotContain(read.Evidence, item => item.Signal == IntakeOcrText.ScannedPageIssueCode);
+    }
+
+    /// <summary>With no letter among them, two read scans end with the reason two typed pages get.</summary>
+    [Theory]
+    [InlineData(ScanSender.Principal)]
+    [InlineData(ScanSender.Intermediary)]
+    [InlineData(ScanSender.Upload)]
+    public async Task TwoScansThatAreNoLetterEndAsTheSameTwoTyped(ScanSender sender)
+    {
+        const string secondPage = "Thank you for your help.";
+        var scans = new ScannedPair(sender);
+        var typed = await scans.DecideTypedAsync(OrdinaryPage, secondPage);
+        var waiting = await scans.ReceiveAsync();
+
+        var half = await scans.EndAsync(ScannedLabel, OrdinaryPage);
+        var read = await scans.EndAsync(SecondLabel, secondPage);
+
+        AssertDecidedAlike(waiting, half);
+        Assert.Equal(IntakeDecision.OcrRequired, half.Decision);
         Assert.Equal(IntakeDecision.NeedsSorting, read.Decision);
-        Assert.Equal("Instructions with more than one scanned source require staff review.", read.DecisionReason);
-        Assert.Empty(ocr.Asked);
+        AssertDecidedAlike(typed, read);
+    }
+
+    /// <summary>Two scanned letters that both instruct end as the two typed ones do, one Principal's or two.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TwoScannedLettersThatBothInstructEndAsTheTwoTypedOnes(bool samePrincipal)
+    {
+        var second = samePrincipal
+            ? ScannedLetter.Replace("SCAN-001", "SCAN-002", StringComparison.Ordinal)
+            : "Other provider instruction";
+        var scans = new ScannedPair(ScanSender.Principal, withOtherPrincipal: true);
+        var typed = await scans.DecideTypedAsync(ScannedLetter, second);
+        await scans.ReceiveAsync();
+
+        var half = await scans.EndAsync(ScannedLabel, ScannedLetter);
+        var read = await scans.EndAsync(SecondLabel, second);
+
+        Assert.Equal(IntakeDecision.OcrRequired, half.Decision);
+        AssertDecidedAlike(typed, read);
+        Assert.Equal(
+            typed.Fields.Select(field => (field.Name, field.HasConflict, field.Candidates.Count)),
+            read.Fields.Select(field => (field.Name, field.HasConflict, field.Candidates.Count)));
+        if (!samePrincipal)
+        {
+            Assert.Equal(IntakeDecision.NeedsSorting, read.Decision);
+            Assert.Null(read.InstructionDraft);
+        }
+    }
+
+    /// <summary>
+    /// A letter OCR read beside a scan it could not is decided as a typed letter
+    /// beside an unread scan.
+    /// </summary>
+    [Theory]
+    [InlineData(ScanSender.Principal)]
+    [InlineData(ScanSender.Intermediary)]
+    [InlineData(ScanSender.Upload)]
+    public async Task AScannedLetterBesideAScanOcrCouldNotReadIsDecidedAsATypedOneIs(ScanSender sender)
+    {
+        var letter = LetterFrom(sender);
+        var scans = new ScannedPair(sender);
+        var typed = await scans.DecideTypedAsync(letter, null);
+        await scans.ReceiveAsync();
+
+        var half = await scans.EndAsync(ScannedLabel, letter);
+        var decided = await scans.EndAsync(SecondLabel, null);
+
+        Assert.Equal(IntakeDecision.OcrRequired, half.Decision);
+        Assert.NotNull(typed.InstructionDraft?.VehicleRegistration);
+        AssertDecidedAlike(typed, decided);
+    }
+
+    /// <summary>
+    /// With no letter among what OCR read, a scan it could not read leaves the
+    /// source as one unread scan does: an intermediary's e-mail for sorting, any
+    /// other still requiring OCR.
+    /// </summary>
+    [Theory]
+    [InlineData(ScanSender.Principal)]
+    [InlineData(ScanSender.Intermediary)]
+    [InlineData(ScanSender.Upload)]
+    public async Task ScansWithNoLetterReadAndOneUnreadEndAsOneUnreadScanDoes(ScanSender sender)
+    {
+        var scans = new ScannedPair(sender);
+        var typed = await scans.DecideTypedAsync(OrdinaryPage, null);
+        await scans.ReceiveAsync();
+
+        await scans.EndAsync(ScannedLabel, OrdinaryPage);
+        var decided = await scans.EndAsync(SecondLabel, null);
+
+        if (sender is ScanSender.Intermediary)
+        {
+            AssertLeftForSortingByItsRoute(decided);
+        }
+        else
+        {
+            Assert.Equal(IntakeDecision.OcrRequired, decided.Decision);
+            AssertDecidedAlike(typed, decided);
+        }
+    }
+
+    private static string LetterFrom(ScanSender sender) =>
+        sender is ScanSender.Intermediary ? PchHeadingForm("33 Legal Limited") : ScannedLetter;
+
+    /// <summary>One source with two one-page documents, evaluated each time the OCR of one of them ends.</summary>
+    private sealed class ScannedPair(ScanSender sender, bool withOtherPrincipal = false)
+    {
+        private readonly CompletedOcr ocr = new(null);
+        private ProcessIntake? sut;
+        private IntakeReceipt? first;
+
+        private IntakeSource Source => sender is ScanSender.Upload
+            ? CreateSource() with { SourceIdentity = new(IntakeSourceChannel.ManualUpload, "two-scans") }
+            : CreateSource();
+
+        /// <summary>The first decision with these texts typed; a document without one is an unread scan.</summary>
+        public Task<IntakeReceipt> DecideTypedAsync(string firstText, string? secondText) =>
+            Sut(Read(firstText, secondText), new RecordingStore()).ExecuteAsync(Source);
+
+        /// <summary>The first decision with both documents scanned, and OCR begun for each.</summary>
+        public async Task<IntakeReceipt> ReceiveAsync()
+        {
+            // A receipt's assets keep the identity they were first retained with.
+            var store = new RecordingStore((draft, _) =>
+            {
+                var receipt = RecordingStore.RecordFrom(draft);
+                this.first ??= receipt;
+                return Task.FromResult(receipt with { Assets = this.first.Assets });
+            });
+            this.sut = Sut(Read(null, null), store);
+            var waiting = await this.sut.ExecuteAsync(Source);
+            foreach (var label in new[] { ScannedLabel, SecondLabel })
+            {
+                await IntakeOcrOperations.BeginAsync(this.ocr, waiting.Id, Scanned(label), [1], CancellationToken.None);
+            }
+
+            return waiting;
+        }
+
+        /// <summary>The decision after OCR of one document ends, with this text or with none.</summary>
+        public Task<IntakeReceipt> EndAsync(string label, string? text)
+        {
+            var asset = Scanned(label);
+            var operation = this.ocr.Begun.Values.Single(item => item.IntakeAssetId == asset.Id);
+            this.ocr.Begun[operation.Id] = text is null
+                ? operation with { State = IntakeOcrState.Failed }
+                : operation with { State = IntakeOcrState.Completed, Result = OcrPage(text).Result };
+            return this.sut!.ExecuteRetainedAsync(Source, "retained-storage-key", replaceExisting: true);
+        }
+
+        private IntakeAssetRecord Scanned(string label) =>
+            Assert.IsType<IntakeAssetRecord>(IntakeOcrOperations.ResolveQualifiedAsset(this.first!, label));
+
+        private static IntakeSourceReadResult Read(string? firstText, string? secondText)
+        {
+            (string Label, string? Text)[] documents = [(ScannedLabel, firstText), (SecondLabel, secondText)];
+            var scans = documents.Where(document => document.Text is null).Select(document => document.Label).ToArray();
+            return (scans.Length == 0 ? Readable() : Scan(scans)) with
+            {
+                Content =
+                [
+                    .. documents.Where(document => document.Text is not null).Select(document => new IntakeContentFragment(
+                        IntakeEvidenceSource.PdfContent,
+                        $"{document.Label}, page 1",
+                        document.Text!,
+                        IntakeSourceLocator.ForPage(1)))
+                ],
+                Assets =
+                [
+                    new(
+                        SecondLabel,
+                        "second.pdf",
+                        "application/pdf",
+                        new byte[] { 0x02 },
+                        IntakeAssetKind.Attachment,
+                        IntakeAssetDisposition.Attachment)
+                ]
+            };
+        }
+
+        private ProcessIntake Sut(IntakeSourceReadResult read, RecordingStore store) => sender switch
+        {
+            ScanSender.Intermediary => PchSut(
+                read,
+                "handler@connexus.co.uk",
+                new IntermediaryDomains([("desk@connexus.co.uk", "PCH")]),
+                this.ocr,
+                store),
+            ScanSender.Upload => CreateSut(
+                new StubReader(read with { TransportEvidence = [] }), store, ocrOperations: this.ocr),
+            _ => CreateSut(
+                new StubReader(read),
+                store,
+                extractionPolicies: withOtherPrincipal
+                    ? [new QdosInstructionExtractionPolicy(), new ProfilePolicy("OTHER", "Other provider instruction")]
+                    : null,
+                ocrOperations: this.ocr)
+        };
     }
 
     private static void AssertDecidedAlike(IntakeReceipt expected, IntakeReceipt actual)
@@ -1071,6 +1299,9 @@ public sealed class ProcessIntakeTests
         /// <summary>What the recorded operation becomes once it has been read the first time.</summary>
         public IntakeOcrOperation? EndsAs { get; set; }
 
+        /// <summary>The operations of a source with several scans, each found by its own identity.</summary>
+        public Dictionary<Guid, IntakeOcrOperation> Begun { get; } = [];
+
         public List<string> Asked { get; } = [];
 
         public Task<IntakeOcrOperation?> FindCompletedBySourceAsync(
@@ -1078,13 +1309,17 @@ public sealed class ProcessIntakeTests
         {
             Asked.Add(sourceSha256);
             return Task.FromResult(
-                string.Equals(Operation?.SourceSha256, sourceSha256, StringComparison.OrdinalIgnoreCase)
-                    ? Operation
-                    : null);
+                Begun.Values.Append(Operation).FirstOrDefault(item => item?.Result is not null
+                    && string.Equals(item.SourceSha256, sourceSha256, StringComparison.OrdinalIgnoreCase)));
         }
 
         public Task<IntakeOcrOperation?> FindAsync(Guid operationId, CancellationToken cancellationToken)
         {
+            if (Begun.TryGetValue(operationId, out var begun))
+            {
+                return Task.FromResult<IntakeOcrOperation?>(begun);
+            }
+
             var found = Recorded;
             if (EndsAs is { } ended)
             {
@@ -1104,8 +1339,21 @@ public sealed class ProcessIntakeTests
             throw new NotSupportedException();
 
         public Task<IntakeOcrOperation> BeginAsync(
-            Guid operationId, IntakeOcrRequest request, CancellationToken cancellationToken) =>
-            throw new NotSupportedException();
+            Guid operationId, IntakeOcrRequest request, CancellationToken cancellationToken)
+        {
+            IntakeOcrOperation operation = new(
+                operationId,
+                request.IntakeReceiptId,
+                request.IntakeAssetId,
+                request.SourceSha256,
+                request.SourceContentLength,
+                request.QualifiedPages,
+                request.OperationKey,
+                IntakeOcrState.Pending,
+                1);
+            Begun[operationId] = operation;
+            return Task.FromResult(operation);
+        }
 
         public Task<IntakeOcrOperation> RecordSubmitAttemptAsync(
             Guid operationId, long expectedVersion, DateTimeOffset attemptedAtUtc, CancellationToken cancellationToken) =>

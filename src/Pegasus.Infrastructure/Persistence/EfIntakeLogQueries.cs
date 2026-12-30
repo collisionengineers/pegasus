@@ -229,7 +229,11 @@ internal sealed class EfIntakeLogQueries(
              join operation in context.Set<IntakeOcrOperationEntity>() on asset.Id equals operation.IntakeAssetId
              join work in context.ExternalWorkItems on operation.Id equals work.Id
              where asset.IntakeReceiptId == item.Id
-             orderby work.DueAtUtc descending, operation.Id
+             // The order of EfIntakeOcrOperationStore.FindLastForReceiptAsync.
+             orderby operation.State == nameof(IntakeOcrState.Failed)
+                     && work.State == ExternalWorkStatePersistence.Failed ? 0 : 1,
+                 work.DueAtUtc descending,
+                 operation.Id
              // A Failed attempt already re-queued by a person reads as Pending
              // (EfIntakeOcrOperationStore.EffectiveState).
              select operation.State == nameof(IntakeOcrState.Failed) && work.State != ExternalWorkStatePersistence.Failed

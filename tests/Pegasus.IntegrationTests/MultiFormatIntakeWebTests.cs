@@ -416,9 +416,8 @@ public sealed partial class MultiFormatIntakeWebTests
         var result = await UploadAsync(factory, client, "two-scanned-attachments.eml", "message/rfc822", Serialize(message));
         var receipt = await GetReceiptAsync(factory, ReceiptId(result));
 
-        // The instruction decision still needs a person: two scanned sources are
-        // never combined into one. Each document is OCR'd on its own all the same.
-        Assert.Equal(IntakeDecision.NeedsSorting, receipt.Decision);
+        // Each document is OCR'd on its own, and the upload waits for both.
+        Assert.Equal(IntakeDecision.OcrRequired, receipt.Decision);
         Assert.Equal(2, receipt.ScannedPdfPages.Select(candidate => candidate.SourceLabel).Distinct().Count());
         Assert.Equal(2, receipt.AssetRecords.Count(asset => asset.Kind == IntakeAssetKind.Attachment));
         Assert.Equal(2, await (await factory.DatabaseAsync).ScalarAsync<int>(
@@ -1963,8 +1962,9 @@ public sealed partial class MultiFormatIntakeWebTests
     }
 
     /// <summary>One paper-white page with no text on it: the page intake sends to OCR.</summary>
-    internal static byte[] CreateScannedPagePdf() =>
-        CreateImagePdf(new PdfImagePlacement(0, 0, 612, 792, 0xff, 0xff, 0xff));
+    /// <summary>One blank scanned page; a different width makes it a different file.</summary>
+    internal static byte[] CreateScannedPagePdf(int width = 612) =>
+        CreateImagePdf(new PdfImagePlacement(0, 0, width, 792, 0xff, 0xff, 0xff));
 
     private static byte[] CreateImagePdf(params PdfImagePlacement[] images)
         => CreateImagePdf(612, 792, images);

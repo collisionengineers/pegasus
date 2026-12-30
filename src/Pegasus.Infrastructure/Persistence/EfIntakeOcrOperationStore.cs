@@ -408,8 +408,10 @@ public sealed class EfIntakeOcrOperationStore(
     }
 
     /// <summary>
-    /// A receipt's last OCR operation — the one whose durable work was most
-    /// recently due — with its paired external-work row, both tracked.
+    /// The OCR operation a receipt is judged by, with its paired external-work
+    /// row, both tracked: one that failed and waits for a person where there is
+    /// one, so every scanned document can be retried, and otherwise the one whose
+    /// durable work was most recently due.
     /// </summary>
     internal static async Task<(IntakeOcrOperationEntity Operation, ExternalWorkItemEntity WorkItem)?> FindLastForReceiptAsync(
         PegasusDbContext context,
@@ -421,7 +423,10 @@ public sealed class EfIntakeOcrOperationStore(
                 join operation in context.Set<IntakeOcrOperationEntity>() on asset.Id equals operation.IntakeAssetId
                 join work in context.Set<ExternalWorkItemEntity>() on operation.Id equals work.Id
                 where asset.IntakeReceiptId == receiptId
-                orderby work.DueAtUtc descending, operation.Id
+                orderby operation.State == nameof(IntakeOcrState.Failed)
+                        && work.State == ExternalWorkStatePersistence.Failed ? 0 : 1,
+                    work.DueAtUtc descending,
+                    operation.Id
                 select new { Operation = operation, Work = work })
             .FirstOrDefaultAsync(cancellationToken);
         return last is null ? null : (last.Operation, last.Work);
