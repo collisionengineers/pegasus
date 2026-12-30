@@ -915,8 +915,13 @@ Integrations ([administration](administration.md)). While a source's switch
 is on, each new Case gets one automatic request of that source at creation,
 beside the automatic lookup: one per source per Case, ever.
 
-- The request is Get valuation run by the system for the current work and
-  the current month, recorded by that source's own system recorder.
+- The request is Get valuation run by the system for the current work,
+  recorded by that source's own system recorder. Glass's, Brego and Cazana
+  are asked in the month of the work's accepted accident date, the month Get
+  valuation asks a card with no month in; CAP is asked in the current month.
+- A work that holds no accepted accident date gets no automatic Glass's,
+  Brego or Cazana valuation: its request is settled unasked once the wait
+  below is over, and a valuation is then staff's to ask.
 - It waits until the Case's registration and mileage are both accepted, so a
   mileage the lookup fills is the one valued, and while anyone holds the
   Case's edit lease. Waiting requests are read again each minute.
@@ -951,8 +956,9 @@ beside the automatic lookup: one per source per Case, ever.
   edit lease is left standing. The report and an empty VIN follow as they do
   for staff.
 - It is settled unasked for a closed Case, a work that already holds a card
-  of that source, a source being asked for that month already, or a source not
-  connected on the host. A paid answer that no card of the work holds is
+  of that source, a source being asked for that month already, a source not
+  connected on the host, or, but for CAP, a work with no accepted accident
+  date. A paid answer that no card of the work holds is
   recorded as the request's card, with no call to the provider.
 - The provider is asked once; whatever it answers settles the request. The
   one exception on a normal provider refusal is Glass's could not answer: that
