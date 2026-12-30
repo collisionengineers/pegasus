@@ -3889,6 +3889,17 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
             CancellationToken.None);
         Assert.Equal(2, (await harness.CaseHistoryEventsAsync(
             CaseReportPresentationEvents.EstimateDocumentPreviewed)).Count);
+
+        // The garage figures made from a version are a document of their own.
+        for (var hour = 4; hour < 6; hour++)
+        {
+            await harness.Store.RecordPreviewedAsync(
+                new(harness.StaffActor, harness.CaseId, estimateId, 4, Harness.StartUtc.AddHours(hour)) { GarageFigures = true },
+                CancellationToken.None);
+        }
+        var events = await harness.CaseHistoryEventsAsync(CaseReportPresentationEvents.EstimateDocumentPreviewed);
+        Assert.Equal(3, events.Count);
+        Assert.Single(events, item => item.Reason == "Garage figures previewed");
     }
 
     /// <summary>

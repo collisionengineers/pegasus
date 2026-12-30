@@ -515,7 +515,8 @@ Inspection + Audit Cases, Create audit reads it: Hastings withholds the Audit
 - The card reads "No generation yet.", then "Generated" with date and time
   and one chip: Stored, Storing, Storage failed, Not confirmed or Not
   generated. Once stored or storing it offers Open report (opened in the
-  viewer by itself once after Generate report) and Open fee note.
+  viewer by itself once after Generate report), Open fee note and Garage
+  figures ([reports](reports-and-sending.md#generating-a-report)).
 - A document recorded on its way to Box is treated as a stored one for
   everything the page offers and says after a press (operator, 19 December
   2026: "Yes, as before"); only its chip reads Storing. The press reads

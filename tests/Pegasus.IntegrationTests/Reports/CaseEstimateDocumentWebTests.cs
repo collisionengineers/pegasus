@@ -422,6 +422,11 @@ public sealed class CaseEstimateDocumentWebTests
                 EstimateDocumentContract.TemplateVersion,
                 EngineVersion));
         }
+
+        public Task<RenderedReportArtifact> RenderAsync(
+            GarageFiguresSnapshot snapshot,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
     }
 
     private sealed class RecordingEstimateDocumentRenderer : IEstimateDocumentRenderer
@@ -436,5 +441,10 @@ public sealed class CaseEstimateDocumentWebTests
             Calls++;
             throw new InvalidOperationException("The access boundary did not refuse the render.");
         }
+
+        public Task<RenderedReportArtifact> RenderAsync(
+            GarageFiguresSnapshot snapshot,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
     }
 }

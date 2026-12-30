@@ -1502,6 +1502,7 @@ public static class CaseWorkspaceLabels
         public const string GenerationNotReady = "Report not ready";
         public const string OpenReport = "Open report";
         public const string OpenFeeNote = "Open fee note";
+        public const string GarageFigures = "Garage figures";
         public const string DownloadFeeNote = "Fee note";
         public const string GenerationStaleNotice =
             "A newer fact changed after this generation. Generate again before delivery.";

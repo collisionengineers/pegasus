@@ -7,6 +7,7 @@ namespace Pegasus.Infrastructure.Reports;
 
 internal sealed class QuestPdfEstimateDocumentRenderer(ReportRenderGate gate) : IEstimateDocumentRenderer
 {
+    private const string GarageFiguresFileSuffix = "garage_figures.pdf";
     private const int MaximumPages = 20;
     private const int MaximumPdfBytes = 10 * 1024 * 1024;
     private readonly ReportRenderGate gate = gate ?? throw new ArgumentNullException(nameof(gate));
@@ -56,6 +57,29 @@ internal sealed class QuestPdfEstimateDocumentRenderer(ReportRenderGate gate) : 
             pages,
             Convert.ToHexStringLower(SHA256.HashData(pdf)),
             EstimateDocumentContract.TemplateVersion,
+            EngineVersion);
+    }
+
+    public async Task<RenderedReportArtifact> RenderAsync(
+        GarageFiguresSnapshot snapshot,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        ReportResources.RegisterFonts();
+        var pageCount = new PageCountProbe();
+        var pdf = await gate.RunAsync(
+            _ => Task.FromResult(GarageFiguresLayout.Compose(snapshot, pageCount).GeneratePdf()),
+            cancellationToken).ConfigureAwait(false);
+        if (pdf.Length > MaximumPdfBytes || pageCount.Count > MaximumPages)
+        {
+            throw new ReportRenderRejectedException(GarageFiguresSnapshot.NotGenerated);
+        }
+        return new(
+            $"{ReportChrome.Slug(snapshot.Report.OurReference)}_{GarageFiguresFileSuffix}",
+            pdf,
+            pageCount.Count,
+            Convert.ToHexStringLower(SHA256.HashData(pdf)),
+            GarageFiguresSnapshot.TemplateVersion,
             EngineVersion);
     }
 }

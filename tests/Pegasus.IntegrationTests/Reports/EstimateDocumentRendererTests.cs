@@ -263,6 +263,73 @@ public sealed partial class EstimateDocumentRendererTests
             renderer.RenderAsync(Snapshot() with { Lines = [] }));
     }
 
+    /// <summary>The garage figures print on the report's own page, the parts beside the repair cost.</summary>
+    [Fact]
+    public async Task TheGarageFiguresPrintThePartsBesideTheRepairCost()
+    {
+        await using var provider = Provider();
+
+        var artifact = await provider.GetRequiredService<IEstimateDocumentRenderer>()
+            .RenderAsync(GarageFigures("Exclusive Repair Network", parts: 2));
+
+        Assert.Equal(1, artifact.PageCount);
+        Assert.Equal("CE_100_garage_figures.pdf", artifact.SuggestedFileName);
+        Assert.Equal(GarageFiguresSnapshot.TemplateVersion, artifact.TemplateVersion);
+        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(artifact.Pdf)), artifact.Sha256);
+        var text = Assert.Single(PageTexts(artifact.Pdf));
+        foreach (var expected in new[]
+        {
+            "GARAGE FIGURES", "Garage:", "Exclusive Repair Network", "Our Ref:", "CE-100", "Vehicle Details",
+            "Qty", "Part 001", "£10.00", "Total Parts", "£20.00",
+            "Repair Cost Calculation", "Labour Hours", "Sub Total", "VAT (20%)", "Page 1 of 1",
+        })
+        {
+            Assert.Contains(expected, text, StringComparison.Ordinal);
+        }
+        Assert.DoesNotContain("Your Ref", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Parts Discount", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ALongPartsListRunsOnUnderItsHeadingWithOneRepairCostTable()
+    {
+        await using var provider = Provider();
+
+        var artifact = await provider.GetRequiredService<IEstimateDocumentRenderer>()
+            .RenderAsync(GarageFigures(garage: null, parts: 40));
+
+        var pages = PageTexts(artifact.Pdf);
+        Assert.True(pages.Length > 1);
+        Assert.All(pages, page => Assert.Contains("Qty", page, StringComparison.Ordinal));
+        Assert.Single(pages, page => page.Contains("Repair Cost Calculation", StringComparison.Ordinal));
+        Assert.Contains("Part 040", pages[^1], StringComparison.Ordinal);
+        Assert.Contains("£400.00", pages[^1], StringComparison.Ordinal);
+        Assert.DoesNotContain("Garage:", pages[0], StringComparison.Ordinal);
+    }
+
+    private static GarageFiguresSnapshot GarageFigures(string? garage, int parts)
+    {
+        var estimate = Estimate([
+            .. Enumerable.Range(1, parts).Select(index =>
+                Line(index, $"Part {index:000}") with { Type = "new_part", WorkUnits = null, Price = 10m }),
+            Line(parts + 1, "Door") with { WorkUnits = 2m },
+        ]);
+        var report = AssessmentReportProjection.Project(AssessmentReportDraftWebTests.ReadyInput(estimate.CaseId) with
+        {
+            CurrentEstimate = estimate,
+        }).Snapshot!;
+        return GarageFiguresSnapshot.For(
+            new(
+                estimate.CaseId, 0, report.OurReference, "operation-1", CaseReportActor.None, estimate.CreatedAtUtc,
+                Guid.NewGuid(), new string('a', 64), "image/png", estimate.SpecificationId, estimate.Version,
+                report.Costs, report.EngineerValue, null, report.Content, report.Guides, report.ReportDate,
+                report.AgreedFee, report.FeeDescriptionLines, [], [], report.PayloadVersion, "fake", report)
+            {
+                CurrentEstimate = estimate,
+            },
+            garage);
+    }
+
     private static EstimateDocumentSnapshot Snapshot() => Document(Estimate(
         Line(1, "Door skin") with { PartNumber = "PN-42", Price = 160.63m, WorkUnits = 1m },
         Line(2, "Paint door") with
