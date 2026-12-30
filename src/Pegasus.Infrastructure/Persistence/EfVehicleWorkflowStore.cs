@@ -436,16 +436,31 @@ internal sealed class EfVehicleWorkflowStore(
     {
         var activeWorkflows = context.CaseWorkflows.AsNoTracking()
             .Where(workflow => workflow.ArchivedAtUtc == null && !terminalStates.Contains(workflow.State));
-        var currentWorkIds = CaseWorkScope.CurrentWorkIds(context);
-        var registrationFields = context.CaseDataFields.AsNoTracking()
-            .Where(field => field.FieldName == CaseDataFieldNames.VehicleRegistration
+        // A registration field is its Case's current one when its work is the
+        // standing Audit, or the primary work (whose id is the Case id) of a Case
+        // with no standing Audit. Two left joins to the standing Audits decide
+        // that in one pass over the registration fields; testing every work
+        // against CaseWorkScope.CurrentWorkIds costs this read, which runs each
+        // minute, tens of times the pages. A field of an undone Audit keeps its
+        // work's id, which is no Case's, and falls out at the join to the Case.
+        var standingAudits = context.ActiveCaseWorks.AsNoTracking()
+            .Where(work => work.Kind == CaseWorkKinds.Audit);
+        var registrationFields =
+            from field in context.CaseDataFields.AsNoTracking()
+            where field.FieldName == CaseDataFieldNames.VehicleRegistration
                 && (field.ValueKind == CaseDataCodes.Confirmed || field.ValueKind == CaseDataCodes.Fact)
-                && currentWorkIds.Contains(field.WorkId))
-            .Join(
-                context.ActiveCaseWorks.AsNoTracking(),
-                field => field.WorkId,
-                work => work.Id,
-                (field, work) => new { work.CaseId, field.ValueKind, field.Value, field.NormalizedRegistration });
+            join own in standingAudits on field.WorkId equals own.Id into ownAudits
+            from ownAudit in ownAudits.DefaultIfEmpty()
+            join standing in standingAudits on field.WorkId equals standing.CaseId into caseAudits
+            from caseAudit in caseAudits.DefaultIfEmpty()
+            where caseAudit == null
+            select new
+            {
+                CaseId = ownAudit != null ? ownAudit.CaseId : field.WorkId,
+                field.ValueKind,
+                field.Value,
+                field.NormalizedRegistration
+            };
         var candidateCaseIds = registrationFields
             .Where(field => !context.Set<VehicleLookupRequestEntity>().Any(request =>
                 request.CaseId == field.CaseId
