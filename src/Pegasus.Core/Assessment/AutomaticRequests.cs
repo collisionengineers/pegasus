@@ -250,7 +250,8 @@ public enum AutomaticRequestOutcome
 
     /// <summary>
     /// The request waits: the Case is being edited, or its registration (and,
-    /// for a valuation, its mileage) is not yet accepted.
+    /// for a valuation, its mileage) is not yet accepted. A begun valuation
+    /// whose work holds no accepted accident date ends so, unasked.
     /// </summary>
     Waiting,
 
@@ -463,6 +464,24 @@ public static class AutomaticRequestPolicy
     }
 
     /// <summary>
+    /// The month an automatic valuation is asked in: the one Get valuation asks
+    /// a card with no month in (<see cref="GuideValuationFetchPolicy.DefaultMonth"/>),
+    /// the month of the work's accepted accident date. A work that holds no
+    /// accepted accident date gets no automatic valuation, so the answer is
+    /// null ("no auto value", operator, 30 December 2026). A source valued only
+    /// as it stands today (CAP) does not depend on the date: it is asked in the
+    /// current month whatever the work holds.
+    /// </summary>
+    public static DateOnly? ValuationMonth(ValuationSource source, CaseDataProjection data, DateOnly today)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        var incident = data.Accident.IncidentDate;
+        return ValuationSources.IsValuedTodayOnly(source) || (incident.Confirmed ?? incident.Fact) is not null
+            ? GuideValuationFetchPolicy.DefaultMonth(source, data, today)
+            : null;
+    }
+
+    /// <summary>
     /// System work yields to a held edit lease, and the request waits
     /// for the facts it asks about (<see cref="HasFacts"/>): as the vehicle
     /// lookup waits for a registration, and so a mileage the vehicle lookup
@@ -490,8 +509,9 @@ public static class AutomaticRequestPolicy
 /// <summary>
 /// Runs a Case's automatic requests. A valuation is Get valuation run by the
 /// system: the same <see cref="IFetchGuideValuation"/> for the current work and
-/// the current month, so the report is filed and an empty VIN filled as they
-/// are for staff, and the figures are recorded as the card a Save records. The
+/// the month of its accepted accident date
+/// (<see cref="AutomaticRequestPolicy.ValuationMonth"/>), so the report is
+/// filed and an empty VIN filled as they are for staff, and the figures are recorded as the card a Save records. The
 /// history check is Run Experian check run by the system under an edit lease
 /// it claims for that one command and gives back. Each provider
 /// is asked at most once per request, but for Glass's could not answer, which
@@ -694,8 +714,23 @@ public sealed class RunAutomaticRequest(
                         CancellationToken.None);
                 }
 
+                if (AutomaticRequestPolicy.ValuationMonth(
+                        valuationSource, begunData, LondonCalendar.DateAt(_timeProvider.GetUtcNow()))
+                    is not { } guideMonth)
+                {
+                    // The work holds no accepted accident date: there is no month
+                    // to value it in, so the request ends unasked and any
+                    // valuation is staff-started.
+                    return await CompleteBegunAsync(
+                        request,
+                        claim,
+                        AutomaticRequestOutcome.Waiting,
+                        null,
+                        CancellationToken.None);
+                }
+
                 (outcome, notValuedReason) = await AskAsync(
-                    request, valuationSource, claim, begunData.Version, cancellationToken);
+                    request, valuationSource, claim, begunData.Version, guideMonth, cancellationToken);
             }
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
@@ -766,11 +801,11 @@ public sealed class RunAutomaticRequest(
         ValuationSource source,
         AutomaticRequestClaim claim,
         long caseVersion,
+        DateOnly guideMonth,
         CancellationToken cancellationToken)
     {
         var actor = AutomaticRequestPolicy.Actor(request.Kind);
         var operationKey = $"automatic-guide-valuation:{Guid.NewGuid():N}";
-        var today = LondonCalendar.DateAt(_timeProvider.GetUtcNow());
         GuideValuationQuote quote;
         try
         {
@@ -783,7 +818,7 @@ public sealed class RunAutomaticRequest(
                     // System work claims no edit lease.
                     string.Empty,
                     source,
-                    new DateOnly(today.Year, today.Month, 1))
+                    guideMonth)
                 {
                     // The work the request began on, whichever is current now.
                     Work = WorkSelectorOf(request.CaseId, claim.WorkId),

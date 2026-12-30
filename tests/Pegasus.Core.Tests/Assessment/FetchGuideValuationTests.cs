@@ -459,19 +459,20 @@ public sealed class FetchGuideValuationTests
     /// <summary>
     /// A Case's one automatic
     /// request is Get valuation run by the system for the current work and the
-    /// current London month, made as the Glass's recorder; its figures are
+    /// month of its accepted accident date (February, with the clock in May),
+    /// made as the Glass's recorder; its figures are
     /// recorded as the card a Save records, with no mileage, and the request is
     /// marked asked before Glass's is asked and settled after.
     /// </summary>
     [Fact]
-    public async Task AnAutomaticRequestRecordsTheGlassCardForTheCurrentMonth()
+    public async Task AnAutomaticRequestRecordsTheGlassCardForTheAccidentMonth()
     {
         var caseId = Guid.NewGuid();
         var schedule = new RecordingSchedule();
         var store = new RecordingAutomaticStore(Open());
         var run = Automatic(
             new AnsweringProvider(ValuationSource.Glasses, new StubReport("glass-stock:1")),
-            new RecordingCaseData(Valued(caseId, "KY12CAB", 69000)),
+            new RecordingCaseData(Valued(caseId, "KY12CAB", 69000, new DateOnly(2031, 2, 17))),
             store,
             schedule: schedule);
 
@@ -485,7 +486,8 @@ public sealed class FetchGuideValuationTests
         // Existing rows and history carry the Glass's recorder's identifier.
         Assert.Equal("glass-valuation", actor.SubjectId);
         Assert.Equal(ValuationSource.Glasses, card.Source);
-        Assert.Equal(new DateOnly(2031, 5, 1), card.GuideMonth);
+        Assert.Equal(new DateOnly(2031, 2, 1), card.GuideMonth);
+        Assert.Equal(new DateOnly(2031, 2, 1), Assert.Single(schedule.Requests).GuideMonth);
         Assert.Equal(new DateOnly(2031, 5, 14), card.Date);
         Assert.Equal(17717m, card.RetailValue);
         Assert.Equal(15600m, card.TradeValue);
@@ -704,15 +706,17 @@ public sealed class FetchGuideValuationTests
     }
 
     /// <summary>
-    /// Brego, Cazana and CAP are asked as Glass's is: the source's card
-    /// for the current month, made as the source's own Automation recorder.
+    /// Brego, Cazana and CAP are asked as Glass's is, made as the source's own
+    /// Automation recorder: Brego's and Cazana's card for the month of the
+    /// accepted accident date (February, with the clock in May), and CAP's for
+    /// the current month, because CAP values only as it stands today.
     /// </summary>
     [Theory]
-    [InlineData("brego", AutomaticRequestKind.BregoValuation, ValuationSource.Brego, "brego-valuation")]
-    [InlineData("cazana", AutomaticRequestKind.CazanaValuation, ValuationSource.Cazana, "cazana-valuation")]
-    [InlineData("cap", AutomaticRequestKind.CapValuation, ValuationSource.Cap, "cap-valuation")]
+    [InlineData("brego", AutomaticRequestKind.BregoValuation, ValuationSource.Brego, "brego-valuation", 2)]
+    [InlineData("cazana", AutomaticRequestKind.CazanaValuation, ValuationSource.Cazana, "cazana-valuation", 2)]
+    [InlineData("cap", AutomaticRequestKind.CapValuation, ValuationSource.Cap, "cap-valuation", 5)]
     public async Task AnotherSourcesRequestRecordsItsOwnCard(
-        string row, AutomaticRequestKind kind, ValuationSource source, string actorId)
+        string row, AutomaticRequestKind kind, ValuationSource source, string actorId, int month)
     {
         Assert.False(string.IsNullOrWhiteSpace(row));
         var caseId = Guid.NewGuid();
@@ -720,7 +724,7 @@ public sealed class FetchGuideValuationTests
 
         var outcome = await Automatic(
                 new AnsweringProvider(source, null),
-                new RecordingCaseData(Valued(caseId, "KY12CAB", 69000)),
+                new RecordingCaseData(Valued(caseId, "KY12CAB", 69000, new DateOnly(2031, 2, 17))),
                 store)
             .ExecuteAsync(new(WorkItem, caseId, kind), default);
 
@@ -731,7 +735,82 @@ public sealed class FetchGuideValuationTests
         Assert.Equal(ActorKind.Automation, actor.Kind);
         Assert.Equal(actorId, actor.SubjectId);
         Assert.Equal(source, card.Source);
-        Assert.Equal(new DateOnly(2031, 5, 1), card.GuideMonth);
+        Assert.Equal(new DateOnly(2031, month, 1), card.GuideMonth);
+    }
+
+    /// <summary>
+    /// A work that holds no accepted accident date gets no automatic Glass's,
+    /// Brego or Cazana valuation ("no auto value", operator, 30 December 2026):
+    /// the begun request ends unasked, with nothing recorded, and is settled
+    /// for good.
+    /// </summary>
+    [Theory]
+    [InlineData(AutomaticRequestKind.GlassesValuation, ValuationSource.Glasses)]
+    [InlineData(AutomaticRequestKind.BregoValuation, ValuationSource.Brego)]
+    [InlineData(AutomaticRequestKind.CazanaValuation, ValuationSource.Cazana)]
+    public async Task AWorkWithNoAccidentDateGetsNoAutomaticValuation(
+        AutomaticRequestKind kind, ValuationSource source)
+    {
+        var caseId = Guid.NewGuid();
+        var provider = new CountingProvider(source: source);
+        var store = new RecordingAutomaticStore(Open());
+
+        var outcome = await Automatic(
+                provider, new RecordingCaseData(Valued(caseId, "KY12CAB", 69000, incident: null)), store)
+            .ExecuteAsync(new(WorkItem, caseId, kind), default);
+
+        Assert.Equal(AutomaticRequestOutcome.Waiting, outcome);
+        Assert.Equal(0, provider.Calls);
+        Assert.Empty(store.Recorded);
+        Assert.Equal<string>(["begin", "complete:Waiting"], store.Steps);
+    }
+
+    /// <summary>
+    /// CAP values only as it stands today, so its automatic request does not
+    /// depend on the accident date: a work with none is asked in the current
+    /// month.
+    /// </summary>
+    [Fact]
+    public async Task AWorkWithNoAccidentDateStillGetsItsAutomaticCapValuation()
+    {
+        var caseId = Guid.NewGuid();
+        var store = new RecordingAutomaticStore(Open());
+
+        var outcome = await Automatic(
+                new AnsweringProvider(ValuationSource.Cap, null),
+                new RecordingCaseData(Valued(caseId, "KY12CAB", 69000, incident: null)),
+                store)
+            .ExecuteAsync(new(WorkItem, caseId, AutomaticRequestKind.CapValuation), default);
+
+        Assert.Equal(AutomaticRequestOutcome.Recorded, outcome);
+        Assert.Equal(new DateOnly(2031, 5, 1), Assert.Single(store.Recorded).Card.GuideMonth);
+    }
+
+    /// <summary>
+    /// The month an automatic valuation is asked in is the accident month, a
+    /// later accident month being the current one; with no accepted accident
+    /// date there is none, except for CAP, which is always the current month.
+    /// </summary>
+    [Theory]
+    [InlineData(ValuationSource.Glasses, "2031-02-17", "2031-02-01")]
+    [InlineData(ValuationSource.Glasses, "2030-12-31", "2030-12-01")]
+    [InlineData(ValuationSource.Glasses, "2031-09-03", "2031-05-01")]
+    [InlineData(ValuationSource.Glasses, null, null)]
+    [InlineData(ValuationSource.Brego, null, null)]
+    [InlineData(ValuationSource.Cazana, null, null)]
+    [InlineData(ValuationSource.Cap, "2031-02-17", "2031-05-01")]
+    [InlineData(ValuationSource.Cap, null, "2031-05-01")]
+    public void TheAutomaticValuationMonthIsTheAccidentMonth(
+        ValuationSource source, string? accident, string? expected)
+    {
+        var incident = accident is null ? (DateOnly?)null : DateOnly.Parse(accident, CultureInfo.InvariantCulture);
+        var data = Valued(Guid.NewGuid(), "KY12CAB", 69000, incident);
+
+        var month = AutomaticRequestPolicy.ValuationMonth(source, data, new DateOnly(2031, 5, 14));
+
+        Assert.Equal(
+            expected is null ? (DateOnly?)null : DateOnly.Parse(expected, CultureInfo.InvariantCulture),
+            month);
     }
 
     /// <summary>
@@ -1584,8 +1663,16 @@ public sealed class FetchGuideValuationTests
         source,
         new DateOnly(2026, 9, 14));
 
+    /// <summary>
+    /// A work whose accepted accident date falls in the clock's month (May
+    /// 2031), so its accident month and the current month are the same one.
+    /// </summary>
+    private static CaseDataProjection Valued(Guid caseId, string registration, long? mileage) =>
+        Valued(caseId, registration, mileage, new DateOnly(2031, 5, 3));
+
+    /// <summary>A work with the accident date given, or with none.</summary>
     private static CaseDataProjection Valued(
-        Guid caseId, string registration, long? mileage, DateOnly? incident = null)
+        Guid caseId, string registration, long? mileage, DateOnly? incident)
     {
         var text = new CaseField<string>(null, null, null);
         var date = new CaseField<DateOnly>(null, null, null);
