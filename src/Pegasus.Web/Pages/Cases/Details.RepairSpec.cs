@@ -2285,7 +2285,7 @@ public sealed partial class DetailsModel
 
     /// <summary>
     /// The checks every estimate import makes before it reads or retains a
-    /// source: the staff member, assessment access, a writable Case, a live
+    /// source: the staff member, assessment access, a live
     /// form and the Case version the form was rendered at. Once they pass, the
     /// Case's documents, which the import reuses or reads its source from.
     /// </summary>
@@ -2303,11 +2303,6 @@ public sealed partial class DetailsModel
         var header = await getCaseHeader.ExecuteAsync(new(id, actor), cancellationToken);
         if (header is null) return (null, [], NotFound());
         if (!AssessmentAccessPolicy.For(actor, header.Workflow).CanOpen) return (null, [], NotFound());
-        if (CaseLifecycleRules.IsTerminal(header.Workflow.State))
-        {
-            TempData["CaseError"] = "The Case is read-only and cannot accept estimate imports.";
-            return (null, [], RedirectToEstimate(id));
-        }
         if (!IsOperationKeyValid(operationKey))
         {
             TempData["CaseError"] = "The form has expired. Retry the operation.";
