@@ -270,6 +270,48 @@ public sealed class IntakeOcrTests
         Assert.Equal(uncertain ? "ocr_dependency_failure" : "ocr_provider_refused", request.Reason);
     }
 
+    /// <summary>
+    /// A scan whose OCR ends without text has the receipt evaluated when OCR
+    /// read another of its scans, whose text the evaluation then decides from.
+    /// With nothing read, the receipt stays as it is.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OcrThatEndsWithoutTextHasAReceiptEvaluatedWhenAnotherOfItsScansWasRead(bool otherWasRead)
+    {
+        var harness = new Harness(withSecondScan: true);
+        harness.Store.Seed(new(
+            Guid.NewGuid(),
+            harness.Receipt.Id,
+            harness.Receipt.AssetRecords[1].Id,
+            harness.Receipt.AssetRecords[1].ContentHash,
+            harness.Receipt.AssetRecords[1].ContentLength,
+            [1],
+            "ocr-2",
+            otherWasRead ? IntakeOcrState.Completed : IntakeOcrState.Failed,
+            1,
+            Result: otherWasRead ? Harness.Completed([1]) : null,
+            AnalysisCompleted: otherWasRead));
+        harness.Provider.OnAnalyze = () => Harness.Failure(
+            IntakeOcrState.Failed,
+            new("ocr_provider_refused", "refused", Retryable: false));
+
+        await harness.ExecuteAsync();
+
+        if (otherWasRead)
+        {
+            Assert.StartsWith(
+                $"{IntakeOcrOperations.SettlementKeyPrefix}{harness.WorkItemId:N}:",
+                Assert.Single(harness.Reevaluations.Requests).OperationKey,
+                StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Empty(harness.Reevaluations.Requests);
+        }
+    }
+
     [Fact]
     public async Task ARetryStillToComeLeavesTheReceiptWaiting()
     {
@@ -319,7 +361,7 @@ public sealed class IntakeOcrTests
     }
 
     /// <summary>
-    /// OCR that reads the scan after an earlier end left the e-mail for sorting
+    /// OCR that reads a scan after an evaluation OCR queued left the e-mail for sorting
     /// has it evaluated as a first completion would, unless it was settled,
     /// changed, linked or unlinked since.
     /// </summary>
@@ -722,7 +764,8 @@ public sealed class IntakeOcrTests
             IntakeDecision decision = IntakeDecision.OcrRequired,
             Guid? caseId = null,
             long? manualAssociationVersion = null,
-            MailRouteEvaluationResult? mailRoute = null)
+            MailRouteEvaluationResult? mailRoute = null,
+            bool withSecondScan = false)
         {
             SourceAssetId = Guid.NewGuid();
             Receipt = BuildReceipt(SourceAssetId, sourceChannel, decision, caseId) with
@@ -730,6 +773,37 @@ public sealed class IntakeOcrTests
                 ManualAssociationVersion = manualAssociationVersion,
                 MailRouteDecision = mailRoute
             };
+            if (withSecondScan)
+            {
+                Receipt = Receipt with
+                {
+                    Assets =
+                    [
+                        .. Receipt.AssetRecords,
+                        new(
+                            Guid.NewGuid(),
+                            "uploaded second.pdf",
+                            "second.pdf",
+                            "application/pdf",
+                            IntakeAssetKind.Attachment,
+                            IntakeAssetDisposition.Attachment,
+                            3,
+                            new string('c', 64),
+                            "storage/1",
+                            null,
+                            null,
+                            null,
+                            null)
+                    ],
+                    OcrCandidates =
+                    [
+                        new("uploaded instruction.pdf", 2),
+                        new("uploaded instruction.pdf", 5),
+                        new("uploaded second.pdf", 1)
+                    ]
+                };
+            }
+
             WorkItemId = Guid.NewGuid();
             Store.Seed(new(
                 WorkItemId,
@@ -860,7 +934,7 @@ public sealed class IntakeOcrTests
 
         public IntakeOcrOperation Single() => this.operations.Values.Single();
 
-        /// <summary>Whether an earlier end of OCR released the receipt and it is unchanged since.</summary>
+        /// <summary>Whether an evaluation OCR queued left the receipt as it stands, unchanged since.</summary>
         public bool Released { get; set; }
 
         public Task<bool> IsReleasedAsync(Guid receiptId, CancellationToken cancellationToken) =>

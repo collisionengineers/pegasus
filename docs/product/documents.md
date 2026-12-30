@@ -184,14 +184,20 @@ recorded on the receipt.
   sheet) read a scan by the cells OCR found. The file is
   evaluated once for each completed OCR operation, and a file that already
   has a Case is not evaluated again.
+- A file with several scanned documents is decided as the same file with those
+  documents typed. Each is read by its own OCR text, as its own document, and
+  text from one is never joined to another's. While OCR can still read any of
+  them the file keeps waiting, so the order they finish in decides nothing. It
+  is decided once each has been read or its OCR has ended, and a scan OCR could
+  not read stays an unread scan beside the others. A readable letter does not
+  wait for the scans beside it.
 - An e-mail or upload that staff have settled or changed after OCR completed
-  and before its evaluation ran is not evaluated by it: one whose details they
+  for any of its scans, and before the evaluation that decides it ran, is not
+  evaluated by that scan or a later one: one whose details they
   corrected, or that they linked to a Case, dismissed, discarded or closed,
   stays as staff left it, and its files are held or filed as any other's are.
   One staff linked and then unlinked is not evaluated by OCR completing
   either. Staff's Re-evaluate reads the OCR text all the same.
-- OCR output from separate sources is never combined into one
-  identification; such an instruction needs staff review.
 - Estimates are never OCR'd. See [estimates](estimates.md).
 
 ## Document types

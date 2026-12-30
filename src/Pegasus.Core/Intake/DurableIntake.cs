@@ -1463,9 +1463,8 @@ public sealed class ProcessQueuedIntake(
                 "An OCR-qualified source does not identify its retained asset.");
         }
 
-        // One operation per scanned document. The instruction reader still
-        // refuses to combine two scanned sources into one decision; the report
-        // reader reads each document on its own, so every one is read.
+        // One operation per scanned document: each is read on its own, by the
+        // instruction readers and the report reader alike.
         foreach (var source in qualifiedSources)
         {
             await IntakeOcrOperations.BeginAsync(

@@ -566,6 +566,116 @@ public sealed class OcrIntakeRecoveryTests
     }
 
     /// <summary>
+    /// An e-mail with two scanned documents waits until OCR has read both, then
+    /// makes the one Case its letter calls for, whoever sent it.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TwoScannedDocumentsMakeTheLettersCaseOnceBothAreRead(bool fromIntermediary)
+    {
+        await using var scan = await ScannedMail.CreateAsync(fromIntermediary, withSecondScan: true);
+        Assert.Equal(IntakeDecision.OcrRequired, (await scan.ReadReceiptAsync()).Decision);
+
+        await scan.CompleteOcrAsync(ScannedMail.Letter);
+        await scan.DrainAsync();
+        var half = await scan.ReadReceiptAsync();
+        Assert.Equal(IntakeDecision.OcrRequired, half.Decision);
+        Assert.Equal("ocr_required", half.FailureCode);
+        Assert.Equal(0, await scan.CountAsync("Cases"));
+
+        await scan.CompleteOcrAsync(ScannedMail.OrdinaryPage, second: true);
+        await scan.DrainAsync();
+
+        var read = await scan.ReadReceiptAsync();
+        Assert.Equal(IntakeDecision.CaseCreated, read.Decision);
+        Assert.Equal("Scanned Claimant", read.InstructionDraft?.ClaimantName);
+        Assert.NotNull(read.CurrentCaseId);
+        Assert.Equal(1, await scan.CountAsync("Cases"));
+        Assert.Equal(2, await scan.CountReevaluationsAsync());
+        Assert.Equal(2, scan.Provider.Analyses);
+    }
+
+    /// <summary>A letter OCR read is not held up by the scan beside it once that one's OCR has ended.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AScannedLetterMakesItsCaseWhenTheOtherScansOcrEndsWithoutText(bool fromIntermediary)
+    {
+        await using var scan = await ScannedMail.CreateAsync(fromIntermediary, withSecondScan: true);
+        await scan.CompleteOcrAsync(ScannedMail.Letter);
+        await scan.DrainAsync();
+        Assert.Equal(IntakeDecision.OcrRequired, (await scan.ReadReceiptAsync()).Decision);
+
+        await scan.RefuseOcrAsync(second: true);
+        await scan.DrainAsync();
+
+        var read = await scan.ReadReceiptAsync();
+        Assert.Equal(IntakeDecision.CaseCreated, read.Decision);
+        Assert.NotNull(read.CurrentCaseId);
+        Assert.Equal(1, await scan.CountAsync("Cases"));
+    }
+
+    /// <summary>
+    /// Retry OCR runs the scan that failed, though another was read after it,
+    /// and an intermediary's e-mail left for sorting is then decided.
+    /// </summary>
+    [Fact]
+    public async Task ARetryRunsTheScanThatFailedAndDecidesTheEmail()
+    {
+        await using var scan = await ScannedMail.CreateAsync(fromIntermediary: true, withSecondScan: true);
+        await scan.RefuseOcrAsync();
+        await scan.DrainAsync();
+        Assert.Equal(IntakeDecision.OcrRequired, (await scan.ReadReceiptAsync()).Decision);
+        await scan.CompleteOcrAsync(ScannedMail.OrdinaryPage, second: true);
+        await scan.DrainAsync();
+        var settled = await scan.ReadReceiptAsync();
+        Assert.Equal(IntakeDecision.NeedsSorting, settled.Decision);
+        Assert.Equal(settled.MailRouteDecision?.Reason, settled.DecisionReason);
+
+        await scan.StaffRetryOcrAsync();
+        await scan.CompleteOcrAsync(ScannedMail.Letter);
+        await scan.DrainAsync();
+
+        var read = await scan.ReadReceiptAsync();
+        Assert.Equal(IntakeDecision.CaseCreated, read.Decision);
+        Assert.Equal(MailRouteKind.Intermediary, read.MailRouteDecision?.SelectedRoute?.Kind);
+        Assert.Equal(1, await scan.CountAsync("Cases"));
+        Assert.Equal(3, scan.Provider.Analyses);
+    }
+
+    /// <summary>What staff corrected after the first scan was read stands, however the second one's OCR ends.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task WhatStaffCorrectedAfterOneScanWasReadStandsWhenTheOtherEnds(bool withText)
+    {
+        await using var scan = await ScannedMail.CreateAsync(withSecondScan: true);
+        await scan.CompleteOcrAsync(ScannedMail.Letter);
+        await scan.DrainAsync();
+        await scan.ApplyAsync(StaffChange.Corrected);
+        var corrected = await scan.ReadReceiptAsync();
+        Assert.Equal("Staff Claimant", corrected.InstructionDraft?.ClaimantName);
+
+        if (withText)
+        {
+            await scan.CompleteOcrAsync(ScannedMail.OrdinaryPage, second: true);
+        }
+        else
+        {
+            await scan.RefuseOcrAsync(second: true);
+        }
+
+        await scan.DrainAsync();
+
+        var after = await scan.ReadReceiptAsync();
+        Assert.Equal(corrected.Decision, after.Decision);
+        Assert.Equal(corrected.InstructionDraft, after.InstructionDraft);
+        Assert.Null(after.CurrentCaseId);
+        Assert.Equal(0, await scan.CountAsync("Cases"));
+    }
+
+    /// <summary>
     /// A receipt whose OCR had already been applied while it stayed waiting is
     /// left as it is, until staff press Re-evaluate: that reads the kept OCR
     /// text and asks the provider for nothing.
@@ -744,8 +854,9 @@ public sealed class OcrIntakeRecoveryTests
     }
 
     /// <summary>
-    /// One QDOS e-mail whose attached instruction is a scan, taken through the
-    /// mailbox route to the point where it waits for OCR.
+    /// One QDOS e-mail whose attached instruction is a scan, with or without a
+    /// second scanned document, taken through the mailbox route to the point
+    /// where it waits for OCR.
     /// </summary>
     private sealed class ScannedMail : IAsyncDisposable
     {
@@ -754,23 +865,33 @@ public sealed class OcrIntakeRecoveryTests
             + "Claimant Name: Scanned Claimant\nClaim Number: SCAN-1\nVehicle Make: Ford\nVehicle Model: Focus\n"
             + "Vehicle Mileage: 41200\nDate of Incident: 01/02/2026\nInspection Address: 1 Test Street, London";
 
+        public const string OrdinaryPage = "Thank you for your call this morning.";
+
         private readonly IntakeWebApplicationFactory factory;
         private readonly Guid receiptId;
         private readonly Guid operationId;
+        private readonly Guid? secondOperationId;
 
-        private ScannedMail(IntakeWebApplicationFactory factory, Guid receiptId, Guid operationId)
+        private ScannedMail(
+            IntakeWebApplicationFactory factory, Guid receiptId, Guid operationId, Guid? secondOperationId)
         {
             this.factory = factory;
             this.receiptId = receiptId;
             this.operationId = operationId;
+            this.secondOperationId = secondOperationId;
         }
 
         public FakeProvider Provider { get; } = new();
 
         private const string IntermediaryDomain = "linked-claims.example";
 
-        public static async Task<ScannedMail> CreateAsync(bool fromIntermediary = false)
+        public static async Task<ScannedMail> CreateAsync(bool fromIntermediary = false, bool withSecondScan = false)
         {
+            (string FileName, string MediaType, byte[] Content)[] attachments =
+            [
+                ("instruction.pdf", "application/pdf", MultiFormatIntakeWebTests.CreateScannedPagePdf()),
+                ("second.pdf", "application/pdf", MultiFormatIntakeWebTests.CreateScannedPagePdf(width: 600))
+            ];
             var factory = new IntakeWebApplicationFactory();
             if (fromIntermediary)
             {
@@ -783,15 +904,22 @@ public sealed class OcrIntakeRecoveryTests
                     "scanned-instruction.eml",
                     "Please see the attached instruction.",
                     senderAddress: fromIntermediary ? $"handler@{IntermediaryDomain}" : "instructions@qdosassist.co.uk",
-                    attachments: [("instruction.pdf", "application/pdf", MultiFormatIntakeWebTests.CreateScannedPagePdf())]));
+                    attachments: withSecondScan ? attachments : attachments[..1]));
             await using var scope = factory.Services.CreateAsyncScope();
             await using var context = await scope.ServiceProvider
                 .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
                 .CreateDbContextAsync();
-            var operationId = await context.Set<IntakeOcrOperationEntity>().AsNoTracking()
+            var operationIds = await context.Set<IntakeOcrOperationEntity>().AsNoTracking()
+                .Join(
+                    context.Set<IntakeAssetEntity>(),
+                    operation => operation.IntakeAssetId,
+                    asset => asset.Id,
+                    (operation, asset) => new { operation.Id, asset.FileName })
+                .OrderBy(item => item.FileName)
                 .Select(item => item.Id)
-                .SingleAsync();
-            return new(factory, receiptId, operationId);
+                .ToArrayAsync();
+            Assert.Equal(withSecondScan ? 2 : 1, operationIds.Length);
+            return new(factory, receiptId, operationIds[0], withSecondScan ? operationIds[1] : null);
         }
 
         /// <summary>A Claim Source linked to QDOS, whose mail is an intermediary's.</summary>
@@ -813,16 +941,18 @@ public sealed class OcrIntakeRecoveryTests
             await context.SaveChangesAsync();
         }
 
-        /// <summary>Runs the Worker's OCR for the scan; the provider reads this text on it.</summary>
-        public Task CompleteOcrAsync(string text) => RunOcrAsync(() => Result(text));
+        /// <summary>Runs the Worker's OCR for one scan; the provider reads this text on it.</summary>
+        public Task CompleteOcrAsync(string text, bool second = false) => RunOcrAsync(() => Result(text), second);
 
-        /// <summary>Runs the Worker's OCR for the scan; the provider refuses it for good.</summary>
-        public Task RefuseOcrAsync() => RunOcrAsync(() => new(
-            IntakeOcrState.Failed,
-            IntakeOcrProviderIdentity.Provider,
-            IntakeOcrProviderIdentity.ModelId,
-            IntakeOcrProviderIdentity.ApiVersion,
-            Failure: new("ocr_provider_refused", "refused", Retryable: false)));
+        /// <summary>Runs the Worker's OCR for one scan; the provider refuses it for good.</summary>
+        public Task RefuseOcrAsync(bool second = false) => RunOcrAsync(
+            () => new(
+                IntakeOcrState.Failed,
+                IntakeOcrProviderIdentity.Provider,
+                IntakeOcrProviderIdentity.ModelId,
+                IntakeOcrProviderIdentity.ApiVersion,
+                Failure: new("ocr_provider_refused", "refused", Retryable: false)),
+            second);
 
         /// <summary>The queue gives up on the scan's OCR before any delivery of it finished.</summary>
         public async Task PoisonOcrAsync()
@@ -840,7 +970,7 @@ public sealed class OcrIntakeRecoveryTests
                     clock)).ExecuteAsync(this.operationId);
         }
 
-        private async Task RunOcrAsync(Func<IntakeOcrResult> analyze)
+        private async Task RunOcrAsync(Func<IntakeOcrResult> analyze, bool second)
         {
             Provider.OnAnalyze = analyze;
             await using var scope = this.factory.Services.CreateAsyncScope();
@@ -852,7 +982,8 @@ public sealed class OcrIntakeRecoveryTests
                 services.GetRequiredService<IIntakeMutationStore>(),
                 services.GetRequiredService<RecordThirdPartyReportReading>(),
                 services.GetRequiredService<IIntakeReceiptQueries>(),
-                services.GetRequiredService<TimeProvider>()).ExecuteAsync(this.operationId, CancellationToken.None);
+                services.GetRequiredService<TimeProvider>()).ExecuteAsync(
+                    second ? this.secondOperationId!.Value : this.operationId, CancellationToken.None);
         }
 
         /// <summary>The operation completed and applied, with the receipt still waiting.</summary>

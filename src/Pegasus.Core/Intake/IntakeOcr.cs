@@ -78,7 +78,8 @@ public static class IntakeOcrOperations
             : asset.SourceLabel;
     }
 
-    private const string ReevaluationKeyPrefix = "intake-ocr-completed:";
+    /// <summary>What the key of every evaluation a completed operation queued starts with.</summary>
+    public const string ReevaluationKeyPrefix = "intake-ocr-completed:";
 
     /// <summary>The key of the one evaluation a completed operation queues.</summary>
     internal static string ReevaluationKey(Guid operationId) => $"{ReevaluationKeyPrefix}{operationId:N}";
@@ -395,9 +396,9 @@ public interface IIntakeOcrOperationStore
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// Whether the receipt was evaluated because its OCR ended without text
-    /// (<see cref="SettleReceiptAwaitingOcr"/>) and has not been settled or
-    /// changed since. A Retry OCR and a Re-evaluate change nothing by themselves.
+    /// Whether an OCR operation that completed, or ended without text, had the
+    /// receipt evaluated, and nothing has settled or changed the receipt since. A
+    /// Retry OCR and a Re-evaluate change nothing by themselves.
     /// </summary>
     Task<bool> IsReleasedAsync(Guid receiptId, CancellationToken cancellationToken);
 
@@ -610,8 +611,8 @@ public interface IProcessIntakeOcr
 /// once, with the OCR text in the place of the scan. A
 /// timeout, a throttle or an outage schedules a safe retry. Anything malformed,
 /// inconsistent or unattributable fails closed to staff review, and only a
-/// receipt whose route waited for the text is evaluated again, without it
-/// (<see cref="SettleReceiptAwaitingOcr"/>). An operation whose side effect is uncertain becomes Unknown and is
+/// receipt whose route waited for the text, or that has another scan OCR read,
+/// is evaluated again, without it (<see cref="SettleReceiptAwaitingOcr"/>). An operation whose side effect is uncertain becomes Unknown and is
 /// reconciled by asking the provider about the recorded operation — never by
 /// sending the pages again.
 /// </summary>
@@ -1103,8 +1104,8 @@ public sealed class ProcessIntakeOcr(
     /// <summary>
     /// Queues the receipt's ordinary re-evaluation, whose decision reads the
     /// OCR text (<see cref="ProcessIntake"/>), when the receipt as it stands now
-    /// still waits for OCR, or waited until an earlier end of it and is unchanged
-    /// since, and staff never linked it to a Case: one they linked
+    /// still waits for OCR, or was left for sorting by an evaluation OCR queued
+    /// and is unchanged since, and staff never linked it to a Case: one they linked
     /// and unlinked is theirs to sort. Its Case, once it has one, is never
     /// touched. The store asks again when the evaluation runs
     /// (<see cref="IntakeOcrEvaluationSupersededException"/>). The
@@ -1154,10 +1155,11 @@ public sealed class ProcessIntakeOcr(
 }
 
 /// <summary>
-/// Settles a receipt held only because its route waited for OCR, once that OCR
-/// has ended: its ordinary evaluation is queued, and decides without the wait
-/// (<see cref="ProcessIntake"/>). Any other receipt stays as its evaluation
-/// left it, and so does one staff have linked, now or before.
+/// Settles a receipt whose OCR ended without text, when its route waited for
+/// that text or OCR has read another of its scans: its ordinary evaluation is
+/// queued, and decides from what OCR did read once none of the scans can still
+/// be read (<see cref="ProcessIntake"/>). Any other receipt stays as its
+/// evaluation left it, and so does one staff have linked, now or before.
 /// </summary>
 public sealed class SettleReceiptAwaitingOcr(
     IIntakeOcrOperationStore operations,
@@ -1187,10 +1189,11 @@ public sealed class SettleReceiptAwaitingOcr(
         if (receipt is not
             {
                 Decision: IntakeDecision.OcrRequired,
-                MailRouteDecision.Disposition: MailRouteDisposition.NoMatch,
                 CurrentCaseId: null,
                 ManualAssociationVersion: null
-            })
+            }
+            || receipt.MailRouteDecision?.Disposition != MailRouteDisposition.NoMatch
+                && !await AnotherScanWasReadAsync(ended, receipt, cancellationToken))
         {
             return;
         }
@@ -1215,5 +1218,25 @@ public sealed class SettleReceiptAwaitingOcr(
         {
             // Already queued by an earlier delivery, or settled by staff since.
         }
+    }
+
+    private async Task<bool> AnotherScanWasReadAsync(
+        IntakeOcrOperation ended,
+        IntakeReceipt receipt,
+        CancellationToken cancellationToken)
+    {
+        foreach (var label in receipt.ScannedPdfPages
+            .Select(candidate => candidate.SourceLabel)
+            .Distinct(StringComparer.Ordinal))
+        {
+            if (IntakeOcrOperations.ResolveQualifiedAsset(receipt, label) is { } scan
+                && scan.Id != ended.IntakeAssetId
+                && await operations.FindCompletedBySourceAsync(scan.ContentHash, cancellationToken) is not null)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

@@ -181,35 +181,36 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
 
     /// <summary>
     /// Whether the evaluation being applied is one an OCR operation
-    /// queued, for a receipt that has since been settled or changed. Asked
-    /// under the receipt's lock, so no staff change falls between the answer
-    /// and the replacement. Staff's own Re-evaluate, queued after it, is the
-    /// latest request and is never held back.
+    /// queued, for a receipt that has since been settled or changed. Each scan
+    /// of a receipt queues its own, so the receipt is asked about from the first
+    /// of them: a later scan does not undo what staff did after an earlier one
+    /// was read. Asked under the receipt's lock, so no staff change falls between
+    /// the answer and the replacement. Staff's own Re-evaluate, queued after
+    /// them, is the latest request and is never held back.
     /// </summary>
     private static async Task<bool> IsOcrEvaluationSupersededAsync(
         PegasusDbContext context,
         IntakeReceiptEntity receipt,
         CancellationToken cancellationToken)
     {
-        var queued = await context.IntakeMutationHistory
+        var requests = await context.IntakeMutationHistory
             .AsNoTracking()
             .Where(item => item.IntakeReceiptId == receipt.Id && item.EventType == "intake_reevaluation_queued")
             .OrderByDescending(item => item.AfterIntakeVersion)
             .Select(item => new { item.OperationKey, item.AfterIntakeVersion, item.OccurredAtUtc })
-            .FirstOrDefaultAsync(cancellationToken);
-        if (queued is null || !IntakeOcrOperations.IsReevaluationKey(queued.OperationKey))
-        {
-            return false;
-        }
-
-        return await IsChangedSinceAsync(
-            context, receipt, queued.AfterIntakeVersion, queued.OccurredAtUtc, cancellationToken);
+            .ToListAsync(cancellationToken);
+        var queued = requests
+            .TakeWhile(item => IntakeOcrOperations.IsReevaluationKey(item.OperationKey))
+            .LastOrDefault();
+        return queued is not null
+            && await IsChangedSinceAsync(
+                context, receipt, queued.AfterIntakeVersion, queued.OccurredAtUtc, cancellationToken);
     }
 
     /// <summary>
-    /// Whether the receipt's last evaluation queued by an OCR operation that
-    /// ended without text still stands: nothing has settled or changed the
-    /// receipt since that evaluation was queued.
+    /// Whether the receipt's last evaluation queued by an OCR operation still
+    /// stands: nothing has settled or changed the receipt since that evaluation
+    /// was queued.
     /// </summary>
     internal static async Task<bool> IsReleasedByOcrAsync(
         PegasusDbContext context,
@@ -228,7 +229,8 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
             .AsNoTracking()
             .Where(item => item.IntakeReceiptId == receiptId
                 && item.EventType == "intake_reevaluation_queued"
-                && item.OperationKey.StartsWith(IntakeOcrOperations.SettlementKeyPrefix))
+                && (item.OperationKey.StartsWith(IntakeOcrOperations.SettlementKeyPrefix)
+                    || item.OperationKey.StartsWith(IntakeOcrOperations.ReevaluationKeyPrefix)))
             .OrderByDescending(item => item.AfterIntakeVersion)
             .Select(item => new { item.AfterIntakeVersion, item.OccurredAtUtc })
             .FirstOrDefaultAsync(cancellationToken);

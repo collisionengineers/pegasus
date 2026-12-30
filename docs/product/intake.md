@@ -833,8 +833,9 @@ each with a reason and offered only where it applies:
   rather than a stale read, and the check repeats under the receipt's lock
   before a reference is allocated. This check reads explicit links only; a
   Case created independently of the file is not taken for its Case;
-- **Retry OCR** when the last OCR attempt definitely failed: the Worker runs
-  it once more with a fresh attempt budget;
+- **Retry OCR** when the last OCR attempt on a scanned document definitely
+  failed: the Worker runs it once more with a fresh attempt budget. Where
+  several documents failed, each press runs one of them;
 - **Re-evaluate** a processed file under the current policy, while it has not
   become a Case and its Unidentified item is not closed. A scan OCR has read
   is evaluated by its OCR text ([scanned pages and
