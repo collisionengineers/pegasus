@@ -21,7 +21,7 @@ namespace Pegasus.Infrastructure.Persistence;
 /// The fill is system work: whoever is editing keeps their session, and its
 /// history records the VIN the work held before, so a Save prepared before the
 /// fill keeps it (<see cref="EfVehicleLookupWorkStore.FilledSinceAsync"/>).
-/// A closed or archived Case, or one that no longer names the printed
+/// A closed Case, or one that no longer names the printed
 /// registration, is never filled. Anything that stops the fill is logged and
 /// the filed photographs stand without it.
 /// </summary>
@@ -45,7 +45,6 @@ internal sealed partial class EfVehicleCaptureFill(
             var workflow = await context.CaseWorkflows
                 .SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken);
             if (workflow is null
-                || workflow.ArchivedAtUtc is not null
                 || !Enum.TryParse<CaseLifecycleState>(workflow.State, ignoreCase: false, out var state)
                 || CaseLifecycleRules.IsTerminal(state))
             {

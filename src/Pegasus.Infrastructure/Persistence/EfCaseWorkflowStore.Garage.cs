@@ -55,7 +55,6 @@ public sealed partial class EfCaseWorkflowStore : IGarageAuthorisationStore, IGa
         refuseAsync: async (context, workflow, token) =>
             GarageAuthorisationPolicy.RequireCanUndo(
                 StateOf(workflow),
-                workflow.ArchivedAtUtc is not null,
                 await CaseGarage.ReadAsync(context, workflow.Case, workflow.GarageAuthorisedAtUtc, token)));
 
     public Task<bool> HoldForRepairInvoiceAsync(Guid sendOperationId, CancellationToken cancellationToken) =>
@@ -128,7 +127,6 @@ public sealed partial class EfCaseWorkflowStore : IGarageAuthorisationStore, IGa
                 send.State,
                 initialReport: true,
                 StateOf(workflow),
-                workflow.ArchivedAtUtc is not null,
                 await CaseGarage.ReadAsync(context, workflow.Case, workflow.GarageAuthorisedAtUtc, cancellationToken));
         if (!records && !holds)
         {
@@ -233,7 +231,7 @@ public sealed partial class EfCaseWorkflowStore : IGarageAuthorisationStore, IGa
 
     /// <summary>
     /// One Case, under its workflow lock, from the facts as they stand now: a
-    /// candidate that has since moved, been archived or been opened for
+    /// candidate that has since moved or been opened for
     /// editing is left alone.
     /// </summary>
     private async Task<bool> ReconcileOnceAsync(Guid caseId, CancellationToken cancellationToken)
@@ -309,8 +307,7 @@ public sealed partial class EfCaseWorkflowStore : IGarageAuthorisationStore, IGa
     {
         // Any other Case is not this owner's, and costs no read.
         var awaitsInvoice = workflow.State == nameof(CaseLifecycleState.Held) && workflow.HoldAwaitsRepairInvoice;
-        if (workflow.ArchivedAtUtc is not null
-            || !(awaitsInvoice || workflow.State == nameof(CaseLifecycleState.NotReady))
+        if (!(awaitsInvoice || workflow.State == nameof(CaseLifecycleState.NotReady))
             || !CaseGarage.Applies(workflow.Case))
         {
             return false;

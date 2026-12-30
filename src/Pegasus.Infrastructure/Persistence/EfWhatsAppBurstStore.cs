@@ -373,8 +373,8 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
     }
 
     /// <summary>
-    /// The hashes among those given that Pegasus holds: a picture of a Case that
-    /// is not archived (a version in any custody state but failed, one staff took
+    /// The hashes among those given that Pegasus holds: a picture of a Case
+    /// (a version in any custody state but failed, one staff took
     /// off the Case included), or, when no Case is declared, a picture of a Vehicle
     /// images record still awaiting instruction. A hash is compared as it is
     /// stored, never through a function of the column, so the index is used.
@@ -400,16 +400,14 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
         // Candidates by the hash index, then the Case picture lookup the filing
         // paths use decides which of them a Case actually holds (a confirmed
         // copy, or a pending one with its content kept; a picture staff removed
-        // still counts). A Case with no workflow row (a Triage Case) is held
-        // unless a workflow archived it.
+        // still counts). A Triage Case's picture is held as a
+        // Case's is.
         var failed = DocumentCustodyStatus.Failed;
         var candidates = await (
                 from version in context.Set<DocumentVersionEntity>().AsNoTracking()
                 where hashes.Contains(version.Sha256) && version.CustodyStatus != failed
                 join document in context.Set<CaseDocumentEntity>().AsNoTracking() on version.DocumentId equals document.Id
-                where (declaredCaseId == null || document.CaseId == declaredCaseId)
-                    && !context.Set<CaseWorkflowEntity>().Any(
-                        workflow => workflow.CaseId == document.CaseId && workflow.ArchivedAtUtc != null)
+                where declaredCaseId == null || document.CaseId == declaredCaseId
                 select new { document.CaseId, version.Sha256 })
             .Distinct()
             .ToListAsync(cancellationToken);
@@ -483,7 +481,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
 
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         // Serializable, so the holdings read under the locks cannot change before
-        // the commit: a Case archived or a record closed after the check would
+        // the commit: a record closed after the check would
         // otherwise leave a mark no point of the transaction justified.
         await using var transaction = await context.Database.BeginSerializableAsync(cancellationToken);
         try
@@ -514,7 +512,7 @@ internal sealed class EfWhatsAppBurstStore(IDbContextFactory<PegasusDbContext> c
             }
 
             // Under the locks: a link written since the listing changes where the
-            // set goes, and a Case archived or a picture removed since changes what
+            // set goes, and a picture removed since changes what
             // is held. Either way the set is judged again on the next pass.
             var ids = held.Pictures.Select(item => item.MessageId).ToList();
             var facts = await WhatsAppDestinationLinks.ReadAsync(context, ids, cancellationToken);

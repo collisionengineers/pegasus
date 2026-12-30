@@ -36,8 +36,7 @@ public sealed class EfCaseDueChaserStore(
                 && item.NextChaseAtUtc != null
                 && item.NextChaseAtUtcTicks != null
                 && item.NextChaseAtUtcTicks <= asOfUtcTicks
-                && item.Workflow.State == nameof(CaseLifecycleState.NotReady)
-                && item.Workflow.ArchivedAtUtc == null)
+                && item.Workflow.State == nameof(CaseLifecycleState.NotReady))
             .OrderBy(item => item.NextChaseAtUtcTicks)
             .ThenBy(item => item.CaseId)
             .Select(item => new DueCaseChaser(
@@ -99,8 +98,7 @@ public sealed class EfCaseDueChaserStore(
         if (dueWork.Version != transition.ExpectedDueWorkVersion
             || dueWork.State != nameof(CaseDueWorkState.Scheduled)
             || dueWork.NextChaseAtUtc != transition.ScheduledAtUtc
-            || dueWork.Workflow.State != nameof(CaseLifecycleState.NotReady)
-            || dueWork.Workflow.ArchivedAtUtc is not null)
+            || dueWork.Workflow.State != nameof(CaseLifecycleState.NotReady))
         {
             return new(DueChaserClaimOutcome.Superseded, null);
         }

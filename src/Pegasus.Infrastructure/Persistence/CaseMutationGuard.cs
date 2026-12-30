@@ -6,20 +6,19 @@ using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Lifecycle;
-using Pegasus.Core.Tasks;
 using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
 
 /// <summary>
 /// The one persistence-side answer to "is this Case writable": the edit lease token, the Case
-/// version, and whether the Case is open or archived. It reads the retained row, compares the
+/// version, and whether the Case is open. It reads the retained row, compares the
 /// presented token against the retained hash in fixed time, and clears the lease; the lease and
 /// version refusal decisions themselves belong to <see cref="CaseEditAuthority"/> in Core.
 /// <para>
 /// Loaded with <see cref="LoadAsync"/>, it answers for the Case-level paths every Case shares —
 /// custody completion, artifact retention, custody retry and upload association. A Case with a
-/// workflow answers through that workflow (its version, archive and edit lease); a Triage Case
+/// workflow answers through that workflow (its version and edit lease); a Triage Case
 /// has no workflow, so it answers through its Triage subtype (the Triage version and the Triage
 /// edit scope), the same authority every Triage mutation uses.
 /// </para>
@@ -110,24 +109,14 @@ internal sealed class CaseMutationGuard
     }
 
     /// <summary>
-    /// The archive and open-state guard of the loaded Case's workflow. With
+    /// The open-state guard of the loaded Case's workflow. With
     /// <paramref name="anyLifecycleState"/> a Case in a terminal state is
-    /// accepted too (the image merge that completes a staff link); an archived
-    /// Case is always refused. A Triage Case has no archive and keeps its own
-    /// lifecycle, so nothing refuses it here.
+    /// accepted too (the image merge that completes a staff link). A Triage
+    /// Case keeps its own lifecycle, so nothing refuses it here.
     /// </summary>
     public void RequireMutable(bool anyLifecycleState = false)
     {
-        if (Workflow is null)
-        {
-            return;
-        }
-
-        if (anyLifecycleState)
-        {
-            RequireNotArchived(Workflow);
-        }
-        else
+        if (Workflow is not null && !anyLifecycleState)
         {
             RequireMutable(Workflow);
         }
@@ -174,8 +163,7 @@ internal sealed class CaseMutationGuard
     /// The staff authority for a write: the Case edit lease at the expected
     /// version, or the Triage edit scope at the expected Triage version. With
     /// <paramref name="anyLifecycleState"/> a Case in a terminal state is
-    /// accepted too (staff linking of material to a Case in any state); an
-    /// archived Case is always refused.
+    /// accepted too (staff linking of material to a Case in any state).
     /// </summary>
     public async Task RequireStaffAuthorityAsync(
         PegasusDbContext context,
@@ -193,7 +181,6 @@ internal sealed class CaseMutationGuard
         {
             if (anyLifecycleState)
             {
-                RequireNotArchived(Workflow);
                 RequireLease(Workflow, actor, leaseToken ?? string.Empty, nowUtc);
                 RequireWriteVersion(Workflow, actor, expectedVersion);
             }
@@ -270,8 +257,8 @@ internal sealed class CaseMutationGuard
 
     /// <summary>
     /// The refusals every write shares, with no claim on the edit lease or the
-    /// Case version: the actor may do casework, and the Case is neither
-    /// archived nor complete. A write that is not a Case field edit and does
+    /// Case version: the actor may do casework, and the Case is not
+    /// complete. A write that is not a Case field edit and does
     /// not move the Case (a research result filed while the Engineer edits)
     /// asks only this.
     /// </summary>
@@ -283,20 +270,10 @@ internal sealed class CaseMutationGuard
         RequireMutable(workflow);
     }
 
-    /// <summary>The Case is not archived.</summary>
-    public static void RequireNotArchived(CaseWorkflowEntity workflow)
-    {
-        ArgumentNullException.ThrowIfNull(workflow);
-        if (workflow.ArchivedAtUtc is not null)
-        {
-            throw new CaseArchivedException(workflow.CaseId);
-        }
-    }
-
-    /// <summary>The Case is neither archived nor in a terminal lifecycle state.</summary>
+    /// <summary>The Case is not in a terminal lifecycle state.</summary>
     public static void RequireMutable(CaseWorkflowEntity workflow)
     {
-        RequireNotArchived(workflow);
+        ArgumentNullException.ThrowIfNull(workflow);
         if (!Enum.TryParse<CaseLifecycleState>(
                 workflow.State,
                 ignoreCase: false,
@@ -635,24 +612,6 @@ internal sealed class CaseMutationGuard
         var presented = SHA256.HashData(Encoding.UTF8.GetBytes(presentedToken));
         return retained.Length == presented.Length
             && CryptographicOperations.FixedTimeEquals(retained, presented);
-    }
-}
-
-internal static class CaseTerminalReadinessGuard
-{
-    public static async Task RequireNoOpenTasksAsync(
-        PegasusDbContext context,
-        Guid caseId,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(context);
-        if (await context.CaseTasks.AnyAsync(
-                item => item.CaseId == caseId
-                    && item.State == nameof(CaseTaskState.Open),
-                cancellationToken))
-        {
-            throw new InvalidOperationException(CaseTaskRules.OpenTasksBlockTerminal);
-        }
     }
 }
 

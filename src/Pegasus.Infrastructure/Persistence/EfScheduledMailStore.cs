@@ -279,7 +279,7 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
             reasons.Add(ScheduledMailReasons.Changed);
         else
         {
-            var closed = CaseLifecycleRules.IsTerminal(lifecycle) || workflow.ArchivedAtUtc is not null;
+            var closed = CaseLifecycleRules.IsTerminal(lifecycle);
             var held = lifecycle == CaseLifecycleState.Held || workflow.HeldAtUtc is not null;
             if (closed) reasons.Add(ScheduledMailReasons.Closed);
             if (held) reasons.Add(ScheduledMailReasons.Held);

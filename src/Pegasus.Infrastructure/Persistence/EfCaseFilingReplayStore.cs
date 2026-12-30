@@ -166,7 +166,7 @@ internal sealed class EfCaseFilingReplayStore(
                             || RecordLinkActors.Contains(association.ActorSubjectId)))
                     || association.ActorKind != SystemWorkerKind)
                 // CaseFilingTargetRule: not the Case's own origin receipt; a
-                // workflow Case that is not archived and in a state the
+                // workflow Case in a state the
                 // association files into, whether or not it is being edited;
                 // or a Triage Case a member of staff linked. A
                 // link that follows a record's merge files as a member of
@@ -174,7 +174,6 @@ internal sealed class EfCaseFilingReplayStore(
                 && !context.Cases.Any(caseRow => caseRow.Id == association.CaseId
                     && caseRow.OriginIntakeReceiptId == receipt.Id)
                 && ((workflow != null
-                        && workflow.ArchivedAtUtc == null
                         && (association.ActorKind != SystemWorkerKind
                             || RecordLinkActors.Contains(association.ActorSubjectId)
                             || (automaticStates.Contains(workflow.State)

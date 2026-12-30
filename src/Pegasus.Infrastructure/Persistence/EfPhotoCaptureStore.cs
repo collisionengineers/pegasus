@@ -115,26 +115,21 @@ public sealed class EfPhotoCaptureStore(
         return entity is null ? null : Map(entity);
     }
 
-    public async Task<(PhotoCapture Capture, bool TokenRevoked, bool CaseArchived, PhotoLinkTokenPurpose Purpose)?> FindByTokenDigestAsync(
+    public async Task<(PhotoCapture Capture, bool TokenRevoked, PhotoLinkTokenPurpose Purpose)?> FindByTokenDigestAsync(
         string tokenDigest,
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(tokenDigest);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        // The Case's archive is read in the same statement: a capture whose
-        // Case is archived answers like an unknown token.
         var row = await (
             from token in context.PhotoCaptureTokens.AsNoTracking()
             join capture in context.PhotoCaptures.AsNoTracking() on token.CaptureId equals capture.Id
-            join workflow in context.CaseWorkflows.AsNoTracking() on capture.CaseId equals (Guid?)workflow.CaseId into workflows
-            from workflow in workflows.DefaultIfEmpty()
             where token.TokenDigest == tokenDigest
             select new
             {
                 Capture = capture,
                 token.RevokedAtUtc,
-                token.Purpose,
-                CaseArchived = workflow != null && workflow.ArchivedAtUtc != null
+                token.Purpose
             })
             .SingleOrDefaultAsync(cancellationToken);
         if (row is null)
@@ -142,7 +137,7 @@ public sealed class EfPhotoCaptureStore(
             return null;
         }
 
-        return (Map(row.Capture), row.RevokedAtUtc is not null, row.CaseArchived, PhotoCaptureCodes.ParseTokenPurpose(row.Purpose));
+        return (Map(row.Capture), row.RevokedAtUtc is not null, PhotoCaptureCodes.ParseTokenPurpose(row.Purpose));
     }
 
     public async Task AddTokenAsync(
@@ -1187,8 +1182,6 @@ public sealed class EfPhotoCaptureStore(
             .Select(capture => new
             {
                 Capture = capture,
-                CaseArchived = capture.CaseId != null && context.CaseWorkflows.Any(workflow =>
-                    workflow.CaseId == capture.CaseId && workflow.ArchivedAtUtc != null),
                 CaseIsTriage = capture.CaseId != null && !context.CaseWorkflows.Any(workflow =>
                     workflow.CaseId == capture.CaseId)
             })
@@ -1201,7 +1194,6 @@ public sealed class EfPhotoCaptureStore(
                 Map(row.Capture),
                 items.TryGetValue(row.Capture.Id, out var list) ? list : [],
                 row.Capture.CaseId,
-                row.CaseArchived,
                 row.CaseIsTriage))
             .ToArray();
     }
@@ -1246,8 +1238,6 @@ public sealed class EfPhotoCaptureStore(
                     batch.CaptureId,
                     batch.Batch,
                     CaseId = record.MergedIntoCaseId!.Value,
-                    CaseArchived = context.CaseWorkflows.Any(workflow =>
-                        workflow.CaseId == record.MergedIntoCaseId && workflow.ArchivedAtUtc != null),
                     CaseIsTriage = !context.CaseWorkflows.Any(workflow => workflow.CaseId == record.MergedIntoCaseId),
                     // The decision that took the record to the Case: its
                     // origin receipt's association, a member of staff's or
@@ -1273,7 +1263,6 @@ public sealed class EfPhotoCaptureStore(
                 Map(captures[row.CaptureId]),
                 row.Batch,
                 row.CaseId,
-                row.CaseArchived,
                 row.CaseIsTriage,
                 row.Decision is { } decision
                     && string.Equals(decision.ActorKind, staff, StringComparison.Ordinal)
@@ -1288,7 +1277,6 @@ public sealed class EfPhotoCaptureStore(
         Guid captureId,
         int batch,
         Guid caseId,
-        bool bellOwed,
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken) =>
         StoreConcurrencyRetry.ExecuteAsync(
@@ -1315,10 +1303,7 @@ public sealed class EfPhotoCaptureStore(
 
                 settled.CaseId = caseId;
                 settled.ReachedAtUtc = nowUtc;
-                if (bellOwed)
-                {
-                    settled.BellOwedAtUtc = nowUtc;
-                }
+                settled.BellOwedAtUtc = nowUtc;
 
                 var capture = await context.PhotoCaptures.SingleAsync(item => item.Id == captureId, token);
                 if (capture.CaseId is null)
@@ -1408,8 +1393,7 @@ public sealed class EfPhotoCaptureStore(
                     batch.CaptureId,
                     batch.Batch,
                     batch.CaseId!.Value,
-                    capture.NormalizedRegistration,
-                    context.CaseWorkflows.Any(workflow => workflow.CaseId == batch.CaseId && workflow.ArchivedAtUtc != null)))
+                    capture.NormalizedRegistration))
             .Take(maximumItems)
             .ToListAsync(cancellationToken);
     }

@@ -10,8 +10,8 @@ namespace Pegasus.Infrastructure.Persistence;
 /// <summary>
 /// Opens the Case tasks that were waiting for a stage. Whatever moves a Case into a stage, the
 /// save that records the move opens the Scheduled tasks of that Case the stage reaches (or has
-/// passed), and a Case that closes cancels the ones still waiting so they cannot block its
-/// Archive. It runs from the context's save, so no writer of the Case's state needs to know.
+/// passed), and a Case that closes cancels the ones still waiting. It runs from the
+/// context's save, so no writer of the Case's state needs to know.
 /// Each change is the system's own work: the task's version moves on and an
 /// <c>ActionHistory</c> row records it; the Case's version is the move's own.
 /// </summary>

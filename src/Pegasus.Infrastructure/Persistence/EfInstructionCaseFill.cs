@@ -53,7 +53,6 @@ internal sealed class EfInstructionCaseFill(
             item => item.UndoneAtUtc == null && item.WorkId == workId, cancellationToken);
         if (!InstructionCaseFill.MayFill(
                 state,
-                workflow.ArchivedAtUtc is not null,
                 workflow.ReportSentEvidenceId is not null || hasActiveDeclaredSend))
         {
             return;

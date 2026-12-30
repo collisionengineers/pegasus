@@ -35,11 +35,6 @@ internal sealed class CaseWorkflowEntity : IApplicationManagedConcurrencyToken
     public CaseEntity? ReplacementCase { get; set; }
     public Guid? OriginalCaseId { get; set; }
     public CaseEntity? OriginalCase { get; set; }
-    public DateTimeOffset? ArchivedAtUtc { get; set; }
-    public string? ArchivedByKind { get; set; }
-    public string? ArchivedBySubjectId { get; set; }
-    public string? ArchivedByRolesJson { get; set; }
-    public string? ArchiveReason { get; set; }
     public long Version { get; set; }
     public long EditLeaseGeneration { get; set; }
     // Server-only, short-lived replay recovery material; never project, log, or copy to history.

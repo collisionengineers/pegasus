@@ -78,7 +78,7 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
     }
 
     /// <summary>
-    /// The confirmed registrations of the unarchived Cases among
+    /// The confirmed registrations of the Cases among
     /// <paramref name="linkedCases"/>: the one rule for what a chat's linked
     /// Cases can confirm of an unsure plate read, whether a set's plates are read
     /// before it is claimed or after.
@@ -97,13 +97,10 @@ internal sealed class EfImageIntakeSourceReads(IDbContextFactory<PegasusDbContex
             select new { work.CaseId, field.ValueKind, field.Value };
         var rows = await (
             from caseId in linkedCases
-            join formal in context.CaseWorkflows on caseId equals formal.CaseId into workflows
-            from workflow in workflows.DefaultIfEmpty()
             join other in context.Triage on caseId equals other.CaseId into triages
             from triage in triages.DefaultIfEmpty()
             join registration in registrations on caseId equals registration.CaseId into fields
             from field in fields.DefaultIfEmpty()
-            where workflow.ArchivedAtUtc == null
             select new { CaseId = caseId, triage.NormalizedVehicleRegistration, field.ValueKind, field.Value })
             .ToArrayAsync(cancellationToken);
         return rows.GroupBy(row => row.CaseId)

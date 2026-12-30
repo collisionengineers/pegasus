@@ -9,7 +9,7 @@ namespace Pegasus.Infrastructure.Persistence;
 /// <summary>
 /// What a photo link issued from a Case needs to know about it: its
 /// reference, registration and the facts the Send form prefills, read from
-/// the Case's current work, and whether it is archived, closed or a Triage.
+/// the Case's current work, and whether it is closed or a Triage.
 /// </summary>
 public sealed class EfPhotoCaptureCaseReader(
     IDbContextFactory<PegasusDbContext> contextFactory) : IPhotoCaptureCaseReader
@@ -40,7 +40,6 @@ public sealed class EfPhotoCaptureCaseReader(
                 PrincipalName = organization.Name,
                 PrincipalOrganizationId = organization.Id,
                 HasWorkflow = workflow != null,
-                ArchivedAtUtc = workflow == null ? null : workflow.ArchivedAtUtc,
                 State = workflow == null ? null : workflow.State
             })
             .SingleOrDefaultAsync(cancellationToken);
@@ -90,7 +89,6 @@ public sealed class EfPhotoCaptureCaseReader(
             row.PrincipalName,
             row.PrincipalId,
             row.PrincipalOrganizationId,
-            row.ArchivedAtUtc is not null,
             isTriage,
             // Closed as the Case ribbon reads it.
             row.State is not null

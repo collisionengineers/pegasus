@@ -588,7 +588,7 @@ public sealed partial class EfImageIntakeStore(
     /// Single owner for deciding, under the submission group's lock inside a
     /// serializable transaction, whether an automatic manual-upload group is
     /// already discarded, staff-touched, or superseded by an existing
-    /// non-archived Case. Discards the whole group only when its full
+    /// Case. Discards the whole group only when its full
     /// immutable roster is accounted for on one common Case; suppresses without
     /// discarding when an unmatched non-image sibling remains (unless
     /// <paramref name="requireFullGroupCoverage"/> is true).
@@ -775,14 +775,14 @@ public sealed partial class EfImageIntakeStore(
     }
 
     /// <summary>
-    /// Finds one common non-archived Case that currently holds every hash in
+    /// Finds one common Case that currently holds every hash in
     /// <paramref name="imageHashes"/> via currently-associated receipts
     /// (active <c>IntakeManualAssociations</c>, else <c>CaseIntakeLinks</c>
     /// when no manual association row exists, excluding
     /// <paramref name="excludedReceiptIds"/>) whose filed document has not been
     /// logically removed. Reads all four predicates in ONE SQL statement so
-    /// the settlement transaction evaluates one consistent snapshot; a Case
-    /// archive, document removal, or automatic mail filing that commits in the
+    /// the settlement transaction evaluates one consistent snapshot; a
+    /// document removal, or automatic mail filing that commits in the
     /// same instant is ordered after the decision. Prefers a Case that also
     /// holds every hash in <paramref name="allMemberHashes"/>.
     /// </summary>
@@ -826,20 +826,18 @@ public sealed partial class EfImageIntakeStore(
         var coveredPairs = await manualPairs
             .Concat(acceptedPairs)
             .Where(pair =>
-                !context.CaseWorkflows.Any(workflow =>
-                    workflow.CaseId == pair.CaseId && workflow.ArchivedAtUtc != null)
-                && (!context.Set<CaseDocumentEntity>().Any(document =>
-                        document.CaseId == pair.CaseId
-                        && context.Set<DocumentVersionEntity>().Any(version =>
-                            version.DocumentId == document.Id
-                            && version.Sha256 == pair.SourceHash))
-                    || context.Set<CaseDocumentEntity>().Any(document =>
-                        document.CaseId == pair.CaseId
-                        && context.Set<DocumentVersionEntity>().Any(version =>
-                            version.DocumentId == document.Id
-                            && version.Sha256 == pair.SourceHash
-                            && version.IsCurrent
-                            && !version.IsLogicallyRemoved))))
+                !context.Set<CaseDocumentEntity>().Any(document =>
+                    document.CaseId == pair.CaseId
+                    && context.Set<DocumentVersionEntity>().Any(version =>
+                        version.DocumentId == document.Id
+                        && version.Sha256 == pair.SourceHash))
+                || context.Set<CaseDocumentEntity>().Any(document =>
+                    document.CaseId == pair.CaseId
+                    && context.Set<DocumentVersionEntity>().Any(version =>
+                        version.DocumentId == document.Id
+                        && version.Sha256 == pair.SourceHash
+                        && version.IsCurrent
+                        && !version.IsLogicallyRemoved)))
             .Distinct()
             .ToArrayAsync(cancellationToken);
         if (coveredPairs.Length == 0)
@@ -1621,11 +1619,9 @@ public sealed partial class EfImageIntakeStore(
         if (caseId is { } targetCaseId)
         {
             // A Case answers through its workflow; a Triage Case, which has
-            // none, through its Triage. Only an archived Case is refused here.
+            // none, through its Triage. Neither is refused for its state.
             var caseAuthority = await CaseMutationGuard.LoadAsync(context, targetCaseId, cancellationToken)
                 ?? throw new KeyNotFoundException($"Case '{targetCaseId}' does not exist.");
-            caseAuthority.RequireMutable(anyLifecycleState: true);
-
             if (caseAuthority.SystemWorkYields(timeProvider?.GetUtcNow() ?? TimeProvider.System.GetUtcNow()))
             {
                 throw new IntakeAssociationConflictException("The Case is being edited; image merge yields.");
@@ -2037,7 +2033,7 @@ public sealed partial class EfImageIntakeStore(
         if (rows.Count == 0)
         {
             // The sweep runs every minute and usually nothing is waiting:
-            // that is one read, with no Case, lease, archive or association read.
+            // that is one read, with no Case, lease or association read.
             return [];
         }
 
@@ -2048,17 +2044,6 @@ public sealed partial class EfImageIntakeStore(
         var eligible = await EfImageIntakeCaseCandidates
             .EligibleQuery(context, rows.Select(row => row.NormalizedVehicleRegistration))
             .ToArrayAsync(cancellationToken);
-        // Only a staff link can name an archived Case (an automatic target is
-        // never archived), so only the Cases the waiting records are linked to
-        // can matter.
-        var linkedCaseIds = rows.Where(row => row.AssociatedCaseId is not null)
-            .Select(row => row.AssociatedCaseId!.Value).Distinct().ToArray();
-        var archivedCases = linkedCaseIds.Length == 0
-            ? []
-            : await context.CaseWorkflows.AsNoTracking()
-                .Where(workflow => workflow.ArchivedAtUtc != null && linkedCaseIds.Contains(workflow.CaseId))
-                .Select(workflow => workflow.CaseId).ToArrayAsync(cancellationToken);
-
         // The established near-miss rule is not SQL-translatable. Evaluate
         // current eligibility before the bound, never permanently mark a
         // no-match row: a later Case or correction can make it actionable.
@@ -2099,9 +2084,8 @@ public sealed partial class EfImageIntakeStore(
                 if (staffDecision)
                 {
                     // A staff link reaches every Case in any lifecycle state and
-                    // every Triage Case (operator, 24 September 2026); only an
-                    // archived Case is refused its merge.
-                    targetCaseId = archivedCases.Contains(linkedCaseId) ? null : linkedCaseId;
+                    // every Triage Case (operator, 24 September 2026).
+                    targetCaseId = linkedCaseId;
                 }
                 else if (targetCaseId != linkedCaseId)
                 {
@@ -3355,7 +3339,6 @@ public sealed class EfImageIntakeCaseCandidates(
                 && declaration.WorkId == (context.ActiveCaseWorks
                     .Where(work => work.CaseId == workflow.CaseId && work.Kind == CaseWorkKinds.Audit)
                     .Select(work => (Guid?)work.Id).SingleOrDefault() ?? workflow.CaseId))
-            && workflow.ArchivedAtUtc == null
         select new EligibleCase
         {
             CaseId = caseEntity.Id,

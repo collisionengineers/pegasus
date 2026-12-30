@@ -79,7 +79,6 @@ public sealed partial class EfCaseWorkflowStore : IRelaxedRequirementStore
         var estimates = CaseGarage.Confirmed(context, DocumentSemanticRole.ExternalEstimate);
         return await context.CaseWorkflows.AsNoTracking()
             .Where(workflow => workflow.State == notReady
-                && workflow.ArchivedAtUtc == null
                 && workflow.AssignedEngineerId == null
                 && (after == null || workflow.CaseId.CompareTo(afterId) > 0)
                 && (workflow.EditLeaseExpiresAtUtc == null || workflow.EditLeaseExpiresAtUtc <= nowUtc)
@@ -135,7 +134,6 @@ public sealed partial class EfCaseWorkflowStore : IRelaxedRequirementStore
         var now = timeProvider.GetUtcNow();
         if (workflow is null
             || workflow.State != nameof(CaseLifecycleState.NotReady)
-            || workflow.ArchivedAtUtc is not null
             || workflow.AssignedEngineerId is not null
             || workflow.EditLeaseExpiresAtUtc > now
             || (CaseGarage.Applies(workflow.Case)

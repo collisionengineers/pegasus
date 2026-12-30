@@ -368,9 +368,9 @@ internal sealed class EfIntakeMutationStore(
         }
 
         // Any Case or Triage Case in any state may be declared; only one that
-        // is gone, or archived, cannot take it.
+        // is gone cannot take it.
         var authority = await CaseMutationGuard.LoadAsync(context, request.CaseId, cancellationToken);
-        if (authority is null || authority.Workflow?.ArchivedAtUtc is not null)
+        if (authority is null)
         {
             return DeclaredDestinationLinkOutcome.CaseUnavailable;
         }
@@ -522,9 +522,7 @@ internal sealed class EfIntakeMutationStore(
         var authority = await CaseMutationGuard.LoadAsync(context, request.CaseId, cancellationToken)
             ?? throw new KeyNotFoundException("The matched case does not exist.");
         var caseWorkflow = authority.Workflow;
-        // The accepted eliminator predicates make every lifecycle state
-        // eligible, but that operator decision does not cover an archived
-        // case — that still yields. A Triage Case has no archive.
+        // The accepted eliminator predicates make every lifecycle state eligible.
         //
         // A live staff edit lease deliberately does not stop this write. What
         // follows normally touches only the receipt: the association and
@@ -534,7 +532,6 @@ internal sealed class EfIntakeMutationStore(
         // append-only receipt records sit outside editable Case state, so
         // waiting on an editor's lease would silently cost ordinary automatic
         // associations for the length of an editing session.
-        authority.RequireMutable(anyLifecycleState: true);
 
         var @case = authority.Case;
         var beforeVersion = receipt.Version;
@@ -1046,7 +1043,7 @@ internal sealed class EfIntakeMutationStore(
             {
                 throw new IntakeVersionConflictException();
             }
-            RequireLinkable(receipt, null, authority, request.Actor);
+            RequireLinkable(receipt, null, request.Actor);
             var link = new LinkIntakeRequest(receipt.Id, request.CaseId, receipt.Version, authority.Version,
                 request.EditLeaseToken, request.Actor, member.OperationKey, reason);
             var beforeJson = Snapshot(receipt);
@@ -1597,7 +1594,7 @@ internal sealed class EfIntakeMutationStore(
                 cancellationToken);
             if (eventType == "intake_case_linked")
             {
-                RequireLinkable(receipt, acceptedCaseId, caseAuthority, actor);
+                RequireLinkable(receipt, acceptedCaseId, actor);
             }
             @case = caseAuthority.Case;
         }
@@ -1628,13 +1625,11 @@ internal sealed class EfIntakeMutationStore(
     }
 
     private static void RequireLinkable(
-        IntakeReceiptEntity receipt, Guid? acceptedCaseId, CaseMutationGuard authority, ActionActor actor)
+        IntakeReceiptEntity receipt, Guid? acceptedCaseId, ActionActor actor)
     {
         var source = EfIntakeReceiptStore.Map(receipt, false, acceptedCaseId);
         IntakeChannelPolicy.RequireSortableBy(actor, source.SourceIdentity);
-        if (!IntakeAssociationDestinationPolicy.CanLink(source, actor)
-            || (authority.Workflow is { } workflow
-                && !IntakeAssociationDestinationPolicy.IsViable(workflow.ArchivedAtUtc is not null)))
+        if (!IntakeAssociationDestinationPolicy.CanLink(source, actor))
         {
             throw new IntakeAssociationConflictException(
                 "The selected case is not currently available for this retained source.");
@@ -2216,9 +2211,9 @@ internal sealed class EfIntakeMutationStore(
             cancellationToken);
 
         // Every signal's candidate set is cut to the Cases that can take an
-        // association, once, because the Core policy cannot see the difference:
-        // an archived Case must never reach it (D16). A Triage Case can take
-        // one: a reply links to the Triage as a reply links to a Case.
+        // association, once, because the Core policy cannot see the difference.
+        // A Triage Case can take one: a reply links to the Triage as a reply
+        // links to a Case.
         // The cut is the store's loader,
         // CaseMutationGuard: a Case with its workflow, or a Triage Case
         // with its Triage. The registration read already filters its own rows.
@@ -2232,8 +2227,7 @@ internal sealed class EfIntakeMutationStore(
             var eligible = await context.Cases
                 .AsNoTracking()
                 .Where(item => candidates.Contains(item.Id)
-                    && (context.CaseWorkflows.Any(workflow => workflow.CaseId == item.Id
-                            && workflow.ArchivedAtUtc == null)
+                    && (context.CaseWorkflows.Any(workflow => workflow.CaseId == item.Id)
                         || context.Triage.Any(triage => triage.CaseId == item.Id)))
                 .Select(item => item.Id)
                 .ToArrayAsync(cancellationToken);
@@ -2277,7 +2271,7 @@ internal sealed class EfIntakeMutationStore(
             .AsNoTracking()
             .Where(item => item.FieldName == CaseDataFieldNames.VehicleRegistration
                 && context.CaseWorkflows.Any(workflow =>
-                    workflow.CaseId == item.WorkId && workflow.ArchivedAtUtc == null))
+                    workflow.CaseId == item.WorkId))
             .Select(item => new { CaseId = item.WorkId, item.ValueKind, item.Value })
             .ToListAsync(cancellationToken);
         // A registration staff emptied links nothing: neither the instruction's
@@ -2399,9 +2393,7 @@ internal sealed class EfIntakeMutationStore(
 
     /// <summary>
     /// The Cases whose indexed durable claim token the message's subject or
-    /// body names, across every Principal (D14), an archived Case left out so
-    /// it can neither take the association nor stop a token being read as a
-    /// registration. The index holds the durable
+    /// body names, across every Principal (D14). The index holds the durable
     /// tail a full reference normalises to, so both the token and its tail are
     /// offered.
     /// </summary>
@@ -2420,8 +2412,7 @@ internal sealed class EfIntakeMutationStore(
             .AsNoTracking()
             .Where(item => item.DurableClaimToken != null
                 && tokens.Contains(item.DurableClaimToken)
-                && (context.CaseWorkflows.Any(workflow => workflow.CaseId == item.CaseId
-                        && workflow.ArchivedAtUtc == null)
+                && (context.CaseWorkflows.Any(workflow => workflow.CaseId == item.CaseId)
                     || context.Triage.Any(triage => triage.CaseId == item.CaseId)))
             .Select(item => new { item.CaseId, item.DurableClaimToken })
             .ToListAsync(cancellationToken);

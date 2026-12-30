@@ -786,7 +786,6 @@ internal sealed class EfStaffMailSendStore(
         var workflow = due?.Workflow;
         if (workflow is null
             || due is null
-            || workflow.ArchivedAtUtc is not null
             || workflow.State != nameof(CaseLifecycleState.NotReady)
             || due.State != nameof(CaseDueWorkState.Scheduled))
         {

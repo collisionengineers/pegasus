@@ -608,8 +608,6 @@ public static class DependencyInjection
         services.AddScoped<Pegasus.Core.Operations.RenderEmailTemplate>();
         services.AddScoped<RenderCaseRejectionEmail>();
         services.AddScoped<ILeaseCaseForEdit>(provider => provider.GetRequiredService<EfCaseWorkflowStore>());
-        services.AddScoped<ICaseArchiveStore>(
-            provider => provider.GetRequiredService<EfCaseWorkflowStore>());
         services.AddSingleton<ICaseEditSignal, InProcessCaseEditSignal>();
         services.AddScoped<CaseEditLeases>();
         services.AddScoped<CaseEditRequestWatch>();
@@ -809,7 +807,6 @@ public static class DependencyInjection
         services.AddScoped<IReopenCaseQuery, ReopenCaseQuery>();
         services.AddScoped<IAssignCaseQuery, AssignCaseQuery>();
         services.AddScoped<IChangeCaseQueryCategory, ChangeCaseQueryCategory>();
-        services.AddScoped<IArchiveCase, ArchiveCase>();
         services.AddScoped<IRecordManualCaseChase, RecordManualCaseChase>();
 
         // The document, export and custody surface is composed for every profile that

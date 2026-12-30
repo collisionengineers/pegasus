@@ -435,7 +435,7 @@ internal sealed class EfVehicleWorkflowStore(
         CancellationToken cancellationToken)
     {
         var activeWorkflows = context.CaseWorkflows.AsNoTracking()
-            .Where(workflow => workflow.ArchivedAtUtc == null && !terminalStates.Contains(workflow.State));
+            .Where(workflow => !terminalStates.Contains(workflow.State));
         var currentWorkIds = CaseWorkScope.CurrentWorkIds(context);
         var registrationFields = context.CaseDataFields.AsNoTracking()
             .Where(field => field.FieldName == CaseDataFieldNames.VehicleRegistration

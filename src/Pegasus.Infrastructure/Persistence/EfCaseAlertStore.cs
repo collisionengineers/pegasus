@@ -149,7 +149,7 @@ internal sealed class EfCaseAlertStore(IDbContextFactory<PegasusDbContext> conte
 
     /// <summary>
     /// The active alerts and pinned notes the Case page draws, in one command,
-    /// on the frame's own context. A closed or archived Case shows no alert. The
+    /// on the frame's own context. A closed Case shows no alert. The
     /// pinned notes' words are a second command, sent only when one is pinned.
     /// </summary>
     internal static async Task<(IReadOnlyList<CaseAlert> Alerts, IReadOnlyList<CasePinnedNote> PinnedNotes)>
@@ -190,8 +190,7 @@ internal sealed class EfCaseAlertStore(IDbContextFactory<PegasusDbContext> conte
             })
             .SingleAsync(cancellationToken);
 
-        var open = workflow.ArchivedAtUtc is null
-            && !CaseLifecycleRules.IsTerminal(Enum.Parse<CaseLifecycleState>(workflow.State));
+        var open = !CaseLifecycleRules.IsTerminal(Enum.Parse<CaseLifecycleState>(workflow.State));
         IReadOnlyList<CaseAlert> alerts = open
             ? [.. read.Alerts.Select(alert => new CaseAlert(
                 alert.Id,
@@ -302,8 +301,8 @@ internal sealed record CaseRecordAct(
 internal static class CaseRecordEvents
 {
     /// <summary>
-    /// Runs one act under the Case's lock, on a Case neither closed nor
-    /// archived. <paramref name="act"/> answers the history entry's words, or
+    /// Runs one act under the Case's lock, on a Case that is not
+    /// closed. <paramref name="act"/> answers the history entry's words, or
     /// null when there was nothing to do and nothing is recorded. Answers the
     /// entry a repeat of the act found, the one it wrote, or null when nothing
     /// was recorded; <paramref name="resultJson"/> is kept on a written entry

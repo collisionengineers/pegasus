@@ -81,7 +81,6 @@ public sealed partial class EfCreateAuditStore(
         if (AuditPolicy.Refusal(
                 caseType,
                 Enum.Parse<CaseLifecycleState>(workflow.State),
-                workflow.ArchivedAtUtc is not null,
                 works.Any(item => item.Kind == CaseWorkKinds.Audit),
                 workflow.AssignedEngineerId is not null,
                 limit,

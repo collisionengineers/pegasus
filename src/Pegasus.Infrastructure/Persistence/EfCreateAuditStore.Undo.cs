@@ -70,7 +70,6 @@ public sealed partial class EfCreateAuditStore
         if (audit is null || audit.Id != request.AuditWorkId || workflow.Case.AuditReference is not { } reference
             || !AuditPolicy.CanUndo(
                 Enum.Parse<CaseLifecycleState>(workflow.State),
-                workflow.ArchivedAtUtc is not null,
                 hasAudit: true,
                 sentOrSending: workflow.ReportSentEvidenceId is not null || audit.ReportSentEvidenceId is not null
                     || await EfCaseReportSendHistoryQueries.SentOrSendingAsync(context, audit.Id, cancellationToken)))

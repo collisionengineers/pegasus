@@ -177,7 +177,7 @@ internal sealed class EfUploadImageReview(
                join destination in db.Cases on match.CaseId equals destination.Id
                from workflow in db.CaseWorkflows.Where(row => row.CaseId == destination.Id).DefaultIfEmpty()
                from triage in db.Triage.Where(row => row.CaseId == destination.Id).DefaultIfEmpty()
-               where (workflow != null && workflow.ArchivedAtUtc == null || triage != null)
+               where (workflow != null || triage != null)
                    && (match.OperationKey.StartsWith("discard:")
                        && db.IntakeSubmissionGroups.Any(upload => upload.Id == match.GroupId
                            && upload.DiscardedAtUtc != null

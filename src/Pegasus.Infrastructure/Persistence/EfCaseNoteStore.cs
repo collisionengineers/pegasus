@@ -69,7 +69,7 @@ internal sealed class EfCaseNoteStore(IDbContextFactory<PegasusDbContext> contex
         context.CaseWorkflowEvents.Add(entry);
         if (request.Pin)
         {
-            // A closed or archived Case takes the note but no pin.
+            // A closed Case takes the note but no pin.
             CaseMutationGuard.RequireMutable(workflow);
             context.CaseNotePins.Add(Pin(entry, request.Actor, occurredAtUtc));
             context.CaseWorkflowEvents.Add(CaseRecordEvents.Entry(
