@@ -19,9 +19,8 @@ public sealed record MailAssociationRegistrationCandidate(Guid CaseId, DateOnly?
 /// policy.
 /// </summary>
 /// <remarks>
-/// Every candidate set holds only Cases that can take an association: the store
-/// drops an archived Case before the intersection (D16). A Triage Case is one
-/// of them: a reply links to the Triage as a reply links to a Case. The thread
+/// Every candidate set holds only Cases that can take an association. A Triage
+/// Case is one of them: a reply links to the Triage as a reply links to a Case. The thread
 /// and reply-header sets name the Triage a message opened as well as the Case a
 /// message stands linked to; the claim reference and registration sets never
 /// name a Triage, which has no match index entry or Case data.

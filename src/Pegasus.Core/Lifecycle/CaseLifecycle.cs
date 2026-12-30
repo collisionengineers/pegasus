@@ -484,7 +484,7 @@ public static class CaseLifecycleRules
         IsTerminal(state) && state != CaseLifecycleState.CreatedInError;
 
     // The state refusals of the Case commands. The transition store asks them of
-    // the workflow it has read under its lock, before the archive, lease and
+    // the workflow it has read under its lock, before the lease and
     // version checks, and not for a replay of an operation it already committed.
 
     public static void RequireCanBeHeld(CaseLifecycleState state)
@@ -518,31 +518,6 @@ public static class CaseLifecycleRules
         if (state != CaseLifecycleState.ReportSent)
         {
             throw new InvalidOperationException("A case can return to Engineer only from Report sent.");
-        }
-    }
-
-    public static void RequireCanBeArchived(CaseLifecycleState state)
-    {
-        if (!IsTerminal(state))
-        {
-            throw new InvalidOperationException("Only a terminal case can be archived.");
-        }
-    }
-
-    /// <summary>What the store read of the Case's custody and external work, asked in Core's order: custody first.</summary>
-    public static void RequireArchiveReadiness(CaseArchiveReadiness readiness)
-    {
-        ArgumentNullException.ThrowIfNull(readiness);
-        if (!readiness.IsCustodyConfirmed)
-        {
-            throw new InvalidOperationException(
-                "A case can be archived only after its required custody is confirmed.");
-        }
-
-        if (readiness.HasBlockingExternalWork)
-        {
-            throw new InvalidOperationException(
-                "A case cannot be archived while required durable work is incomplete or unrecognized work exists.");
         }
     }
 

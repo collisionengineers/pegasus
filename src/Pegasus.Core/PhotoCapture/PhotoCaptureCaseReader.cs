@@ -19,7 +19,6 @@ public sealed record PhotoCaptureCaseFacts(
     string? PrincipalName,
     Guid? PrincipalId,
     Guid? PrincipalOrganizationId,
-    bool IsArchived,
     bool IsTriage,
     bool IsClosed);
 

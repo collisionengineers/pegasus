@@ -69,8 +69,7 @@ public sealed record IssuedPhotoLink(PhotoCapture Capture, CaptureLinkSecret Tok
 /// <summary>
 /// HQ issues a link for a Case it already has (handover §6 "Send a photo
 /// link"): one capture per issue, with its first token. Casework is the
-/// right to do it; an archived Case takes no more evidence, and a closed one
-/// sends no photo link. The issue is
+/// right to do it; a closed Case sends no photo link. The issue is
 /// recorded under the form's operation key, so the same form posted again
 /// answers the link it made, <see cref="IssuedPhotoLink.Replayed"/>, and
 /// makes no other, as the link's other acts replay by their key.
@@ -80,7 +79,7 @@ public sealed class IssuePhotoLink(
     IPhotoCaptureCaseReader cases,
     TimeProvider timeProvider)
 {
-    /// <summary>The one sentence for a Case that cannot take a photo link: Send, Extend and Resend say it.</summary>
+    /// <summary>The one sentence for a Case that cannot take a photo link.</summary>
     public const string CaseCannotTakeALink = "The Case cannot take a photo link.";
 
     public async Task<IssuedPhotoLink> ExecuteAsync(IssuePhotoLinkRequest request, CancellationToken cancellationToken)
@@ -99,7 +98,7 @@ public sealed class IssuePhotoLink(
         }
 
         var facts = await cases.GetAsync(request.CaseId, cancellationToken);
-        if (facts is null || facts.IsArchived || facts.IsClosed)
+        if (facts is null || facts.IsClosed)
         {
             throw new PhotoCaptureRefusalException(PhotoCaptureRefusals.CaseUnavailable, CaseCannotTakeALink);
         }
@@ -801,8 +800,8 @@ public sealed class CompletePhotoCapture(
 /// The staff acts on a link: cancel, extend, remind, log a call; each is
 /// casework, and each records who did it under the form's operation key, so
 /// the link's history names them and a double click acts once. A link
-/// whose Case is archived is dead: it is neither extended nor sent
-/// again. Cancel, Extend and Log call are taken only where the link offers
+/// sent before its Case closed keeps working, so it is still extended and
+/// sent again. Cancel, Extend and Log call are taken only where the link offers
 /// them (<see cref="PhotoLinkOffers"/>; #2130), refused otherwise as
 /// <see cref="PhotoCaptureRefusals.NotOffered"/>; a repeat of an operation
 /// key that already recorded the act is answered as done, as the store
@@ -810,7 +809,6 @@ public sealed class CompletePhotoCapture(
 /// </summary>
 public sealed class PhotoLinkActions(
     IPhotoCaptureStore captures,
-    IPhotoCaptureCaseReader cases,
     IPhotoCaptureQueries queries,
     TimeProvider timeProvider)
 {
@@ -848,7 +846,6 @@ public sealed class PhotoLinkActions(
 
         var row = await RowAsync(captureId, cancellationToken);
         var capture = row.Capture;
-        await RequireCaseNotArchivedAsync(capture, cancellationToken);
         var now = timeProvider.GetUtcNow();
         await RequireOfferedAsync(row, now, PhotoLinkActs.Extended, offers => offers.Extend, operationKey, cancellationToken);
         var from = capture.ExpiresAtUtc > now ? capture.ExpiresAtUtc : now;
@@ -901,7 +898,6 @@ public sealed class PhotoLinkActions(
         StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
         var capture = await captures.GetAsync(captureId, cancellationToken)
             ?? throw new KeyNotFoundException("The photo link was not found.");
-        await RequireCaseNotArchivedAsync(capture, cancellationToken);
         var now = timeProvider.GetUtcNow();
         // A cancelled link cannot be extended, so it is told apart from an
         // expired one.
@@ -967,18 +963,6 @@ public sealed class PhotoLinkActions(
 
         // Never shown: the link's page and the photo link tool each say it in their own words.
         throw new PhotoCaptureRefusalException(PhotoCaptureRefusals.NotOffered, "The act is not offered on this link.");
-    }
-
-    /// <summary>
-    /// Archive only: a link sent before its Case closed keeps working, so it
-    /// is still extended and sent again.
-    /// </summary>
-    private async Task RequireCaseNotArchivedAsync(PhotoCapture capture, CancellationToken cancellationToken)
-    {
-        if (capture.CaseId is { } caseId && await cases.GetAsync(caseId, cancellationToken) is { IsArchived: true })
-        {
-            throw new PhotoCaptureRefusalException(PhotoCaptureRefusals.CaseUnavailable, IssuePhotoLink.CaseCannotTakeALink);
-        }
     }
 }
 

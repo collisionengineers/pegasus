@@ -103,11 +103,11 @@ public static class InstructionCaseFill
 
     /// <summary>
     /// The Cases the fill reaches: the ones automatic filing reaches
-    /// (<see cref="CaseAssociationEligibility.IsFormalCaseEligible"/>) and
-    /// not archived. It applies to a link made by staff as well.
+    /// (<see cref="CaseAssociationEligibility.IsFormalCaseEligible"/>).
+    /// It applies to a link made by staff as well.
     /// </summary>
-    public static bool MayFill(CaseLifecycleState state, bool archived, bool hasReportSentEvidence) =>
-        !archived && CaseAssociationEligibility.IsFormalCaseEligible(state, hasReportSentEvidence);
+    public static bool MayFill(CaseLifecycleState state, bool hasReportSentEvidence) =>
+        CaseAssociationEligibility.IsFormalCaseEligible(state, hasReportSentEvidence);
 
     /// <summary>
     /// A detail fills where the Case holds neither an extracted value nor a

@@ -331,7 +331,7 @@ public interface IUnidentifiedStore
     /// <summary>
     /// Registers the Unidentified item unless its origin is a manual upload
     /// submission group that is already discarded, staff-touched, or superseded
-    /// by an existing non-archived Case (discarding the group when fully
+    /// by an existing Case (discarding the group when fully
     /// covered and returning <c>Suppressed: true</c> without allocating a
     /// U-reference). A WhatsApp burst also suppresses a competing outcome
     /// if an earlier pass already identified the group.

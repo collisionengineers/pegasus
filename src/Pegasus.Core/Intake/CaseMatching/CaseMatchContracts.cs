@@ -55,7 +55,7 @@ public interface ICaseMatchCandidateQueries
 {
     /// <summary>
     /// Returns every case of the Principal matching ANY populated key. All lifecycle
-    /// states are eligible (operator decision 2026-08-03: staff do not archive; a
+    /// states are eligible (operator decision 2026-08-03: a
     /// post-report case is simply post-report stage).
     /// </summary>
     Task<IReadOnlyList<CaseMatchCandidate>> FindByAnyKeyAsync(
@@ -143,7 +143,7 @@ public enum AutomaticCaseAssociationOutcome
 /// LinkIntake path, which demands an edit lease and throws on an active association;
 /// the automatic write is idempotent and no-ops when any association row exists —
 /// active, or deliberately reversed by staff, which must never be silently
-/// re-linked. It also yields to an archived case or a live staff edit lease.
+/// re-linked. It also yields to a live staff edit lease.
 /// Reversal stays the staff ReverseIntakeLink path.
 /// </summary>
 public interface IAutomaticCaseAssociationStore

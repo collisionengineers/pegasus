@@ -27,13 +27,12 @@ public static class CaseTaskSchedule
 
     /// <summary>
     /// Whether an open task can stand in for the Case's Next action: not on a Case that is closed
-    /// or archived (it has none) and not on a Held one, whose Release Hold stays the step.
+    /// (it has none) and not on a Held one, whose Release Hold stays the step.
     /// </summary>
     public static bool CanReplaceNextAction(CaseWorkflowRecord workflow)
     {
         ArgumentNullException.ThrowIfNull(workflow);
-        return workflow.Archive is null
-            && !CaseLifecycleRules.IsTerminal(workflow.State)
+        return !CaseLifecycleRules.IsTerminal(workflow.State)
             && workflow.State != CaseLifecycleState.Held;
     }
 

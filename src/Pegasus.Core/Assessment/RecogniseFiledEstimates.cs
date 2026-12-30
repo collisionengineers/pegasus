@@ -65,7 +65,7 @@ public interface IEstimateRecognitionCandidates
     /// its header gives each of its untyped files there
     /// (<see cref="FiledEstimateTypePolicy"/>), and the Case's empty mileage
     /// and VIN, never replacing a value. It records nothing on
-    /// a closed or archived Case, and once only for a version. It throws an
+    /// a closed Case, and once only for a version. It throws an
     /// <see cref="IntakeDependencyUnavailableException"/> while a member of
     /// staff is editing the Case, so the version is read again later.
     /// </summary>

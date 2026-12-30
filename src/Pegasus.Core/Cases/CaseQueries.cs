@@ -182,13 +182,10 @@ public sealed record CaseSearchItem(
     public Pegasus.Core.Triage.TriageState? TriageState { get; init; }
 
     /// <summary>
-    /// The Case workflow's version, and whether the Case is archived: the facts
-    /// a destination search checks without a second read. Null (and false) for
-    /// a Triage Case, which has no workflow.
+    /// The Case workflow's version: the fact a destination search checks
+    /// without a second read. Null for a Triage Case, which has no workflow.
     /// </summary>
     public long? WorkflowVersion { get; init; }
-
-    public bool Archived { get; init; }
 
     /// <summary>The Triage record's version, null for a Case with no Triage record.</summary>
     public long? TriageVersion { get; init; }
@@ -468,7 +465,7 @@ public sealed record GetCaseSectionQuery(
 /// accepted data and report files that the permanently rendered page consumes,
 /// but deliberately excludes deferred section bodies. <see cref="OpenTasks"/>
 /// are the Case's open tasks, oldest first, once Report sent is recorded or
-/// while the Case is closed and not archived; none (null or empty) otherwise.
+/// while the Case is closed; none (null or empty) otherwise.
 /// </summary>
 public sealed record CasePageFrame(
     CaseSectionFrame Frame,
@@ -493,7 +490,7 @@ public sealed record CasePageFrame(
     /// </summary>
     public CaseOpenTask? TakeoverTask { get; init; }
 
-    /// <summary>The Case's active alerts, oldest first; none on a closed or archived Case.</summary>
+    /// <summary>The Case's active alerts, oldest first; none on a closed Case.</summary>
     public IReadOnlyList<CaseAlert> Alerts { get; init; } = [];
 
     /// <summary>The Case's pinned notes, the latest pinned first.</summary>
@@ -502,7 +499,7 @@ public sealed record CasePageFrame(
     /// <summary>
     /// Unassigned Vehicle images records (<see cref="ImageInitiatedCaseState.AwaitingInstruction"/>,
     /// not yet associated with any Case) whose registration matches this Case's
-    /// registration, read only on a non-archived Case that holds a registration.
+    /// registration, read only on a Case that holds a registration.
     /// </summary>
     public IReadOnlyList<ImageIntakeSummary> MatchingUnassignedImageIntakes { get; init; } = [];
 }
@@ -513,7 +510,7 @@ public sealed record CasePageFrame(
 /// linked to the Case whose current classification is a received cancellation;
 /// the store reads it only while <see cref="CaseCancellationNotice.Applies"/>.
 /// The store reads <see cref="OpenTasks"/> only once Report sent is recorded or
-/// while the Case is closed and not archived.
+/// while the Case is closed.
 /// </summary>
 public sealed record CasePageFrameData(
     CaseSectionFrame Frame,
@@ -529,7 +526,7 @@ public sealed record CasePageFrameData(
     /// <summary>The open task that takes over the Case's Next action, read only while one could.</summary>
     public CaseOpenTask? TakeoverTask { get; init; }
 
-    /// <summary>The Case's active alerts, oldest first; none on a closed or archived Case.</summary>
+    /// <summary>The Case's active alerts, oldest first; none on a closed Case.</summary>
     public IReadOnlyList<CaseAlert> Alerts { get; init; } = [];
 
     /// <summary>The Case's pinned notes, the latest pinned first.</summary>
@@ -551,16 +548,16 @@ public sealed record CaseLinkedTriage(
 /// <summary>
 /// The cancellation an open Case shows in its Next action (see
 /// docs/product/cases.md): the newest linked received message whose current classification
-/// is a cancellation, while the Case is neither closed nor archived. The
+/// is a cancellation, while the Case is not closed. The
 /// classification is read live, so a correction shows or clears it at once.
 /// </summary>
 public static class CaseCancellationNotice
 {
-    /// <summary>Whether the Case can show a cancellation: it is neither closed nor archived.</summary>
+    /// <summary>Whether the Case can show a cancellation: it is not closed.</summary>
     public static bool Applies(CaseWorkflowRecord workflow)
     {
         ArgumentNullException.ThrowIfNull(workflow);
-        return workflow.Archive is null && !CaseLifecycleRules.IsTerminal(workflow.State);
+        return !CaseLifecycleRules.IsTerminal(workflow.State);
     }
 }
 
@@ -640,8 +637,8 @@ public sealed record CaseTasksSection(
     IReadOnlyList<CaseEngineerChoice> AssigneeChoices);
 
 /// <summary>
-/// Whether the Tasks body offers its actions: a Held or closed Case, an archived
-/// one and a Case a colleague is editing show the list without them. The Tasks
+/// Whether the Tasks body offers its actions: a Held or closed Case
+/// and a Case a colleague is editing show the list without them. The Tasks
 /// body and the page that draws it both ask here.
 /// </summary>
 public static class CaseTaskActions
@@ -651,7 +648,6 @@ public static class CaseTaskActions
         ArgumentNullException.ThrowIfNull(workflow);
         return !CaseLifecycleRules.IsTerminal(workflow.State)
             && workflow.State != CaseLifecycleState.Held
-            && workflow.Archive is null
             && !colleagueIsEditing;
     }
 }
@@ -1136,7 +1132,7 @@ public sealed class GetCasePageFrame(
         CaseSectionFrame frame,
         CancellationToken cancellationToken)
     {
-        if (imageIntakeQueries is null || frame.Workflow.Archive is not null)
+        if (imageIntakeQueries is null)
         {
             return [];
         }

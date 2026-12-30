@@ -95,7 +95,7 @@ public static class PhotoCaptureIntakeRules
     /// <summary>
     /// Who decided where a capture's photos file: a link sent from a Case is
     /// the decision of the member of staff who sent it, so its photos file on
-    /// any Case that is not archived; a capture Pegasus routed to its one
+    /// any Case; a capture Pegasus routed to its one
     /// Case is the routing's system work. A capture that could not be read is
     /// taken as routed.
     /// </summary>

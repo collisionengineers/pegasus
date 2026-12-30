@@ -109,11 +109,10 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
 
     /// <summary>
     /// Whether a Case's workflow can take files from the bulk filing action:
-    /// standard, unarchived, non-terminal, and not Held (v63 letter K).
+    /// standard, non-terminal, and not Held (v63 letter K).
     /// </summary>
     public static bool CanFileToCase(CaseWorkflowRecord? workflow) =>
         workflow is not null
-        && workflow.Archive is null
         && !CaseLifecycleRules.IsTerminal(workflow.State)
         && workflow.State != CaseLifecycleState.Held;
 
@@ -214,7 +213,7 @@ public sealed class LinkWhatsAppMessagesAndFileReadyMedia(
                     var current = await workflows.GetAsync(request.CaseId, cancellationToken);
                     if (current is null || !CanFileToCase(current))
                     {
-                        // Nothing more can be filed once the Case is gone, archived, closed or Held; what was filed stands.
+                        // Nothing more can be filed once the Case is gone, closed or Held; what was filed stands.
                         stop = WhatsAppFilingStop.EditSessionEnded;
                         files.Add(new(messageId, WhatsAppReadyFileState.NotTried, target, null, null, message.FileName));
                         continue;

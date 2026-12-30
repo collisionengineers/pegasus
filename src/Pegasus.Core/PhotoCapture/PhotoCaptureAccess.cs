@@ -3,8 +3,8 @@ namespace Pegasus.Core.PhotoCapture;
 /// <summary>
 /// What the capture surface answers a presented credential with: the live
 /// capture or standing link, or one <see cref="Unavailable"/> that stands for
-/// unknown, expired, revoked and paused alike, for a capture whose Case is
-/// archived, and for a standing link whose contact is deactivated.
+/// unknown, expired, revoked and paused alike, and for a standing link whose
+/// contact is deactivated.
 /// They are never told apart
 /// on the wire: the sender's next step is the same, to
 /// ask for a new link, and one answer gives a guesser nothing.
@@ -63,8 +63,8 @@ public sealed class PhotoCaptureAccess(
             return CaptureAccess.Unavailable;
         }
 
-        var (capture, tokenRevoked, caseArchived, purpose) = found.Value;
-        return IsLive(capture, timeProvider.GetUtcNow(), caseArchived) && !tokenRevoked
+        var (capture, tokenRevoked, purpose) = found.Value;
+        return IsLive(capture, timeProvider.GetUtcNow()) && !tokenRevoked
             ? new(capture, null, purpose)
             : CaptureAccess.Unavailable;
     }
@@ -92,12 +92,11 @@ public sealed class PhotoCaptureAccess(
 
     /// <summary>
     /// A capture takes additions until it expires or is cancelled; a sent one
-    /// stays open to more (add-only). Once its Case is archived the link is
-    /// dead and takes nothing more.
+    /// stays open to more (add-only).
     /// </summary>
-    public static bool IsLive(PhotoCapture capture, DateTimeOffset nowUtc, bool caseArchived = false)
+    public static bool IsLive(PhotoCapture capture, DateTimeOffset nowUtc)
     {
         ArgumentNullException.ThrowIfNull(capture);
-        return !caseArchived && !capture.IsRevoked && nowUtc < capture.ExpiresAtUtc;
+        return !capture.IsRevoked && nowUtc < capture.ExpiresAtUtc;
     }
 }

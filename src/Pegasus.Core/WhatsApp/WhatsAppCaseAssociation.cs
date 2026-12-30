@@ -32,7 +32,7 @@ public enum WhatsAppAssociationSignal
 
 /// <summary>
 /// Ordinary signals offer linkable Cases only. Completed merges retain
-/// their destinations for overlap checks even after a Case is archived.
+/// their destinations for overlap checks whatever the Case's state.
 /// A signal with nothing to offer is empty and takes no part.
 /// </summary>
 public sealed record WhatsAppAssociationEvidence(
@@ -320,7 +320,7 @@ public enum WhatsAppCaseLinkError
     /// <summary>No Case has this id.</summary>
     CaseNotFound,
 
-    /// <summary>The Case is archived, so nothing is linked to it.</summary>
+    /// <summary>The Case cannot take the link: it has no workflow and is not a Triage Case, or the link needs an open Case and it is not one.</summary>
     CaseNotLinkable,
     MessageNotFound,
 

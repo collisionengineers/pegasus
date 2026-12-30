@@ -75,11 +75,9 @@ public static class OriginalReportPolicy
         CaseType caseType,
         AuditWorkflowKind auditWorkflow,
         CaseLifecycleState state,
-        bool isArchived,
         Guid? standaloneAuditEvidenceId,
         bool hasCurrentAuditReport) =>
         IsMissing(caseType, auditWorkflow, standaloneAuditEvidenceId, hasCurrentAuditReport)
-        && !isArchived
         && !CaseLifecycleRules.IsTerminal(state);
 
     /// <summary>

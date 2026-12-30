@@ -186,7 +186,7 @@ public interface IWhatsAppBurstStore
 
     /// <summary>
     /// Of the lowercase hex SHA-256 hashes given, those Pegasus already holds:
-    /// on a Case that is not archived (any custody state but failed, removed
+    /// on a Case (any custody state but failed, removed
     /// pictures included), or on an open Vehicle images record. With
     /// <paramref name="declaredCaseId"/> only that Case's pictures count, so a
     /// staff link to a Case is never skipped because another Case holds the bytes.

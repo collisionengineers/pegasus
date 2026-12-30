@@ -70,7 +70,7 @@ public interface IIntakeAssociationDestinationQueries
     /// <summary>
     /// A Case or Triage Case as a destination before anything has been
     /// uploaded to it: what Add evidence on a Case page declares.
-    /// Null when the Case is unknown or archived.
+    /// Null when the Case is unknown.
     /// </summary>
     Task<IntakeAssociationDestination?> GetAsync(
         Guid caseId,
@@ -121,13 +121,6 @@ public static class IntakeAssociationDestinationPolicy
         && (receipt.Decision == IntakeDecision.OcrRequired
             || IntakeDecisionPolicy.CanBecomeCase(receipt.Decision)
             || receipt.Decision == IntakeDecision.ImageIntakeRegistered);
-
-    /// <summary>
-    /// Staff "Link to case" offers every Case and every Triage Case in any
-    /// state (operator, 24 September 2026). Only an archived Case is refused,
-    /// as every write to it is. Automatic association keeps its own rules.
-    /// </summary>
-    public static bool IsViable(bool archived) => !archived;
 
     /// <summary>
     /// Whether this file's suggestions come from its upload's photographs

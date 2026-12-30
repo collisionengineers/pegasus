@@ -68,8 +68,8 @@ public sealed record CaseAlertsSection(
     int EnabledStaff);
 
 /// <summary>
-/// When a Case takes alert and pin actions. None is taken on a closed or
-/// archived Case, whose alerts are not shown as a pop-up either. While a
+/// When a Case takes alert and pin actions. None is taken on a closed
+/// Case, whose alerts are not shown as a pop-up either. While a
 /// colleague is editing, an alert is acknowledged and neither raised nor
 /// cancelled.
 /// </summary>
@@ -78,7 +78,7 @@ public static class CaseAlertActions
     public static bool MayAcknowledge(CaseWorkflowRecord workflow)
     {
         ArgumentNullException.ThrowIfNull(workflow);
-        return workflow.Archive is null && !CaseLifecycleRules.IsTerminal(workflow.State);
+        return !CaseLifecycleRules.IsTerminal(workflow.State);
     }
 
     public static bool MayManage(CaseWorkflowRecord workflow, bool colleagueIsEditing) =>

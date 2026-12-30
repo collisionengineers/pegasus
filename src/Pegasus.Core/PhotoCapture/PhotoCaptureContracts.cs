@@ -364,16 +364,13 @@ public sealed record PhotoCaptureSettleCursor(DateTimeOffset CreatedAtUtc, Guid 
 
 /// <summary>
 /// One capture the settle works on, with its items in story order and its
-/// own Case, when it has one. <see cref="CaseArchived"/> is whether that
-/// Case is archived;
-/// <see cref="CaseIsTriage"/> whether it is a Triage Case, which keeps no
+/// own Case, when it has one. <see cref="CaseIsTriage"/> is whether that is a Triage Case, which keeps no
 /// Notes.
 /// </summary>
 public sealed record PhotoCaptureSettleCandidate(
     PhotoCapture Capture,
     IReadOnlyList<PhotoCaptureItem> Items,
     Guid? CaseId,
-    bool CaseArchived,
     bool CaseIsTriage);
 
 /// <summary>
@@ -445,8 +442,8 @@ public enum PhotoCaptureFilingState
 /// <summary>
 /// What a settle asks the close to record (<see cref="IPhotoCaptureStore.CloseBatchAsync"/>).
 /// <see cref="CaseId"/> is the Case a Case batch settles on, whose filing the
-/// close checks again under its lock; a Vehicle images batch, or one whose
-/// Case is archived, names none and is checked for evaluation only.
+/// close checks again under its lock; a Vehicle images batch
+/// names none and is checked for evaluation only.
 /// <see cref="Group"/> is the group a Vehicle images batch becomes.
 /// <see cref="BellOwed"/> records the Engineer's bell as owed for the batch in
 /// the close's own transaction; <see cref="CaseSideNote"/> is the note the
@@ -500,7 +497,6 @@ public sealed record PhotoCaptureBatchReach(
     PhotoCapture Capture,
     int Batch,
     Guid CaseId,
-    bool CaseArchived,
     bool CaseIsTriage,
     Guid? RecordLinkedByStaffId,
     string? RecordLinkReason);
@@ -510,8 +506,7 @@ public sealed record PhotoCaptureBellOwed(
     Guid CaptureId,
     int Batch,
     Guid CaseId,
-    string? Registration,
-    bool CaseArchived);
+    string? Registration);
 
 /// <summary>
 /// The Direct links tab's workflow scopes (v51 N), which <see cref="PhotoCaptureStatus.InScope"/> decides.
@@ -555,8 +550,7 @@ public sealed record StandingPhotoLinkListing(StandingPhotoLink Link, int Submis
 /// <summary>
 /// One list row. <see cref="OrganizationName"/> is the standing link's
 /// contact, or for a Case link the Case's Principal, read when the row
-/// is shown. <see cref="CaseArchived"/> is whether the capture's Case is
-/// archived: its link is then dead and reads Expired.
+/// is shown.
 /// <see cref="Photographs"/> is how many of its items are photographs, not
 /// paperwork or video: what the Photos column counts and what decides Opened
 /// or Photos coming in. <see cref="SentOnToCustomer"/> is whether a quick Case
@@ -571,7 +565,6 @@ public sealed record PhotoCaptureListRow(
     Guid? ImageIntakeId,
     IReadOnlyList<string> MissingItems,
     string? IssuedByName,
-    bool CaseArchived,
     int Photographs,
     bool SentOnToCustomer)
 {
@@ -678,10 +671,9 @@ public interface IPhotoCaptureStore
 
     /// <summary>
     /// The capture one presented token names, with whether that token is
-    /// itself revoked, whether the capture's Case is archived, and the
-    /// token's purpose.
+    /// itself revoked and the token's purpose.
     /// </summary>
-    Task<(PhotoCapture Capture, bool TokenRevoked, bool CaseArchived, PhotoLinkTokenPurpose Purpose)?> FindByTokenDigestAsync(
+    Task<(PhotoCapture Capture, bool TokenRevoked, PhotoLinkTokenPurpose Purpose)?> FindByTokenDigestAsync(
         string tokenDigest,
         CancellationToken cancellationToken);
 
@@ -917,7 +909,7 @@ public interface IPhotoCaptureStore
     /// <summary>
     /// Records that a batch's record reached the Case, in one transaction
     /// under the capture row's update lock: the batch's Case and reach, its
-    /// bell owed when asked, and, on a capture that has no Case yet, the Case.
+    /// bell owed, and, on a capture that has no Case yet, the Case.
     /// The images marker is not its: the record's merge wrote it.
     /// False, writing nothing, when the batch's reach was recorded before.
     /// </summary>
@@ -925,7 +917,6 @@ public interface IPhotoCaptureStore
         Guid captureId,
         int batch,
         Guid caseId,
-        bool bellOwed,
         DateTimeOffset nowUtc,
         CancellationToken cancellationToken);
 
@@ -1092,7 +1083,7 @@ public interface IPhotoCaptureCaseWriter
     /// Marks the Case's images complete as system work, once per capture: in
     /// the same transaction, under the Case's workflow lock, it records the
     /// capture's <see cref="PhotoCapture.ImagesCompletedAtUtc"/>, and a capture
-    /// that already has one changes nothing. A Case that is closed, archived, a
+    /// that already has one changes nothing. A Case that is closed, a
     /// Triage or already complete records only the capture's marker.
     /// </summary>
     Task CompleteImagesAsync(Guid caseId, Guid captureId, string operationKey, string reason, CancellationToken cancellationToken);

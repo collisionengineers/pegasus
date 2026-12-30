@@ -274,8 +274,6 @@ public sealed record CaseWorkflowRecord(
     Guid? ReplacementCaseId,
     long Version)
 {
-    public CaseArchive? Archive { get; init; }
-
     public Guid? SignOffEngineerId { get; init; }
 
     /// <summary>The Case's type.</summary>
@@ -734,7 +732,7 @@ public sealed record OpenCaseQueryRequest(
 }
 
 /// <summary>
-/// Changes the category of one open or Done query on a non-archived Case.
+/// Changes the category of one open or Done query.
 /// No edit lease, expected version or reason.
 /// </summary>
 public sealed record ChangeCaseQueryCategoryRequest(
@@ -951,7 +949,7 @@ public interface ICaseWorkflowStore : ICaseWorkflowQueries, ILeaseCaseForEdit
         AssignCaseQueryRequest request,
         CancellationToken cancellationToken);
 
-    /// <summary>Changes the category of one open or Done query on a non-archived Case.</summary>
+    /// <summary>Changes the category of one open or Done query.</summary>
     Task<CaseWorkflowRecord> ChangeQueryCategoryAsync(
         ChangeCaseQueryCategoryRequest request,
         CancellationToken cancellationToken);

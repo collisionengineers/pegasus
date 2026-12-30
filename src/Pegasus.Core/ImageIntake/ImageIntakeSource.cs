@@ -139,7 +139,7 @@ public sealed record ImageIntakeSource(
 public interface IImageIntakeSourceReads
 {
     /// <summary>
-    /// Distinct registrations of unarchived Cases with a standing message
+    /// Distinct registrations of Cases with a standing message
     /// link in the claimed burst's chat at identification. This does not
     /// select a Case or restrict the subsequent pairing.
     /// </summary>
