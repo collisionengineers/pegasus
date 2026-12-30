@@ -60,9 +60,9 @@ internal sealed record CaseActivityToolResult(
     [property: Description("The Case version: urgency acts take it as expectedVersion.")] long CaseVersion,
     string CaseState,
     bool IsUrgent,
-    [property: Description("Raise and cancel an alert, and mark or clear urgency, are offered: false for a closed or archived Case and while a colleague is editing it.")] bool CanManageAlerts,
-    [property: Description("Acknowledge an alert is offered: false for a closed or archived Case.")] bool CanAcknowledgeAlerts,
-    [property: Description("Pin and unpin a note are offered: false for a closed or archived Case.")] bool CanPinNotes,
+    [property: Description("Raise and cancel an alert, and mark or clear urgency, are offered: false for a closed Case and while a colleague is editing it.")] bool CanManageAlerts,
+    [property: Description("Acknowledge an alert is offered: false for a closed Case.")] bool CanAcknowledgeAlerts,
+    [property: Description("Pin and unpin a note are offered: false for a closed Case.")] bool CanPinNotes,
     [property: Description("The Case's own notes and merged records' notes, newest first, 50 a page.")] CaseActivityPageToolItem Notes,
     [property: Description("Every other history entry, newest first, 50 a page.")] CaseActivityPageToolItem History,
     [property: Description("Open queries first, then Done ones; withdrawn queries are not listed.")] IReadOnlyList<CaseActivityQueryToolItem> Queries,
@@ -169,7 +169,7 @@ internal sealed class CaseActivityMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("One Case act: mark_urgent or clear_urgent (the Case version as expectedVersion), raise_alert (text, at most 500 characters), acknowledge_alert or cancel_alert (alertId from pegasus_case_activity_get), pin_note or unpin_note (noteId, a Notes entry's entryId; only the Case's own notes can be pinned). None takes an edit lease. An acknowledgement is the caller's own: the Automation Actor's counts for itself alone and never for a member of staff, and every member of staff still sees an alert until they acknowledge it or it is cancelled. A closed or archived Case takes none, and a Case a colleague is editing takes no raise, cancel or urgency act.")]
+    [Description("One Case act: mark_urgent or clear_urgent (the Case version as expectedVersion), raise_alert (text, at most 500 characters), acknowledge_alert or cancel_alert (alertId from pegasus_case_activity_get), pin_note or unpin_note (noteId, a Notes entry's entryId; only the Case's own notes can be pinned). None takes an edit lease. An acknowledgement is the caller's own: the Automation Actor's counts for itself alone and never for a member of staff, and every member of staff still sees an alert until they acknowledge it or it is cancelled. A closed Case takes none, and a Case a colleague is editing takes no raise, cancel or urgency act.")]
     public async Task<CaseActivityActionToolResult> ActAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.OperationKey)] string operationKey,

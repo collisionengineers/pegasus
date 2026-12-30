@@ -226,7 +226,6 @@ public static partial class OperatorLabels
         public const string Logging = "Logging…";
         public const string Resolving = "Resolving…";
         public const string Applying = "Applying…";
-        public const string Archiving = "Archiving…";
         public const string Assigning = "Assigning…";
         public const string Authorising = "Authorising…";
         public const string Changing = "Changing…";

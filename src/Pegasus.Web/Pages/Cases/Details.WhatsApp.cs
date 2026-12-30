@@ -17,7 +17,6 @@ public sealed record CaseWhatsAppTabView(
     string CaseReference,
     string? Registration,
     DateTimeOffset? ReceivedAtUtc,
-    bool IsArchived,
     bool IsClosed,
     bool IsHeld,
     bool IsTriage,
@@ -91,7 +90,6 @@ public sealed partial class DetailsModel
         string caseReference;
         string? registration;
         DateTimeOffset? receivedAtUtc;
-        bool isArchived;
         bool isClosed;
         bool isHeld;
         bool isTriage;
@@ -107,14 +105,12 @@ public sealed partial class DetailsModel
             // A contact's messages start from when the Case was in fact
             // received; a changed Instruction date is for display and the report.
             receivedAtUtc = frame.Summary.ArrivedAtUtc;
-            isArchived = frame.Workflow.Archive is not null;
             isClosed = CaseLifecycleRules.IsTerminal(frame.Workflow.State);
             isHeld = frame.Workflow.State == CaseLifecycleState.Held;
             isTriage = false;
             caseVersion = frame.Workflow.Version;
 
-            if (!isArchived
-                && !isClosed
+            if (!isClosed
                 && !string.IsNullOrWhiteSpace(renderLeaseToken)
                 && validateCaseRenderLease is not null
                 && await validateCaseRenderLease.ExecuteAsync(
@@ -142,7 +138,6 @@ public sealed partial class DetailsModel
             caseReference = triage.Record.Reference;
             registration = triage.Record.NormalizedVehicleRegistration;
             receivedAtUtc = null;
-            isArchived = false;
             isClosed = false;
             isHeld = false;
             isTriage = true;
@@ -246,13 +241,12 @@ public sealed partial class DetailsModel
             caseReference,
             registration,
             receivedAtUtc,
-            isArchived,
             isClosed,
             isHeld,
             isTriage,
             caseVersion,
             activeLeaseToken,
-            CanEditCase: !isTriage && !isArchived && !isClosed && activeLeaseToken is not null,
+            CanEditCase: !isTriage && !isClosed && activeLeaseToken is not null,
             CanFileReadyMedia: !isTriage && LinkWhatsAppMessagesAndFileReadyMedia.CanFileToCase(frame?.Workflow) && activeLeaseToken is not null,
             CanRecordChase: canRecordChase,
             CanOpenQuery: canOpenQuery,

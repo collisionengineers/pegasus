@@ -10,7 +10,7 @@ namespace Pegasus.Web.Pages.Cases;
 
 /// <summary>
 /// The Case workspace's post-report and lifecycle outcomes: the four named
-/// terminal outcomes, reopening through the destination gates, and archiving. Every action
+/// terminal outcomes and reopening through the destination gates. Every action
 /// redirects back to the workspace.
 /// </summary>
 [Authorize(
@@ -20,7 +20,6 @@ public sealed class ClosureModel(
     ICloseCase closeCase,
     IReopenCase reopenCase,
     ReturnCaseToEngineer returnToEngineer,
-    IArchiveCase archiveCase,
     ICaseWorkflowQueries workflows,
     CaseEditLeases leases,
     IStaffMailSend staffMailSend,
@@ -38,7 +37,7 @@ public sealed class ClosureModel(
 
     /// <summary>
     /// An action taken inside the edit session keeps it unless the Case is
-    /// now terminal or archived (operator, 9 October 2026).
+    /// now terminal (operator, 9 October 2026).
     /// </summary>
     protected override (ICaseWorkflowQueries Workflows, CaseEditLeases Leases)? LeaseReclaim => (workflows, leases);
 
@@ -121,7 +120,7 @@ public sealed class ClosureModel(
 
     /// <summary>
     /// Return to work: the closed Case's dialog posts the stage to
-    /// return to and a reason, in or out of an edit session, as Archive does.
+    /// return to and a reason, in or out of an edit session.
     /// </summary>
     public Task<IActionResult> OnPostReopenAsync(
         Guid id,
@@ -174,21 +173,4 @@ public sealed class ClosureModel(
                 new(id, expectedVersion, actor, operationKey, reason, lease),
                 cancellationToken),
             "The case was returned to Engineer.");
-
-    public Task<IActionResult> OnPostArchiveAsync(
-        Guid id,
-        long expectedVersion,
-        string operationKey,
-        string reason,
-        string? editLeaseToken,
-        CancellationToken cancellationToken) =>
-        ExecuteCaseCommandUnderLeaseAsync(
-            id,
-            expectedVersion,
-            editLeaseToken,
-            "archive_case",
-            (actor, lease) => archiveCase.ExecuteAsync(
-                new(id, expectedVersion, actor, operationKey, reason, lease),
-                cancellationToken),
-            "The terminal case was archived and is now read-only.");
 }

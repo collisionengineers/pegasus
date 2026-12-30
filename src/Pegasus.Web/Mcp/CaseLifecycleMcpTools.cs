@@ -51,7 +51,6 @@ internal sealed class CaseLifecycleMcpTools(
     ICloseCase closeCase,
     IReopenCase reopenCase,
     ReturnCaseToEngineer returnToEngineer,
-    IArchiveCase archiveCase,
     ICreateAudit createAudit,
     UndoAudit undoAudit,
     IRequestVehicleLookup requestVehicleLookup,
@@ -68,7 +67,7 @@ internal sealed class CaseLifecycleMcpTools(
     private static readonly string[] Actions =
     [
         "hold", "release_hold", "return_to_review", "assign_engineer", "return_to_engineer",
-        "close", "reopen", "archive", "create_linked_replacement", "create_audit", "undo_audit",
+        "close", "reopen", "create_linked_replacement", "create_audit", "undo_audit",
         "vehicle_lookup", "vehicle_history_check", "manual_chase",
         "authorise_garage", "undo_garage_authorisation",
     ];
@@ -81,12 +80,12 @@ internal sealed class CaseLifecycleMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Takes one Case lifecycle act a member of staff takes from the Case's Actions menu: hold (reason, optional reviewOn), release_hold (reason), return_to_review (reason; from With Engineer or Report sent, when the Case's own completeness facts allow), assign_engineer (optional engineerId, omitted for Unassigned; from Review, moving the Case to With Engineer, or within With Engineer; no reason, Core records who it went to), return_to_engineer (reason; from Report sent), close (reason, outcome), reopen (reason, destination), archive (reason; a closed Case whose custody is confirmed), create_linked_replacement (reason, replacementPrincipalCode; Correct principal, refused on a Case that came in through the Principal API), create_audit (an Inspection + Audit Case, or a standalone Audit Case other than a garage Audit, gains one more Audit work; the result's auditReference is that report's reference and the Case/PO is unchanged; with Cases alone it stales an unsent primary report that the Audit changes; with Documents too it also renders a replacement when the old report was deliverable), undo_audit (reason, auditWorkId from pegasus_case_get, before its report is sent and outside Held; an unsent primary report that omitted parts because the Audit followed it goes stale or is rendered again, as create_audit does), vehicle_lookup (registration; queues one DVLA/DVSA lookup), vehicle_history_check (registration; runs one Experian check of the current work's accepted registration for write-off records and replaces its Vehicle history text with the result, as the Case page's Run Experian check does; fails when Experian is not connected or cannot answer), manual_chase (chaseChannel, chaseRecipient, chaseOutcome, optional chaseNote; a Not ready Case's due work), authorise_garage (no reason; on a Garage authorisation and invoice Audit that is With Engineer with an Engineer, not yet authorised and without a total loss or cash in lieu outcome; the Case stays With Engineer and its next report is the initial report, whose accepted send puts the Case on hold awaiting the repair invoice until a confirmed Repair invoice is filed) or undo_garage_authorisation (reason; once the garage is authorised, while the Case is not held; a current initial report goes stale). pegasus_case_get shows auditWorkflow and garageAuthorisedAtUtc. Queries are pegasus_case_query. A Case is never deleted. Needs the expected case version; a write keeps the lease it ran under, except archive, which ends it whoever archives. Returns the Case's new version and state and any identifier the act created.")]
+    [Description("Takes one Case lifecycle act a member of staff takes from the Case's Actions menu: hold (reason, optional reviewOn), release_hold (reason), return_to_review (reason; from With Engineer or Report sent, when the Case's own completeness facts allow), assign_engineer (optional engineerId, omitted for Unassigned; from Review, moving the Case to With Engineer, or within With Engineer; no reason, Core records who it went to), return_to_engineer (reason; from Report sent), close (reason, outcome), reopen (reason, destination), create_linked_replacement (reason, replacementPrincipalCode; Correct principal, refused on a Case that came in through the Principal API), create_audit (an Inspection + Audit Case, or a standalone Audit Case other than a garage Audit, gains one more Audit work; the result's auditReference is that report's reference and the Case/PO is unchanged; with Cases alone it stales an unsent primary report that the Audit changes; with Documents too it also renders a replacement when the old report was deliverable), undo_audit (reason, auditWorkId from pegasus_case_get, before its report is sent and outside Held; an unsent primary report that omitted parts because the Audit followed it goes stale or is rendered again, as create_audit does), vehicle_lookup (registration; queues one DVLA/DVSA lookup), vehicle_history_check (registration; runs one Experian check of the current work's accepted registration for write-off records and replaces its Vehicle history text with the result, as the Case page's Run Experian check does; fails when Experian is not connected or cannot answer), manual_chase (chaseChannel, chaseRecipient, chaseOutcome, optional chaseNote; a Not ready Case's due work), authorise_garage (no reason; on a Garage authorisation and invoice Audit that is With Engineer with an Engineer, not yet authorised and without a total loss or cash in lieu outcome; the Case stays With Engineer and its next report is the initial report, whose accepted send puts the Case on hold awaiting the repair invoice until a confirmed Repair invoice is filed) or undo_garage_authorisation (reason; once the garage is authorised, while the Case is not held; a current initial report goes stale). pegasus_case_get shows auditWorkflow and garageAuthorisedAtUtc. Queries are pegasus_case_query. A Case is never deleted. Needs the expected case version; a write keeps the lease it ran under. Returns the Case's new version and state and any identifier the act created.")]
     public async Task<CaseActionToolResult> ActAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
         [Description("Caller idempotency key prefixed 'mcp:'. For create_audit and undo_audit, an explicit-lease retry reads the committed result; a tokenless retry follows the one-command lease's released-claim rule.")] string operationKey,
-        [Description("The act: hold, release_hold, return_to_review, assign_engineer, return_to_engineer, close, reopen, archive, create_linked_replacement, create_audit, undo_audit, vehicle_lookup, vehicle_history_check, manual_chase, authorise_garage or undo_garage_authorisation.")] string action,
+        [Description("The act: hold, release_hold, return_to_review, assign_engineer, return_to_engineer, close, reopen, create_linked_replacement, create_audit, undo_audit, vehicle_lookup, vehicle_history_check, manual_chase, authorise_garage or undo_garage_authorisation.")] string action,
         [Description("Why (case history reason, at most 500 characters). Required for every act except assign_engineer, create_audit, vehicle_lookup, vehicle_history_check, manual_chase and authorise_garage, which take none.")] string? reason = null,
         [Description("assign_engineer: the staff identifier of the Engineer to assign, from pegasus_vocabulary_get staff; the account must exist and be enabled. Omitted, the Case is Unassigned.")] Guid? engineerId = null,
         [Description("hold: the optional date, yyyy-MM-dd (Europe/London, today or later), to look at the Case again; it is the held Case's due date in the Work Centre. Nothing is sent on it.")] string? reviewOn = null,
@@ -216,11 +215,6 @@ internal sealed class CaseLifecycleMcpTools(
                             case "reopen":
                                 await reopenCase.ExecuteAsync(
                                     new(caseId, expectedVersion, actor, key, reasonText, token, reopenTo),
-                                    cancellationToken);
-                                return Created.None;
-                            case "archive":
-                                await archiveCase.ExecuteAsync(
-                                    new(caseId, expectedVersion, actor, key, reasonText, token),
                                     cancellationToken);
                                 return Created.None;
                             case "create_linked_replacement":

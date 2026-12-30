@@ -508,7 +508,7 @@ internal sealed class PhotoCaptureMcpTools(
         var actor = context.Actor;
         var id = AutomationMcpErrors.RequireId(caseId ?? Guid.Empty, "case identifier");
         var facts = await caseReader.GetAsync(id, cancellationToken);
-        if (facts is null || facts.IsArchived || facts.IsClosed)
+        if (facts is null || facts.IsClosed)
         {
             throw new McpException(IssuePhotoLink.CaseCannotTakeALink);
         }

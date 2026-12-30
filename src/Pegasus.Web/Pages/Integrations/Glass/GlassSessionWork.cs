@@ -251,7 +251,6 @@ public sealed partial class GlassSessionWork(
     {
         var current = await caseHeaders.ExecuteAsync(new(caseId, actor), cancellationToken);
         if (current is null
-            || current.Workflow.Archive is not null
             || !AssessmentPolicy.IsWritableState(current.Workflow.State))
         {
             return (null, "the Case is not writable");

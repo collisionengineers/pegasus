@@ -23,7 +23,7 @@ namespace Pegasus.Web.Pages.PhotoCapture;
 /// customer's name, the registration, the Principal and the expiry filled in;
 /// <c>{photo link}</c> stays until the link exists. A message staff edited is
 /// sent as edited, and one they did not is composed again from what the form
-/// holds when it is sent. An archived Case is not found; a closed one shows
+/// holds when it is sent. A closed Case shows
 /// "The Case cannot take a photo link." and no form. <b>Send by text</b> issues
 /// it and texts the form's mobile the Photo link (text) wording, edited or not,
 /// through <see cref="SendPhotoLinkText"/> where a text provider is configured.
@@ -476,7 +476,7 @@ public sealed class SendModel(
     private async Task<bool> LoadAsync(CancellationToken cancellationToken)
     {
         Facts = await caseReader.GetAsync(CaseId, cancellationToken);
-        if (Facts is null || Facts.IsArchived)
+        if (Facts is null)
         {
             return false;
         }

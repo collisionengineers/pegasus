@@ -18,7 +18,6 @@
     var workflow = section?.Frame.Workflow ?? Model.Case!.Workflow;
     var notes = section?.Notes ?? CaseTimelinePage.Empty;
     var history = section?.History ?? CaseTimelinePage.Empty;
-    var offersNote = workflow.Archive is null;
 
     // A page of one tab keeps the other tab's page, and names its tab in the # part.
     string? PageHref(string tab, int page)
@@ -173,32 +172,29 @@
         </div>
     </div>
     <div class="panel-body stack">
-        @if (offersNote)
-        {
-            <form method="post" asp-page="/Cases/Tasks" asp-route-id="@workflow.CaseId"
-                  asp-page-handler="AddNote" class="note-form" data-case-note-form>
-                <input type="hidden" name="id" value="@workflow.CaseId" />
-                <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.Cases.CaseMutationPageModel.NewOperationKey()" />
-                <input type="hidden" name="view" value="@Model.ViewRoute" />
-                <label class="lbl" for="case-note">Case note</label>
-                <textarea id="case-note" name="note" rows="2" required
-                          maxlength="@Pegasus.Core.Cases.AddCaseNote.MaximumLength"></textarea>
-                <div class="button-row">
-                    @* A secondary button: Files' Add evidence is the one red primary on this screen (v36 item Q, 9 October 2026). *@
-                    <button type="submit" data-busy-label="@OperatorLabels.Busy.Adding" class="btn">
-                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-plus")" /></svg>
-                        <span>Add Case note</span>
-                    </button>
-                    @if (Model.MayPinNotes)
-                    {
-                        <label class="check">
-                            <input type="checkbox" name="pin" value="true" data-pin-to-sidebar-checkbox />
-                            <span>@CaseWorkspaceLabels.PinnedNotes.PinToSidebar</span>
-                        </label>
-                    }
-                </div>
-            </form>
-        }
+        <form method="post" asp-page="/Cases/Tasks" asp-route-id="@workflow.CaseId"
+              asp-page-handler="AddNote" class="note-form" data-case-note-form>
+            <input type="hidden" name="id" value="@workflow.CaseId" />
+            <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.Cases.CaseMutationPageModel.NewOperationKey()" />
+            <input type="hidden" name="view" value="@Model.ViewRoute" />
+            <label class="lbl" for="case-note">Case note</label>
+            <textarea id="case-note" name="note" rows="2" required
+                      maxlength="@Pegasus.Core.Cases.AddCaseNote.MaximumLength"></textarea>
+            <div class="button-row">
+                @* A secondary button: Files' Add evidence is the one red primary on this screen (v36 item Q, 9 October 2026). *@
+                <button type="submit" data-busy-label="@OperatorLabels.Busy.Adding" class="btn">
+                    <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-plus")" /></svg>
+                    <span>Add Case note</span>
+                </button>
+                @if (Model.MayPinNotes)
+                {
+                    <label class="check">
+                        <input type="checkbox" name="pin" value="true" data-pin-to-sidebar-checkbox />
+                        <span>@CaseWorkspaceLabels.PinnedNotes.PinToSidebar</span>
+                    </label>
+                }
+            </div>
+        </form>
 
         <div class="notes-tabs" data-file-tabs-wrap data-file-tabs-hash="@NotesLabels.HashPrefix" data-case-notes-tabs>
             <div class="tabs" role="tablist" aria-label="@NotesLabels.NotesTab" data-file-tabs hidden>

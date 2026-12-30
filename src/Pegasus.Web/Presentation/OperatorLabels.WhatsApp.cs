@@ -108,7 +108,7 @@ public static partial class OperatorLabels
         public const string OpenQueryHint =
             "Opened on the Case with channel WhatsApp once the report has been sent. Needs no Case edit lease.";
         public const string CaseCannotTakeFilesFromWhatsApp =
-            "Closed, Held, archived and Triage Cases cannot take files from WhatsApp.";
+            "Closed, Held and Triage Cases cannot take files from WhatsApp.";
         public const string ContactLinkSaved = "Contact link saved.";
         public const string ContactDismissed = "Suggested link dismissed.";
         public const string ContactUnlinked = "Contact link removed.";
@@ -229,11 +229,6 @@ public static partial class OperatorLabels
             if (workflow is null)
             {
                 return $"{caseReference} · Triage";
-            }
-
-            if (workflow.Archive is not null)
-            {
-                return $"{caseReference} · Archived";
             }
 
             if (CaseLifecycleRules.IsTerminal(workflow.State))
@@ -903,7 +898,6 @@ public static partial class OperatorLabels
         public static string CaseLinkErrorText(WhatsAppCaseLinkError error) => error switch
         {
             WhatsAppCaseLinkError.CaseNotFound => "The Case could not be found.",
-            WhatsAppCaseLinkError.CaseNotLinkable => "An archived Case cannot have WhatsApp messages linked to it.",
             WhatsAppCaseLinkError.MessageNotFound => "One or more selected messages could not be found.",
             WhatsAppCaseLinkError.LinkNotFound => "The message is not linked to this Case.",
             WhatsAppCaseLinkError.NoFileToFile => "This message has no kept file to file to the Case.",

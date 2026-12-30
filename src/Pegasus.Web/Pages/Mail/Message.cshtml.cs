@@ -1040,8 +1040,7 @@ public sealed class MessageModel(
     /// the reason arrive together; this claims the Case's edit authority through
     /// <see cref="OneCommandEditAuthority"/>, runs the link under it and releases or
     /// compensates on every way out. Staff linking reaches every Case and every
-    /// Triage Case in any state (operator, 24 September 2026); the destination
-    /// owner refuses only an archived Case.
+    /// Triage Case in any state (operator, 24 September 2026).
     /// </summary>
     public Task<IActionResult> OnPostLinkCaseAsync(
         Guid id,
@@ -1559,7 +1558,7 @@ public sealed class MessageModel(
         try
         {
             CaseLifecycleRules.RequireClosureIsAllowed(workflow.State);
-            return workflow.Archive is null;
+            return true;
         }
         catch (InvalidOperationException)
         {

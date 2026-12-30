@@ -65,7 +65,7 @@ public sealed partial class DetailsModel
             CaseWorkspaceLabels.Queries.Logged);
     }
 
-    /// <summary>Changes the category of one open or Done query on a non-archived Case.</summary>
+    /// <summary>Changes the category of one open or Done query.</summary>
     public Task<IActionResult> OnPostChangeQueryCategoryAsync(
         Guid id,
         Guid queryId,

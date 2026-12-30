@@ -31,7 +31,7 @@
     // ribbon's Actions: the ribbon's own condition and page. It navigates, so
     // it needs no lease and is offered reading and editing alike.
     var filesWorkflow = Model.CurrentWorkflow!;
-    var canSendPhotoLink = !CaseLifecycleRules.IsTerminal(filesWorkflow.State) && filesWorkflow.Archive is null
+    var canSendPhotoLink = !CaseLifecycleRules.IsTerminal(filesWorkflow.State)
         && ShellRail.PhotoCaptureEnabled(Configuration);
 }
 

@@ -2303,8 +2303,7 @@ public sealed partial class DetailsModel
         var header = await getCaseHeader.ExecuteAsync(new(id, actor), cancellationToken);
         if (header is null) return (null, [], NotFound());
         if (!AssessmentAccessPolicy.For(actor, header.Workflow).CanOpen) return (null, [], NotFound());
-        if (header.Workflow.Archive is not null
-            || CaseLifecycleRules.IsTerminal(header.Workflow.State))
+        if (CaseLifecycleRules.IsTerminal(header.Workflow.State))
         {
             TempData["CaseError"] = "The Case is read-only and cannot accept estimate imports.";
             return (null, [], RedirectToEstimate(id));

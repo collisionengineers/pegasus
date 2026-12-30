@@ -12,7 +12,7 @@
     Guid? openChatId = shown.Count > 0 ? shown[^1].ChatId : null;
     // In the contact feed, a message that is not on this Case can be ticked
     // and linked to it with the others ticked, as on the WhatsApp page.
-    var canLinkFromFeed = isContact && !Model.IsArchived && Model.ContactMessages.Count > 0;
+    var canLinkFromFeed = isContact && Model.ContactMessages.Count > 0;
 }
 
 <div class="stack" data-case-whatsapp-content data-mode="@Model.Mode">

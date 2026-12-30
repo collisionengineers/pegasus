@@ -22,7 +22,7 @@
     var isHeld = state == CaseLifecycleState.Held;
     var editing = Model.IsEditing;
     var editingCaseData = Model.CanEditCaseFields;
-    var canOpenEdit = !isClosed && workflow.Archive is null;
+    var canOpenEdit = !isClosed;
     // The Actions menu is offered in and out of an edit session (operator,
     // 29 September 2026): an item taken outside one runs under a lease
     // claimed for it. While a colleague holds the lease nothing that needs
@@ -49,28 +49,23 @@
     var canUndoGarageAuthorisation = mayActOnCaseData
         && GarageAuthorisationPolicy.CanUndo(
             state,
-            workflow.Archive is not null,
             new CaseGarageFacts(
                 GarageAuthorisationPolicy.Applies(workflow.CaseType, workflow.AuditWorkflow),
                 workflow.GarageAuthorisedAtUtc is not null,
                 false,
                 false,
                 false));
-    var canArchive = mayAct && isClosed && workflow.Archive is null;
-    // Archive stays listed but greyed with this reason while the Case has an
-    // open task (operator, 6 October 2026).
-    var openTasksCondition = Model.OpenTasksCondition;
     var canUnlinkEvidence = mayActOnCaseData
         && (Model.ShownDeclaredReportSent is not null
             || (!Model.IsPrimaryView && Model.ShownReportSentEvidence is not null))
         && state == CaseLifecycleState.ReportPreparation;
     // Send chaser is offered on any open Case (operator, 5 October 2026). It
     // opens its composer in the e-mail dialogue, so it needs no lease.
-    var canSendChaser = Model.StaffMailAvailable && !isClosed && workflow.Archive is null;
+    var canSendChaser = Model.StaffMailAvailable && !isClosed;
     // Send photo link opens its composer (v51 M) on the same open
     // Cases as Send chaser; Copy link needs no mailbox, and it is absent
     // while photo capture is not composed.
-    var canSendPhotoLink = !isClosed && workflow.Archive is null
+    var canSendPhotoLink = !isClosed
         && ShellRail.PhotoCaptureEnabled(Configuration);
     // Review point 12: the adverse dispositions Core will accept for this
     // state, decided in the page model from Core's own closure rules.
@@ -140,10 +135,6 @@
             {
                 var share = (int)Math.Round(ribbonCost / ribbonValue * 100);
                 <span class="status @(share >= 80 ? "status--red" : share >= 66 ? "status--amber" : "status--green")" data-repairs-of-value-chip>@Frame.RepairsOfValue(share)</span>
-            }
-            @if (workflow.Archive is not null)
-            {
-                <span class="status status--red status--plain">@Frame.Archived</span>
             }
             @if (Model.ColleagueIsEditing && Model.EditAuthorityHolder is { } holder)
             {
@@ -349,30 +340,11 @@
                 }
                 @if (Model.CanReturnToWork)
                 {
-                    @* Return to work on a closed Case (v41 K10), before Archive. *@
+                    @* Return to work on a closed Case (v41 K10). *@
                     <button type="button" class="btn" data-dialog-open="case-return-to-work-dialog">
                         <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-chevron-left")" /></svg>
                         <span>@Frame.ReturnToWork</span>
                     </button>
-                }
-                @if (canArchive)
-                {
-                    @if (openTasksCondition is not null)
-                    {
-                        <span class="menu-gated" title="@openTasksCondition" data-open-tasks-condition="@openTasksCondition">
-                            <button type="button" class="btn" disabled aria-disabled="true" data-archive-case>
-                                <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-archive")" /></svg>
-                                <span>@Frame.ArchiveCase</span>
-                            </button>
-                        </span>
-                    }
-                    else
-                    {
-                        <button type="button" class="btn" data-dialog-open="case-archive-dialog">
-                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-archive")" /></svg>
-                            <span>@Frame.ArchiveCase</span>
-                        </button>
-                    }
                 }
                 @if (canUnlinkEvidence)
                 {

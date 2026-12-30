@@ -33,12 +33,12 @@ public sealed partial class DetailsModel
         Case?.MatchingUnassignedImageIntakes ?? [];
 
     /// <summary>
-    /// The lease is this browser's and the Case is not archived: the page-wide
+    /// The lease is this browser's and the Case is not closed: the page-wide
     /// edit session is open. A Completed or Query Case offers no session of
     /// its own; Return to Engineer runs from the Actions menu without one.
     /// </summary>
     public bool IsEditing => !string.IsNullOrWhiteSpace(LeaseToken)
-        && CurrentWorkflow is { Archive: null } workflow
+        && CurrentWorkflow is { } workflow
         && !CaseLifecycleRules.IsTerminal(workflow.State);
 
     /// <summary>A colleague holds the Case's edit lease.</summary>
@@ -129,7 +129,7 @@ public sealed partial class DetailsModel
     /// <summary>
     /// Why the listed Create audit is greyed out, stated on hover, or null
     /// when it is live: a colleague holds the lease, or Core's shared Audit
-    /// policy refuses it (Held, closed, archived, an Audit already, no
+    /// policy refuses it (Held, closed, an Audit already, no
     /// Engineer, or its Claim Source's rule). The command runs under the session's lease or one claimed
     /// for it (operator, 29 September 2026), so it is live in and out of an
     /// edit session.
@@ -158,7 +158,6 @@ public sealed partial class DetailsModel
     public bool CanUndoAudit => !ColleagueIsEditing && Case is { } details
         && AuditPolicy.CanUndo(
             details.Workflow.State,
-            details.Workflow.Archive is not null,
             Works?.HasAudit == true,
             details.Frame.AuditSentOrSending || details.Workflow.ReportSentEvidence is not null
                 || Works?.Audit?.DeclaredReportSent is not null);
@@ -226,13 +225,12 @@ public sealed partial class DetailsModel
 
     /// <summary>
     /// Return to work is live: a closed Case other than Created in
-    /// error, not archived, that no colleague is editing. Its dialog renders
+    /// error that no colleague is editing. Its dialog renders
     /// and the Actions menu opens it.
     /// </summary>
     public bool CanReturnToWork =>
         Case is { } details
         && CaseLifecycleRules.CanBeReopened(details.Workflow.State)
-        && details.Workflow.Archive is null
         && !ColleagueIsEditing;
 
     /// <summary>
@@ -246,8 +244,7 @@ public sealed partial class DetailsModel
         && !ColleagueIsEditing;
 
     /// <summary>
-    /// Open or log a query is live once the report is sent, on a Case that is
-    /// not archived. A colleague editing the Case does not block it.
+    /// Open or log a query is live once the report is sent. A colleague editing the Case does not block it.
     /// </summary>
     public bool CanOpenQuery =>
         Case is { } details && CaseQueryRules.CanOpen(details.Workflow);
@@ -312,7 +309,7 @@ public sealed partial class DetailsModel
     public bool SectionOffersEdit(string key) =>
         !IsEditing
         && CurrentEditLease is null
-        && CurrentWorkflow is { Archive: null } workflow
+        && CurrentWorkflow is { } workflow
         && !CaseLifecycleRules.IsTerminal(workflow.State)
         && workflow.State != CaseLifecycleState.Held
         && key is not ("files" or "notes" or "queries")
@@ -400,19 +397,11 @@ public sealed partial class DetailsModel
 
     /// <summary>
     /// The Case's open tasks, oldest first, which the Next action lists once
-    /// Report sent is recorded or while the Case is closed and not archived,
+    /// Report sent is recorded or while the Case is closed,
     /// each linking to the Tasks section (operator, 6 October 2026). The page
     /// frame reads none otherwise.
     /// </summary>
     public IReadOnlyList<Pegasus.Core.Tasks.CaseOpenTask> OpenTasks => Case?.OpenTasks ?? [];
-
-    /// <summary>
-    /// Why Archive is greyed, stated on hover, or null when it is live: the
-    /// Case has an open task (operator, 6 October 2026). Core owns the
-    /// sentence the store's refusal also states.
-    /// </summary>
-    public string? OpenTasksCondition =>
-        OpenTasks.Count > 0 ? Pegasus.Core.Tasks.CaseTaskRules.OpenTasksBlockTerminal : null;
 
     /// <summary>
     /// The Case requirements the Report not ready card lists beside the

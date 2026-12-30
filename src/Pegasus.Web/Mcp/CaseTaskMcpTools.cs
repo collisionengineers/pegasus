@@ -33,8 +33,8 @@ internal sealed record CaseTaskListToolResult(
     string Reference,
     [property: Description("The Case version: pass it as expectedVersion to pegasus_case_task_action.")] long CaseVersion,
     string CaseState,
-    [property: Description("Whether the Tasks section offers its actions now. False for a Held, closed or archived Case and while a colleague is editing it.")] bool CanChange,
-    [property: Description("The open task set to take over the Next action that is the Case's step in the computed step's place: the oldest when several are. Null on a Held Case, whose step stays the hold, on a closed or archived Case, and when no open task is set to take over.")] Guid? NextActionTaskId,
+    [property: Description("Whether the Tasks section offers its actions now. False for a Held or closed Case and while a colleague is editing it.")] bool CanChange,
+    [property: Description("The open task set to take over the Next action that is the Case's step in the computed step's place: the oldest when several are. Null on a Held Case, whose step stays the hold, on a closed Case, and when no open task is set to take over.")] Guid? NextActionTaskId,
     IReadOnlyList<CaseTaskToolItem> Tasks,
     [property: Description("The enabled staff an open or Scheduled task can be assigned to, as the Assign choice lists them. Empty when canChange is false, or when no task offers Assign and no task names an assignee. The staff of pegasus_vocabulary_get are the same people.")] IReadOnlyList<CaseEngineerChoice> AssigneeChoices,
     [property: Description("The stages an add with when stage can wait for.")] IReadOnlyList<CaseTaskStageChoice> Stages,
@@ -84,7 +84,7 @@ internal sealed class CaseTaskMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Lists a Case's tasks as the Case's Tasks dialog does: open ones first, with each task's identifier, version, state, assignee and the acts it offers, the Case version to quote, the enabled staff an open or Scheduled task can be assigned to and the stages a task can wait for. A Scheduled task waits for its stage and opens when the Case reaches it, and one scheduled for a stage the Case is already at or past opens at once. takesOverNextAction is a task's own choice; nextActionTaskId is the open task set to take over that is the Case's step in the computed step's place, the oldest when several are, and null on a Held Case, whose step stays the hold, and on a closed or archived Case. canChange is false, and no task offers an act, for a Held, closed or archived Case and while a colleague is editing it. Pass a task's taskId and version to pegasus_case_task_action.")]
+    [Description("Lists a Case's tasks as the Case's Tasks dialog does: open ones first, with each task's identifier, version, state, assignee and the acts it offers, the Case version to quote, the enabled staff an open or Scheduled task can be assigned to and the stages a task can wait for. A Scheduled task waits for its stage and opens when the Case reaches it, and one scheduled for a stage the Case is already at or past opens at once. takesOverNextAction is a task's own choice; nextActionTaskId is the open task set to take over that is the Case's step in the computed step's place, the oldest when several are, and null on a Held Case, whose step stays the hold, and on a closed Case. canChange is false, and no task offers an act, for a Held or closed Case and while a colleague is editing it. Pass a task's taskId and version to pegasus_case_task_action.")]
     public async Task<CaseTaskListToolResult> ListAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         CancellationToken cancellationToken = default)
@@ -127,7 +127,7 @@ internal sealed class CaseTaskMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("One Case task act, as the Case's Tasks dialog takes it, recording the page's fixed reason. add creates an unassigned task with a description and a When choice: ordinary (the default), current (the task is set to take over the Case's Next action) or stage (it waits for a stage, named by stage, and is set to take over the Next action when it opens if takeOverNextAction is true). assign hands an open or scheduled task to an enabled member of staff; a task cannot be unassigned. complete finishes an open task; a Scheduled task is not open yet and cannot be completed. cancel cancels an open or scheduled task. A task scheduled for a stage the Case is already at or past opens at once; of several open tasks set to take over the Next action the oldest is the step, and on a Held Case none is. Each takes expectedVersion, the Case version from pegasus_case_task_list; assign, complete and cancel also take taskId and expectedTaskVersion from it. The same act sent again under the same operation key and inputs is answered with the task it recorded. An input another act takes is refused. A task act is refused for a Held, closed or archived Case and while a colleague is editing it. An open task blocks only Archive.")]
+    [Description("One Case task act, as the Case's Tasks dialog takes it, recording the page's fixed reason. add creates an unassigned task with a description and a When choice: ordinary (the default), current (the task is set to take over the Case's Next action) or stage (it waits for a stage, named by stage, and is set to take over the Next action when it opens if takeOverNextAction is true). assign hands an open or scheduled task to an enabled member of staff; a task cannot be unassigned. complete finishes an open task; a Scheduled task is not open yet and cannot be completed. cancel cancels an open or scheduled task. A task scheduled for a stage the Case is already at or past opens at once; of several open tasks set to take over the Next action the oldest is the step, and on a Held Case none is. Each takes expectedVersion, the Case version from pegasus_case_task_list; assign, complete and cancel also take taskId and expectedTaskVersion from it. The same act sent again under the same operation key and inputs is answered with the task it recorded. An input another act takes is refused. A task act is refused for a Held or closed Case and while a colleague is editing it.")]
     public async Task<CaseTaskActionToolResult> ActAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
@@ -192,7 +192,7 @@ internal sealed class CaseTaskMcpTools(
 
                 // A repeat of a recorded act is answered from the record before anything is read
                 // for the write or any lease is claimed, whether or not the caller presents a token:
-                // the Case may since have been held, archived or taken over by a colleague. A lease
+                // the Case may since have been held, closed or taken over by a colleague. A lease
                 // token is no part of an act's identity.
                 CaseTaskRecord? replayed;
                 try

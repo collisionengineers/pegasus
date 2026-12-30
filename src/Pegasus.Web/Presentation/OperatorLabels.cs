@@ -1065,7 +1065,7 @@ public static partial class OperatorLabels
             "with engineer" => "navy",
             "held" => "amber",
             "completed" => "green",
-            "cancelled" or "principal cancellation" or "archived" => "neutral",
+            "cancelled" or "principal cancellation" => "neutral",
             "created in error" => "neutral",
             "reopened" or "open" => "navy",
 

@@ -540,7 +540,7 @@ public abstract partial class CaseMutationPageModel(ILogger logger) : StaffPageM
     /// edit session open after the store consumed the lease it carried (v25
     /// decision F). A page that offers such posts supplies them; a page that
     /// does not leaves them null and its commands end the session as before.
-    /// The reclaim needs only the workflow's version, state and archive, so
+    /// The reclaim needs only the workflow's version and state, so
     /// it reads the workflow row alone; the claim authorizes the actor.
     /// </summary>
     protected virtual (ICaseWorkflowQueries Workflows, CaseEditLeases Leases)? LeaseReclaim => null;
@@ -568,7 +568,7 @@ public abstract partial class CaseMutationPageModel(ILogger logger) : StaffPageM
     /// <summary>
     /// Claims a fresh lease on the Case's new version and stores it, so the
     /// redirected page is still in the edit session. A refused reclaim is not
-    /// an error: the page simply reads. Archived and terminal Cases are never
+    /// an error: the page simply reads. Terminal Cases are never
     /// reclaimed. A command whose own transaction kept the lease
     /// (<see cref="ContinueSession"/>) never comes here.
     /// </summary>
@@ -582,7 +582,7 @@ public abstract partial class CaseMutationPageModel(ILogger logger) : StaffPageM
         try
         {
             var current = await reclaim.Workflows.GetAsync(id, cancellationToken);
-            if (current is null || current.Archive is not null
+            if (current is null
                 || Pegasus.Core.Lifecycle.CaseLifecycleRules.IsTerminal(current.State))
             {
                 return;
