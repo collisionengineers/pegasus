@@ -135,45 +135,42 @@ public sealed class GarageAuthorisationTests
     [InlineData(CaseLifecycleState.PrincipalCancelled, false)]
     public void UndoIsOfferedOnAnOpenAuthorisedCaseThatIsNotHeld(CaseLifecycleState state, bool offered)
     {
-        Assert.Equal(offered, GarageAuthorisationPolicy.CanUndo(state, isArchived: false, Garage(authorised: true)));
-        Assert.False(GarageAuthorisationPolicy.CanUndo(state, isArchived: true, Garage(authorised: true)));
-        Assert.False(GarageAuthorisationPolicy.CanUndo(state, isArchived: false, Garage()));
-        Assert.False(GarageAuthorisationPolicy.CanUndo(state, isArchived: false, CaseGarageFacts.None));
+        Assert.Equal(offered, GarageAuthorisationPolicy.CanUndo(state, Garage(authorised: true)));
+        Assert.False(GarageAuthorisationPolicy.CanUndo(state, Garage()));
+        Assert.False(GarageAuthorisationPolicy.CanUndo(state, CaseGarageFacts.None));
     }
 
     [Fact]
     public void UndoRefusedNamesTheAct()
     {
         var refusal = Assert.Throws<InvalidOperationException>(() =>
-            GarageAuthorisationPolicy.RequireCanUndo(CaseLifecycleState.ReportPreparation, false, Garage()));
+            GarageAuthorisationPolicy.RequireCanUndo(CaseLifecycleState.ReportPreparation, Garage()));
         Assert.Equal(GarageAuthorisationPolicy.UndoNotOffered, refusal.Message);
     }
 
     /// <summary>
     /// An accepted send of the initial report holds a With Engineer garage
     /// Audit for its repairer's invoice: never a refused or unfinished send,
-    /// another report or e-mail, a Case in another state or archived, one
+    /// another report or e-mail, a Case in another state, one
     /// whose Repair invoice is already filed, or any other Case.
     /// </summary>
     [Theory]
-    [InlineData("submitted", StaffMailPurpose.CaseReport, StaffMailState.Submitted, true, CaseLifecycleState.ReportPreparation, false, false, true)]
-    [InlineData("sent", StaffMailPurpose.CaseReport, StaffMailState.Sent, true, CaseLifecycleState.ReportPreparation, false, false, true)]
-    [InlineData("failed", StaffMailPurpose.CaseReport, StaffMailState.Failed, true, CaseLifecycleState.ReportPreparation, false, false, false)]
-    [InlineData("unknown", StaffMailPurpose.CaseReport, StaffMailState.Unknown, true, CaseLifecycleState.ReportPreparation, false, false, false)]
-    [InlineData("sending", StaffMailPurpose.CaseReport, StaffMailState.Sending, true, CaseLifecycleState.ReportPreparation, false, false, false)]
-    [InlineData("realReport", StaffMailPurpose.CaseReport, StaffMailState.Sent, false, CaseLifecycleState.ReportPreparation, false, false, false)]
-    [InlineData("correspondence", StaffMailPurpose.GeneralCorrespondence, StaffMailState.Sent, true, CaseLifecycleState.ReportPreparation, false, false, false)]
-    [InlineData("held", StaffMailPurpose.CaseReport, StaffMailState.Sent, true, CaseLifecycleState.Held, false, false, false)]
-    [InlineData("reportSent", StaffMailPurpose.CaseReport, StaffMailState.Sent, true, CaseLifecycleState.ReportSent, false, false, false)]
-    [InlineData("archived", StaffMailPurpose.CaseReport, StaffMailState.Sent, true, CaseLifecycleState.ReportPreparation, true, false, false)]
-    [InlineData("invoiceFiled", StaffMailPurpose.CaseReport, StaffMailState.Sent, true, CaseLifecycleState.ReportPreparation, false, true, false)]
+    [InlineData("submitted", StaffMailPurpose.CaseReport, StaffMailState.Submitted, true, CaseLifecycleState.ReportPreparation, false, true)]
+    [InlineData("sent", StaffMailPurpose.CaseReport, StaffMailState.Sent, true, CaseLifecycleState.ReportPreparation, false, true)]
+    [InlineData("failed", StaffMailPurpose.CaseReport, StaffMailState.Failed, true, CaseLifecycleState.ReportPreparation, false, false)]
+    [InlineData("unknown", StaffMailPurpose.CaseReport, StaffMailState.Unknown, true, CaseLifecycleState.ReportPreparation, false, false)]
+    [InlineData("sending", StaffMailPurpose.CaseReport, StaffMailState.Sending, true, CaseLifecycleState.ReportPreparation, false, false)]
+    [InlineData("realReport", StaffMailPurpose.CaseReport, StaffMailState.Sent, false, CaseLifecycleState.ReportPreparation, false, false)]
+    [InlineData("correspondence", StaffMailPurpose.GeneralCorrespondence, StaffMailState.Sent, true, CaseLifecycleState.ReportPreparation, false, false)]
+    [InlineData("held", StaffMailPurpose.CaseReport, StaffMailState.Sent, true, CaseLifecycleState.Held, false, false)]
+    [InlineData("reportSent", StaffMailPurpose.CaseReport, StaffMailState.Sent, true, CaseLifecycleState.ReportSent, false, false)]
+    [InlineData("invoiceFiled", StaffMailPurpose.CaseReport, StaffMailState.Sent, true, CaseLifecycleState.ReportPreparation, true, false)]
     public void AnAcceptedInitialSendHoldsTheCaseForItsInvoice(
         string row,
         StaffMailPurpose purpose,
         StaffMailState sendState,
         bool initialReport,
         CaseLifecycleState state,
-        bool archived,
         bool repairInvoiceFiled,
         bool holds)
     {
@@ -183,7 +180,6 @@ public sealed class GarageAuthorisationTests
             sendState,
             initialReport,
             state,
-            archived,
             Garage(authorised: true, externalEstimateFiled: true, repairInvoiceFiled: repairInvoiceFiled)));
     }
 
@@ -194,7 +190,6 @@ public sealed class GarageAuthorisationTests
             StaffMailState.Sent,
             initialReport: true,
             CaseLifecycleState.ReportPreparation,
-            isArchived: false,
             CaseGarageFacts.None));
 
     /// <summary>

@@ -10,17 +10,16 @@ namespace Pegasus.Core.Tests.Triage;
 public sealed class TriageReplayTests
 {
     [Theory]
-    [InlineData(CaseLifecycleState.Review, false, false, false, true)]
-    [InlineData(CaseLifecycleState.ReportPreparation, false, false, false, true)]
-    [InlineData(CaseLifecycleState.ReportPreparation, true, false, false, false)]
-    [InlineData(CaseLifecycleState.ReportSent, false, false, false, false)]
-    [InlineData(CaseLifecycleState.Held, false, true, false, false)]
-    [InlineData(CaseLifecycleState.NotReady, false, false, true, false)]
-    [InlineData(CaseLifecycleState.PrincipalCancelled, false, false, false, false)]
+    [InlineData(CaseLifecycleState.Review, false, false, true)]
+    [InlineData(CaseLifecycleState.ReportPreparation, false, false, true)]
+    [InlineData(CaseLifecycleState.ReportPreparation, true, false, false)]
+    [InlineData(CaseLifecycleState.ReportSent, false, false, false)]
+    [InlineData(CaseLifecycleState.NotReady, false, true, false)]
+    [InlineData(CaseLifecycleState.PrincipalCancelled, false, false, false)]
     public void AutomaticTriageLinkUsesThePreReportRule(
-        CaseLifecycleState state, bool reportSent, bool archived, bool leased, bool expected)
+        CaseLifecycleState state, bool reportSent, bool leased, bool expected)
     {
-        Assert.Equal(expected, TriageCasePairing.CanLinkTarget(state, reportSent, archived,
+        Assert.Equal(expected, TriageCasePairing.CanLinkTarget(state, reportSent,
             leased ? ActorKind.Staff : null, leased ? DateTimeOffset.UnixEpoch.AddMinutes(1) : null,
             DateTimeOffset.UnixEpoch));
     }

@@ -675,7 +675,7 @@ public sealed class SettlePhotoCapturesTests
     /// <summary>
     /// A record a member of staff took to its Case on the record's page
     /// files its batch's kept files as that member of staff, with the reason
-    /// their link carries, so they file on any Case that is not archived.
+    /// their link carries, so they file on any Case.
     /// </summary>
     [Fact]
     public async Task AStaffChosenRecordFilesItsKeptFilesAsThatMemberOfStaff()
@@ -904,30 +904,6 @@ public sealed class SettlePhotoCapturesTests
         Assert.Equal(IdleRunReads, harness.Store.Calls);
     }
 
-    /// <summary>An archived Case: the batch closes and nothing is written to the Case.</summary>
-    [Fact]
-    public async Task AnArchivedCaseClosesTheBatchWithNoWriterCalls()
-    {
-        var harness = new Harness();
-        harness.Store.CaseArchived = true;
-        harness.Store.Add(
-            Capture(sentAtUtc: Now, note: "Too late.", mileage: 48_210),
-            OnCase(PhotoCaptureItemKind.Overview, 0),
-            Item(PhotoCaptureItemKind.Damage, 1, "fd", PhotoCaptureStage.Overview, ordinal: 1, intakeReceiptId: Guid.NewGuid()));
-
-        var result = await harness.Settle().ExecuteAsync(50, CancellationToken.None);
-
-        Assert.Equal(1, result.Settled);
-        var close = Assert.Single(harness.Store.Closes);
-        Assert.Null(close.Request.CaseId);
-        Assert.False(close.Request.BellOwed);
-        Assert.Empty(harness.CaseWriter.ImagesCompleted);
-        Assert.Empty(harness.CaseWriter.Filled);
-        Assert.Empty(harness.Notes.Written);
-        Assert.Empty(harness.Mutations.Links);
-        Assert.Empty(harness.Notifier.Raised);
-    }
-
     private static PhotoCaptureItem OnCase(PhotoCaptureItemKind kind, int ordinal, int batch = 1) =>
         Item(kind, ordinal: ordinal, batch: batch, intakeReceiptId: Guid.NewGuid()) with { DeclaredCaseId = CaseId };
 
@@ -1049,7 +1025,7 @@ public sealed class SettlePhotoCapturesTests
                         || (capture.CreatedAtUtc == after.CreatedAtUtc && capture.Id.CompareTo(after.Id) > 0))
                     .Take((int)args[2]!)
                     .Select(capture => new PhotoCaptureSettleCandidate(
-                        capture, Items[capture.Id], capture.CaseId, CaseArchived, CaseIsTriage))
+                        capture, Items[capture.Id], capture.CaseId, CaseIsTriage))
                     .ToArray());
             };
             forwarder.Overrides[nameof(IPhotoCaptureStore.ListBatchFilingsAsync)] = args =>
@@ -1097,7 +1073,7 @@ public sealed class SettlePhotoCapturesTests
                 Task.FromResult<IReadOnlyList<PhotoCaptureBatchReach>>(reaches
                     .Where(reach => !Row(reach.CaptureId, reach.Batch).Reached)
                     .Select(reach => new PhotoCaptureBatchReach(
-                        Captures[reach.CaptureId], reach.Batch, reach.CaseId, CaseArchived, CaseIsTriage, reach.StaffId, reach.Reason))
+                        Captures[reach.CaptureId], reach.Batch, reach.CaseId, CaseIsTriage, reach.StaffId, reach.Reason))
                     .ToArray());
             forwarder.Overrides[nameof(IPhotoCaptureStore.RecordBatchReachedAsync)] = args =>
             {
@@ -1111,7 +1087,7 @@ public sealed class SettlePhotoCapturesTests
                 var caseId = (Guid)args[2]!;
                 row.Reached = true;
                 row.CaseId = caseId;
-                row.BellOwed |= (bool)args[3]!;
+                row.BellOwed = true;
                 Reached.Add((captureId, caseId));
                 var capture = Captures[captureId];
                 // The images marker is the record's merge's, not the reach's.
@@ -1140,8 +1116,6 @@ public sealed class SettlePhotoCapturesTests
 
         public Dictionary<Guid, List<PhotoCaptureItem>> Items { get; } = [];
 
-        public bool CaseArchived { get; set; }
-
         public bool CaseIsTriage { get; set; }
 
         public Action<Guid>? BeforeClose { get; set; }
@@ -1157,7 +1131,7 @@ public sealed class SettlePhotoCapturesTests
         public IReadOnlyList<PhotoCaptureBellOwed> BellsOwed => batches
             .Where(pair => pair.Value.BellOwed && pair.Value.CaseId is not null)
             .Select(pair => new PhotoCaptureBellOwed(
-                pair.Key.CaptureId, pair.Key.Batch, pair.Value.CaseId!.Value, Captures[pair.Key.CaptureId].NormalizedRegistration, CaseArchived))
+                pair.Key.CaptureId, pair.Key.Batch, pair.Value.CaseId!.Value, Captures[pair.Key.CaptureId].NormalizedRegistration))
             .ToArray();
 
         public void Add(Core.PhotoCapture.PhotoCapture capture, params PhotoCaptureItem[] items)

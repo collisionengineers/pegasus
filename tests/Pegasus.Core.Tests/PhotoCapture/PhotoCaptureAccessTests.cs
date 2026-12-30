@@ -25,9 +25,9 @@ public sealed class PhotoCaptureAccessTests
         var session = PhotoLinkToken.Create();
         var store = AutomaticImageIntakeTests.Forwarder.For<IPhotoCaptureStore>(null);
         store.Overrides[nameof(IPhotoCaptureStore.FindByTokenDigestAsync)] = args =>
-            Task.FromResult<(Core.PhotoCapture.PhotoCapture Capture, bool TokenRevoked, bool CaseArchived, PhotoLinkTokenPurpose Purpose)?>(
+            Task.FromResult<(Core.PhotoCapture.PhotoCapture Capture, bool TokenRevoked, PhotoLinkTokenPurpose Purpose)?>(
                 string.Equals((string)args[0]!, PhotoLinkToken.Digest(session), StringComparison.Ordinal)
-                    ? (Capture(PhotoCaptureOrigin.StandingForwarded), false, false, PhotoLinkTokenPurpose.Session)
+                    ? (Capture(PhotoCaptureOrigin.StandingForwarded), false, PhotoLinkTokenPurpose.Session)
                     : null);
         // No standing link store is given: a token never reads one.
         var access = new PhotoCaptureAccess((IPhotoCaptureStore)store.Proxy, null!, new FixedClock(Now));

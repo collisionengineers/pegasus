@@ -115,40 +115,18 @@ public sealed class CaseQueryLifecycleTests
         }
     }
 
-    [Theory]
-    [InlineData("open-active", true, false, true)]
-    [InlineData("archived", true, true, false)]
-    [InlineData("withdrawn", false, false, false)]
-    public void CanChangeCategoryRequiresNonWithdrawnQueryOnNonArchivedCase(
-        string key, bool notWithdrawn, bool archived, bool allowed)
+    [Fact]
+    public void OnlyAWithdrawnQueryKeepsItsCategory()
     {
-        Assert.NotEmpty(key);
-        Assert.Equal(allowed, CaseQueryRules.CanChangeCategory(notWithdrawn, archived));
-        if (allowed)
-        {
-            CaseQueryRules.RequireCanChangeCategory(notWithdrawn, archived);
-        }
-        else
-        {
-            Assert.Throws<InvalidOperationException>(() => CaseQueryRules.RequireCanChangeCategory(notWithdrawn, archived));
-        }
+        CaseQueryRules.RequireCanChangeCategory(isNotWithdrawn: true);
+        Assert.Throws<InvalidOperationException>(() => CaseQueryRules.RequireCanChangeCategory(isNotWithdrawn: false));
     }
 
-    [Theory]
-    [InlineData("archived", true)]
-    [InlineData("open", false)]
-    public void RequireCanOpenRefusesUntilTheReportIsSentAndTheCaseIsNotArchived(string name, bool archived)
+    [Fact]
+    public void RequireCanOpenRefusesUntilTheReportIsSent()
     {
-        Assert.NotEmpty(name);
-        Assert.Throws<InvalidOperationException>(() => CaseQueryRules.RequireCanOpen(reportIsSent: false, archived));
-        if (archived)
-        {
-            Assert.Throws<InvalidOperationException>(() => CaseQueryRules.RequireCanOpen(reportIsSent: true, archived: true));
-        }
-        else
-        {
-            CaseQueryRules.RequireCanOpen(reportIsSent: true, archived: false);
-        }
+        Assert.Throws<InvalidOperationException>(() => CaseQueryRules.RequireCanOpen(reportIsSent: false));
+        CaseQueryRules.RequireCanOpen(reportIsSent: true);
     }
 
     [Fact]

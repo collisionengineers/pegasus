@@ -121,27 +121,6 @@ public sealed class PhotoCaptureStatusTests
     }
 
     /// <summary>
-    /// Once its Case is archived a live link is dead: it reads Expired, is due
-    /// no reminder and takes nothing more, whatever it held. A cancelled one stays Cancelled.
-    /// </summary>
-    [Fact]
-    public void ALinkWhoseCaseIsArchivedReadsExpiredAndIsDueNothing()
-    {
-        var notOpened = Capture(createdAtUtc: Now.AddHours(-25));
-        var sent = Capture(openedAtUtc: Now, acceptedItemCount: 5, sentAtUtc: Now);
-
-        Assert.Equal(PhotoCaptureState.Expired, PhotoCaptureStatus.Evaluate(notOpened, Plate, 0, Now, caseArchived: true));
-        Assert.Equal(PhotoCaptureState.Expired, PhotoCaptureStatus.Evaluate(sent, Plate, 5, Now, caseArchived: true));
-        Assert.Equal(
-            PhotoCaptureState.Cancelled,
-            PhotoCaptureStatus.Evaluate(Capture(revokedAtUtc: Now), Plate, 0, Now, caseArchived: true));
-        Assert.Null(PhotoCaptureStatus.DueReminder(notOpened, Plate, 0, Now, caseArchived: true));
-        Assert.Null(PhotoCaptureStatus.DueReminder(sent, Plate, 5, Now, caseArchived: true));
-        Assert.False(PhotoCaptureAccess.IsLive(notOpened, Now, caseArchived: true));
-        Assert.True(PhotoCaptureAccess.IsLive(notOpened, Now));
-    }
-
-    /// <summary>
     /// A standing or website capture reads Uploading while photos it received
     /// are still to settle, and Received once they have (v51 Q).
     /// </summary>

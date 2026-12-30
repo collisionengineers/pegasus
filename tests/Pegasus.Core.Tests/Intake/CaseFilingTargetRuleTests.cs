@@ -23,23 +23,10 @@ public sealed class CaseFilingTargetRuleTests
         Assert.Equal(expected, CaseFilingTargetRule.Decide(Facts(isStaffAssociation, state)));
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void AnArchivedCaseNeverFiles(bool isStaffAssociation)
-    {
-        var facts = Facts(isStaffAssociation, CaseLifecycleState.Review);
-
-        Assert.Equal(
-            CaseFilingTargetDisposition.NotApplicable,
-            CaseFilingTargetRule.Decide(facts with { Workflow = facts.Workflow! with { IsArchived = true } }));
-    }
-
     /// <summary>
     /// A photo link's kept paperwork and video, linked where its record
     /// merged, file wherever the photos went, as a member of staff's
-    /// association does: a report-sent Case and a Triage Case included, an
-    /// archived Case never.
+    /// association does: a report-sent Case and a Triage Case included.
     /// </summary>
     [Theory]
     [InlineData(CaseLifecycleState.Review)]
@@ -49,9 +36,6 @@ public sealed class CaseFilingTargetRuleTests
         var facts = Facts(isStaffAssociation: false, state) with { FollowsRecordMerge = true };
 
         Assert.Equal(CaseFilingTargetDisposition.Current, CaseFilingTargetRule.Decide(facts));
-        Assert.Equal(
-            CaseFilingTargetDisposition.NotApplicable,
-            CaseFilingTargetRule.Decide(facts with { Workflow = facts.Workflow! with { IsArchived = true } }));
     }
 
     [Theory]
@@ -80,7 +64,6 @@ public sealed class CaseFilingTargetRuleTests
             isStaffAssociation,
             IsOriginReceipt: false,
             new CaseFilingWorkflowFacts(
-                IsArchived: false,
                 state,
                 HasReportSentEvidence: state == CaseLifecycleState.ReportSent),
             HasTriage: false);

@@ -139,20 +139,19 @@ public sealed class MarkAsOriginalReportTests
     }
 
     [Theory]
-    [InlineData(CaseLifecycleState.NotReady, false, true)]
-    [InlineData(CaseLifecycleState.Review, false, true)]
-    [InlineData(CaseLifecycleState.ReportSent, false, true)]
-    [InlineData(CaseLifecycleState.PrincipalCancelled, false, false)]
-    [InlineData(CaseLifecycleState.NotReady, true, false)]
+    [InlineData(CaseLifecycleState.NotReady, true)]
+    [InlineData(CaseLifecycleState.Review, true)]
+    [InlineData(CaseLifecycleState.ReportSent, true)]
+    [InlineData(CaseLifecycleState.PrincipalCancelled, false)]
     public void OnlyAnOpenAuditMissingItsReportAwaitsRecognition(
-        CaseLifecycleState state, bool archived, bool awaits)
+        CaseLifecycleState state, bool awaits)
     {
         Assert.Equal(
             awaits,
             OriginalReportPolicy.AwaitsRecognition(
-                CaseType.Audit, AuditWorkflowKind.OriginalEngineerReport, state, archived, null, false));
+                CaseType.Audit, AuditWorkflowKind.OriginalEngineerReport, state, null, false));
         Assert.False(OriginalReportPolicy.AwaitsRecognition(
-            CaseType.Audit, AuditWorkflowKind.OriginalEngineerReport, state, archived, null, true));
+            CaseType.Audit, AuditWorkflowKind.OriginalEngineerReport, state, null, true));
     }
 
     [Theory]

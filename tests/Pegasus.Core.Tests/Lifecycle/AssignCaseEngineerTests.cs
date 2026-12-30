@@ -181,39 +181,6 @@ public sealed class AssignCaseEngineerTests
         CaseLifecycleRules.RequireCanReturnToEngineer(CaseLifecycleState.ReportSent);
     }
 
-    [Theory]
-    [InlineData(CaseLifecycleState.Review)]
-    [InlineData(CaseLifecycleState.ReportSent)]
-    public void OnlyATerminalCaseCanBeArchived(CaseLifecycleState from)
-    {
-        var refusal = Assert.Throws<InvalidOperationException>(
-            () => CaseLifecycleRules.RequireCanBeArchived(from));
-
-        Assert.Equal("Only a terminal case can be archived.", refusal.Message);
-        CaseLifecycleRules.RequireCanBeArchived(CaseLifecycleState.PrincipalCancelled);
-    }
-
-    [Fact]
-    public void ArchiveReadinessAsksCustodyThenExternalWork()
-    {
-        const string custody = "A case can be archived only after its required custody is confirmed.";
-        const string work = "A case cannot be archived while required durable work is incomplete or unrecognized work exists.";
-
-        Assert.Equal(
-            custody,
-            Assert.Throws<InvalidOperationException>(
-                () => CaseLifecycleRules.RequireArchiveReadiness(new CaseArchiveReadiness(false, false))).Message);
-        Assert.Equal(
-            custody,
-            Assert.Throws<InvalidOperationException>(
-                () => CaseLifecycleRules.RequireArchiveReadiness(new CaseArchiveReadiness(false, true))).Message);
-        Assert.Equal(
-            work,
-            Assert.Throws<InvalidOperationException>(
-                () => CaseLifecycleRules.RequireArchiveReadiness(new CaseArchiveReadiness(true, true))).Message);
-        CaseLifecycleRules.RequireArchiveReadiness(new CaseArchiveReadiness(true, false));
-    }
-
     [Fact]
     public void UnflaggedAssignedEngineerDefaultsToAdministratorDesignatedSignOffEngineer()
     {
