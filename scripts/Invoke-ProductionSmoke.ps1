@@ -42,7 +42,28 @@ param(
     [switch] $ActivationOnly,
 
     [ValidateRange(0, 60)]
-    [int] $KeyVaultPollSeconds = 10
+    [int] $KeyVaultPollSeconds = 10,
+
+    # The Function Apps' origins, as -BaseUri is the Web App's. Left out, they
+    # are the fixed production apps'.
+    [Parameter(ParameterSetName = 'WebAndWorker')]
+    [ValidatePattern('^https://')]
+    [uri] $WorkerBaseUri,
+
+    [Parameter(ParameterSetName = 'WebAndWorker')]
+    [ValidatePattern('^https://')]
+    [uri] $ClassifierBaseUri,
+
+    # How long each Function App has to report the release once the Web
+    # App has: long enough for a Flex Consumption app to restart onto a new
+    # package and start cold.
+    [Parameter(ParameterSetName = 'WebAndWorker')]
+    [ValidateRange(0, 900)]
+    [int] $FunctionVersionTimeoutSeconds = 300,
+
+    [Parameter(ParameterSetName = 'WebAndWorker')]
+    [ValidateRange(0, 60)]
+    [int] $FunctionVersionPollSeconds = 10
 )
 
 Set-StrictMode -Version Latest
@@ -53,6 +74,8 @@ $expectedWorkerSettings = @(Get-PegasusWorkerDisabledSettingNames)
 $workerAppName = 'pegasus-prod-worker-252ow37gij'
 $webAppName = 'pegasus-prod-web-252ow37gij'
 $classifierAppName = 'pegasus-prod-classifier-252ow37gij'
+if (-not $WorkerBaseUri) { $WorkerBaseUri = [uri]"https://$workerAppName.azurewebsites.net/" }
+if (-not $ClassifierBaseUri) { $ClassifierBaseUri = [uri]"https://$classifierAppName.azurewebsites.net/" }
 
 function Assert-SiteKeyVaultReferencesResolved {
     param([Parameter(Mandatory)][string] $AppName)
@@ -391,6 +414,10 @@ try {
     if ($version.sourceSha -ne $ExpectedSourceRevision -or $version.version -ne $ExpectedVersion) {
         throw 'The deployed version endpoint does not match the immutable release manifest.'
     }
+    Assert-PegasusFunctionAppVersions -SubscriptionId $SubscriptionId -ResourceGroupName $ResourceGroupName `
+        -ExpectedSourceRevision $ExpectedSourceRevision -ExpectedVersion $ExpectedVersion -WorkerBaseUri $WorkerBaseUri `
+        -ClassifierAppName $classifierAppName -ClassifierBaseUri $ClassifierBaseUri `
+        -TimeoutSeconds $FunctionVersionTimeoutSeconds -PollSeconds $FunctionVersionPollSeconds
     $validationToken = 'pegasus-release-validation'
     $graphValidation = $client.PostAsync(
         [uri]::new($BaseUri, "hooks/microsoft-graph/mail?validationToken=$validationToken"),

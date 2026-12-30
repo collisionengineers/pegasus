@@ -176,7 +176,7 @@ internal sealed class CaseValuationEntity
     // card holds: set when the card's figures are written from, or returned
     // as, that answer. Null for a card typed by hand, edited after its fetch,
     // or recorded before the ledger kept its answers. No foreign key: an answered
-    // key is taken over by its next ask, never removed.
+    // key is never removed.
     public Guid? PricedAtFetchId { get; set; }
     public required string RecordedBy { get; set; }
     public DateTimeOffset RecordedAtUtc { get; set; }

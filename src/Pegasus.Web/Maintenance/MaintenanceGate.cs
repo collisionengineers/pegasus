@@ -112,8 +112,7 @@ internal static class MaintenanceGate
         "/Workflow",
         "/Custody",
         "/Closure",
-        "/Vehicle",
-        "/Documents/Export"
+        "/Vehicle"
     ];
 
     internal static bool IsSafeLocalReturnUrl(string? candidate) =>

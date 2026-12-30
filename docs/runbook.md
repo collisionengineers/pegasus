@@ -116,7 +116,17 @@ for the workstation: `win-x64`/`efbundle.exe` on Windows,
 as that zip to the Linux App Service Web App (`DOTNETCORE|10.0`), and the
 Worker and the classifier each to its own Flex Consumption Function App. No
 container image or registry is part of a release; the order and approvals are
-the release skill's. Normal and Destructive deployment requires a shutdown
+the release skill's.
+
+Each app answers its running build anonymously: the Web App at
+`/diagnostics/version`, the Worker and the classifier at
+`/api/diagnostics/version`. The full smoke requires the released version and
+source SHA from the Web App, then the same two from the Worker and, when the
+app exists, the classifier. Each Function App has 300 seconds to report them
+(`-FunctionVersionTimeoutSeconds`); the failure names the app, the version and
+SHA expected and what was last seen, and `main` does not move.
+
+Normal and Destructive deployment requires a shutdown
 countdown of 1–15
 minutes or an explicit skip; Promotion-only does not restart and has neither.
 A 75-second lead-in precedes the selected countdown so the shell's 60-second
@@ -306,8 +316,7 @@ Functions host. Normal Web and Worker startup never applies migrations. A
 The one-shot `--initialize-development` command runs before the Web process
 starts. It is gated to Development plus `DevelopmentOffline`, applies the
 migration stream, and idempotently creates the fixed passwordless local
-Administrator and the roles. It creates no production bootstrap principal and
-configures no OAuth or MCP client.
+Administrator and the roles. It configures no OAuth or MCP client.
 
 `Start` prints the run's Web readiness URL and Functions status URL. All
 development settings are process-scoped; no tracked configuration file,
@@ -1914,7 +1923,9 @@ Read the current target and Worker activation before choosing any write.
    read-back, and the approval names it.
 2. Worker: `az functionapp deployment source config-zip --resource-group
    rg-pegasus-prod --name pegasus-prod-worker-252ow37gij --src
-   <retained-folder>/worker.zip`.
+   <retained-folder>/worker.zip`. When the classifier app exists, deploy
+   `<retained-folder>/classifier.zip` the same way with `--name
+   pegasus-prod-classifier-252ow37gij`.
 3. Database: establish the intended current schema with the normal migration
    mechanism. A schema change names its effect on the running and retained
    artifacts. Roll forward where a prior artifact is incompatible, and never
@@ -1922,7 +1933,8 @@ Read the current target and Worker activation before choosing any write.
    the restore point the release recorded before SQL, with the
    [point-in-time restore commands](#point-in-time-restore-commands), never by
    a reset.
-4. Smoke: `pwsh ./scripts/Invoke-ProductionSmoke.ps1 -BaseUri
+4. Smoke, from the worktree of step 1 so that the script asks only what the
+   retained packages answer: `pwsh ./scripts/Invoke-ProductionSmoke.ps1 -BaseUri
    https://pegasus-prod-web-252ow37gij.azurewebsites.net/ -ResourceGroupName
    rg-pegasus-prod -SubscriptionId e6076573-23a5-46a8-acef-7e22d264e5db` with
    the previous release's exact `-ExpectedSourceRevision` and

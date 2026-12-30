@@ -481,7 +481,7 @@ public sealed class AssessmentReportProjectionTests
             Guides = new ReportGuideSources([guide]),
         };
 
-        var parts = AssessmentReportContract.StatementPartsOf(input);
+        var parts = AssessmentReportContract.StatementPartsOf(input)!;
         var printed = AssessmentReportProjection.Project(input).Snapshot!.StatementOfTruth;
 
         // The Case's read-only block (v45 D, I) shows the parts the report prints:
@@ -499,10 +499,40 @@ public sealed class AssessmentReportProjectionTests
         expected.AddRange(parts.Closing);
         Assert.Equal(expected, printed);
         // The Case shows it before a report can be projected.
-        var unprojected = AssessmentReportContract.StatementPartsOf(input with { Signatory = null });
+        var unprojected = AssessmentReportContract.StatementPartsOf(input with { Signatory = null })!;
         Assert.Equal(parts.Court, unprojected.Court);
         Assert.Equal(parts.Guide, unprojected.Guide);
         Assert.Equal(parts.Closing, unprojected.Closing);
+    }
+
+    /// <summary>
+    /// A report that leaves its statement page out for the Case's recorded
+    /// outcome has no statement to show. The other omitted parts, another
+    /// outcome's row and a Case with no outcome yet leave it standing.
+    /// </summary>
+    [Fact]
+    public void TheCaseReadsNoStatementOfTruthOnAReportThatLeavesItsPageOut()
+    {
+        var grid = CourtPartsOmissions.Starting with
+        {
+            Repairable = ReportCourtParts.FaoTheCourt | ReportCourtParts.AddendumFeeTerms
+        };
+        var totalLoss = TotalLossInput() with { CourtPartsOmissions = grid, IsPrimaryOfAuditedCase = true };
+
+        Assert.Null(AssessmentReportContract.StatementPartsOf(totalLoss));
+        Assert.Null(AssessmentReportContract.StatementPartsOf(totalLoss with { Signatory = null }));
+        Assert.NotNull(AssessmentReportContract.StatementPartsOf(totalLoss with { IsPrimaryOfAuditedCase = false }));
+        Assert.NotNull(AssessmentReportContract.StatementPartsOf(totalLoss with { CourtPartsOmissions = null }));
+        Assert.NotNull(AssessmentReportContract.StatementPartsOf(
+            ReadyInput() with { CourtPartsOmissions = grid, IsPrimaryOfAuditedCase = true }));
+        Assert.NotNull(AssessmentReportContract.StatementPartsOf(totalLoss with
+        {
+            Assessment = totalLoss.Assessment with
+            {
+                Fields = totalLoss.Assessment.Fields
+                    .Where(field => field.Path != AssessmentVocabulary.Outcome).ToArray()
+            }
+        }));
     }
 
     [Theory]

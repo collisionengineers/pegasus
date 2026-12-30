@@ -165,11 +165,11 @@ report's own, a Held Case included; otherwise the first that applies:
   and focuses it while editing.
 - The Damage markers step has **View images** beside its control once an
   image can be read, opening the window Pop out opens.
-- Once Report sent is recorded, open tasks follow the step, oldest first:
-  each description opens the Tasks dialog, and each task offers Complete in
-  one press (when tasks may change; returns to the Case without opening the
-  dialog). A cancellation message linked to an open Case adds Cancellation
-  received with Open message.
+- Once Report sent is recorded, and on a closed Case that is not archived,
+  open tasks follow the step, oldest first: each description opens the Tasks
+  dialog, and each task offers Complete in one press (when tasks may change;
+  returns to the Case without opening the dialog). A cancellation message
+  linked to an open Case adds Cancellation received with Open message.
 - A stale generation adds the dismissable warning "A newer fact changed
   after this generation. Generate again before delivery."
 - The Cases list's Current work names the same step
@@ -205,13 +205,12 @@ report's own, a Held Case included; otherwise the first that applies:
   editing, unless the action closed or archived the Case. Outside one it runs
   under a lease claimed for that action and consumed by it; a refused or
   abandoned action frees it.
-- While a colleague holds the lease only Export case, Tasks, Log query, Send
-  chaser and Send photo link remain.
+- While a colleague holds the lease only Tasks, Log query, Send chaser and
+  Send photo link remain.
 
 | Item | Offered | Asks |
 | --- | --- | --- |
 | Assign Engineer | Review, With Engineer | Eligible enabled staff (the viewer first, "Name (you)") or Unassigned |
-| Export case | Always; no lease ([documents](documents.md)) | |
 | Tasks | Always | |
 | Case alerts | Not closed or archived, and no colleague editing; no lease ([Case alerts](#case-alerts)) | Alert text |
 | Mark report sent | With Engineer, assigned Engineer and a current report, not an initial one, stored or storing; either the current or primary report view | Channel; approved sending mailbox for E-mail; choose among matching detected e-mails when several exist |
@@ -254,7 +253,11 @@ report's own, a Held Case included; otherwise the first that applies:
   work changed meanwhile, and the page catches up, aside included, once the
   Case reads as it stands.
 - The server acknowledges a save separately from its page redraw. If the
-  redraw fails, the save stays confirmed. If the answer is lost, the page
+  redraw fails, the save stays confirmed, the page says once "Your change was
+  saved, but the page could not be refreshed. Reload the page to see it."
+  and each heartbeat reads the Case again until a read succeeds. A press that
+  was waiting for that read is not carried out, and the page says "The server
+  could not confirm the action." instead. If the answer is lost, the page
   checks the save's operation key up to four times. It never resends that
   save. After confirmation it reads the Case once to catch up. If the check
   was inconclusive or the read failed, the next change needs a fresh Case
@@ -268,7 +271,7 @@ report's own, a Held Case included; otherwise the first that applies:
   still save. Anything waiting for that save stops. Pressing Done again
   ends editing and discards any unsent estimate changes. Edit then draws
   the saved estimate and allows changes again.
-- Done ends editing and releases the lease; there is no Save or Cancel.
+- Done ends editing and releases the lease.
   Leaving the Case by a link lands any unsent change, ends edit mode and
   releases the lease; a link within the Case keeps editing. Closing the tab,
   Back or a typed address sends an unsent change as the page hides, with no
@@ -373,7 +376,7 @@ report's own, a Held Case included; otherwise the first that applies:
   the Principal's every-case notes beside this Case's Principal notes. The
   Triage Case page shows the Principal's notes too. Accident circumstances
   closes the section.
-- There is no Case contact and no Notes from client. A Principal form's
+- A Principal form's
   "Contact details if not client" stays extracted and fills no Case field.
 
 ### Claim
@@ -469,14 +472,16 @@ Inspection + Audit Cases, Create audit reads it: Hastings withholds the Audit
 - Leaving the registration cell with a changed value asks "Change the
   registration?" before the save is sent: Change registration saves it and
   clears the vehicle details, valuations and Experian check, Cancel puts the
-  saved registration back and stops anything that waited for it. Without script
-  the Save refuses the change and the page asks, by `?dialog=registration-change`
+  saved registration back and stops anything that waited for it. Look up DVLA
+  & MOT or Done pressed straight from the changed cell waits for the answer.
+  Without script the Save refuses the change and the page asks, by
+  `?dialog=registration-change`
   ([vehicle-checks-and-valuations](vehicle-checks-and-valuations.md#the-lookup-dialog)).
 - Damage's Incident narrative is read-only. A markers blocker jumps to the
   plan, an impacts blocker to the impact rows.
 - Get valuation fills its card in place. Clicking a card holding a retail
   (or Enter or Space on it) chooses it, and the next save records the
-  calculation and writes Retail and Trade from it; there is no Use or Apply.
+  calculation and writes Retail and Trade from it.
   A save is refused when the Engineer's Value does not match the chosen
   card's figure. Adopting Brego or a prior total loss deduction automatically
   ticks and fills PAV commentary (source tag Automatic, updated or cleared when
@@ -782,7 +787,7 @@ Inspection, or a standalone Audit Case's first Audit.
 - It lasts five minutes; the open page heartbeats every minute. A heartbeat
   or save finding the holder's lease lapsed, nobody having claimed it,
   carries on with the same token. Heartbeats keep a lease, as does a Case save
-  from the holder's session (below); there is no Renew, and the Automation
+  from the holder's session (below). The Automation
   renew tool is a heartbeat returning the same token. Others see who holds it,
   never a time.
 - The lease is the person's, not the window's: opening the Case again or
@@ -837,7 +842,7 @@ Inspection, or a standalone Audit Case's first Audit.
   Administrator stops the automation client ([automation](automation.md)).
 - A hand-over or takeover is history and never moves the version. The old
   holder's next heartbeat or save is refused, their typing stays to copy,
-  and they reload to edit. No Administrator-only path exists.
+  and they reload to edit.
 
 ### The Automation Actor, connectors and Pegasus Desktop
 
@@ -946,5 +951,3 @@ scope, and the page then offers the record's changes.
   after the page loaded it. The editor keeps their values and reloads to
   carry on. A lost leaving beacon costs nothing: the holder's next claim
   takes the lease back, and otherwise it lapses within five minutes.
-- There is no Administrator bypass, merge, bulk Case edit, lifecycle edit
-  from a queue row, Principal Case-edit route or external direct edit.

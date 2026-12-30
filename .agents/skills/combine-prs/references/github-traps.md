@@ -76,10 +76,10 @@ ref, then let the new run start.
   them after landing, with the evidence (Landing step 4).
 - **`closingIssuesReferences` is filled only on a pull request into the default
   branch.** On any other target it is empty whatever the body says, so the
-  inventory shows "none linked" for every PR. Read each body's `Closes #N`
-  lines. A body that merely mentions `#12` ("raised from #12", "see #12")
-  closes nothing: grep such bodies for `#\d+` and ask the user which of those
-  the PR resolves.
+  inventory also reads each body's `Closes`, `Fixes` and `Resolves` keywords:
+  every number straight after one, wherever it stands outside code. A body that
+  merely mentions `#12` ("raised from #12", "see #12") closes nothing: grep
+  such bodies for `#\d+` and ask the user which of those the PR resolves.
 - **Branch protection / required reviews** on the target may block the combined
   PR even when every constituent was approved. Check
   `gh pr view M --json reviewDecision,mergeStateStatus` and tell the user what is

@@ -56,6 +56,58 @@ public sealed class PreCaseImagePreparationWebTests
         await AssertReadOnlyAsync(factory, client, address, assetId);
     }
 
+    /// <summary>
+    /// Register images gives a photograph's crop and tags to the Vehicle images
+    /// record, which keeps them when the item is reopened: the reopened item's
+    /// page offers neither, although it can be edited again.
+    /// </summary>
+    [Fact]
+    public async Task AReopenedItemWhoseImagesHaveAVehicleImagesRecordOffersNoCropAndNoTag()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var upload = await IntakeWebDriver.UploadAndProcessAsync(factory, client, "vehicle.png", "image/png",
+            Convert.FromBase64String(MultiFormatFixture.TinyPngBase64), Guid.NewGuid().ToString("N"));
+        var (itemId, assetId) = await ResolveAsync(factory, IntakeWebDriver.ReceiptId(upload));
+        var address = $"/Unidentified/{itemId:D}";
+        var (editToken, before) = await RecordEditTestDriver.PressEditAsync(client, address);
+        Assert.Contains("data-precase-tools", before, StringComparison.Ordinal);
+
+        await PostItemAsync(client, address + "?handler=RegisterImages", new()
+        {
+            ["editLeaseToken"] = editToken,
+            ["vehicleRegistration"] = "AB12 CDE",
+            ["reason"] = "Staff read the registration from the retained image.",
+            ["operationKey"] = Guid.NewGuid().ToString("N")
+        });
+        long version;
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var item = await scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>()
+                .GetAsync(itemId, CancellationToken.None);
+            version = item!.Version;
+        }
+        await PostItemAsync(client, address + "?handler=Reopen", new()
+        {
+            ["expectedVersion"] = version.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["reason"] = "The registration was wrong.",
+            ["operationKey"] = Guid.NewGuid().ToString("N")
+        });
+
+        var (_, reopened) = await RecordEditTestDriver.PressEditAsync(client, address);
+        Assert.Contains($"data-precase-asset=\"{assetId:D}\"", reopened, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("data-precase-tools", reopened, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-precase-tag-select", reopened, StringComparison.Ordinal);
+    }
+
+    private static async Task PostItemAsync(HttpClient client, string path, Dictionary<string, string> fields)
+    {
+        fields["__RequestVerificationToken"] = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+        using var response = await client.PostAsync(path, new FormUrlEncodedContent(fields));
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+    }
+
     internal static async Task AssertReadOnlyAsync(
         IntakeWebApplicationFactory factory, HttpClient client, string address, Guid assetId)
     {

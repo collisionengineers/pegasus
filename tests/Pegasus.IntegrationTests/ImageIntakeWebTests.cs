@@ -992,7 +992,7 @@ public sealed class ImageIntakeWebTests
     /// photograph page with its icon, a small photograph and one photograph
     /// printed twice.
     /// </summary>
-    private static byte[] CapturePdf(byte[] small, byte[] large)
+    internal static byte[] CapturePdf(byte[] small, byte[] large)
     {
         var builder = new PdfDocumentBuilder();
         var font = builder.AddStandard14Font(Standard14Font.Helvetica);
@@ -1034,7 +1034,7 @@ public sealed class ImageIntakeWebTests
         return builder.Build();
     }
 
-    private static byte[] CaptureImage(
+    internal static byte[] CaptureImage(
         int width,
         int height,
         int seed,

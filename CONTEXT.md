@@ -45,8 +45,8 @@ _Avoid_: one-off Principal, no Principal
 **Instruction date**:
 The Europe/London date a Case was received: its instruction's receipt, or
 its creation when staff create it directly, unless staff set another on the
-Case. It is the Case's only instruction date: the Case export's
-`Instruction Date` and the date the report says instructions were received.
+Case. It is the Case's only instruction date: the date the report says
+instructions were received.
 _Avoid_: Received date, Instructed date, processed date
 
 **Created date**:
@@ -114,7 +114,7 @@ _Avoid_: folders
 Source evidence of a vehicle other than the Case vehicle, identified from
 reliable image detail and recorded by staff as the Third party image tag; a
 photo link's other-vehicle photos arrive already tagged. It stays in the Case
-but is excluded from Case-vehicle selection and the Case export's images.
+but is excluded from Case-vehicle selection.
 _Avoid_: Wrong image, unrelated evidence
 
 **Audit**:
@@ -214,7 +214,7 @@ _Avoid_: Merged, delete, erase
 The Case's last stage, entered when the report's Sent evidence is linked or
 staff mark the report sent (for an Inspection + Audit Case with no Audit
 included, the Inspection report's). The Case stays editable; Report sent is
-never a closure, and there is no Completed state.
+never a closure.
 _Avoid_: Completed, Complete, Post-report, Closed
 
 **Query**:
@@ -225,7 +225,7 @@ Costs or Consistency), **Client Query** (the claimant's query, not the
 Principal's: PAV, Salvage or Repair Costs), or **Miscellaneous** (no
 sub-category). While any query is open the Case reads Query, whatever its
 stored state. A dispute (a challenge to a delivered report or finding) and an
-amendment request are queries; there is no separate dispute type.
+amendment request are queries.
 _Avoid_: Query state, Dispute as its own category
 
 **Repair spec**:
@@ -271,9 +271,8 @@ _Avoid_: Send to Claude, AI assessment, automatic report
 
 **First sent to Engineer**:
 The Case's first entry into With Engineer, recorded once per Case by its
-first `state_ReportPreparation` workflow event. A Case export is not a
-handoff and records no such event; the event is not delivery or report-sent
-evidence.
+first `state_ReportPreparation` workflow event. The event is not delivery or
+report-sent evidence.
 _Avoid_: Sent to Engineer (the activity count), report sent
 
 **Sent to Engineer today/week**:
@@ -323,8 +322,7 @@ _Avoid_: Unidentified
 
 **Review**:
 The Case state reached automatically when every required instruction item
-and image is present. Staff hand a Review Case to an Engineer; there is no
-separate act of reviewing instructions or images.
+and image is present. Staff hand a Review Case to an Engineer.
 _Avoid_: Reviewed checkbox, staff review gate
 
 **Field provenance**:

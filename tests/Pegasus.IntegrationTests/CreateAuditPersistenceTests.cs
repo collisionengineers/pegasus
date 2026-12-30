@@ -15,6 +15,7 @@ using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Tasks;
+using Pegasus.Core.Vehicle;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
 
@@ -70,7 +71,7 @@ public sealed class CreateAuditPersistenceTests
     public async Task CreatingAuditStalesOnlyAnUnsentChangedPrimary(StaffMailState? sendState, AuditPrimaryReportIntent expected)
     {
         await using var harness = await Harness.CreateAsync();
-        var generationId = await SeedCourtReportAsync(harness, deliverable: false);
+        var generationId = await SeedCourtReportAsync(harness, deliverable: true);
         if (sendState is { } state)
         {
             var journal = new EfStaffMailSendStore(harness.Services.GetRequiredService<IDbContextFactory<PegasusDbContext>>());
@@ -88,7 +89,7 @@ public sealed class CreateAuditPersistenceTests
         await using var read = await harness.ContextAsync();
         var generation = await read.Set<CaseReportGenerationEntity>().AsNoTracking().SingleAsync(item => item.Id == generationId);
         Assert.Equal(expected == AuditPrimaryReportIntent.Stale ? nameof(CaseReportGenerationState.Stale)
-            : nameof(CaseReportGenerationState.Pending), generation.State);
+            : nameof(CaseReportGenerationState.Confirmed), generation.State);
         var replay = await harness.CreateAudit.ExecuteAsync(request, default);
         Assert.True(replay.IsReplay);
         Assert.Equal(expected, replay.Intent);
@@ -290,7 +291,7 @@ public sealed class CreateAuditPersistenceTests
     public async Task LinkedEvidenceOrAnActiveMarkKeepsTheExistingReport(bool evidence)
     {
         await using var harness = await Harness.CreateAsync();
-        var generationId = await SeedCourtReportAsync(harness, deliverable: false);
+        var generationId = await SeedCourtReportAsync(harness, deliverable: true);
         await using (var context = await harness.ContextAsync())
         {
             if (evidence)
@@ -313,8 +314,107 @@ public sealed class CreateAuditPersistenceTests
         var result = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("court-evidence"), default);
         Assert.Equal(AuditPrimaryReportIntent.None, result.Intent);
         await using var read = await harness.ContextAsync();
-        Assert.Equal(nameof(CaseReportGenerationState.Pending),
+        Assert.Equal(nameof(CaseReportGenerationState.Confirmed),
             (await read.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == generationId)).State);
+    }
+
+    /// <summary>
+    /// An earlier version left, and the current one after it holds no file: it
+    /// was never made, so Create audit retires it. One on its way to Box, or
+    /// whose filing is not confirmed, was made and is left alone.
+    /// </summary>
+    [Theory]
+    [InlineData("undrawn", AuditPrimaryReportIntent.Stale)]
+    [InlineData("failed", AuditPrimaryReportIntent.Stale)]
+    [InlineData("waiting", AuditPrimaryReportIntent.None)]
+    [InlineData("unconfirmed", AuditPrimaryReportIntent.None)]
+    public async Task CreateAuditRetiresANeverMadeVersionThoughAnEarlierOneWasSent(
+        string filing, AuditPrimaryReportIntent expected)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var sentId = await SeedCourtReportAsync(harness, deliverable: true);
+        var currentId = await SeedNextVersionAsync(harness, sentId, ordinal: 100, ReportCourtParts.None, filing);
+        await using (var context = await harness.ContextAsync())
+        {
+            var workflow = await context.CaseWorkflows.SingleAsync(item => item.CaseId == harness.CaseId);
+            workflow.ReportSentEvidenceId = harness.EvidenceId;
+            await context.SaveChangesAsync();
+        }
+
+        var result = await harness.CreateAudit.ExecuteAsync(await harness.RequestAsync("court-never-made"), default);
+
+        Assert.Equal(expected, result.Intent);
+        Assert.Equal(expected == AuditPrimaryReportIntent.Stale
+                ? nameof(CaseReportGenerationState.Stale) : nameof(CaseReportGenerationState.Pending),
+            await GenerationStateAsync(harness, currentId));
+        await AssertSentVersionIsUntouchedAsync(harness, sentId);
+    }
+
+    /// <summary>The mirror: a version frozen without the parts is not retried once the Audit is undone.</summary>
+    [Theory]
+    [InlineData("undrawn", AuditPrimaryReportIntent.Stale)]
+    [InlineData("waiting", AuditPrimaryReportIntent.None)]
+    public async Task UndoAuditRetiresANeverMadeVersionThoughAnEarlierOneWasSent(
+        string filing, AuditPrimaryReportIntent expected)
+    {
+        await using var harness = await Harness.CreateAsync();
+        var (auditId, sentId) = await SeedAuditedCourtReportAsync(harness, AllCourtParts);
+        var currentId = await SeedNextVersionAsync(harness, sentId, ordinal: 101, AllCourtParts, filing);
+        await using (var context = await harness.ContextAsync())
+        {
+            context.CaseDeclaredReportSends.Add(new()
+            {
+                Id = Guid.NewGuid(), WorkId = harness.CaseId, GenerationId = sentId,
+                Channel = nameof(ReportSendChannel.WhatsApp), MarkedAtUtc = DateTimeOffset.UtcNow,
+                MarkedByKind = nameof(ActorKind.Staff), MarkedBySubjectId = harness.Actor.SubjectId,
+                CreditedEngineerId = harness.EngineerId
+            });
+            await context.SaveChangesAsync();
+        }
+
+        var result = await harness.Services.GetRequiredService<UndoAudit>().ExecuteAsync(
+            await harness.UndoRequestAsync(auditId, "court-undo-never-made"), default);
+
+        Assert.Equal(expected, result.Intent);
+        Assert.Equal(expected == AuditPrimaryReportIntent.Stale
+                ? nameof(CaseReportGenerationState.Stale) : nameof(CaseReportGenerationState.Pending),
+            await GenerationStateAsync(harness, currentId));
+        await AssertSentVersionIsUntouchedAsync(harness, sentId);
+    }
+
+    /// <summary>The version after <paramref name="earlierId"/>, Pending with its report as <paramref name="filing"/> says.</summary>
+    private static async Task<Guid> SeedNextVersionAsync(
+        Harness harness, Guid earlierId, int ordinal, ReportCourtParts omitted, string filing)
+    {
+        await using (var setup = await harness.ContextAsync())
+        {
+            (await setup.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == earlierId)).State =
+                nameof(CaseReportGenerationState.Stale);
+            await setup.SaveChangesAsync();
+        }
+        var currentId = await SeedCourtReportAsync(harness, deliverable: filing == "waiting", ordinal, omitted);
+        await using var context = await harness.ContextAsync();
+        (await context.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == earlierId)).SupersededById = currentId;
+        (await context.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == currentId)).State =
+            nameof(CaseReportGenerationState.Pending);
+        var artifact = await context.Set<GeneratedCaseArtifactEntity>().SingleAsync(item => item.GenerationId == currentId);
+        artifact.State = filing switch
+        {
+            "failed" => nameof(CaseReportArtifactStatus.Failed),
+            "unconfirmed" => nameof(CaseReportArtifactStatus.Unknown),
+            _ => nameof(CaseReportArtifactStatus.Pending)
+        };
+        artifact.Sha256 = null;
+        await context.SaveChangesAsync();
+        return currentId;
+    }
+
+    private static async Task AssertSentVersionIsUntouchedAsync(Harness harness, Guid sentId)
+    {
+        await using var read = await harness.ContextAsync();
+        var artifact = await read.Set<GeneratedCaseArtifactEntity>().SingleAsync(item => item.GenerationId == sentId);
+        Assert.Equal(nameof(CaseReportArtifactStatus.Confirmed), artifact.State);
+        Assert.NotNull(artifact.VersionId);
     }
 
     [Theory]
@@ -1804,6 +1904,105 @@ public sealed class CreateAuditPersistenceTests
         var current = await VehicleRegistrationChanges.CurrentValuations(after, after.CaseValuations).ToListAsync();
         Assert.DoesNotContain(current, item => item.WorkId == result.AuditWorkId);
         Assert.Contains(current, item => item.WorkId == harness.CaseId);
+    }
+
+    /// <summary>
+    /// A registration corrected on the Audit is looked up as any corrected
+    /// registration is: the sweep reads the Case's current work, and the answer
+    /// fills it.
+    /// </summary>
+    [Fact]
+    public async Task ARegistrationCorrectedOnTheAuditIsLookedUpAndItsDetailsReturn()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var created = await harness.CreateAudit.ExecuteAsync(
+            await harness.RequestAsync("create-audit-then-lookup"), default);
+        var sweep = new ReconcileAutomaticVehicleLookups(
+            harness.Services.GetRequiredService<IAutomaticVehicleLookupStore>(),
+            VehicleLookupAvailability.DevelopmentOfflineReplay);
+        Assert.Equal(1, await sweep.ExecuteAsync(50, default));
+        await CorrectAuditRegistrationAsync(harness, "BB22BBB");
+
+        Assert.Equal(1, await sweep.ExecuteAsync(50, default));
+
+        Guid workItemId;
+        await using (var context = await harness.ContextAsync())
+        {
+            workItemId = await context.Set<VehicleLookupRequestEntity>()
+                .Where(item => item.CaseId == harness.CaseId && item.Registration == "BB22BBB")
+                .Select(item => item.WorkItemId)
+                .SingleAsync();
+        }
+        var now = harness.Services.GetRequiredService<TimeProvider>().GetUtcNow();
+        var workStore = harness.Services.GetRequiredService<IVehicleLookupWorkStore>();
+        var claimed = Assert.IsType<VehicleLookupWorkItem>(
+            await workStore.ClaimProcessingAsync(workItemId, now, TimeSpan.FromMinutes(5), default));
+        await workStore.RecordOutcomeAsync(
+            workItemId,
+            claimed.LeaseToken!,
+            VehicleLookupProcessedOutcome.Derive(new(
+                "BB22BBB",
+                VehicleLookupOutcome.Current,
+                "offline-replay",
+                "fixture-v1",
+                "audit-correction-response",
+                now,
+                now,
+                now,
+                new("RENAULT", "CAPTUR", 2018, 1_461, "DIESEL"),
+                [],
+                null)),
+            VehicleLookupWorkState.Completed,
+            null,
+            now,
+            default);
+
+        await using var after = await harness.ContextAsync();
+        var facts = await after.CaseDataFields
+            .Where(item => item.WorkId == created.AuditWorkId && item.ValueKind == CaseDataCodes.Fact)
+            .ToDictionaryAsync(item => item.FieldName, item => item.Value);
+        Assert.Equal("RENAULT", facts[CaseDataFieldNames.VehicleMake]);
+        Assert.Equal("CAPTUR", facts[CaseDataFieldNames.VehicleModel]);
+        Assert.Equal("2018", facts[CaseDataFieldNames.VehicleYear]);
+        Assert.False(await after.CaseDataFields.AnyAsync(
+            item => item.WorkId == harness.CaseId && item.FieldName == CaseDataFieldNames.VehicleMake));
+    }
+
+    /// <summary>A queued lookup request is checked against the Audit's registration too.</summary>
+    [Fact]
+    public async Task AQueuedLookupRequestReadsTheAuditsRegistration()
+    {
+        await using var harness = await Harness.CreateAsync();
+        await harness.CreateAudit.ExecuteAsync(
+            await harness.RequestAsync("create-audit-then-request-lookup"), default);
+        await CorrectAuditRegistrationAsync(harness, "BB22BBB");
+        var (version, token) = await harness.ClaimAsync("audit-lookup-request");
+
+        var requested = await harness.Services.GetRequiredService<IRequestVehicleLookupStore>().RequestAsync(
+            new RequestVehicleLookupCommand(
+                harness.CaseId, version, "BB22BBB", harness.Actor, "audit-lookup-request", token),
+            default);
+
+        Assert.Equal("BB22BBB", requested.Registration);
+        Assert.Equal(VehicleLookupWorkState.Pending, requested.State);
+    }
+
+    private static async Task CorrectAuditRegistrationAsync(Harness harness, string registration)
+    {
+        var (version, token) = await harness.ClaimAsync("correct-audit-registration");
+        await harness.Services.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
+            new SaveCaseWorkspaceRequest(
+                harness.CaseId,
+                version,
+                harness.Actor,
+                "correct-audit-registration",
+                "Registration corrected",
+                token)
+            {
+                ClearVehicleData = true,
+                Vehicle = new(registration, null, null, null, null)
+            },
+            default);
     }
 
     /// <summary>

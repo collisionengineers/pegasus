@@ -235,7 +235,8 @@ Web and Worker approved and `--no-state` (the Disabled census was written
 outside Bicep, so azd's stored state cannot see that it differs from the
 template), starts the Web App and waits for the exact
 read-back, starts the Worker and the classifier if they are still stopped,
-deploys `classifier.zip`, and runs the full smoke with the classifier
+deploys `worker.zip` when this run did not stage it (a resumed run), deploys
+`classifier.zip`, and runs the full smoke with the classifier
 `Running`.
 
 A failure stops the script with the exact read-back; the estate is left as it
@@ -251,7 +252,9 @@ clear it and read the table back empty. After SQL began, recovery is forward onl
 `-Execute` line is run again and the script resumes from where the estate is
 (Web `Stopped` before or after the migration, or already serving the release).
 It never contains twice, never starts a package before the new `web.zip` is on
-the stopped site and never starts old bytes. The rows of the record are kept
+the stopped site and never starts the packages from before the release. A resume
+with a new build runs the earlier run's Worker until `worker.zip` is published.
+The rows of the record are kept
 in `release-record.json` beside the manifest after each one is observed, so
 the resumed run prints the whole release's record, the first run's
 containment, restore point and migration included. An unfinished
@@ -269,11 +272,13 @@ recovered.
 - A release that changes data access or telemetry snapshots Query Store
   before and after as the [runbook](../../../docs/runbook.md) says
   (statement-level evidence from Query Store), and the record names the files.
-- The smoke proves the right bytes, resolved Key Vault references on Web,
-  Worker and (when running) classifier (retried up to six reads ten seconds
-  apart), configuration and intake liveness, not the
-  changed journey. Run only the focused live check the released change needs
-  and record its result without overclaiming.
+- The smoke proves the right bytes (the released version and SHA read back
+  from the Web App, the Worker and, when it exists, the classifier, each
+  Function App within 300 seconds), resolved Key Vault references on Web, Worker
+  and (when running) classifier (retried up to six reads ten seconds apart),
+  configuration and intake liveness, not the changed journey. Run only the
+  focused live check the released change needs and record its result without
+  overclaiming.
 
 ## 5. The record
 

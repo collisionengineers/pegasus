@@ -78,9 +78,8 @@
     var offersAdverseClosure = mayAct && closureOutcomes.Count > 0;
     var offersHoldGroup = mayActOnCaseData && !isClosed;
     var offersCreateAudit = Model.OffersCreateAudit;
-    // Export case is offered on every standard Case in every state (operator,
-    // 7 October 2026), so the menu always has an item. A Triage Case never
-    // draws this ribbon.
+    // Tasks is offered on every standard Case in every state, so the menu
+    // always has an item. A Triage Case never draws this ribbon.
     var outcome = Model.RecordedOutcome;
     var salvageCategory = Model.Assessment?.Field(Pegasus.Core.Assessment.AssessmentVocabulary.SalvageCategory)?.Value;
     var legalStatus = Model.Assessment?.Field(Pegasus.Core.Assessment.AssessmentVocabulary.LegalStatus)?.Value;
@@ -304,20 +303,6 @@
                         <span>@CaseWorkspaceLabels.AssignEngineer</span>
                     </button>
                 }
-                @* The answer is a file, so site.js fetches it (data-busy-download):
-                   the button stays busy until the archive arrives, and a refusal
-                   shows its reason. The Case page's in-place post would discard
-                   the file, so the form opts out of it. *@
-                <form method="post" asp-page="/Cases/Documents/Export" asp-route-caseId="@workflow.CaseId"
-                      asp-page-handler="Bundle" data-no-inplace data-busy-download
-                      data-busy-download-failed="@OperatorLabels.Busy.DownloadFailed" data-case-export>
-                    <input type="hidden" name="operationKey" value="@Model.ExportOperationKey" />
-                    <input type="hidden" name="view" value="@Model.ViewRoute" />
-                    <button type="submit" class="btn" data-busy-label="@OperatorLabels.Busy.Exporting" data-busy-done="@OperatorLabels.Busy.Done.Exported">
-                        <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-download")" /></svg>
-                        <span>@Frame.ExportCase</span>
-                    </button>
-                </form>
                 @* Tasks is the Case's task list, a dialog rather than a section
                    (operator, 13 October 2026), offered on every standard Case;
                    without script the link draws the dialog open. *@

@@ -70,6 +70,28 @@ public sealed class RjsInstructionExtractionPolicyTests
         Assert.Equal("1 Example Close, Crawley, Sussex, RH10 1AA", inspection.SuggestedValue);
     }
 
+    [Fact]
+    public void ALetterThatClosesOnASecondPageIsRead()
+    {
+        var letter = Letter(vehicleLocation: null);
+        var cut = letter.IndexOf("Client vehicle registration:", StringComparison.Ordinal);
+
+        var result = new RjsInstructionExtractionPolicy().Extract(
+            Pages(letter[..cut], letter[cut..]),
+            new(2026, 9, 6, 12, 0, 0, TimeSpan.Zero),
+            new("RJS", RjsInstructionExtractionPolicy.DocumentProfileKeyValue, 1));
+
+        var draft = Assert.IsType<InstructionDraft>(result.InstructionDraft);
+        Assert.Equal("Mr Alex Example", draft.ClaimantName);
+        Assert.Equal("900001.001/AB/AB", draft.ClaimNumber);
+        Assert.Equal("AB12CDE", draft.VehicleRegistration);
+        Assert.Equal("2026-10-24", Date(draft.DateOfIncident));
+        Assert.Equal("1 Example Close, Crawley, Sussex, RH10 1AA", draft.InspectionAddress);
+        Assert.Equal(1, Assert.Single(Field(result, "Claimant name").Candidates).Locator?.Page);
+        Assert.Equal(2, Assert.Single(Field(result, "Vehicle registration").Candidates).Locator?.Page);
+        Assert.Equal(2, Assert.Single(Field(result, "Inspection address").Candidates).Locator?.Page);
+    }
+
     /// <summary>Invented values in the layout of Robert James's November 2026 letters.</summary>
     private static string Letter(string? vehicleLocation, bool laterAddress = false) => string.Join('\n',
         "Collision Engineers Ltd",
@@ -102,6 +124,14 @@ public sealed class RjsInstructionExtractionPolicyTests
     private static InstructionExtractionResult Extract(string text) => new RjsInstructionExtractionPolicy().Extract(
         new(IntakeSourceReadStatus.Readable, [new(IntakeEvidenceSource.DocumentContent, "RJS instruction.DOC", text)], [], [], RequiresOcr: false),
         new(2026, 9, 6, 12, 0, 0, TimeSpan.Zero), new("RJS", RjsInstructionExtractionPolicy.DocumentProfileKeyValue, 1));
+    private static IntakeSourceReadResult Pages(string first, string second) => new(
+        IntakeSourceReadStatus.Readable,
+        [
+            new(IntakeEvidenceSource.PdfContent, "letter.pdf, page 1", first, IntakeSourceLocator.ForPage(1)),
+            new(IntakeEvidenceSource.PdfContent, "letter.pdf, page 2", second, IntakeSourceLocator.ForPage(2))
+        ],
+        [], [], RequiresOcr: false);
+
     private static InstructionReviewField Field(InstructionExtractionResult result, string name) => Assert.Single(result.Fields, field => field.Name == name);
     private static string? Date(DateOnly? value) => value?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
 }

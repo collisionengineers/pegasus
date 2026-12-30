@@ -672,9 +672,9 @@ public sealed record IntakePdfReading(
     bool HasTextLayer);
 
 /// <param name="ImageBudgetStopped">
-/// An image budget (image objects, decoded pixels or extracted image bytes) was
-/// spent, so no further image was extracted from the source. Every embedded text of the
-/// source was still read, so the read is not <see cref="IsIncomplete"/>: the
+/// An image budget (image objects or extracted image bytes) was spent, or one
+/// picture was over the pixel bound, so no further image was extracted from the
+/// source. Every embedded text of the source was still read, so the read is not <see cref="IsIncomplete"/>: the
 /// route, the sender, the classification and the instruction's fields are read
 /// from it as from any other. The source never enters image automation and
 /// allocates nothing; its limit sentence is among <see cref="Issues"/>.
@@ -1272,6 +1272,12 @@ public interface IIntakeReceiptStore
 
     Task<IntakeReceipt> StoreAsync(IntakeReceiptDraft draft, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Replaces the receipt's evaluation with this one. One an OCR operation
+    /// queued replaces nothing, and throws
+    /// <see cref="IntakeOcrEvaluationSupersededException"/>, once the receipt
+    /// has a Case, was changed, or was dismissed, discarded or closed.
+    /// </summary>
     Task<IntakeReceipt> ReplaceEvaluationAsync(
         IntakeReceiptDraft draft,
         CancellationToken cancellationToken);
@@ -1476,6 +1482,34 @@ public sealed record ReverseIntakeLinkRequest(
     string Reason);
 
 /// <summary>
+/// Change linked Case as one write: the message is unlinked from the Case it is
+/// linked to at <paramref name="ExpectedIntakeVersion"/> and linked to
+/// <paramref name="CaseId"/>, with the one reason, or neither happens. Each half
+/// keeps its own history entry, under a key derived from the caller's.
+/// </summary>
+public sealed record ChangeIntakeLinkRequest(
+    Guid ReceiptId,
+    Guid CaseId,
+    long ExpectedIntakeVersion,
+    long ExpectedCaseVersion,
+    string EditLeaseToken,
+    long ExpectedLinkedCaseVersion,
+    string LinkedCaseEditLeaseToken,
+    ActionActor Actor,
+    string OperationKey,
+    string Reason);
+
+/// <summary>The keys the two halves of a change of linked Case are recorded under.</summary>
+public static class IntakeLinkChangeKeys
+{
+    public static string Unlink(string operationKey) =>
+        Pegasus.Core.Workflow.OneCommandEditAuthority.DeriveOperationKey(operationKey, ":unlink");
+
+    public static string Link(string operationKey) =>
+        Pegasus.Core.Workflow.OneCommandEditAuthority.DeriveOperationKey(operationKey, ":link");
+}
+
+/// <summary>
 /// The pipeline's automatic Image-intake association: a system-worker actor,
 /// no staff edit lease, and the same replay-protected association write as
 /// the manual link. The store must enforce Image-intake
@@ -1525,6 +1559,23 @@ public interface IIntakeMutationStore
     Task<bool> IsLinkRecordedAsync(
         LinkIntakeRequest request,
         CancellationToken cancellationToken) => Task.FromResult(false);
+
+    /// <summary>As <see cref="IsLinkRecordedAsync"/>, for an unlink.</summary>
+    Task<bool> IsLinkReversalRecordedAsync(
+        ReverseIntakeLinkRequest request,
+        CancellationToken cancellationToken) => Task.FromResult(false);
+
+    /// <summary>As <see cref="IsLinkRecordedAsync"/>, for a change of linked Case.</summary>
+    Task<bool> IsLinkChangeRecordedAsync(
+        ChangeIntakeLinkRequest request,
+        CancellationToken cancellationToken) => Task.FromResult(false);
+
+    /// <summary>Commits the unlink and the link of a change of linked Case together.</summary>
+    Task ChangeLinkAsync(
+        ChangeIntakeLinkRequest request,
+        DateTimeOffset occurredAtUtc,
+        CancellationToken cancellationToken) =>
+        throw new NotSupportedException("A change of linked Case is not supported by this store.");
 
     /// <summary>Commit the full roster, including any open group resolution, before returning.</summary>
     Task LinkGroupAsync(
@@ -1620,6 +1671,14 @@ public sealed class IntakeUnidentifiedClosedException()
 public sealed class IntakeAlreadyEvaluatingException()
     : InvalidOperationException("This file is already being re-evaluated.");
 
+/// <summary>
+/// An OCR operation's evaluation did not replace its receipt's: the
+/// receipt no longer waits for OCR as it did when the evaluation was queued,
+/// so what stands is kept and nothing follows from the evaluation.
+/// </summary>
+public sealed class IntakeOcrEvaluationSupersededException()
+    : Exception("The receipt was settled or changed after OCR queued its evaluation.");
+
 public sealed class IntakeOcrRetryRefusedException()
     : InvalidOperationException("OCR can be retried only after a failed attempt.");
 
@@ -1709,10 +1768,22 @@ public interface ILinkIntake
     /// Whether this same staff link is already on record under its operation key, so a retry of
     /// it answers what was recorded and claims nothing: the receipt, Case, versions read, actor
     /// and reason match. The edit lease token is not compared; a retry that held the lease
-    /// for one command holds a new token each time.
+    /// for one command holds a new token each time. The key recorded with anything else is
+    /// refused with <see cref="IntakeOperationConflictException"/>.
     /// </summary>
     Task<bool> IsRecordedAsync(
         LinkIntakeRequest request,
+        CancellationToken cancellationToken = default) => Task.FromResult(false);
+
+    /// <summary>Unlinks the message from its linked Case and links it to another, in one write.</summary>
+    Task ChangeAsync(
+        ChangeIntakeLinkRequest request,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("A change of linked Case is not supported.");
+
+    /// <summary>As <see cref="IsRecordedAsync"/>, for a change of linked Case.</summary>
+    Task<bool> IsChangeRecordedAsync(
+        ChangeIntakeLinkRequest request,
         CancellationToken cancellationToken = default) => Task.FromResult(false);
 }
 
@@ -1721,6 +1792,11 @@ public interface IReverseIntakeLink
     Task ExecuteAsync(
         ReverseIntakeLinkRequest request,
         CancellationToken cancellationToken = default);
+
+    /// <summary>As <see cref="ILinkIntake.IsRecordedAsync"/>, for an unlink.</summary>
+    Task<bool> IsRecordedAsync(
+        ReverseIntakeLinkRequest request,
+        CancellationToken cancellationToken = default) => Task.FromResult(false);
 }
 
 public enum SourceCandidateDisposition { Usable, Missing, Ambiguous, Conflicting }

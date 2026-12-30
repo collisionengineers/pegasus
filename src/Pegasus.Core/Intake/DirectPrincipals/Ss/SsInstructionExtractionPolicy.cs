@@ -19,6 +19,8 @@ public sealed partial class SsInstructionExtractionPolicy
     public const string LetterVariantKey = "ss_initial_instructions_letter";
     public const string SheetVariantKey = "ss_inspection_request_sheet";
 
+    private const string SheetReferenceLabel = "File Ref No.";
+
     private static readonly string[] NegativeSignals = ["Connexus Vehicle Assessors", "Exclusive Vehicle Assessors"];
 
     // The firm's own domain is the one tell both templates print: in the
@@ -32,7 +34,7 @@ public sealed partial class SsInstructionExtractionPolicy
         new(LetterVariantKey, new(InstructionDocumentSignature.InstructionRole,
             ["savasandsavage.co.uk", "Our Client", "Accident on", "Vehicle Registration"], NegativeSignals)),
         new(SheetVariantKey, new(InstructionDocumentSignature.InstructionRole,
-            ["savasandsavage.co.uk", "File Ref No.", "Client or Third Party", "Registration No."], NegativeSignals))
+            ["savasandsavage.co.uk", SheetReferenceLabel, "Client or Third Party", "Registration No."], NegativeSignals))
     ];
 
     private static readonly InstructionFieldEngine.FieldDefinition[] Definitions =
@@ -60,7 +62,14 @@ public sealed partial class SsInstructionExtractionPolicy
         ArgumentNullException.ThrowIfNull(principalContext);
         if (readResult.Status != IntakeSourceReadStatus.Readable || readResult.IsIncomplete) throw new ArgumentException("SS extraction requires complete readable content.", nameof(readResult));
         if (!string.Equals(principalContext.PrincipalCode, SupportedPrincipalCode, StringComparison.Ordinal)) throw new ArgumentException("The established principal is not SS.", nameof(principalContext));
-        var scoped = readResult.Content.SelectMany(InstructionFields).ToArray();
+        // Only the sheet is read by its cells: the letter's labelled lines are
+        // not a table, whatever a scan of them looks like.
+        var scoped = readResult.Content
+            .SelectMany(fragment => fragment.Text.Contains(SheetReferenceLabel, StringComparison.OrdinalIgnoreCase)
+                ? IntakeOcrText.WithTableCells([fragment])
+                : [fragment])
+            .SelectMany(InstructionFields)
+            .ToArray();
         var (fields, missing, extracted) = InstructionFieldEngine.ExtractFields(scoped, Definitions, Cache, timing);
         var values = fields.ToDictionary(field => field.Name, field => field.SuggestedValue, StringComparer.Ordinal);
         var draft = new InstructionDraft(SupportedPrincipalCode, InstructionFieldEngine.TypedString(values["Claimant name"], 300),

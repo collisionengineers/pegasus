@@ -56,6 +56,20 @@ public sealed class CaseSearchTests
     }
 
     [Fact]
+    public async Task SuggestionsRequireAuthorizedStaffAndTrimTheTermBeforeCallingStore()
+    {
+        var store = new RecordingStore();
+        var search = new SearchCases(store);
+
+        await Assert.ThrowsAsync<StaffAuthorizationException>(() => search.SuggestAsync(
+            ActionActor.SystemWorker("case-search-test"), "QDOS", 8, default));
+        Assert.Null(store.Suggested);
+
+        await search.SuggestAsync(ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]), "  QDOS  ", 8, default);
+        Assert.Equal(("QDOS", 8), store.Suggested);
+    }
+
+    [Fact]
     public async Task StateFilterIsDistinctOrderedAndEmptyMeansEveryState()
     {
         var store = new RecordingStore();
@@ -138,6 +152,14 @@ public sealed class CaseSearchTests
             throw new NotSupportedException();
 
         public SearchCasesQuery? Query { get; private set; }
+
+        public (string Term, int Limit)? Suggested { get; private set; }
+
+        public Task<IReadOnlyList<CaseSuggestion>> SuggestAsync(string term, int limit, CancellationToken cancellationToken)
+        {
+            Suggested = (term, limit);
+            return Task.FromResult<IReadOnlyList<CaseSuggestion>>([]);
+        }
 
         public Task<SearchCasesResult> SearchAsync(
             SearchCasesQuery query,

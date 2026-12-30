@@ -1208,7 +1208,7 @@ public sealed class Top15InstructionCorpusTests
     {
         var parts = new List<string> { Cell(candidate.SourceLabel) };
         var page = candidate.Locator?.Page
-            ?? AnalyzeRetainedInstruction.PageFrom(candidate.SourceLabel);
+            ?? RetainedInstructionLocator.PageFrom(candidate.SourceLabel);
         if (page is { } value)
         {
             parts.Add($"page {value}");

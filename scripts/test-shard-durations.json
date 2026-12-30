@@ -57,8 +57,6 @@
   "Pegasus.IntegrationTests.CaseEstimateDocumentWebTests": 0.97,
   "Pegasus.IntegrationTests.CaseEstimateHeaderWebTests": 45.57,
   "Pegasus.IntegrationTests.CaseEstimateScalingWebTests": 4.58,
-  "Pegasus.IntegrationTests.CaseExportEvidenceReaderTests": 0.02,
-  "Pegasus.IntegrationTests.CaseExportStorePersistenceTests": 29.1,
   "Pegasus.IntegrationTests.CaseFilingReplayListingTests": 114.65,
   "Pegasus.IntegrationTests.CaseImagesWindowWebTests": 1.39,
   "Pegasus.IntegrationTests.CaseListDueWebTests": 30.0,

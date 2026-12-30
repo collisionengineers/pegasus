@@ -192,13 +192,13 @@ public sealed class UploadGroupStatusPollingWebTests
     }
 
     /// <summary>
-    /// The status call asks only for the members' moving states: each member's
-    /// whole receipt once, and never the case suggestions the page draws (the
-    /// terminal page of the same group reads one more receipt for them: four,
-    /// pinned by <c>UploadConfirmationWebTests</c>).
+    /// The status call asks only for the members' moving states: the members'
+    /// whole receipts in one read, and never the case suggestions the page draws
+    /// (the terminal page of the same group reads more receipts for them, pinned
+    /// by <c>UploadConfirmationWebTests</c>).
     /// </summary>
     [Fact]
-    public async Task TheStatusCallReadsEachMembersReceiptOnceAndNoSuggestions()
+    public async Task TheStatusCallReadsTheMembersReceiptsTogetherAndNoSuggestions()
     {
         var counter = new SqlStatementCounter();
         using var factory = new IntakeWebApplicationFactory(
@@ -221,12 +221,84 @@ public sealed class UploadGroupStatusPollingWebTests
         Assert.Equal("decision", answer.Phase);
         Assert.Equal(3, answer.ProcessedCount);
         Assert.Equal(0, answer.RetryingCount);
-        Assert.Equal(3, counter.WholeReceiptReads());
+        Assert.Equal(1, counter.WholeReceiptReads());
         Assert.Equal(0, counter.CountContaining("CaseImageFilings"));
 
         counter.Reset();
         await IntakeWebDriver.GetHtmlAsync(client, upload.Location!.OriginalString);
         Assert.Equal(1, counter.CountContaining("CaseImageFilings", "UnidentifiedItems"));
+    }
+
+    /// <summary>
+    /// The members' statuses are one statement and their receipts one call:
+    /// under ten statements with the upload's own, with the outcomes stubbed.
+    /// </summary>
+    [Fact]
+    public async Task LoadingAnUploadCostsNoMoreStatementsForSixFilesThanForThree()
+    {
+        var three = await CountLoadStatementsAsync("overview.png", "close-up.png", "rear.png");
+        var six = await CountLoadStatementsAsync(
+            "overview.png", "close-up.png", "rear.png", "left.png", "right.png", "interior.png");
+
+        Assert.Equal(three, six);
+        Assert.InRange(six, 1, 9);
+    }
+
+    /// <summary>
+    /// The finished files' outcomes are read together too, whatever the files
+    /// came to: unread pictures, pictures registered as vehicle images, and
+    /// pictures of a vehicle that already has a Case. Each file's outcome is
+    /// the one it has read alone, apart from the suggestions the upload offers
+    /// itself.
+    /// </summary>
+    [Theory]
+    [InlineData(null, false, UploadOutcomeKind.NeedsReview)]
+    [InlineData("AB12CDE", false, UploadOutcomeKind.ImageCaseRegistered)]
+    [InlineData("AB12CDE", true, null)]
+    public async Task AFinishedUploadCostsNoMoreStatementsForSixFilesThanForThree(
+        string? registrationRead, bool hasCase, UploadOutcomeKind? expected)
+    {
+        var three = await CountFinishedLoadStatementsAsync(
+            registrationRead, hasCase, expected, "overview.png", "close-up.png", "rear.png");
+        var six = await CountFinishedLoadStatementsAsync(
+            registrationRead, hasCase, expected,
+            "overview.png", "close-up.png", "rear.png", "left.png", "right.png", "interior.png");
+
+        Assert.Equal(three, six);
+    }
+
+    /// <summary>
+    /// A capture PDF beside a photograph whose plate cannot be read, in either
+    /// order, while a Case holds the registration the PDF prints: both files
+    /// need review, and each reads as it does alone.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACapturePdfBesideAnUnreadPhotographReadsAsEachFileDoesAlone(bool pdfFirst)
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await ImageIntakeTestData.SeedInstructionCaseAsync(factory, client, "AB12 CDE", "GROUP-CAPTURE-01");
+        (string Name, string MediaType, byte[] Bytes) pdf = (
+            "LINE_LEVEL_ESTIMATE.pdf",
+            "application/pdf",
+            ImageIntakeWebTests.CapturePdf(
+                ImageIntakeWebTests.CaptureImage(800, 600, seed: 1, noisy: false),
+                ImageIntakeWebTests.CaptureImage(400, 533, seed: 2, noisy: true)));
+        var photograph = Photograph("overview.png");
+        var groupId = await FinishUploadAsync(
+            factory, client, pdfFirst ? [pdf, photograph] : [photograph, pdf]);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var outcomes = scope.ServiceProvider.GetRequiredService<IUploadOutcomeQueries>();
+
+        var state = await LoadStateAsync(scope.ServiceProvider, outcomes, groupId);
+
+        Assert.Equal(2, state.Members.Count);
+        await AssertEachFileReadsAsAloneAsync(outcomes, state, groupId, UploadOutcomeKind.NeedsReview);
     }
 
     [Fact]
@@ -401,22 +473,133 @@ public sealed class UploadGroupStatusPollingWebTests
         Assert.Equal(0, counter.CountContaining("CaseImageFilings"));
     }
 
+    private static async Task<int> CountLoadStatementsAsync(params string[] fileNames)
+    {
+        var counter = new SqlStatementCounter();
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine(),
+            commandInterceptor: counter);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var groupId = await FinishUploadAsync(factory, client, [.. fileNames.Select(Photograph)]);
+        await using var scope = factory.Services.CreateAsyncScope();
+
+        counter.Reset();
+        var state = await LoadStateAsync(scope.ServiceProvider, new OneMemberWorking(Guid.Empty), groupId);
+        var statements = counter.Count;
+
+        Assert.Equal(fileNames.Length, state.Members.Count);
+        Assert.All(state.Members, member =>
+        {
+            Assert.Equal(QueuedIntakeStatusKind.Complete, member.Status?.Status);
+            Assert.Equal(member.Status!.ProcessedReceiptId, member.Receipt?.Id);
+        });
+        return statements;
+    }
+
+    private static async Task<int> CountFinishedLoadStatementsAsync(
+        string? registrationRead,
+        bool hasCase,
+        UploadOutcomeKind? expected,
+        params string[] fileNames)
+    {
+        var counter = new SqlStatementCounter();
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine(registrationRead),
+            commandInterceptor: counter);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        if (hasCase)
+        {
+            await ImageIntakeTestData.SeedInstructionCaseAsync(factory, client, "AB12 CDE", "GROUP-READS-01");
+        }
+        var groupId = await FinishUploadAsync(factory, client, [.. fileNames.Select(Photograph)]);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var outcomes = scope.ServiceProvider.GetRequiredService<IUploadOutcomeQueries>();
+
+        counter.Reset();
+        var state = await LoadStateAsync(scope.ServiceProvider, outcomes, groupId);
+        var statements = counter.Count;
+
+        Assert.Equal(fileNames.Length, state.Members.Count);
+        await AssertEachFileReadsAsAloneAsync(outcomes, state, groupId, expected);
+        return statements;
+    }
+
+    /// <summary>
+    /// Each file's outcome is the one it has read alone, apart from the
+    /// suggestions the upload offers itself.
+    /// </summary>
+    private static async Task AssertEachFileReadsAsAloneAsync(
+        IUploadOutcomeQueries outcomes,
+        UploadGroupState state,
+        Guid groupId,
+        UploadOutcomeKind? expected)
+    {
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        foreach (var member in state.Members)
+        {
+            var together = Assert.IsType<UploadOutcomeView>(member.Outcome);
+            var alone = await outcomes.BuildAsync(member.Status!, member.Receipt, groupId, actor);
+            Assert.Equal(WithoutSuggestions(alone), WithoutSuggestions(together));
+            if (expected is { } kind)
+            {
+                Assert.Equal(kind, together.Kind);
+            }
+        }
+    }
+
+    private static UploadOutcomeView WithoutSuggestions(UploadOutcomeView view) =>
+        view with { Attach = view.Attach is { } attach ? attach with { Suggestions = null } : null };
+
+    private static async Task<Guid> FinishUploadAsync(
+        IntakeWebApplicationFactory factory,
+        HttpClient client,
+        (string Name, string MediaType, byte[] Bytes)[] files)
+    {
+        var (upload, groupId) = await UploadFilesAsync(client, files);
+        await IntakeWebDriver.ProcessQueuedAsync(factory, upload);
+        await using var scope = factory.Services.CreateAsyncScope();
+        await IntakeWebDriver.ReconcileGroupedImageIntakeAsync(scope.ServiceProvider);
+        return groupId;
+    }
+
+    private static async Task<UploadGroupState> LoadStateAsync(
+        IServiceProvider services, IUploadOutcomeQueries outcomes, Guid groupId) =>
+        Assert.IsType<UploadGroupState>(await UploadGroupState.LoadAsync(
+            services.GetRequiredService<IIntakeSubmissionGroupStore>(),
+            services.GetRequiredService<IQueuedIntakeStatusQueries>(),
+            services.GetRequiredService<IGetIntake>(),
+            outcomes,
+            groupId,
+            ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]),
+            CancellationToken.None));
+
     private static string StatusAddress(Guid groupId) => $"/Upload/Group/{groupId:D}?handler=Status";
 
     private static Task<(UploadResult Upload, Guid GroupId)> UploadTwoImagesAsync(HttpClient client) =>
         UploadImagesAsync(client, "overview.png", "close-up.png");
 
-    private static async Task<(UploadResult Upload, Guid GroupId)> UploadImagesAsync(
+    private static (string Name, string MediaType, byte[] Bytes) Photograph(string fileName) =>
+        (fileName, "image/png", Convert.FromBase64String(MultiFormatFixture.TinyPngBase64));
+
+    private static Task<(UploadResult Upload, Guid GroupId)> UploadImagesAsync(
         HttpClient client,
-        params string[] fileNames)
+        params string[] fileNames) =>
+        UploadFilesAsync(client, [.. fileNames.Select(Photograph)]);
+
+    private static async Task<(UploadResult Upload, Guid GroupId)> UploadFilesAsync(
+        HttpClient client,
+        (string Name, string MediaType, byte[] Bytes)[] files)
     {
-        var png = Convert.FromBase64String(MultiFormatFixture.TinyPngBase64);
         var form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
         var upload = await IntakeWebDriver.PostUploadManyAsync(
             client,
             form.AntiforgeryToken,
             form.ExternalReceiptToken,
-            fileNames.Select(fileName => (fileName, "image/png", png)).ToArray());
+            files);
         Assert.Equal(HttpStatusCode.Redirect, upload.StatusCode);
         return (upload, Guid.Parse(upload.Location!.OriginalString.Split('/').Last()));
     }

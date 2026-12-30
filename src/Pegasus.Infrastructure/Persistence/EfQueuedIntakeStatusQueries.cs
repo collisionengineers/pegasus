@@ -13,6 +13,27 @@ public sealed class EfQueuedIntakeStatusQueries(
         CancellationToken cancellationToken = default) =>
         FindAsync(item => item.Id == stagedReceiptId, cancellationToken);
 
+    /// <summary>One statement whatever the number of staged receipts.</summary>
+    public async Task<IReadOnlyList<QueuedIntakeStatus>> GetManyAsync(
+        IReadOnlyCollection<Guid> stagedReceiptIds,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(stagedReceiptIds);
+        var ids = stagedReceiptIds.Distinct().ToArray();
+        if (ids.Length == 0)
+        {
+            return [];
+        }
+
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var rows = await context.IntakeStagedReceipts
+            .AsNoTracking()
+            .Where(item => ids.Contains(item.Id))
+            .Select(Row)
+            .ToListAsync(cancellationToken);
+        return [.. rows.Select(Map)];
+    }
+
     public Task<QueuedIntakeStatus?> FindBySourceIdentityAsync(
         IntakeSourceIdentity sourceIdentity,
         CancellationToken cancellationToken = default)
@@ -130,24 +151,25 @@ public sealed class EfQueuedIntakeStatusQueries(
         var staged = await context.IntakeStagedReceipts
             .AsNoTracking()
             .Where(predicate)
-            .Select(item => new
-            {
-                item.Id,
-                item.SourceFileName,
-                item.ReceivedAtUtc,
-                item.MediaType,
-                item.SourceHash,
-                State = item.WorkItem!.State,
-                item.WorkItem.DueAtUtc,
-                item.WorkItem.ProcessedReceiptId,
-                item.WorkItem.FailureCode
-            })
+            .Select(Row)
             .SingleOrDefaultAsync(cancellationToken);
-        if (staged is null)
-        {
-            return null;
-        }
+        return staged is null ? null : Map(staged);
+    }
 
+    private static readonly Expression<Func<IntakeStagedReceiptEntity, StatusRow>> Row =
+        item => new StatusRow(
+            item.Id,
+            item.SourceFileName,
+            item.ReceivedAtUtc,
+            item.MediaType,
+            item.SourceHash,
+            item.WorkItem!.State,
+            item.WorkItem.DueAtUtc,
+            item.WorkItem.ProcessedReceiptId,
+            item.WorkItem.FailureCode);
+
+    private static QueuedIntakeStatus Map(StatusRow staged)
+    {
         // The due time is a retry fact only: every other state carries a due
         // time meaning something else (the next dispatch sweep, the lease
         // expiry), which no surface should read as "this cannot move yet".
@@ -166,4 +188,15 @@ public sealed class EfQueuedIntakeStatusQueries(
             staged.MediaType,
             staged.SourceHash);
     }
+
+    private sealed record StatusRow(
+        Guid Id,
+        string SourceFileName,
+        DateTimeOffset ReceivedAtUtc,
+        string MediaType,
+        string SourceHash,
+        string State,
+        DateTimeOffset DueAtUtc,
+        Guid? ProcessedReceiptId,
+        string? FailureCode);
 }

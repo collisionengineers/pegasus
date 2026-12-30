@@ -26,8 +26,7 @@ on the parties copied onto their Cases.
 ### Types
 
 - There are three contact types: Principal, Claim Source and Repairer
-  ([`ContactRole`](../../src/Pegasus.Core/Cases/ContactDirectory.cs)). There
-  is no Insurer, Storage or Third Party Engineer type. An audit Case holds the
+  ([`ContactRole`](../../src/Pegasus.Core/Cases/ContactDirectory.cs)). An audit Case holds the
   other engineer as typed text, and a Case's storage location is typed text.
 - A Principal is a contact that carries Principal policy
   ([principals](principals.md)). An intermediary is a Claim Source linked to
@@ -123,8 +122,7 @@ on the parties copied onto their Cases.
 
 - Inspection locations are a reference list of their own, not contacts: a
   name, address, postcode, Active state and the Principals each is linked to.
-- The reviewed-register loader is their only writer; there is no
-  Administration list of them.
+- The reviewed-register loader is their only writer.
 - A Case offers the active locations linked to its Principal under Inspect
   at, each by its own name, in name order, between Storage location and the
   previous addresses. The Case keeps the chosen address and records no
@@ -270,8 +268,7 @@ data.
 | Engineer | All casework: Intake, Triage, Case, document, evidence, task and transition actions, including assignment, valuation, findings, estimates and reports, and a WhatsApp chat's contact-link decisions |
 | User | The same casework as an Engineer |
 
-- An Administrator satisfies every check that admits an Engineer; there is no
-  Engineer-only gate.
+- An Administrator satisfies every check that admits an Engineer.
 - Signing a report depends on the account's Sign-off Engineer setting and
   signature, not its role. Every action still needs an enabled account and
   its own workflow, lease and state conditions.
@@ -396,4 +393,3 @@ page and its confirmation are [administration](administration.md)'s.
   Administrator confirms, dismisses, unlinks or links one
   ([WhatsApp](whatsapp.md#where-it-appears)).
 - A group for a person at a firm says so in its description.
-- There is no standing photo link trial with image senders.

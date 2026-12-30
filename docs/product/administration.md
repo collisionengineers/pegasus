@@ -24,8 +24,7 @@ says what the pages let an Administrator do and see.
 ## Areas
 
 `/Administration` lists the areas in three groups (addresses under
-`/Administration`). There are no separate Principal or Claim Source areas:
-both are Contacts.
+`/Administration`). Principals and Claim Sources are both Contacts.
 
 - **People and access**: Staff accounts & roles (`/Accounts`), Contacts
   (`/Contacts`).
@@ -183,7 +182,7 @@ means at send is in [reports-and-sending](reports-and-sending.md).
 - **Add rule** starts a rule. **On every Case** lists the actions every send
   takes, with Edit. **Rules** lists the numbered rules as If and Then
   sentences, with Move up, Move down and Edit; moving saves at once.
-- There is no tab-wide Save: each dialog saves its own rule, and a refused
+- Each dialog saves its own rule, and a refused
   save keeps the dialog open with its refusal and the typed values. Each
   dialog is an address of the tab and each Add in it a form post, so the
   builder works without script.
@@ -255,8 +254,7 @@ Mail settings manages the approved mailbox allowlist; what it means is in
   both, or None) and its last check. **Add mailbox** and **Settings** take
   the address and the two boxes, **Receiving** and **Sending**; either, both
   or neither may be ticked. Settings also shows activation, last success,
-  freshness, last error and subscription. A saved address cannot be changed,
-  and there is no remove.
+  freshness, last error and subscription. A saved address cannot be changed.
 - Adding a mailbox, and saving one that has not been activated, first checks
   the address exists in the mail system and Pegasus can read its Inbox,
   refusing with "The address could not be found in the mail system." or

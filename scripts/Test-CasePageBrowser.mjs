@@ -428,7 +428,10 @@ function fixture() {
     }
     function page() {
         var current = parentOf[addressed] || addressed || 'overview';
-        return '<div data-case-notices>' + pinNotice + '</div>' + record()
+        return '<div data-case-notices>' + pinNotice + '</div>'
+            + '<template data-saved-not-refreshed><div class="notice notice--warning" role="status" data-not-refreshed>'
+            + '<span>Your change was saved, but the page could not be refreshed. Reload the page to see it.</span></div></template>'
+            + record()
             + '<div data-sticky-block>' + ribbon() + '<nav data-section-nav>'
             + order.filter(function (key) { return !parentOf[key]; }).map(function (key) {
                 return '<a href="/case?section=' + key + '" data-section-link="' + key + '" aria-current="' + (key === current ? 'true' : 'false') + '">' + key + '</a>';
@@ -2086,6 +2089,8 @@ try {
 
     const saveTrace = () => evaluate("trace.filter(function (entry) { return entry.save || entry.receipt || entry.page; }).map(function (entry) { return entry.save ? 'save' : entry.receipt ? 'receipt' : 'page'; })");
     const saveIdle = () => waitFor("!document.querySelector('[data-inplace-submitting]') && at().status !== 'Saving'");
+    const notRefreshed = 'Your change was saved, but the page could not be refreshed. Reload the page to see it.';
+    const notRefreshedSaid = () => evaluate("Array.prototype.map.call(document.querySelectorAll('[data-case-notices] [data-not-refreshed]'), function (e) { return e.textContent.trim(); })");
 
     await scenario('A link away while Done is posting follows Done once it lands', async () => {
         await open('editing=1&heartbeat=1');
@@ -2104,7 +2109,8 @@ try {
         await saveIdle();
         await evaluate("beatNow()");
         assert.deepEqual(await evaluate("trace.filter(function (e) { return e.beatStatus; }).map(function (e) { return [e.beatLease, e.beatStatus]; })"), [['lease-2', 200]]);
-        assert.deepEqual(await saveTrace(), ['save', 'page']);
+        await waitFor("!document.querySelector('[data-not-refreshed]')");
+        assert.deepEqual(await saveTrace(), ['save', 'page', 'page']);
         assert.match(await evaluate('at().status'), /^Saved/);
     });
 
@@ -2148,8 +2154,11 @@ try {
         await evaluate("window.minute = 40; release('page')");
         await saveIdle();
         assert.equal(await evaluate('at().status'), 'Saved 10:32');
+        assert.deepEqual(await notRefreshedSaid(), [notRefreshed]);
+        assert.equal(await evaluate("!!document.querySelector('[data-inplace-error]')"), false);
         await evaluate("window.minute = 45; state.version = 3; beatNow()");
         await waitFor("at().version === '3'");
+        assert.deepEqual(await notRefreshedSaid(), []);
         assert.equal(await evaluate('at().status'), 'Saved 10:32');
         assert.deepEqual(await saveTrace(), ['save', 'page', 'page']);
         await evaluate("window.minute = 46; edit('later')");
@@ -2233,6 +2242,7 @@ try {
             await saveIdle();
             const saved = await evaluate('at().status');
             assert.match(saved, /^Saved/);
+            assert.deepEqual(await notRefreshedSaid(), [notRefreshed]);
             assert.equal(await evaluate("!!document.querySelector('[data-inplace-error]')"), false);
             await evaluate(`press('${selector}')`);
             await waitFor("document.querySelector('[data-case-notices] [data-inplace-error]')");
@@ -2256,6 +2266,21 @@ try {
         assert.deepEqual(await saveTrace(), ['save', 'page', 'page', 'page', 'save', 'page']);
         assert.equal(await evaluate("state.reference"), 'latest');
         assert.equal(await evaluate("trace.filter(function (e) { return e.save; })[1].saveLease"), 'lease-2');
+    });
+
+    await scenario('Cause B: the beat reading again for a held edit does not report it twice', async () => {
+        await open('editing=1&heartbeat=1');
+        await evaluate("window.separateAck = true; failing.page = true; edit('saved')");
+        await saveIdle();
+        await evaluate("edit('deferred')");
+        await waitFor("at().status === 'The server could not confirm the action.'");
+        await evaluate("window.toasts = 0; var toast = window.pegasusToast;"
+            + " window.pegasusToast = function (words, tone) { window.toasts++; toast(words, tone); }; beatNow()");
+        await waitFor("trace.filter(function (e) { return e.page; }).length === 3 && at().status === 'The server could not confirm the action.'");
+        assert.equal(await evaluate('window.toasts'), 0);
+        await evaluate("failing.page = false; beatNow()");
+        await waitFor("at().version === '3' && /^Saved/.test(at().status)");
+        assert.equal(await evaluate("state.reference"), 'deferred');
     });
 
     await scenario('Cause B: a stalled page body is aborted without downgrading the acknowledgement', async () => {

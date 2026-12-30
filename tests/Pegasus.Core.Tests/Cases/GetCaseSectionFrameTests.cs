@@ -93,6 +93,9 @@ public sealed class GetCaseSectionFrameTests
             return Task.FromResult(Answer);
         }
 
+        public Task<IReadOnlyList<CaseSuggestion>> SuggestAsync(string term, int limit, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task<SearchCasesResult> SearchAsync(SearchCasesQuery query, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
 

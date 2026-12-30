@@ -627,9 +627,6 @@ internal sealed class EfIntakeMutationStore(
             request.Reason,
             "intake_resolved",
             RequestHash("intake_resolved", request),
-            expectedCaseId: null,
-            expectedCaseVersion: null,
-            editLeaseToken: null,
             async (context, receipt, _, _, token) =>
             {
                 var correctedDraft = request.CorrectedDraft
@@ -687,9 +684,6 @@ internal sealed class EfIntakeMutationStore(
             request.Reason,
             "intake_reevaluation_queued",
             RequestHash("intake_reevaluation_queued", request),
-            expectedCaseId: null,
-            expectedCaseVersion: null,
-            editLeaseToken: null,
             async (context, receipt, _, _, token) =>
             {
                 if (receipt.SourceReaderKey == SplitEmailPictures.ReaderKey)
@@ -730,7 +724,7 @@ internal sealed class EfIntakeMutationStore(
                 // custody retry, including when the first holding failed before
                 // any evaluation row existed. The prior decision remains on
                 // the receipt until the Worker replaces it.
-                receipt.FailureCode = "reevaluation_pending";
+                receipt.FailureCode = EfIntakeReceiptStore.ReevaluationPendingCode;
             },
             occurredAtUtc,
             cancellationToken);
@@ -747,9 +741,6 @@ internal sealed class EfIntakeMutationStore(
             request.Reason,
             "intake_ocr_retry_queued",
             RequestHash("intake_ocr_retry_queued", request),
-            expectedCaseId: null,
-            expectedCaseVersion: null,
-            editLeaseToken: null,
             async (context, receipt, _, _, token) =>
             {
                 var last = await EfIntakeOcrOperationStore.FindLastForReceiptAsync(context, receipt.Id, token)
@@ -766,13 +757,26 @@ internal sealed class EfIntakeMutationStore(
             occurredAtUtc,
             cancellationToken);
 
-    public async Task LinkAsync(
+    public Task LinkAsync(
+        LinkIntakeRequest request,
+        DateTimeOffset occurredAtUtc,
+        CancellationToken cancellationToken) =>
+        ExecuteAssociationAsync(
+            request.ReceiptId,
+            request.CaseId,
+            context => ApplyLinkRequestAsync(context, request, occurredAtUtc, cancellationToken),
+            cancellationToken);
+
+    /// <summary>One link inside the caller's transaction, whose association locks are held.</summary>
+    private Task<IntakeReceipt> ApplyLinkRequestAsync(
+        PegasusDbContext db,
         LinkIntakeRequest request,
         DateTimeOffset occurredAtUtc,
         CancellationToken cancellationToken)
     {
         var reason = string.IsNullOrWhiteSpace(request.Reason) ? null : request.Reason.Trim();
-        _ = await ExecuteAsync(
+        return ApplyAsync(
+            db,
             request.ReceiptId,
             request.ExpectedIntakeVersion,
             request.Actor,
@@ -816,31 +820,155 @@ internal sealed class EfIntakeMutationStore(
             cancellationToken);
     }
 
+    /// <summary>
+    /// Change linked Case: the unlink and the link are the two staff commands as they stand, each
+    /// saved with its own history entry, and commit together. The link is made against the
+    /// receipt as the unlink left it, one version on.
+    /// </summary>
+    public async Task ChangeLinkAsync(
+        ChangeIntakeLinkRequest request,
+        DateTimeOffset occurredAtUtc,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        await AcquireSettlementLockAsync(context, transaction, cancellationToken);
+        // The same change may have committed while this one waited for the lock.
+        if (await IsLinkChangeRecordedAsync(context, request, cancellationToken))
+        {
+            return;
+        }
+
+        // The lock holds every staff association still. The version read names the link, and the
+        // unlink checks it, so the Case unlinked is the one the caller read.
+        var linkedCaseId = await context.IntakeManualAssociations
+            .AsNoTracking()
+            .Where(item => item.IntakeReceiptId == request.ReceiptId && item.IsActive)
+            .Select(item => (Guid?)item.CaseId)
+            .SingleOrDefaultAsync(cancellationToken)
+            ?? throw new IntakeAssociationConflictException(
+                "The requested active intake-to-case association does not exist.");
+        if (linkedCaseId == request.CaseId)
+        {
+            throw new IntakeAssociationConflictException(
+                "The selected case is not currently available for this retained source.");
+        }
+
+        // Both Cases are locked in one order, whichever of them is being left.
+        foreach (var caseId in new[] { linkedCaseId, request.CaseId }.Order())
+        {
+            await AcquireAssociationCaseLocksAsync(
+                context, transaction, caseId, request.ReceiptId, cancellationToken);
+        }
+
+        _ = await ApplyReversalRequestAsync(
+            context,
+            new(request.ReceiptId, linkedCaseId, request.ExpectedIntakeVersion, request.ExpectedLinkedCaseVersion,
+                request.LinkedCaseEditLeaseToken, request.Actor, IntakeLinkChangeKeys.Unlink(request.OperationKey.Trim()), request.Reason),
+            occurredAtUtc,
+            cancellationToken);
+        _ = await ApplyLinkRequestAsync(
+            context,
+            new(request.ReceiptId, request.CaseId, request.ExpectedIntakeVersion + 1, request.ExpectedCaseVersion,
+                request.EditLeaseToken, request.Actor, IntakeLinkChangeKeys.Link(request.OperationKey.Trim()), request.Reason),
+            occurredAtUtc,
+            cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
     public async Task<bool> IsLinkRecordedAsync(
         LinkIntakeRequest request,
         CancellationToken cancellationToken)
     {
-        var operationKey = request.OperationKey.Trim();
-        var reason = string.IsNullOrWhiteSpace(request.Reason) ? null : request.Reason.Trim();
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        // The key is found on its index; what it must match is compared ordinally, because the
-        // database's collation would call "mcp:Ab" and "mcp:ab", or two reasons that differ in
-        // case, the same request. The actor's roles are the material the full request hash holds.
-        var recorded = await context.IntakeMutationHistory
-            .AsNoTracking()
-            .Where(item => item.OperationKey == operationKey)
-            .ToListAsync(cancellationToken);
-        return recorded.Any(item => string.Equals(item.OperationKey, operationKey, StringComparison.Ordinal)
-            && string.Equals(item.EventType, "intake_case_linked", StringComparison.Ordinal)
-            && item.IntakeReceiptId == request.ReceiptId
-            && item.CaseId == request.CaseId
-            && item.ExpectedIntakeVersion == request.ExpectedIntakeVersion
-            && item.ExpectedCaseVersion == request.ExpectedCaseVersion
-            && string.Equals(item.ActorKind, request.Actor.Kind.ToString(), StringComparison.Ordinal)
-            && string.Equals(item.ActorSubjectId, request.Actor.SubjectId, StringComparison.Ordinal)
-            && string.Equals(item.ActorRolesJson, RolesJson(request.Actor), StringComparison.Ordinal)
-            && string.Equals(item.Reason, reason, StringComparison.Ordinal));
+        var recorded = await AssociationsUnderAsync(context, request.OperationKey, cancellationToken);
+        return RequireRepeat(recorded, recorded is [var link]
+            && IsRepeat(link, "intake_case_linked", request.OperationKey, request.ReceiptId, request.CaseId,
+                request.ExpectedIntakeVersion, request.ExpectedCaseVersion, request.Actor, request.Reason));
     }
+
+    public async Task<bool> IsLinkReversalRecordedAsync(
+        ReverseIntakeLinkRequest request,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var recorded = await AssociationsUnderAsync(context, request.OperationKey, cancellationToken);
+        return RequireRepeat(recorded, recorded is [var unlink]
+            && IsRepeat(unlink, "intake_case_link_reversed", request.OperationKey, request.ReceiptId, request.CaseId,
+                request.ExpectedIntakeVersion, request.ExpectedCaseVersion, request.Actor, request.Reason));
+    }
+
+    public async Task<bool> IsLinkChangeRecordedAsync(
+        ChangeIntakeLinkRequest request,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await IsLinkChangeRecordedAsync(context, request, cancellationToken);
+    }
+
+    // The Case left is not in the request: the receipt version read names it.
+    private static async Task<bool> IsLinkChangeRecordedAsync(
+        PegasusDbContext context,
+        ChangeIntakeLinkRequest request,
+        CancellationToken cancellationToken)
+    {
+        var operationKey = request.OperationKey.Trim();
+        var recorded = await AssociationsUnderAsync(context, operationKey, cancellationToken);
+        return RequireRepeat(recorded, recorded.Count == 2
+            && recorded.Any(item => IsRepeat(item, "intake_case_link_reversed", IntakeLinkChangeKeys.Unlink(operationKey),
+                request.ReceiptId, item.CaseId, request.ExpectedIntakeVersion, request.ExpectedLinkedCaseVersion,
+                request.Actor, request.Reason))
+            && recorded.Any(item => IsRepeat(item, "intake_case_linked", IntakeLinkChangeKeys.Link(operationKey),
+                request.ReceiptId, request.CaseId, request.ExpectedIntakeVersion + 1, request.ExpectedCaseVersion,
+                request.Actor, request.Reason)));
+    }
+
+    /// <summary>
+    /// What an association's operation key has recorded, whichever act used it: a link or an unlink
+    /// under the key itself, a change of linked Case under the two keys derived from it.
+    /// </summary>
+    private static Task<List<IntakeMutationHistoryEntity>> AssociationsUnderAsync(
+        PegasusDbContext context,
+        string operationKey,
+        CancellationToken cancellationToken)
+    {
+        var key = operationKey.Trim();
+        var unlinkKey = IntakeLinkChangeKeys.Unlink(key);
+        var linkKey = IntakeLinkChangeKeys.Link(key);
+        return context.IntakeMutationHistory
+            .AsNoTracking()
+            .Where(item => item.OperationKey == key || item.OperationKey == unlinkKey || item.OperationKey == linkKey)
+            .ToListAsync(cancellationToken);
+    }
+
+    private static bool RequireRepeat(List<IntakeMutationHistoryEntity> recorded, bool isRepeat) =>
+        recorded.Count == 0 || isRepeat
+            ? isRepeat
+            : throw new IntakeOperationConflictException();
+
+    // The key is found on its index; what it must match is compared ordinally, because the
+    // database's collation would call "mcp:Ab" and "mcp:ab", or two reasons that differ in
+    // case, the same request. The actor's roles are the material the full request hash holds.
+    private static bool IsRepeat(
+        IntakeMutationHistoryEntity recorded,
+        string eventType,
+        string operationKey,
+        Guid receiptId,
+        Guid? caseId,
+        long expectedIntakeVersion,
+        long expectedCaseVersion,
+        ActionActor actor,
+        string? reason) =>
+        string.Equals(recorded.OperationKey, operationKey.Trim(), StringComparison.Ordinal)
+        && string.Equals(recorded.EventType, eventType, StringComparison.Ordinal)
+        && recorded.IntakeReceiptId == receiptId
+        && recorded.CaseId == caseId
+        && recorded.ExpectedIntakeVersion == expectedIntakeVersion
+        && recorded.ExpectedCaseVersion == expectedCaseVersion
+        && string.Equals(recorded.ActorKind, actor.Kind.ToString(), StringComparison.Ordinal)
+        && string.Equals(recorded.ActorSubjectId, actor.SubjectId, StringComparison.Ordinal)
+        && string.Equals(recorded.ActorRolesJson, RolesJson(actor), StringComparison.Ordinal)
+        && string.Equals(recorded.Reason, string.IsNullOrWhiteSpace(reason) ? null : reason.Trim(), StringComparison.Ordinal);
 
     private static IEnumerable<CaseImageCandidate> LinkCandidates(IntakeReceiptEntity receipt, Guid caseId) =>
         IntakeFileIdentity.Ordered(EfIntakeReceiptStore.Map(receipt, isDuplicate: false))
@@ -998,12 +1126,24 @@ internal sealed class EfIntakeMutationStore(
             receipt.Id, request.OperationKey.Trim(), occurredAtUtc, token);
     }
 
-    public async Task ReverseLinkAsync(
+    public Task ReverseLinkAsync(
         ReverseIntakeLinkRequest request,
         DateTimeOffset occurredAtUtc,
-        CancellationToken cancellationToken)
-    {
-        _ = await ExecuteAsync(
+        CancellationToken cancellationToken) =>
+        ExecuteAssociationAsync(
+            request.ReceiptId,
+            request.CaseId,
+            context => ApplyReversalRequestAsync(context, request, occurredAtUtc, cancellationToken),
+            cancellationToken);
+
+    /// <summary>One unlink inside the caller's transaction, whose association locks are held.</summary>
+    private static Task<IntakeReceipt> ApplyReversalRequestAsync(
+        PegasusDbContext db,
+        ReverseIntakeLinkRequest request,
+        DateTimeOffset occurredAtUtc,
+        CancellationToken cancellationToken) =>
+        ApplyAsync(
+            db,
             request.ReceiptId,
             request.ExpectedIntakeVersion,
             request.Actor,
@@ -1048,7 +1188,6 @@ internal sealed class EfIntakeMutationStore(
             },
             occurredAtUtc,
             cancellationToken);
-    }
 
     /// <summary>
     /// Cancel the case whose source email has just been unlinked. The accepted
@@ -1325,6 +1464,59 @@ internal sealed class EfIntakeMutationStore(
         string? reason,
         string eventType,
         string requestHash,
+        Func<PegasusDbContext, IntakeReceiptEntity, CaseEntity?, Guid?, CancellationToken, Task> mutate,
+        DateTimeOffset occurredAtUtc,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        var receipt = await ApplyAsync(
+            context, receiptId, expectedVersion, actor, operationKey, reason, eventType, requestHash,
+            expectedCaseId: null, expectedCaseVersion: null, editLeaseToken: null,
+            mutate, occurredAtUtc, cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+        return receipt;
+    }
+
+    private async Task<IntakeReceipt> ExecuteAssociationAsync(
+        Guid receiptId,
+        Guid caseId,
+        Func<PegasusDbContext, Task<IntakeReceipt>> apply,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        // Staff Link and ReverseLink can change manual duplicate coverage:
+        // acquire the fixed settlement application lock FIRST, before the
+        // Case/receipt lock or any table lock.
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        await AcquireSettlementLockAsync(context, transaction, cancellationToken);
+        await AcquireAssociationCaseLocksAsync(context, transaction, caseId, receiptId, cancellationToken);
+        var receipt = await apply(context);
+        await transaction.CommitAsync(cancellationToken);
+        return receipt;
+    }
+
+    private static async Task AcquireAssociationCaseLocksAsync(
+        PegasusDbContext context,
+        IDbContextTransaction transaction,
+        Guid caseId,
+        Guid receiptId,
+        CancellationToken cancellationToken)
+    {
+        await AcquireCaseQueryLockAsync(context, transaction, caseId, receiptId, cancellationToken);
+        await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, caseId, cancellationToken);
+    }
+
+    /// <summary>One receipt mutation, saved inside the caller's transaction, which the caller commits.</summary>
+    private static async Task<IntakeReceipt> ApplyAsync(
+        PegasusDbContext context,
+        Guid receiptId,
+        long expectedVersion,
+        ActionActor actor,
+        string operationKey,
+        string? reason,
+        string eventType,
+        string requestHash,
         Guid? expectedCaseId,
         long? expectedCaseVersion,
         string? editLeaseToken,
@@ -1334,24 +1526,6 @@ internal sealed class EfIntakeMutationStore(
     {
         operationKey = operationKey.Trim();
         reason = reason?.Trim();
-        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var isCoverageAssociationMutation = expectedCaseId.HasValue
-            && eventType is "intake_case_linked" or "intake_case_link_reversed";
-        // Staff Link and ReverseLink can change manual duplicate coverage:
-        // acquire the fixed settlement application lock FIRST, before the
-        // Case/receipt lock or any table lock.
-        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
-        if (isCoverageAssociationMutation)
-        {
-            await AcquireSettlementLockAsync(context, transaction, cancellationToken);
-        }
-        if (expectedCaseId is { } lockedCaseId)
-        {
-            await AcquireCaseQueryLockAsync(
-                context, transaction, lockedCaseId, receiptId, cancellationToken);
-            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, lockedCaseId, cancellationToken);
-        }
-
         var replay = await context.IntakeMutationHistory
             .AsNoTracking()
             .SingleOrDefaultAsync(item => item.OperationKey == operationKey, cancellationToken);
@@ -1444,7 +1618,6 @@ internal sealed class EfIntakeMutationStore(
                 await EfIntakeWorkStore.BringForwardForLinkAsync(
                     context, receipt.Id, occurredAtUtc, cancellationToken);
             }
-            await transaction.CommitAsync(cancellationToken);
         }
         catch (DbUpdateConcurrencyException)
         {

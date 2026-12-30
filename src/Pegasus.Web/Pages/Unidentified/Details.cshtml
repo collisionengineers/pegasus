@@ -236,7 +236,10 @@
                             };
                         })
                         .ToArray();
-                    if (Model.IsEditing)
+                    // Crop and Tag only where Core's rule says they can work: a
+                    // reopened item whose images have a Vehicle images record
+                    // keeps none.
+                    if (Model.IsEditing && Model.Context.OffersPreparation)
                     {
                         ViewData["PreCaseImageTags"] = Model.ImageTags;
                         ViewData["PreCaseImageEditToken"] = Model.EditLeaseToken;

@@ -754,7 +754,7 @@ internal sealed partial class EfCaseArtifactCustody(
         // The series file is the upload's concern, and a version left to the
         // Worker is uploaded by the sweep, which reads it again there.
         var seriesBoxFileId = request.FileInline
-            ? await SeriesBoxFileIdAsync(db, document, version, cancellationToken)
+            ? await SeriesBoxFileIdAsync(db, document, version, timeProvider.GetUtcNow(), cancellationToken)
             : null;
         await CommitAsync(initialWriteTransaction, cancellationToken);
         return new(caseEntity, document, version, occurrence, null, seriesBoxFileId);
@@ -997,14 +997,18 @@ internal sealed partial class EfCaseArtifactCustody(
     /// original). A document of a series goes on the newest filed
     /// version of another document of the same series in the same Case folder
     /// (operator, 4 November 2026). Null when the document is in no series or
-    /// none of it is filed yet, and null when a newer version of the series,
-    /// filed or still pending, was recorded after this one, so a file filed
-    /// late never becomes the current version over a newer one.
+    /// none of it is filed yet, and null when a newer version of the series is
+    /// filed or may be: its own request may still be filing it, or a sweep's
+    /// attempt failed, which Box may have taken with its answer lost. This one
+    /// is then a file of its own, not the current version over a newer one. A
+    /// newer version that only waits for the Worker goes onto the same file
+    /// after it.
     /// </summary>
     internal static async Task<string?> SeriesBoxFileIdAsync(
         PegasusDbContext db,
         CaseDocumentEntity document,
         DocumentVersionEntity version,
+        DateTimeOffset now,
         CancellationToken cancellationToken)
     {
         if (version.Version > 1)
@@ -1039,9 +1043,20 @@ internal sealed partial class EfCaseArtifactCustody(
                 && other.Id != document.Id
                 && !item.IsLogicallyRemoved
             select item;
+        // A pending version is the Worker's when it was recorded for it, or
+        // once the request that recorded it has had its grace.
+        var inlineSince = now - PendingCustodyRetryPolicy.InlineFilingGrace;
         if (await series.AnyAsync(
-                item => item.CustodyStatus != DocumentCustodyStatus.Failed
-                    && item.CreatedAtUtc > version.CreatedAtUtc,
+                item => item.CreatedAtUtc > version.CreatedAtUtc
+                    && (item.CustodyStatus == DocumentCustodyStatus.Confirmed
+                        || (item.CustodyStatus == DocumentCustodyStatus.Pending
+                            && ((item.CanFileBeforeInlineGrace == null
+                                    && item.CreatedAtUtc > inlineSince)
+                                || db.Set<ActionHistoryEntity>().Any(history =>
+                                    history.AggregateType == nameof(DocumentVersionEntity)
+                                    && history.AggregateId == item.Id.ToString()
+                                    && history.EventKind == ReconcilePendingArtifactCustody.AttemptEvent
+                                    && history.Outcome == ReconcilePendingArtifactCustody.FailedOutcome)))),
                 cancellationToken))
         {
             return null;
@@ -2149,9 +2164,9 @@ public sealed partial class ReconcilePendingArtifactCustody
     private readonly IDocumentContentCachePublisher? cachePublisher;
     private readonly ILogger logger;
     private readonly EfCaseFolderHold? caseFolderHold;
-    private const string AttemptEvent = "ArtifactCustodyReconciliationAttempt";
+    internal const string AttemptEvent = "ArtifactCustodyReconciliationAttempt";
     private const string RetainedOutcome = "Retained";
-    private const string FailedOutcome = "Failed";
+    internal const string FailedOutcome = "Failed";
 
     /// <summary>
     /// The one retained attempt that delays the version like a failed filing:
@@ -2306,7 +2321,7 @@ public sealed partial class ReconcilePendingArtifactCustody
                     candidate.Version.BoxFileId,
                     candidate.Version.BoxVersionId,
                     await EfCaseArtifactCustody.SeriesBoxFileIdAsync(
-                        db, candidate.Document, candidate.Version, cancellationToken));
+                        db, candidate.Document, candidate.Version, timeProvider.GetUtcNow(), cancellationToken));
                 if (automaticPromotion is { } sendingPromotion
                     && !await IntakePromotionTarget.IsCurrentAsync(
                         db, candidate.Case.Id, sendingPromotion.ReceiptId, cancellationToken,

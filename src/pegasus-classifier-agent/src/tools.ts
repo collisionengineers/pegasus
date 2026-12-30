@@ -579,8 +579,8 @@ export function createClassifierTools(options: ClassifierToolOptions) {
         return text(`Dry run: would classify as ${args.category}.`);
       }
       try {
-        // The key is only an audit correlation here: Pegasus guards a
-        // correction by the expected version, so a repeat is refused on that.
+        // The key names the message at this version, so Pegasus answers a
+        // repeat of the same correction with the classification as it stands.
         const corrected = await pegasus.correct({
           messageId: args.messageId,
           expectedClassificationVersion: expected.classificationVersion,

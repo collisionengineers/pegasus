@@ -1602,7 +1602,8 @@ public sealed partial class CaseValuationSectionWebTests
     /// <summary>
     /// CAP connected: its card is offered Get valuation, and because
     /// CAP is valued only as it stands today every ask is the current month's,
-    /// so a press for another month asks nothing more.
+    /// so a press for another month asks nothing more and gives the figures
+    /// already paid for.
     /// </summary>
     [Fact]
     public async Task CapIsAskedOnceWhateverMonthItsCardSends()
@@ -1633,10 +1634,9 @@ public sealed partial class CaseValuationSectionWebTests
         using (var otherMonth = await PostGetValuationAsync(workspace, ValuationSource.Cap, "2026-07", asJson: true))
         {
             using var answer = JsonDocument.Parse(await otherMonth.Content.ReadAsStringAsync());
-            Assert.Equal("refused", answer.RootElement.GetProperty("status").GetString());
-            Assert.Equal(
-                "CAP has already been asked for this Case.",
-                answer.RootElement.GetProperty("message").GetString());
+            Assert.Equal("ok", answer.RootElement.GetProperty("status").GetString());
+            Assert.Equal("9000.00", answer.RootElement.GetProperty("retail").GetString());
+            Assert.Equal("7500.00", answer.RootElement.GetProperty("trade").GetString());
         }
 
         Assert.Single(provider.Requests);
@@ -1916,12 +1916,14 @@ public sealed partial class CaseValuationSectionWebTests
 
     /// <summary>
     /// A source that has answered for the Case is not asked again for the same
-    /// month at the same registration and mileage: the button stays, and a second press is refused on the card with
-    /// the operator's sentence, asking and recording nothing. Another month is
+    /// month at the same registration and mileage: while no card holds its
+    /// answer, a second press gives the same figures and ask back, and once the
+    /// card holds it the press is refused on the card with the operator's
+    /// sentence. The button stays, nothing is recorded, and another month is
     /// asked.
     /// </summary>
     [Fact]
-    public async Task ASecondGetValuationForTheSameMonthIsRefusedWithoutAskingAgain()
+    public async Task ASecondGetValuationForTheSameMonthGivesThePaidAnswerBackWithoutAskingAgain()
     {
         var store = new RecordingCaseDetailsStore();
         var valuation = new RecordingValuationSection(store.CaseId);
@@ -1933,12 +1935,25 @@ public sealed partial class CaseValuationSectionWebTests
             services.AddSingleton<IGuideValuationProvider>(provider);
         });
 
+        string? answerId;
         using (var first = await PostGetValuationAsync(workspace, ValuationSource.Brego, "2026-08", asJson: true))
         {
             using var answer = JsonDocument.Parse(await first.Content.ReadAsStringAsync());
             Assert.Equal("ok", answer.RootElement.GetProperty("status").GetString());
+            answerId = answer.RootElement.GetProperty("answerId").GetString();
         }
 
+        using (var unsaved = await PostGetValuationAsync(workspace, ValuationSource.Brego, "2026-08", asJson: true))
+        {
+            using var answer = JsonDocument.Parse(await unsaved.Content.ReadAsStringAsync());
+            Assert.Equal("ok", answer.RootElement.GetProperty("status").GetString());
+            Assert.Equal("13250.00", answer.RootElement.GetProperty("retail").GetString());
+            Assert.Equal("11000.00", answer.RootElement.GetProperty("trade").GetString());
+            Assert.Equal("2026-08", answer.RootElement.GetProperty("guideMonth").GetString());
+            Assert.Equal(answerId, answer.RootElement.GetProperty("answerId").GetString());
+        }
+
+        valuation.Ledger.CardsHoldAnswers = true;
         using (var again = await PostGetValuationAsync(workspace, ValuationSource.Brego, "2026-08", asJson: true))
         {
             Assert.Equal(HttpStatusCode.OK, again.StatusCode);

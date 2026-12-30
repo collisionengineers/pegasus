@@ -4,8 +4,8 @@ Every file held on a Case is a Case document: the received e-mail, its
 attachments, photographs, uploads, generated reports and fee notes, valuation
 reports and estimate files. This doc covers how Pegasus reads those files,
 what type each one has, how they are kept in Box, how they are viewed and
-downloaded, image tags, and the Case export. Staff, Engineers, the Worker and
-the Automation Actor all file and read documents through the same rules.
+downloaded, and image tags. Staff, Engineers, the Worker and the Automation
+Actor all file and read documents through the same rules.
 
 ## In short
 
@@ -66,12 +66,12 @@ MP4 and MOV video without reading it.
   files, package relationships, image pixels, a deadline). What happens to a
   source that breaks a bound is [intake](intake.md)'s. An attachment the
   reader does not keep is named (below); it never stops the rest of the
-  message being read. An image budget (image objects, decoded pixels or
-  extracted image bytes) stops only the extraction of further images: the
-  embedded text is read in full, the receipt records the limit's sentence as its
-  failure, and the source is routed, its sender identified, classified and its
-  instruction extracted, but held for sorting, allocating nothing and outside
-  image automation.
+  message being read. An image budget (image objects or extracted image bytes),
+  or a single picture over 100 million pixels, stops only the extraction of
+  further images: the embedded text is read in full, the receipt records the
+  limit's sentence as its failure, and the source is routed, its sender
+  identified, classified and its instruction extracted, but held for sorting,
+  allocating nothing and outside image automation.
 - Macros, active content, external relationships and embedded instructions
   are never run or fetched.
 - A reading returns text, images and provenance, with explicit partial,
@@ -160,7 +160,7 @@ recorded on the receipt.
   and its page numbers. The provider operation, pinned API and model,
   response hash, page coordinates and confidence are kept. A blank page is a
   page, not a failure.
-- OCR, and the instruction reading that follows it, read the copy intake
+- OCR, and the evaluation that follows it, read the copy intake
   retained while the file's Box custody is still pending, checked against its
   recorded hash and length, so a scan is read without waiting for Box.
   What staff open is unchanged: see [viewing and
@@ -171,14 +171,25 @@ recorded on the receipt.
 - The operation and its output are kept before any reading runs. A failed
   reading or a receipt version conflict retries against the kept output
   without resubmitting pages. Completion is acknowledged only after the
-  readings are recorded. When retries run out the failure stays visible and
-  the output stays kept.
+  report reading is recorded and any evaluation it calls for is queued. When
+  retries run out the failure stays visible and the output stays kept.
 - The OCR text is always read by the third-party report reader, document by
-  document, so a scanned engineer report can fill an Audit. The instruction
-  reader reads it only when the receipt still needs a Principal, and
-  instruction validation still runs afterwards. OCR output never allocates a
-  Case on its own, and low confidence never silently becomes an accepted
-  field.
+  document, so a scanned engineer report can fill an Audit.
+- A scanned letter works like a readable one. When OCR completes for a file
+  still waiting for it, the file is evaluated again with the OCR text in the
+  place of the scan: the same letter readers, the same rules for making,
+  joining or holding a Case, and the same reasons shown. A scan that matches
+  no letter reader ends with the reason a readable page would. The readers
+  that read a Word letter by its table cells (OAK, ALS and the SS request
+  sheet) read a scan by the cells OCR found. The file is
+  evaluated once for each completed OCR operation, and a file that already
+  has a Case is not evaluated again.
+- An e-mail or upload that staff have settled or changed after OCR completed
+  and before its evaluation ran is not evaluated by it: one whose details they
+  corrected, or that they linked to a Case, dismissed, discarded or closed,
+  stays as staff left it, and its files are held or filed as any other's are.
+  One staff linked and then unlinked is not evaluated by OCR completing
+  either. Staff's Re-evaluate reads the OCR text all the same.
 - OCR output from separate sources is never combined into one
   identification; such an instruction needs staff review.
 - Estimates are never OCR'd. See [estimates](estimates.md).
@@ -187,8 +198,7 @@ recorded on the receipt.
 
 A Case document's type is one of: Original source, Instruction, Image,
 Correspondence, Engineer report, Original report, CE estimate, External
-estimate, Repair invoice, Valuation Evidence, Other. There are no
-staff-added custom types.
+estimate, Repair invoice, Valuation Evidence, Other.
 
 - **Original report**: the report an Audit of an original engineer's report
   audits ([Original report](#original-report)). It is stored, and named to
@@ -329,7 +339,7 @@ screenshots, photo link paperwork and the documents photographs came from.
   or from another route are the same picture. A different Case can take
   it. Cropping, rotation and tags leave the stored bytes alone. Previews
   and thumbnails play no part. A compressed copy and its full-size original
-  can have different bytes and both file. There is no visual matching.
+  can have different bytes and both file.
 - Any current Case document with those bytes counts, even if its type has
   changed. Earlier image versions and pictures staff removed still count.
   A pending copy counts while Pegasus keeps its bytes for filing on this
@@ -478,8 +488,7 @@ files from 2; the numbers are part of their Box names.
   fails. A file Box kept but did not confirm is recognised by its name and
   bytes instead of being filed twice.
 - A failed initial custody, and a failed Audit folder, are retried only by
-  the Automation Actor's `retry_custody`. There is no retry on any page and
-  no automatic business retry.
+  the Automation Actor's `retry_custody`.
 
 ### Later filing
 
@@ -538,8 +547,7 @@ allocation, and material a member of staff links later.
   ([image-intake](image-intake.md)).
 - A held source, its documents and its photographs each carry verified
   content and confirmed Box file and version ids. Holding requires Box's
-  `sha1` on the uploaded file and fails closed when Box omits it; there is no
-  fallback read-back.
+  `sha1` on the uploaded file and fails closed when Box omits it.
 - When staff link held material to a Case, Pegasus files it on the Case,
   leaving out pictures the Case already holds. The holding copies stay
   as retained intake.
@@ -703,9 +711,14 @@ Rules:
   Pegasus reads and retries once; on a second refusal the document stays
   pending for reconciliation, and the caller is told it is still being filed
   to Box, not that it failed.
-- A series file not live in the folder, or a regeneration filed after a
-  newer one of its series (filed or still pending), is filed as a file of its
-  own. Reconciling an older version never overtakes a newer pending one.
+- Regenerations of one series that wait together, with no failed
+  reconciliation attempt on the newer, are filed onto its Box file, the
+  oldest first.
+- A regeneration is filed as a file of its own, so that it does not become
+  current over a newer one, when a newer one of its series is already filed,
+  may still be being filed by its own request, or has a failed
+  reconciliation attempt, which Box may have taken with its answer lost. So
+  is one whose series file is not live in the folder.
 - Box keeps 50 versions of a file. Opening, resending or exporting a
   generation whose version Box has dropped is refused with a sentence saying
   Box does not hold that version.
@@ -749,7 +762,7 @@ exact version are checked whatever the physical source.
   version's SHA-256 and length, with no cache entry ([reports and
   sending](reports-and-sending.md)). The same document in Files shows its
   usual placeholder until Box confirms it. OCR and
-  the instruction reading after it, which show nothing, also read the
+  the evaluation after it, which show nothing, also read the
   retained copy before custody ([scanned pages and
   OCR](#scanned-pages-and-ocr)).
 - A gallery never hides an image whose custody is pending or failed: it shows
@@ -759,7 +772,6 @@ exact version are checked whatever the physical source.
   held, and offer **Remove file** while editing on every current file on both
   tabs.
 - A retained intake image is shown inline only when it is JPEG, PNG or WebP.
-- Export is the one Case export (below), not a per-document action.
 
 ### Word documents
 
@@ -868,55 +880,6 @@ not deletable. An image may carry any number of tags.
   the report prints ([reports-and-sending](reports-and-sending.md)).
 - A new image is In report, except a photo link's additional information
   ([photo-capture](photo-capture.md)).
-- A Third party image is left out of the Case export.
-
-## Case export
-
-Every standard Case offers **Export case** in its Actions menu, in every
-state, Closed included. Any staff member who may do casework may use it. It
-needs no Sign-off Engineer, readiness item, image or Principal setting. A
-Triage Case answers not found; Unidentified items and Vehicle images records
-are not Cases and have no export.
-
-The download is `{reference}.zip` (the Pegasus Case reference). It holds
-`{reference}.json` and an `Images/` folder, nothing else, and carries the
-archive's SHA-256 as `Content-Digest`.
-
-The JSON is deterministic UTF-8 with these keys in this order:
-
-1. `Work Provider` (the Case's Principal)
-2. `VRM`
-3. `Vehicle Model`
-4. `Claimant Name`
-5. `Reference` (the Principal's reference, not the Case reference)
-6. `Incident Date`
-7. `Instruction Date` (the Case's Instruction date, `dd/MM/yyyy`)
-8. `Inspection Date` (the export date when blank, as a named system default)
-9. `Inspection Address`
-10. `Accident Circumstances`
-11. `VAT Status` (Yes, No or empty)
-12. `Mileage`
-13. `Mileage Unit`
-
-- Values are the Case's current values. A suggestion is exported and keeps
-  its Suggested provenance. Any other empty field, VAT and mileage included,
-  is written empty.
-- `Images/` holds every current, confirmed JPEG or PNG Image that is not
-  removed and not tagged Third party, in Case document order. A Case with
-  none exports the JSON alone.
-- Images are written one at a time with one read ahead, at most two in
-  memory, and the archive is written sequentially.
-- A successful export writes one replay-safe `case_exported` history record
-  (Case version, mapping identity, values and provenance, archive and image
-  hashes). It changes no state, version or lease and is not a hand-off to an
-  Engineer. A replay returns the stored record and writes nothing new.
-- Any failure (a Box read, an image failing its hash check) refuses the
-  export with "The case could not be exported.", except a version Box no
-  longer holds, which is refused with
-  [the sentence that says so](#regenerated-documents). Nothing is recorded and
-  the Case is unchanged.
-- The export is a download for staff to use as they choose. Pegasus never
-  claims anyone received it.
 
 ## States
 

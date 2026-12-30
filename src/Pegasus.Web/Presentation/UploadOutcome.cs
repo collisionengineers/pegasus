@@ -108,6 +108,28 @@ public interface IUploadOutcomeQueries
         Guid? submissionGroupId,
         ActionActor actor,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// <see cref="BuildAsync"/> for the files of one upload, in the order
+    /// given, for the upload's one decision: the same state, words and actions.
+    /// <see cref="UploadOutcomeAttach.Suggestions"/> may be left empty where it
+    /// decides none of those, since the upload offers its own. The default
+    /// builds each file in turn.
+    /// </summary>
+    async Task<IReadOnlyList<UploadOutcomeView>> BuildManyAsync(
+        IReadOnlyList<(QueuedIntakeStatus Status, IntakeReceipt? Receipt)> files,
+        IntakeSubmissionGroup group,
+        ActionActor actor,
+        CancellationToken cancellationToken = default)
+    {
+        var views = new List<UploadOutcomeView>(files.Count);
+        foreach (var (status, receipt) in files)
+        {
+            views.Add(await BuildAsync(status, receipt, group.Id, actor, cancellationToken));
+        }
+
+        return views;
+    }
 }
 
 /// <summary>
@@ -124,7 +146,8 @@ public interface IUploadOutcomeQueries
 /// an explicit staff confirmation, while <see cref="UploadOutcomeKind.Attached"/>
 /// always reports an association that has already settled. A grouped image
 /// upload can terminal-decide its members independently; this
-/// builder makes no group-wide assumption — it is evaluated once per member.
+/// builder decides each member on its own facts, whether it reads them for one
+/// file or together for an upload.
 /// </remarks>
 public sealed class UploadOutcomeQueries(
     IImageIntakeQueries imageIntakeQueries,
@@ -132,7 +155,7 @@ public sealed class UploadOutcomeQueries(
     IIntakeAssociationDestinationQueries destinations,
     IIntakeSubmissionGroupStore submissionGroups) : IUploadOutcomeQueries
 {
-    public async Task<UploadOutcomeView> BuildAsync(
+    public Task<UploadOutcomeView> BuildAsync(
         QueuedIntakeStatus status,
         IntakeReceipt? receipt,
         Guid? submissionGroupId,
@@ -140,7 +163,88 @@ public sealed class UploadOutcomeQueries(
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(status);
+        Task<IReadOnlyList<UploadCaseSuggestion>> Matches(IntakeReceipt file) =>
+            SuggestionsAsync(file, actor, cancellationToken);
+        var reads = new OutcomeReads(
+            receiptId => imageIntakeQueries.GetByOriginReceiptAsync(receiptId, cancellationToken),
+            origin => unidentifiedStore.GetByOriginAsync(origin, cancellationToken),
+            file => submissionGroupId is { } matchGroupId
+                ? submissionGroups.GetAsync(matchGroupId, cancellationToken)
+                : submissionGroups.FindForMemberSourceAsync(file.SourceIdentity, cancellationToken),
+            Matches,
+            async file => await Matches(file));
+        return BuildFromAsync(reads, status, receipt, submissionGroupId);
+    }
 
+    /// <summary>
+    /// The files' image records and Unidentified items are each read together
+    /// and the upload is the one already loaded. A match is asked for only where
+    /// it decides the state, once for all the files it comes to the same for.
+    /// </summary>
+    public async Task<IReadOnlyList<UploadOutcomeView>> BuildManyAsync(
+        IReadOnlyList<(QueuedIntakeStatus Status, IntakeReceipt? Receipt)> files,
+        IntakeSubmissionGroup group,
+        ActionActor actor,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(files);
+        ArgumentNullException.ThrowIfNull(group);
+
+        // Only a finished file with no Case yet reads anything further.
+        var open = files
+            .Where(file => file.Status.Status == QueuedIntakeStatusKind.Complete)
+            .Select(file => file.Receipt)
+            .OfType<IntakeReceipt>()
+            .Where(receipt => receipt.CurrentCaseId is null)
+            .ToArray();
+        IReadOnlyDictionary<Guid, ImageIntakeDetail> records = new Dictionary<Guid, ImageIntakeDetail>();
+        IReadOnlyDictionary<UnidentifiedOrigin, UnidentifiedItem> items =
+            new Dictionary<UnidentifiedOrigin, UnidentifiedItem>();
+        if (open.Length > 0)
+        {
+            records = await imageIntakeQueries.GetDetailsByOriginReceiptsAsync(
+                open.Select(receipt => receipt.Id).ToArray(), cancellationToken);
+            items = await unidentifiedStore.GetByOriginsAsync(
+                open.Select(receipt => UnidentifiedOrigin.Receipt(receipt.Id))
+                    .Append(UnidentifiedOrigin.SubmissionGroup(group.Id))
+                    .ToArray(),
+                cancellationToken);
+        }
+
+        Task<IReadOnlyList<UploadCaseSuggestion>>? uploadMatches = null;
+        var reads = new OutcomeReads(
+            receiptId => Task.FromResult(records.GetValueOrDefault(receiptId)),
+            origin => Task.FromResult(items.GetValueOrDefault(origin)),
+            _ => Task.FromResult<IntakeSubmissionGroup?>(group),
+            file => IntakeAssociationDestinationPolicy.SuggestsFromUploadAlone(file)
+                ? uploadMatches ??= SuggestionsAsync(file, actor, cancellationToken)
+                : SuggestionsAsync(file, actor, cancellationToken),
+            _ => Task.FromResult<IReadOnlyList<UploadCaseSuggestion>?>(null));
+
+        // Everything read above is in hand, so each file reaches its match in
+        // turn and the matches that are its own run together.
+        return await Task.WhenAll(files.Select(
+            file => BuildFromAsync(reads, file.Status, file.Receipt, group.Id)));
+    }
+
+    /// <summary>
+    /// What one file's decision reads: from the stores for one file, or from
+    /// what was read together for an upload. <c>Matches</c> answers where the
+    /// suggestions decide the state; <c>Offered</c> only fills the offer.
+    /// </summary>
+    private sealed record OutcomeReads(
+        Func<Guid, Task<ImageIntakeDetail?>> ImageRecord,
+        Func<UnidentifiedOrigin, Task<UnidentifiedItem?>> Unidentified,
+        Func<IntakeReceipt, Task<IntakeSubmissionGroup?>> Group,
+        Func<IntakeReceipt, Task<IReadOnlyList<UploadCaseSuggestion>>> Matches,
+        Func<IntakeReceipt, Task<IReadOnlyList<UploadCaseSuggestion>?>> Offered);
+
+    private static async Task<UploadOutcomeView> BuildFromAsync(
+        OutcomeReads reads,
+        QueuedIntakeStatus status,
+        IntakeReceipt? receipt,
+        Guid? submissionGroupId)
+    {
         switch (status.Status)
         {
             case QueuedIntakeStatusKind.Received:
@@ -174,14 +278,13 @@ public sealed class UploadOutcomeQueries(
             return new(UploadOutcomeKind.Working, "Processing", "The file is being processed.", null, null);
         }
 
-        return await BuildForReceiptAsync(receipt, submissionGroupId, actor, cancellationToken);
+        return await BuildForReceiptAsync(reads, receipt, submissionGroupId);
     }
 
-    private async Task<UploadOutcomeView> BuildForReceiptAsync(
+    private static async Task<UploadOutcomeView> BuildForReceiptAsync(
+        OutcomeReads reads,
         IntakeReceipt receipt,
-        Guid? submissionGroupId,
-        ActionActor actor,
-        CancellationToken cancellationToken)
+        Guid? submissionGroupId)
     {
         // The receipt's own CurrentCaseId is Core's reconciliation of the
         // accepted and staff-linked associations, so it alone decides whether
@@ -211,7 +314,7 @@ public sealed class UploadOutcomeQueries(
         var groupedImage = submissionGroupId is not null && isImageOnlyMaterial;
         if (receipt.Decision == IntakeDecision.ImageIntakeRegistered || groupedImage)
         {
-            var detail = await imageIntakeQueries.GetByOriginReceiptAsync(receipt.Id, cancellationToken);
+            var detail = await reads.ImageRecord(receipt.Id);
             if (detail is { State: ImageInitiatedCaseState.MergedIntoInstructionCase, MergedIntoCaseId: { } mergedCaseId })
             {
                 // A group member whose own receipt carries no case link still
@@ -240,7 +343,7 @@ public sealed class UploadOutcomeQueries(
                         ? new UploadOutcomeAttach(
                             detail.Record.Origin.ReceiptId,
                             receipt.Version,
-                            await SuggestionsAsync(receipt, actor, cancellationToken))
+                            await reads.Offered(receipt))
                         : null,
                     Record: new UploadOutcomeRecord(
                         detail.Record.ImageIntakeReference,
@@ -249,12 +352,10 @@ public sealed class UploadOutcomeQueries(
             }
         }
 
-        var unidentified = await unidentifiedStore.GetByOriginAsync(
-            UnidentifiedOrigin.Receipt(receipt.Id), cancellationToken);
+        var unidentified = await reads.Unidentified(UnidentifiedOrigin.Receipt(receipt.Id));
         if (unidentified is null && submissionGroupId is { } groupId)
         {
-            unidentified = await unidentifiedStore.GetByOriginAsync(
-                UnidentifiedOrigin.SubmissionGroup(groupId), cancellationToken);
+            unidentified = await reads.Unidentified(UnidentifiedOrigin.SubmissionGroup(groupId));
         }
         if (unidentified is { State: UnidentifiedState.Resolved })
         {
@@ -283,7 +384,7 @@ public sealed class UploadOutcomeQueries(
                 || receipt.Decision == IntakeDecision.NeedsSorting
                 || IntakeDecisionPolicy.CanBecomeCase(receipt.Decision)))
         {
-            var suggestions = await SuggestionsAsync(receipt, actor, cancellationToken);
+            var suggestions = await reads.Matches(receipt);
             if (suggestions.Count > 0)
             {
                 return new(
@@ -318,7 +419,7 @@ public sealed class UploadOutcomeQueries(
                 ? new UploadOutcomeAttach(
                     receipt.Id,
                     receipt.Version,
-                    await SuggestionsAsync(receipt, actor, cancellationToken))
+                    await reads.Offered(receipt))
                 : null;
             return new(
                 UploadOutcomeKind.NeedsReview,
@@ -338,9 +439,7 @@ public sealed class UploadOutcomeQueries(
             // A manual upload whose images matched existing Cases waits
             // unregistered for one staff destination (operator, 11 October
             // 2026). Once staff decline the match, it is being processed.
-            var group = submissionGroupId is { } matchGroupId
-                ? await submissionGroups.GetAsync(matchGroupId, cancellationToken)
-                : await submissionGroups.FindForMemberSourceAsync(receipt.SourceIdentity, cancellationToken);
+            var group = await reads.Group(receipt);
             if (group?.ImageMatchDeclined is not null)
             {
                 return new(
@@ -351,7 +450,7 @@ public sealed class UploadOutcomeQueries(
                     null);
             }
 
-            var matches = await SuggestionsAsync(receipt, actor, cancellationToken);
+            var matches = await reads.Matches(receipt);
             if (matches.Count > 0)
             {
                 return new(

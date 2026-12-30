@@ -13,9 +13,10 @@ namespace Pegasus.ArchitectureTests;
 internal static class WorkerFunctionSet
 {
     /// <summary>
-    /// The functions the Worker runs. The due-work sweep and the approved-inbox recovery
-    /// are not here: they run inside <see cref="PendingWorkRecoveryFunction"/> on every
-    /// fifth minute, with no function, schedule or Disabled setting of their own.
+    /// The functions that do the Worker's work, each with a Disabled setting. The due-work
+    /// sweep and the approved-inbox recovery are not here: they run inside
+    /// <see cref="PendingWorkRecoveryFunction"/> on every fifth minute, with no function,
+    /// schedule or Disabled setting of their own.
     /// </summary>
     internal static readonly string[] ExpectedNames =
     [
@@ -26,6 +27,12 @@ internal static class WorkerFunctionSet
         nameof(ScheduledMailFunction),
         nameof(SentEvidencePollFunction)
     ];
+
+    /// <summary>
+    /// The version endpoint the release reads back. It does no work, so it has no
+    /// Disabled setting and answers whatever the Worker's activation is.
+    /// </summary>
+    private const string VersionFunctionName = nameof(DiagnosticsVersionFunction);
 
     internal sealed record Declared(string Name, Type Type, MethodInfo Method);
 
@@ -39,12 +46,12 @@ internal static class WorkerFunctionSet
             .OrderBy(item => item.Name, StringComparer.Ordinal)
             .ToArray();
 
-    /// <summary>The set is exactly the expected six, and each one can be built from the composition.</summary>
+    /// <summary>The set is exactly the expected seven, and each one can be built from the composition.</summary>
     internal static void AssertEveryFunctionActivates(IServiceProvider scopedServices)
     {
         var declared = Declarations();
         Assert.Equal(
-            ExpectedNames.Order(StringComparer.Ordinal),
+            ExpectedNames.Append(VersionFunctionName).Order(StringComparer.Ordinal),
             declared.Select(item => item.Name));
         foreach (var function in declared)
         {

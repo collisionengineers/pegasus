@@ -1437,7 +1437,8 @@ internal sealed class EfRetainedMailboxMessageStore(
         ActionActor actor,
         string reason,
         DateTimeOffset correctedAtUtc,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        CorrectMailClassificationRequest? keyed = null)
     {
         var packedActor = MailClassificationActor.Format(actor);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
@@ -1494,6 +1495,18 @@ internal sealed class EfRetainedMailboxMessageStore(
             Reason = reason,
             CorrectedAtUtc = correctedAtUtc
         });
+        if (keyed?.OperationKey is { } operationKey)
+        {
+            context.ActionHistory.Add(DocumentActionHistory.Succeeded(
+                EfRetainedMailDismissalStore.AggregateType,
+                messageId.ToString("D"),
+                ClassificationCorrectedEventKind,
+                actor,
+                correctedAtUtc,
+                operationKey,
+                reason,
+                afterJson: AskedJson(keyed)));
+        }
 
         try
         {
@@ -1507,6 +1520,35 @@ internal sealed class EfRetainedMailboxMessageStore(
 
         var dossier = (await LoadClassificationAsync(context, messageId, cancellationToken))!;
         return new(dossier, linkedCase?.CaseId);
+    }
+
+    private const string ClassificationCorrectedEventKind = "retained_mail_classification_corrected";
+
+    // What the caller asked for, beside the reason the entry carries itself. The correction's
+    // own history holds the classification it led to, which is not all the caller sent.
+    private static string AskedJson(CorrectMailClassificationRequest request) =>
+        DocumentActionHistory.Serialize(new
+        {
+            request.ExpectedVersion,
+            Category = request.Category?.ToString(),
+            CaseType = request.CaseType?.ToString()
+        });
+
+    public async Task<bool> IsCorrectionRecordedAsync(
+        ActionActor actor,
+        CorrectMailClassificationRequest request,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        ArgumentException.ThrowIfNullOrWhiteSpace(request.OperationKey);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var recorded = await EfRetainedMailDismissalStore.FindReplayAsync(
+            context, request.MessageId, actor, request.OperationKey, ClassificationCorrectedEventKind,
+            request.Reason, cancellationToken);
+        return recorded is not null
+            && (string.Equals(recorded.AfterJson, AskedJson(request), StringComparison.Ordinal)
+                ? true
+                : throw EfRetainedMailDismissalStore.UsedForAnotherAct());
     }
 
     private static async Task<MailClassificationDossier?> LoadClassificationAsync(

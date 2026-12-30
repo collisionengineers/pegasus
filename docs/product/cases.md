@@ -29,7 +29,7 @@ Automation Actor takes the same acts through Core
 | Inspection + Audit | An Inspection that may also be audited on the same Case, after Create audit. Not every one needs an Audit. | `QDOS26001`; Audit report `a.QDOS26001` |
 | Triage | An assessment asked for without a definitive instruction. | `t.QDOS26003` |
 
-- There is no other Case type and no generic one. A type never changes, and
+- A type never changes, and
   the assessment outcome never changes a type or a reference.
 - A Triage Case needs an established Principal and a known registration.
   Its workflow is [intake](intake.md)'s; it has no Case state or Case data
@@ -156,9 +156,8 @@ creation when staff create it directly.
   change as for other Case data.
 - Everything that gives a Case's Instruction date takes the changed one: the Case
   record, the lists with their Instruction date filters, Work Centre, a
-  Contact's latest Case, the Case list spreadsheet, the Case export's
-  `Instruction Date`, the date the report says instructions were received, and
-  the Automation tools' Case search and reads.
+  Contact's latest Case, the Case list spreadsheet, the date the report says
+  instructions were received, and the Automation tools' Case search and reads.
 - The Case's WhatsApp tab still starts a contact's messages from when the Case
   was in fact received: a changed date is for display and the report only.
 - A change marks stale every generated report of the Case that prints it, the
@@ -224,7 +223,7 @@ received item; creation from a received item is [intake](intake.md)'s.
 | Not ready | `NotReady` | Something required is missing; chasing runs. |
 | Review | `Review` | Everything required is present; waiting for an Engineer. |
 | With Engineer | `ReportPreparation` | An Engineer, or nobody (Unassigned), is preparing the report. |
-| Report sent | `ReportSent` | Last stage, still editable, never a closure. No Completed state exists. |
+| Report sent | `ReportSent` | Last stage, still editable, never a closure. |
 | Held | `Held` | Paused by staff with a reason. |
 | Closed | `PrincipalCancelled`, `CollisionEngineersRejected`, `CreatedInError`, `SourceEmailUnlinked` | One of the four [dispositions](#closed-dispositions). |
 
@@ -286,7 +285,7 @@ Workflow configuration save no longer asks for moves to Review on a later
 Worker run, with a history line by the system; one open for editing waits for
 the session to end, and one returned to Not ready after it had met its
 requirements is left there. A claim posted from a screen is never
-evidence; there is no staff act of reviewing and no line of its own. A Not
+evidence. A Not
 ready Case that has an Engineer never moves to Review by itself. Saving unchanged or unrelated data never
 unlocks an action or resets readiness.
 
@@ -326,8 +325,7 @@ does not count as a newly filed photograph or complete images on its own.
   instruction and images are complete, as the switches require.
 - It is the only route out of Review; the Automation start-work command can
   also hand a Review Case to its already-assigned enabled Engineer.
-- The first entry into With Engineer records First sent to Engineer. The
-  Case export never moves a Case.
+- The first entry into With Engineer records First sent to Engineer.
 - An Unassigned With Engineer Case needs an Engineer before report work:
   "Report preparation requires an assigned Engineer."
 
@@ -519,7 +517,7 @@ classification correction neither opens nor withdraws one.
   role and the Automation Actor may reopen a Done query (resolved, not
   withdrawn), with no reason, while the Case is neither archived nor closed.
 - Unlinking an e-mail withdraws the open query it raised and no other.
-  Withdrawn queries are not listed; there is no withdraw button.
+  Withdrawn queries are not listed.
 - The received query and the actual reply are kept as Case correspondence.
 
 ## Create audit
@@ -573,8 +571,11 @@ If Create audit would change an unsent primary report, it stales that work's
 current generation. If the report was deliverable it also presses Generate
 report for the primary work; a failed press leaves the Audit created and the
 old report stale. Once any version of the primary report has been sent or may
-have left, Create audit leaves it alone. An approval stays with the primary;
-the replacement bytes are not approved by that earlier approval.
+have left, Create audit leaves it alone. A current version for whose report no
+file was ever recorded is the exception: Create audit and Undo audit mark it
+out of date even then, so the next Generate follows the settings then in
+force. An approval stays with the primary; the replacement bytes are not
+approved by that earlier approval.
 If a send that was Sending at Create audit later definitively fails and no
 other send evidence counts, the first report Create audit left alone goes
 stale when the Principal's grid at Create audit would have omitted a part it

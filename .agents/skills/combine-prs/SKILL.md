@@ -265,10 +265,11 @@ Do not merge without an explicit instruction.
    default branch, so on any other target this step is the only thing that
    closes them. For each constituent PR, re-read its links at landing time.
    GitHub fills `closingIssuesReferences` only on a pull request into the
-   default branch, so the body's `Closes #N` lines are read as well:
+   default branch, so the body's `Closes #N` keywords outside code are read as
+   well:
 
    ```bash
-   gh pr view N --json closingIssuesReferences,body --jq '[(.closingIssuesReferences[].number), (.body | scan("(?im)^[ \\t]*(?:[-*][ \\t]+)?(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)[ \\t]*:?[ \\t]+#([0-9]+)") | .[0] | tonumber)] | unique[]'
+   gh pr view N --json closingIssuesReferences,body --jq '[(.closingIssuesReferences[].number), (.body | gsub("(?:^|\\n)[ \\t]*(?:````[^`\\n]*(?:\\n[\\s\\S]*?)??(?:\\n[ \\t]*````|$)|```[^`\\n]*(?:\\n[\\s\\S]*?)??(?:\\n[ \\t]*```|$)|~~~[^\\n]*(?:\\n[\\s\\S]*?)??(?:\\n[ \\t]*~~~|$))|``[^\\n]*?``|`[^`\\n]*`"; "`") | scan("(?i)\\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)[ \\t]*:?[ \\t]+#([0-9]+)") | .[0] | tonumber)] | unique[]'
    ```
 
    For each issue: confirm the PR reads MERGED and its head is an ancestor of
@@ -282,7 +283,7 @@ Do not merge without an explicit instruction.
 
    Skip, and report, an issue that is already closed or that another open PR
    still claims; it is not this landing's to settle. An issue number in a body
-   that the command does not return, a second one on the same line included, is
+   that the command does not return, such as the second in `Closes #12, #13`, is
    not linked: list those from the body (`#\d+`) and ask the user before
    closing them. Leave branch and worktree cleanup for a separate, approved
    pass.

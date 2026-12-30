@@ -1,5 +1,6 @@
 ﻿using System.Text.Json;
 using Pegasus.Core.Intake;
+using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
@@ -12,6 +13,10 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
     : IIntakeReceiptStore, IIntakeReceiptQueries
 {
     private const int JsonVersion = 1;
+
+    /// <summary>The receipt's marker of an evaluation that is queued and not yet applied.</summary>
+    internal const string ReevaluationPendingCode = "reevaluation_pending";
+
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public Task<IntakeReceipt> StoreAsync(
@@ -65,6 +70,12 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
             ?? throw new InvalidDataException(
                 "The intake receipt selected for re-evaluation does not exist.");
         EnsureMatchingContent(receipt.SourceHash, draft.SourceHash);
+        if (await IsOcrEvaluationSupersededAsync(context, receipt, cancellationToken))
+        {
+            // Nothing on the receipt moves. The request's marker stays until
+            // the work completes, so a retry of what follows asks here again.
+            throw new IntakeOcrEvaluationSupersededException();
+        }
 
         var retainedSource = receipt.Assets
             .Where(item => item.Kind == ToCode(IntakeAssetKind.Source)
@@ -166,6 +177,116 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Map(receipt, false, acceptedCaseId);
+    }
+
+    /// <summary>
+    /// Whether the evaluation being applied is one an OCR operation
+    /// queued, for a receipt that has since been settled or changed. Asked
+    /// under the receipt's lock, so no staff change falls between the answer
+    /// and the replacement. Staff's own Re-evaluate, queued after it, is the
+    /// latest request and is never held back.
+    /// </summary>
+    private static async Task<bool> IsOcrEvaluationSupersededAsync(
+        PegasusDbContext context,
+        IntakeReceiptEntity receipt,
+        CancellationToken cancellationToken)
+    {
+        var queued = await context.IntakeMutationHistory
+            .AsNoTracking()
+            .Where(item => item.IntakeReceiptId == receipt.Id && item.EventType == "intake_reevaluation_queued")
+            .OrderByDescending(item => item.AfterIntakeVersion)
+            .Select(item => new { item.OperationKey, item.AfterIntakeVersion, item.OccurredAtUtc })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (queued is null || !IntakeOcrOperations.IsReevaluationKey(queued.OperationKey))
+        {
+            return false;
+        }
+
+        return await IsChangedSinceAsync(
+            context, receipt, queued.AfterIntakeVersion, queued.OccurredAtUtc, cancellationToken);
+    }
+
+    /// <summary>
+    /// Whether the receipt's last evaluation queued by an OCR operation that
+    /// ended without text still stands: nothing has settled or changed the
+    /// receipt since that evaluation was queued.
+    /// </summary>
+    internal static async Task<bool> IsReleasedByOcrAsync(
+        PegasusDbContext context,
+        Guid receiptId,
+        CancellationToken cancellationToken)
+    {
+        var receipt = await context.IntakeReceipts
+            .AsNoTracking()
+            .SingleOrDefaultAsync(item => item.Id == receiptId, cancellationToken);
+        if (receipt is null)
+        {
+            return false;
+        }
+
+        var released = await context.IntakeMutationHistory
+            .AsNoTracking()
+            .Where(item => item.IntakeReceiptId == receiptId
+                && item.EventType == "intake_reevaluation_queued"
+                && item.OperationKey.StartsWith(IntakeOcrOperations.SettlementKeyPrefix))
+            .OrderByDescending(item => item.AfterIntakeVersion)
+            .Select(item => new { item.AfterIntakeVersion, item.OccurredAtUtc })
+            .FirstOrDefaultAsync(cancellationToken);
+        return released is not null
+            && !await IsChangedSinceAsync(
+                context, receipt, released.AfterIntakeVersion, released.OccurredAtUtc, cancellationToken);
+    }
+
+    /// <summary>
+    /// Whether the receipt has been settled or changed since an evaluation of it
+    /// was queued. A Retry OCR and a later Re-evaluate are neither.
+    /// </summary>
+    private static async Task<bool> IsChangedSinceAsync(
+        PegasusDbContext context,
+        IntakeReceiptEntity receipt,
+        long queuedVersion,
+        DateTimeOffset queuedAtUtc,
+        CancellationToken cancellationToken)
+    {
+        // Each staff change to a receipt leaves its own record: a corrected
+        // draft, link or unlink in the mutation history, a settled inspection
+        // address in the action history. The receipt's version alone would not
+        // do: an earlier attempt of this same evaluation, interrupted after its
+        // replacement, moved it too, and so may a corrected category, which the
+        // evaluation reads and keeps.
+        var receiptId = receipt.Id.ToString("D");
+        return await context.IntakeMutationHistory.AnyAsync(
+                item => item.IntakeReceiptId == receipt.Id
+                    && item.BeforeIntakeVersion >= queuedVersion
+                    && item.EventType != "intake_ocr_retry_queued"
+                    && item.EventType != "intake_reevaluation_queued",
+                cancellationToken)
+            || await context.Set<ActionHistoryEntity>().AnyAsync(
+                item => item.AggregateType == "intake_receipt"
+                    && item.AggregateId == receiptId
+                    && item.EventKind.StartsWith("inspection_address_")
+                    && item.OccurredAtUtc >= queuedAtUtc,
+                cancellationToken)
+            // What staff settle elsewhere: a dismissed e-mail, a discarded
+            // upload, a closed Unidentified item, a Triage.
+            || await context.RetainedMailboxMessages.AnyAsync(
+                item => receipt.SourceChannel == "mailbox"
+                    && item.ExternalReceiptToken == receipt.ExternalReceiptToken
+                    && item.DismissedAtUtc != null,
+                cancellationToken)
+            || await context.IntakeSubmissionGroupMembers.AnyAsync(
+                item => item.Group.DiscardedAtUtc != null
+                    && context.IntakeStagedReceipts.Any(staged => staged.Id == item.StagedReceiptId
+                        && staged.SourceChannel == receipt.SourceChannel
+                        && staged.ExternalReceiptToken == receipt.ExternalReceiptToken),
+                cancellationToken)
+            || await context.UnidentifiedItems.AnyAsync(
+                item => item.OriginKind == nameof(UnidentifiedOriginKind.Receipt)
+                    && item.OriginId == receipt.Id
+                    && item.State == nameof(UnidentifiedState.Resolved),
+                cancellationToken)
+            || !await CurrentIntakeAssociations.ReceiptsHoldingNoCase(context)
+                .AnyAsync(item => item.Id == receipt.Id, cancellationToken);
     }
 
     /// <summary>

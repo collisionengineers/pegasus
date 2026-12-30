@@ -364,7 +364,7 @@ internal sealed class EmptyGuideValuationFetchLedger : IGuideValuationFetchLedge
         Guid caseId, ValuationSource source, ActionActor actor, CancellationToken cancellationToken) =>
         Task.FromResult<GuideValuationAnswer?>(null);
 
-    public Task<GuideValuationAnswer?> FindClearedAnswerAsync(
+    public Task<GuideValuationAnswer?> FindUnheldAnswerAsync(
         GuideValuationFetchKey key, CaseWorkSelector work, DateTimeOffset nowUtc, CancellationToken cancellationToken) =>
         Task.FromResult<GuideValuationAnswer?>(null);
 }

@@ -1289,13 +1289,11 @@ public sealed class CaseArtifactCustodyRecoveryTests
     }
 
     /// <summary>
-    /// Reconciliation never files an older version of a series over a newer
-    /// one still pending: the older is filed as a file of its own. The
-    /// newer is then filed into the newest filed file of its series, which is
-    /// by now the older one's own, since the sweep files the oldest first.
+    /// Two versions of a series that both wait for the Worker are filed onto
+    /// the series' one Box file, the older first, so the newer ends current.
     /// </summary>
     [Fact]
-    public async Task ALateVersionIsFiledAsAFileOfItsOwnWhenANewerOneOfItsSeriesIsStillPending()
+    public async Task TwoWaitingVersionsOfASeriesAreFiledOntoItsBoxFileInOrder()
     {
         var root = Path.Combine(Path.GetTempPath(), "Pegasus.ArtifactSeries", Guid.NewGuid().ToString("N"));
         try
@@ -1339,10 +1337,146 @@ public sealed class CaseArtifactCustodyRecoveryTests
                 factory, store, intake, PastInlineFilingGrace()).ExecuteAsync(10, default);
 
             Assert.Equal(2, reconciled.Confirmed);
-            var filed = store.Addresses.Skip(inline).ToDictionary(address => address.VersionId);
-            Assert.Equal(2, filed.Count);
-            Assert.Null(filed[second].SeriesBoxFileId);
-            Assert.Equal($"box-file-{second:N}", filed[third].SeriesBoxFileId);
+            Assert.Collection(
+                store.Addresses.Skip(inline),
+                address => Assert.Equal((second, first.BoxFileId), (address.VersionId, address.SeriesBoxFileId)),
+                address => Assert.Equal((third, first.BoxFileId), (address.VersionId, address.SeriesBoxFileId)));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    /// <summary>
+    /// A version left to the Worker goes onto the series' Box file past a
+    /// newer one that is left to the Worker too. While the request that
+    /// recorded the newer one may still be filing it, the older is filed as a
+    /// file of its own, so it cannot land over it.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AWaitingVersionJoinsTheSeriesFileOnlyWhenTheNewerOneWaitsForTheWorkerToo(bool newerWaits)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "Pegasus.ArtifactSeries", Guid.NewGuid().ToString("N"));
+        try
+        {
+            await using var database = await LocalDbTestDatabase.CreateAsync(
+                localArtifactRootFactory: _ => root);
+            var caseId = await SeedCaseAsync(database);
+            await using var scope = database.CreateAsyncScope();
+            var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            var intake = scope.ServiceProvider.GetRequiredService<IIntakeArtifactStore>();
+            var quarantine = scope.ServiceProvider.GetRequiredService<IIntakeQuarantineArtifactStore>();
+            var store = new SeriesRecordingContentStore();
+            var custody = new EfCaseArtifactCustody(factory, store, quarantine, TimeProvider.System);
+            var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+            CaseArtifactCustodyRequest Request(string key, bool fileInline)
+            {
+                var content = Encoding.UTF8.GetBytes($"report {key}");
+                return new(
+                    actor, caseId, null, key, $"operation:{key}", "report.pdf", "application/pdf",
+                    content.LongLength, Convert.ToHexStringLower(SHA256.HashData(content)),
+                    new MemoryStream(content, writable: false),
+                    SeriesIdentity: "case-report:work:AssessmentReport", FileInline: fileInline);
+            }
+            var first = await custody.RetainAsync(Request("first", fileInline: true), default);
+            var second = await custody.RetainAsync(Request("second", fileInline: false), default);
+            if (newerWaits)
+            {
+                await custody.RetainAsync(Request("third", fileInline: false), default);
+            }
+            else
+            {
+                store.FailNext = 1;
+                await Assert.ThrowsAsync<IOException>(
+                    () => custody.RetainAsync(Request("third", fileInline: true), default));
+            }
+            var inline = store.Addresses.Count;
+
+            // The Worker's next run, inside the inline-filing grace.
+            var reconciled = await new ReconcilePendingArtifactCustody(
+                factory, store, intake, TimeProvider.System).ExecuteAsync(10, default);
+
+            Assert.Equal(newerWaits ? 2 : 1, reconciled.Confirmed);
+            var older = store.Addresses[inline];
+            Assert.Equal(second.VersionId, older.VersionId);
+            Assert.Equal(newerWaits ? first.BoxFileId : null, older.SeriesBoxFileId);
+            if (newerWaits)
+            {
+                Assert.Equal(first.BoxFileId, store.Addresses[^1].SeriesBoxFileId);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    /// <summary>
+    /// A sweep that takes the newer version first, because the older one failed
+    /// before, and loses Box's answer leaves the newer pending though Box holds
+    /// it. The older is then a file of its own, not a version over the newer.
+    /// </summary>
+    [Fact]
+    public async Task AVersionIsNotFiledOverANewerOneWhoseFailedAttemptBoxMayHaveTaken()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "Pegasus.ArtifactSeries", Guid.NewGuid().ToString("N"));
+        try
+        {
+            await using var database = await LocalDbTestDatabase.CreateAsync(
+                localArtifactRootFactory: _ => root);
+            var caseId = await SeedCaseAsync(database);
+            await using var scope = database.CreateAsyncScope();
+            var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            var intake = scope.ServiceProvider.GetRequiredService<IIntakeArtifactStore>();
+            var quarantine = scope.ServiceProvider.GetRequiredService<IIntakeQuarantineArtifactStore>();
+            var store = new SeriesRecordingContentStore();
+            var custody = new EfCaseArtifactCustody(factory, store, quarantine, TimeProvider.System);
+            var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+            CaseArtifactCustodyRequest Request(string key, bool fileInline)
+            {
+                var content = Encoding.UTF8.GetBytes($"report {key}");
+                return new(
+                    actor, caseId, null, key, $"operation:{key}", "report.pdf", "application/pdf",
+                    content.LongLength, Convert.ToHexStringLower(SHA256.HashData(content)),
+                    new MemoryStream(content, writable: false),
+                    SeriesIdentity: "case-report:work:AssessmentReport", FileInline: fileInline);
+            }
+            var first = await custody.RetainAsync(Request("first", fileInline: true), default);
+            var second = await custody.RetainAsync(Request("second", fileInline: false), default);
+            store.FailNext = 1;
+            var failed = await new ReconcilePendingArtifactCustody(
+                factory, store, intake, TimeProvider.System).ExecuteAsync(10, default);
+            Assert.Equal((0, 1), (failed.Confirmed, failed.Failures));
+            var third = await custody.RetainAsync(Request("third", fileInline: false), default);
+            var before = store.Addresses.Count;
+            store.LoseNextAnswer = true;
+
+            var reconciled = await new ReconcilePendingArtifactCustody(
+                factory, store, intake, PastInlineFilingGrace()).ExecuteAsync(10, default);
+
+            Assert.Equal((1, 1), (reconciled.Confirmed, reconciled.Failures));
+            Assert.Collection(
+                store.Addresses.Skip(before),
+                address =>
+                {
+                    Assert.Equal(third.VersionId!.Value, address.VersionId);
+                    Assert.Equal(first.BoxFileId, address.SeriesBoxFileId);
+                },
+                address =>
+                {
+                    Assert.Equal(second.VersionId!.Value, address.VersionId);
+                    Assert.Null(address.SeriesBoxFileId);
+                });
+            Assert.Equal(third.VersionId!.Value, store.CurrentVersions[first.BoxFileId!]);
         }
         finally
         {
@@ -1471,6 +1605,12 @@ public sealed class CaseArtifactCustodyRecoveryTests
 
         public int DeferNext { get; set; }
 
+        /// <summary>When set, the next write is stored but its answer is lost.</summary>
+        public bool LoseNextAnswer { get; set; }
+
+        /// <summary>The version each file holds as its current one.</summary>
+        public Dictionary<string, Guid> CurrentVersions { get; } = [];
+
         private DocumentContentWriteResult Write(ManagedDocumentContentAddress address)
         {
             Addresses.Add(address);
@@ -1484,9 +1624,16 @@ public sealed class CaseArtifactCustodyRecoveryTests
                 DeferNext--;
                 return new(DocumentContentWriteDisposition.Deferred, null, null);
             }
+            var fileId = address.SeriesBoxFileId ?? $"box-file-{address.VersionId:N}";
+            CurrentVersions[fileId] = address.VersionId;
+            if (LoseNextAnswer)
+            {
+                LoseNextAnswer = false;
+                throw new IOException("Injected lost answer.");
+            }
             return new(
                 DocumentContentWriteDisposition.Created,
-                address.SeriesBoxFileId ?? $"box-file-{address.VersionId:N}",
+                fileId,
                 $"box-version-{address.VersionId:N}");
         }
 

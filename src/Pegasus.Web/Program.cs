@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Text.Json;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore;
@@ -23,7 +22,6 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Http.Features;
-using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Operations;
 using Pegasus.Web.Mcp;
@@ -55,26 +53,10 @@ const int GlassCallbackRequestsPerClientPerMinute = 30;
 const string GlassHelpRateLimitPolicy = "GlassHelp";
 const int GlassHelpRequestsPerClientPerMinute = 600;
 const string InitializeDevelopmentArgument = "--initialize-development";
-const string BootstrapProductionAdministratorArgument = "--bootstrap-production-administrator";
 const string BuildDiagnosticsArgument = "--diagnostics-version";
-var informationalVersion = typeof(Program).Assembly
-    .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?
-    .InformationalVersion
-    ?? throw new InvalidOperationException("Assembly informational version is required.");
-var buildMetadataSeparator = informationalVersion.IndexOf('+', StringComparison.Ordinal);
-if (buildMetadataSeparator <= 0 || buildMetadataSeparator == informationalVersion.Length - 1)
-{
-    throw new InvalidOperationException(
-        "Assembly informational version must contain the product version and source SHA.");
-}
-
-var productVersion = informationalVersion[..buildMetadataSeparator];
-var sourceSha = informationalVersion[(buildMetadataSeparator + 1)..].ToLowerInvariant();
-if (sourceSha.Length != 40 || sourceSha.Any(character => !char.IsAsciiHexDigit(character)))
-{
-    throw new InvalidOperationException(
-        "Assembly informational version must contain a 40-character hexadecimal source SHA.");
-}
+var applicationBuild = Pegasus.Core.ReleaseNotes.ApplicationBuild.Of(typeof(Program).Assembly);
+var productVersion = applicationBuild.Version;
+var sourceSha = applicationBuild.SourceSha;
 
 if (args.Contains(BuildDiagnosticsArgument, StringComparer.Ordinal))
 {
@@ -98,20 +80,15 @@ startupTimeline.Mark("Main entered (time so far is runtime start)");
 var initializeDevelopment =
     args.Contains(InitializeDevelopmentArgument, StringComparer.Ordinal);
 var migrateDevelopment = args.Contains("--migrate-development", StringComparer.Ordinal);
-var bootstrapProductionAdministrator =
-    args.Contains(BootstrapProductionAdministratorArgument, StringComparer.Ordinal);
-if ((initializeDevelopment ? 1 : 0)
-    + (migrateDevelopment ? 1 : 0)
-    + (bootstrapProductionAdministrator ? 1 : 0) > 1)
+if (initializeDevelopment && migrateDevelopment)
 {
     throw new InvalidOperationException(
-        "Development initialization, migration, and production bootstrap commands must be run separately.");
+        "Development initialization and migration commands must be run separately.");
 }
 
 var applicationArgs = args
     .Where(argument =>
         !argument.Equals(InitializeDevelopmentArgument, StringComparison.Ordinal)
-        && !argument.Equals(BootstrapProductionAdministratorArgument, StringComparison.Ordinal)
         && !argument.Equals("--migrate-development", StringComparison.Ordinal))
     .ToArray();
 var builder = WebApplication.CreateBuilder(applicationArgs);
@@ -1082,7 +1059,7 @@ if (whatsAppBridge.IsConfigured)
 }
 
 builder.Services.AddScoped<Pegasus.Core.Operations.GetServiceHealth>();
-builder.Services.AddSingleton(new Pegasus.Core.ReleaseNotes.ApplicationBuild(productVersion, sourceSha));
+builder.Services.AddSingleton(applicationBuild);
 builder.Services.AddScoped<Pegasus.Core.ReleaseNotes.ReleaseNoteAdministration>();
 builder.Services.AddScoped<Pegasus.Core.Support.ReportProblem>();
 builder.Services.AddScoped<Pegasus.Core.Support.RetryProblemReport>();
@@ -1191,19 +1168,6 @@ if (localDocumentCustodyConfigured && !developmentOffline)
 {
     throw new InvalidOperationException(
         "Features:LocalDocumentCustody requires the DevelopmentOffline runtime profile.");
-}
-
-if (bootstrapProductionAdministrator)
-{
-    if (!app.Environment.IsProduction()
-        || !runtimeProfile.Equals("Production", StringComparison.Ordinal))
-    {
-        throw new InvalidOperationException(
-            "The first-Administrator bootstrap is available only in the Production runtime profile and environment.");
-    }
-    await BootstrapProductionAdministratorAsync(app.Services);
-    Console.WriteLine("Production Administrator bootstrap completed; first password change is required.");
-    return;
 }
 
 var localIntakeEnabled = developmentOffline && localIntakeConfigured;
@@ -1576,95 +1540,6 @@ static bool IsMachineSurface(PathString path) =>
     || Pegasus.Web.WhatsApp.WhatsAppSurface.IsSurfacePath(path)
     || path.StartsWithSegments("/capture/api")
     || path.StartsWithSegments(Pegasus.Web.Pages.Integrations.Glass.HelpModel.BasePath);
-
-static async Task BootstrapProductionAdministratorAsync(IServiceProvider services)
-{
-    if (Console.IsInputRedirected)
-    {
-        throw new InvalidOperationException(
-            "Production Administrator bootstrap requires an interactive terminal.");
-    }
-
-    Console.Write("Username (must be alex): ");
-    var username = Console.ReadLine();
-    if (!string.Equals(username, "alex", StringComparison.Ordinal))
-    {
-        throw new InvalidOperationException("The first production Administrator must be exactly alex.");
-    }
-    Console.Write("Temporary password: ");
-    var password = ReadSecret();
-    Console.Write("Confirm temporary password: ");
-    var confirmation = ReadSecret();
-    if (!string.Equals(password, confirmation, StringComparison.Ordinal))
-    {
-        throw new InvalidOperationException("The temporary passwords did not match.");
-    }
-
-    await using var scope = services.CreateAsyncScope();
-    var userManager = scope.ServiceProvider.GetRequiredService<UserManager<PegasusIdentityUser>>();
-    var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole<Guid>>>();
-    if (await userManager.Users.AnyAsync())
-    {
-        throw new InvalidOperationException(
-            "Production Administrator bootstrap refuses to run after any application user exists.");
-    }
-    if (!await roleManager.RoleExistsAsync(StaffRoleNames.Administrator))
-    {
-        var roleResult = await roleManager.CreateAsync(new IdentityRole<Guid>(StaffRoleNames.Administrator));
-        if (!roleResult.Succeeded)
-        {
-            throw new InvalidOperationException(
-                $"Administrator role creation failed: {string.Join(',', roleResult.Errors.Select(error => error.Code))}");
-        }
-    }
-
-    var user = new PegasusIdentityUser
-    {
-        Id = Guid.NewGuid(),
-        UserName = "alex",
-        IsEnabled = true,
-        MustChangePassword = true,
-        SecurityStamp = Guid.NewGuid().ToString("N")
-    };
-    var createResult = await userManager.CreateAsync(user, password);
-    if (!createResult.Succeeded)
-    {
-        throw new InvalidOperationException(
-            $"Administrator creation failed: {string.Join(',', createResult.Errors.Select(error => error.Code))}");
-    }
-    var addRoleResult = await userManager.AddToRoleAsync(user, StaffRoleNames.Administrator);
-    if (!addRoleResult.Succeeded)
-    {
-        throw new InvalidOperationException(
-            $"Administrator role assignment failed: {string.Join(',', addRoleResult.Errors.Select(error => error.Code))}");
-    }
-}
-
-static string ReadSecret()
-{
-    var characters = new List<char>();
-    while (true)
-    {
-        var key = Console.ReadKey(intercept: true);
-        if (key.Key == ConsoleKey.Enter)
-        {
-            Console.WriteLine();
-            return new string(characters.ToArray());
-        }
-        if (key.Key == ConsoleKey.Backspace)
-        {
-            if (characters.Count > 0)
-            {
-                characters.RemoveAt(characters.Count - 1);
-            }
-            continue;
-        }
-        if (!char.IsControl(key.KeyChar))
-        {
-            characters.Add(key.KeyChar);
-        }
-    }
-}
 
 public partial class Program
 {

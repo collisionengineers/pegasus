@@ -24,7 +24,7 @@ import sys
 # Every field the report reads, for all the pull requests in one request.
 PULL_REQUEST_FIELDS = """
 fragment PullRequestFields on PullRequest {
-  number title url state isDraft baseRefName headRefName headRefOid isCrossRepository
+  number title body url state isDraft baseRefName headRefName headRefOid isCrossRepository
   headRepositoryOwner { login } mergeable mergeStateStatus reviewDecision author { login }
   labels(first: 100) { nodes { name } }
   closingIssuesReferences(first: 100) { nodes { number } }
@@ -45,6 +45,14 @@ FEEDBACK_KEYS = ("reviewThreads", "reviews", "comments")
 # A FETCH_HEAD line: <oid> TAB <not-for-merge or empty> TAB <branch 'x' | 'ref'> of <url>.
 FETCH_HEAD_LINE = re.compile(r"(?P<oid>\w+)\t[^\t]*\t(?P<branch>branch )?'(?P<ref>[^']+)' of ")
 
+# Fenced blocks and backtick code spans, in which GitHub links nothing. SKILL.md's landing step 4 runs the same
+# pattern in gh's jq, whose engine has no backreference or lookaround.
+CODE = re.compile(r"(?:^|\n)[ \t]*(?:````[^`\n]*(?:\n[\s\S]*?)??(?:\n[ \t]*````|$)"
+                  r"|```[^`\n]*(?:\n[\s\S]*?)??(?:\n[ \t]*```|$)"
+                  r"|~~~[^\n]*(?:\n[\s\S]*?)??(?:\n[ \t]*~~~|$))"
+                  r"|``[^\n]*?``|`[^`\n]*`")
+# A closing keyword and its issue, wherever else it stands in a body.
+CLOSING_KEYWORD = re.compile(r"\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)[ \t]*:?[ \t]+#([0-9]+)", re.IGNORECASE)
 HOLD_PATTERN = re.compile(r"\b(hold|do[ -]?not[ -]?merge|dnm|wip|blocked)\b", re.IGNORECASE)
 FAILED = {"FAILURE", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR"}
 
@@ -107,6 +115,16 @@ def fetched_oids() -> dict[str, str]:
     with open(path, encoding="utf-8", errors="replace") as handle:
         matches = [m for m in map(FETCH_HEAD_LINE.match, handle) if m]
     return {("refs/heads/" if m["branch"] else "") + m["ref"]: m["oid"] for m in matches}
+
+
+def linked_issues(pr: dict) -> list[int]:
+    """The issues GitHub links and those the body's closing keywords name.
+
+    GitHub links them only on a pull request into the default branch.
+    """
+    linked = {issue["number"] for issue in pr.get("closingIssuesReferences") or []}
+    linked.update(int(number) for number in CLOSING_KEYWORD.findall(CODE.sub("`", pr.get("body") or "")))
+    return sorted(linked)
 
 
 def containment_pairs(prs: list[dict]) -> list[tuple[dict, dict]]:
@@ -260,7 +278,7 @@ def main() -> int:
 
     out.append("\n## Linked issues\n")
     for pr in ordered:
-        issues = [f"#{i['number']}" for i in pr.get("closingIssuesReferences") or []]
+        issues = [f"#{number}" for number in linked_issues(pr)]
         out.append(f"- #{pr['number']}: {', '.join(issues) or 'none linked (check the body)'}")
     if default_branch and opts.target != default_branch:
         out.append(f"\nClosing keywords only fire on `{default_branch}`; issues for `{opts.target}` need closing by hand.")

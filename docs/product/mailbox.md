@@ -43,9 +43,8 @@ settings ([administration](administration.md)).
   ([reports-and-sending](reports-and-sending.md)). A mailbox can send only
   while it is Outgoing, activated and identified, with a known Sent Items
   folder.
-- A mailbox has no purpose. There is no per-mailbox instruction, Triage or
-  query routing, and which mailbox received a message is never evidence for
-  its classification. Every mailbox feeds the one classification below.
+- A mailbox has no purpose: which mailbox received a message is never
+  evidence for its classification. Every mailbox feeds the one classification below.
 - Approving a mailbox in Pegasus grants no Exchange access. The Microsoft 365
   tenant must admit the application to the mailbox separately; until it
   does, polling that mailbox fails and says so, and no other mailbox is
@@ -136,7 +135,9 @@ wake-up endpoint, not a mail reader.
   changes a message.
 - Once it has read a batch it finishes queuing it within 30 seconds even if
   Graph has hung up; Graph's later resend is a safe duplicate. A failed
-  subscription write is logged and recorded on the subscription row.
+  subscription write is logged and recorded on the subscription row; while a
+  mailbox has no row, it is kept on the mailbox and shows after "None." until
+  a subscription is made.
 
 **The Worker** alone owns each mailbox's lease, cursor, retention, the shared
 intake call and the retry outcome.
@@ -337,7 +338,6 @@ backfilled. Sent Items and Deleted Items are not Inbox scopes.
 - The list filters by search, Principal and mailbox, and orders by received
   time. Search and filter results update in place, keeping the search field
   mounted and preserving its current text and selection while staff type.
-  There is no category filter and no Unread tab.
 - The Received heading sorts the list in both directions, using the same
   `sort=` and `dir=` query keys as the Cases list. Newest first is the default.
 - Each row shows its Case (or its Vehicle images reference linking to
@@ -374,9 +374,7 @@ backfilled. Sent Items and Deleted Items are not Inbox scopes.
 - Ticked rows can be dismissed together in All and No Case Found and restored
   together in Dismissed, each message on its own. A bulk post that could not
   change some messages says "N not changed" once above the list, and those
-  rows stay ticked for a retry. There is no bulk classification and no bulk
-  Case linking.
-- There is no View in Outlook.
+  rows stay ticked for a retry.
 
 ### Response Needed and Replied
 
@@ -410,7 +408,12 @@ answered when either of these is true:
 - A Sent item Pegasus retains from an approved mailbox names it in
   `In-Reply-To` or `References` and is addressed, To or Cc, to the person who
   wrote it: its From or Reply-To, or the original sender of a staff forward.
-  A reply to the original of a staff forward answers the forward too.
+  A reply to the original of a staff forward answers the forward too, when the
+  forward names the original in its own headers. A forward sent as an
+  attachment names no original, so an answer to the original does not mark it
+  Replied. The reply is looked for only in the conversation of a kept copy of
+  the message, or of the original a forward names, so a reply from an approved
+  mailbox that never kept the e-mail is not seen.
 - A Pegasus Reply or Reply all on it has been observed Sent. A report send
   counts whoever it is addressed to; any other send must go to the person who
   wrote.
@@ -496,7 +499,8 @@ Case allows the act) and a Decided line. The menu holds no Case / PO field.
   choice and reason post together in one step, which claims the Case's edit
   authority and releases it. Without script, a Case is linked by typing its
   reference in the picker. Linking may happen while classification is
-  unresolved.
+  unresolved. A Change is one write: a refused one leaves the message linked
+  where it was.
 - **Unlink** asks for a reason in one step. Where the Case is the one the
   message's own acceptance created, the dialog says unlinking cancels it.
   Once no Case is current, Link to Case relinks.
@@ -549,8 +553,7 @@ bell notifications' retention.
   open Unidentified item, which stays open.
 - Dismiss is how an e-mail with no Case is refused: a non-image e-mail never
   becomes an Unidentified item.
-- Nothing changes in Outlook and no Graph call is made. There are no Outlook
-  folders, folder moves or flags, and no delete control on any surface.
+- Nothing changes in Outlook and no Graph call is made.
 - Each act writes only the message's dismissal and one history entry keyed
   by its operation; a retried post returns the committed state and writes
   nothing more. The Web never deletes a retained message.

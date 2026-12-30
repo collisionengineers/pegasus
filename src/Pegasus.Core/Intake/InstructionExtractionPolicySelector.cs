@@ -59,9 +59,9 @@ public sealed record InstructionDocumentSignature(
 /// <summary>
 /// An extraction policy that can also be selected from a document's own
 /// content. Optional: a policy without this interface is reachable only through
-/// an established route, exactly as before. Implementing it is what lets
-/// <see cref="AnalyzeRetainedInstruction"/> read retained material that no
-/// route identified.
+/// an established route. Implementing it is what lets
+/// <see cref="InstructionExtractionPolicySelector"/> recognise the letter
+/// itself.
 /// </summary>
 public interface IInstructionDocumentProfile
 {

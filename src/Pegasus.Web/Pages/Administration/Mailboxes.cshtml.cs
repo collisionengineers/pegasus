@@ -247,7 +247,7 @@ public sealed class MailboxesModel(
         var subscription = Subscriptions.SingleOrDefault(item =>
             item.ApprovedMailboxId == mailbox.Id);
         return Presentation.OperatorLabels.MailSettings.SubscriptionStatus(
-            subscription, timeProvider.GetUtcNow());
+            subscription, timeProvider.GetUtcNow(), mailbox.SubscriptionFailureCode);
     }
 
     private MailboxFormInput RequireMailboxForm()

@@ -182,8 +182,9 @@ public static class WhatsAppVehicleGrouping
     /// Automation link, oldest first, by the plates they read: consecutive
     /// pictures of one vehicle are one set, a picture without an accepted plate
     /// goes with the nearest accepted plate (an exact tie with the earlier one),
-    /// and a later album whose reads are all unaccepted and do not match the
-    /// open set's one accepted registration starts a set of its own. A read
+    /// and a later album whose reads are all unaccepted stays with the open set
+    /// when one matches its one accepted registration, whatever is nearer in
+    /// time, and starts a set of its own when none does. A read
     /// that failed or was unavailable on any picture keeps the run whole, so
     /// the group reports it. An unsure read takes the confirmed registration
     /// the chat's linked Cases share, as it does when the group is routed.
@@ -333,8 +334,19 @@ public static class WhatsAppVehicleGrouping
                     .Where(read => read.Outcome == VrmRecognitionOutcomeKind.Suggested && !string.IsNullOrEmpty(read.Registration))
                     .Select(read => read.Registration!)
                     .ToArray();
-                separateUnsureAlbum = accepted is [var plate] && reads.Length > 0
-                    && !reads.Any(read => VrmRegistrationMatching.IsMatch(read, plate));
+                if (accepted is [var plate] && reads.Length > 0)
+                {
+                    // An unsure read of the open set's vehicle keeps the album
+                    // with it, however near another vehicle is in time.
+                    if (reads.Any(read => VrmRegistrationMatching.IsMatch(read, plate)))
+                    {
+                        vehicle = previousVehicle;
+                    }
+                    else
+                    {
+                        separateUnsureAlbum = true;
+                    }
+                }
             }
             if (separateUnsureAlbum)
             {

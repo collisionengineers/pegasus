@@ -167,6 +167,27 @@ public sealed class BcInstructionExtractionPolicyTests
         Assert.True(Assert.Single(classification.Predicates, predicate => predicate.Key == "subject.reply-context").Matched);
     }
 
+    [Fact]
+    public void ALetterThatClosesOnASecondPageIsRead()
+    {
+        var letter = Letter(PhysicalRequest);
+        var cut = letter.IndexOf("Our client's vehicle", StringComparison.Ordinal);
+
+        var result = new BcInstructionExtractionPolicy().Extract(
+            Pages(letter[..cut], letter[cut..]),
+            ReadAt,
+            new("BC", BcInstructionExtractionPolicy.DocumentProfileKeyValue, 1));
+
+        var draft = Assert.IsType<InstructionDraft>(result.InstructionDraft);
+        Assert.Equal("Mr A Example", draft.ClaimantName);
+        Assert.Equal("RTA900001.001/EX/Example Handler", draft.ClaimNumber);
+        Assert.Equal("AB12CDE", draft.VehicleRegistration);
+        Assert.Equal(new DateOnly(2026, 11, 1), draft.DateOfIncident);
+        Assert.Equal(1, Assert.Single(Assert.Single(result.Fields, field => field.Name == "Claimant name").Candidates).Locator?.Page);
+        Assert.Equal(2, Assert.Single(Assert.Single(result.Fields, field => field.Name == "Vehicle registration").Candidates).Locator?.Page);
+        Assert.Equal(2, Assert.Single(Assert.Single(result.Fields, field => field.Name == "Requested inspection method").Candidates).Locator?.Page);
+    }
+
     private static string Letter(string? request)
     {
         string?[] lines =
@@ -200,6 +221,14 @@ public sealed class BcInstructionExtractionPolicyTests
         ],
         [],
         RequiresOcr: false);
+
+    private static IntakeSourceReadResult Pages(string first, string second) => new(
+        IntakeSourceReadStatus.Readable,
+        [
+            new(IntakeEvidenceSource.PdfContent, "letter.pdf, page 1", first, IntakeSourceLocator.ForPage(1)),
+            new(IntakeEvidenceSource.PdfContent, "letter.pdf, page 2", second, IntakeSourceLocator.ForPage(2))
+        ],
+        [], [], RequiresOcr: false);
 
     private static (InstructionPolicySelection Selection, InstructionExtractionResult Result) SelectAndExtract(IntakeSourceReadResult read)
     {

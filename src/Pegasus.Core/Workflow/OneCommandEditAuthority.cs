@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Pegasus.Core.Identity;
 
 namespace Pegasus.Core.Workflow;
@@ -102,14 +104,18 @@ public sealed class OneCommandEditAuthority(CaseEditLeases caseLeases, IEditScop
 
     /// <summary>
     /// An operation key derived from another, so a replay of the command replays its claim and
-    /// release, within <see cref="MaximumOperationKeyLength"/>.
+    /// release, within <see cref="MaximumOperationKeyLength"/>. A key too long to take the suffix
+    /// stands as the first thirty-two characters of its SHA-256, so two keys that share a beginning
+    /// derive different keys.
     /// </summary>
     public static string DeriveOperationKey(string operationKey, string suffix)
     {
         ArgumentNullException.ThrowIfNull(operationKey);
         ArgumentNullException.ThrowIfNull(suffix);
         var room = MaximumOperationKeyLength - suffix.Length;
-        return (operationKey.Length > room ? operationKey[..room] : operationKey) + suffix;
+        return (operationKey.Length > room
+            ? Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(operationKey)))[..32]
+            : operationKey) + suffix;
     }
 }
 

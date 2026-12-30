@@ -215,6 +215,13 @@ public interface IRepairSpecificationStore
         SaveEstimateRequest request,
         CancellationToken cancellationToken);
 
+    /// <summary>As <see cref="ISaveEstimate.FindReplayAsync"/>.</summary>
+    Task<RepairSpecificationVersion?> FindSavedEstimateAsync(
+        Guid caseId,
+        string operationKey,
+        string callerRequestHash,
+        CancellationToken cancellationToken) => Task.FromResult<RepairSpecificationVersion?>(null);
+
     Task<RepairSpecificationVersion> ScaleAsync(
         ScaleRepairSpecificationRequest request,
         CancellationToken cancellationToken);

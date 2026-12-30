@@ -110,6 +110,30 @@ public sealed class IntakeAssociationDestinationTests
         Assert.Equal(expected, IntakeAssociationDestinationPolicy.IsViable(archived));
     }
 
+    /// <summary>
+    /// One photograph's suggestions answer for another's in the same upload. A
+    /// file that holds a document asks for itself: what a report prints offers
+    /// Cases to that file alone.
+    /// </summary>
+    [Fact]
+    public void OnlyAFileOfPhotographsSuggestsFromItsUploadAlone()
+    {
+        var photograph = ImageAsset();
+        var document = photograph with
+        {
+            Id = Guid.NewGuid(),
+            FileName = "estimate.pdf",
+            MediaType = "application/pdf",
+            Kind = IntakeAssetKind.Attachment,
+            Disposition = IntakeAssetDisposition.Attachment
+        };
+
+        Assert.True(IntakeAssociationDestinationPolicy.SuggestsFromUploadAlone(
+            Receipt(IntakeDecision.NeedsSorting, assets: [photograph])));
+        Assert.False(IntakeAssociationDestinationPolicy.SuggestsFromUploadAlone(
+            Receipt(IntakeDecision.NeedsSorting, assets: [photograph, document])));
+    }
+
     [Fact]
     public void ATriageCaseDestinationCarriesItsTriageStateInsteadOfACaseStage()
     {

@@ -17,6 +17,9 @@ public static class IntakeOcrText
     /// <summary>The locator role that marks a fragment as OCR output rather than embedded text.</summary>
     public const string DocumentRole = "ocr";
 
+    /// <summary>The reader's issue for a page that needs OCR.</summary>
+    public const string ScannedPageIssueCode = "scanned-pdf-page";
+
     private static readonly JsonSerializerOptions ProvenanceJsonOptions = new()
     {
         Converters = { new JsonStringEnumConverter() }
@@ -71,8 +74,10 @@ public static class IntakeOcrText
         return result.PageResults
             .Where(page => !string.IsNullOrWhiteSpace(page.Text))
             .OrderBy(page => page.Number)
+            // Only a PDF page is ever sent to OCR, so its text is PDF content
+            // like the embedded text of the page beside it.
             .Select(page => new IntakeContentFragment(
-                IntakeEvidenceSource.DocumentContent,
+                IntakeEvidenceSource.PdfContent,
                 $"{documentLabel}, page {page.Number}",
                 page.Text,
                 new(
@@ -91,7 +96,9 @@ public static class IntakeOcrText
     /// pages replaced by their OCR text. Everything else — the e-mail body, the
     /// readable attachments, the document's own readable pages — stays as the
     /// reader produced it. The document's qualified pages leave the OCR
-    /// candidates; whatever still needs OCR keeps the result marked.
+    /// candidates; whatever still needs OCR keeps the result marked. Once
+    /// nothing does, no page is reported as a scan that needs review. A
+    /// document OCR read text from is a readable document.
     /// </summary>
     public static IntakeSourceReadResult Merge(
         IntakeSourceReadResult ordinary,
@@ -116,13 +123,98 @@ public static class IntakeOcrText
                 !string.Equals(candidate.SourceLabel, documentLabel, StringComparison.Ordinal)
                 || !qualified.Contains(candidate.PageNumber))
             .ToArray();
+        var pages = Fragments(documentLabel, sourceSha256, result);
         return ordinary with
         {
-            Content = [.. readable, .. Fragments(documentLabel, sourceSha256, result)],
+            Pdfs = pages.Count == 0
+                ? ordinary.Pdfs
+                : [.. ordinary.PdfReadings.Select(pdf =>
+                    string.Equals(pdf.SourceLabel, documentLabel, StringComparison.Ordinal)
+                        ? pdf with { HasTextLayer = true }
+                        : pdf)],
+            Issues = remaining.Length > 0
+                ? ordinary.Issues
+                : [.. ordinary.Issues.Where(issue => issue.Code != ScannedPageIssueCode)],
+            Content = [.. readable, .. pages],
             RequiresOcr = remaining.Length > 0,
             OcrCandidates = remaining
         };
     }
+
+    /// <summary>
+    /// The content with each OCR page followed by the cells of its tables, for
+    /// a letter whose values can only be told apart by the cell they stand in.
+    /// A cell is placed as the Word reader places it: by its table, its row and
+    /// its place among the row's cells.
+    /// </summary>
+    internal static IReadOnlyList<IntakeContentFragment> WithTableCells(
+        IReadOnlyList<IntakeContentFragment> content) =>
+        [.. content.SelectMany(fragment => TableCells(fragment).Prepend(fragment))];
+
+    private static IEnumerable<IntakeContentFragment> TableCells(IntakeContentFragment fragment)
+    {
+        if (!IsOcr(fragment.Locator)
+            || fragment.Locator is not { Kind: IntakeLocatorKind.Page, Region: { } region } locator)
+        {
+            yield break;
+        }
+
+        foreach (var table in Provenance(region).Tables)
+        {
+            foreach (var row in table.Cells.GroupBy(cell => cell.Row).OrderBy(cells => cells.Key))
+            {
+                var place = 0;
+                var nextColumn = 1;
+                foreach (var cell in row.OrderBy(cell => cell.Column))
+                {
+                    // A column no cell of this row starts in belongs to a cell
+                    // running down from the row above, which has a place here too.
+                    place += cell.Column - nextColumn + 1;
+                    nextColumn = cell.Column + cell.ColumnSpan;
+                    if (string.IsNullOrWhiteSpace(cell.Text))
+                    {
+                        continue;
+                    }
+
+                    yield return fragment with
+                    {
+                        SourceLabel = $"{fragment.SourceLabel}, table {table.Ordinal} row {cell.Row} column {place}",
+                        Text = cell.Text,
+                        Locator = locator with
+                        {
+                            Kind = IntakeLocatorKind.TableCell,
+                            Table = table.Ordinal,
+                            Row = cell.Row,
+                            Column = place
+                        }
+                    };
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The fields as a receipt records them. A value read from an OCR page names
+    /// its page and place, and leaves the page's whole output behind: the OCR
+    /// operation keeps that.
+    /// </summary>
+    internal static IReadOnlyList<InstructionReviewField> WithoutPageOutput(
+        IReadOnlyList<InstructionReviewField> fields) =>
+        [.. fields.Select(field => field.Candidates.Any(candidate => IsOcr(candidate.Locator))
+            ? field with
+            {
+                Candidates = [.. field.Candidates.Select(candidate => IsOcr(candidate.Locator)
+                    ? candidate with { Locator = candidate.Locator! with { Region = null } }
+                    : candidate)]
+            }
+            : field)];
+
+    private static OcrPageProvenance Provenance(string region) =>
+        JsonSerializer.Deserialize<OcrPageProvenance>(region, ProvenanceJsonOptions)
+            ?? throw new InvalidDataException("The OCR page carries no provenance.");
+
+    private static bool IsOcr(IntakeSourceLocator? locator) =>
+        string.Equals(locator?.DocumentRole, DocumentRole, StringComparison.Ordinal);
 
     /// <summary>
     /// What the locator's region carries for an OCR page: the provider's lines

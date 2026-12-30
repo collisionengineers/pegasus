@@ -570,7 +570,7 @@ public sealed partial class MultiFormatIntakeWebTests
     }
 
     [Fact]
-    public async Task PdfImageSampleDimensionsOverAggregatePixelLimitStopBeforeRasterDecoding()
+    public async Task APdfImageOverThePerPicturePixelLimitStopsBeforeRasterDecoding()
     {
         using var factory = new IntakeWebApplicationFactory();
         using var client = CreateClient(factory);
@@ -595,9 +595,9 @@ public sealed partial class MultiFormatIntakeWebTests
 
     /// <summary>
     /// An image budget stops image extraction and nothing else (#2919): an
-    /// instruction e-mail carrying a PDF over the decoded-pixel budget is still
-    /// routed, its sender identified, classified and its instruction extracted,
-    /// while it stays held for sorting, allocates nothing and out of image
+    /// instruction e-mail carrying a PDF with a picture over the pixel bound is
+    /// still routed, its sender identified, classified and its instruction
+    /// extracted, while it stays held for sorting, allocates nothing and out of image
     /// automation, with the limit's own sentence as the receipt's failure.
     /// </summary>
     [Fact]
@@ -910,28 +910,6 @@ public sealed partial class MultiFormatIntakeWebTests
         Assert.Null(receipt.InstructionDraft);
         Assert.Equal(
             placementCount - 1,
-            receipt.AssetRecords.Count(asset => asset.Kind == IntakeAssetKind.EmbeddedImage));
-    }
-
-    [Fact]
-    public async Task ARepeatedImageObjectIsChargedItsPixelsOnce()
-    {
-        // Operator, 12 October 2026: a letterhead placed on every page costs
-        // its decoded pixels once. Three placements of one 36-megapixel object
-        // would be 108 million pixels counted per placement.
-        using var factory = new IntakeWebApplicationFactory();
-        using var client = CreateClient(factory);
-        const int placementCount = 3;
-        var jpeg = CreatePaddedJpeg(64 * 1024);
-        var pdf = CreateRepeatedJpegImagePdf(jpeg, placementCount, sampleWidth: 6_000, sampleHeight: 6_000);
-
-        var result = await UploadAsync(factory, client, "repeated-letterhead.pdf", "application/pdf", pdf);
-        var receipt = await GetReceiptAsync(factory, ReceiptId(result));
-
-        Assert.DoesNotContain(receipt.Evidence, evidence => evidence.Signal == "intake_limit_exceeded");
-        Assert.DoesNotContain(receipt.Evidence, evidence => evidence.Signal == IntakeEvidenceSignals.IncompleteRead);
-        Assert.Equal(
-            placementCount,
             receipt.AssetRecords.Count(asset => asset.Kind == IntakeAssetKind.EmbeddedImage));
     }
 
@@ -1983,6 +1961,10 @@ public sealed partial class MultiFormatIntakeWebTests
         operators.Append("ET");
         return Encoding.ASCII.GetBytes(operators.ToString());
     }
+
+    /// <summary>One paper-white page with no text on it: the page intake sends to OCR.</summary>
+    internal static byte[] CreateScannedPagePdf() =>
+        CreateImagePdf(new PdfImagePlacement(0, 0, 612, 792, 0xff, 0xff, 0xff));
 
     private static byte[] CreateImagePdf(params PdfImagePlacement[] images)
         => CreateImagePdf(612, 792, images);

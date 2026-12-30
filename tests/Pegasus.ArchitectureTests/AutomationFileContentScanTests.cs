@@ -322,14 +322,14 @@ public sealed class AutomationFileContentScanTests
         var withoutUrl = await PageTextAsync(new PageReader(pages).Returning(1), null, NoOtherWay);
 
         Assert.Equal(
-            "Only 1 of 3 pages fit the inline limit of 100 characters; raise maxInlineBytes or fetch contentUrl.",
+            "Only 1 of 3 pages fit the inline limit of 300 bytes; raise maxInlineBytes or fetch contentUrl.",
             withUrl.Notice);
         Assert.EndsWith(
             " 3 page(s); text follows per page. The PDF itself is at contentUrl.",
             Assert.IsType<TextContentBlock>(withUrl.Blocks[0]).Text,
             StringComparison.Ordinal);
         Assert.Equal(
-            "Only 1 of 3 pages fit the inline limit of 100 characters; raise maxInlineBytes.",
+            "Only 1 of 3 pages fit the inline limit of 300 bytes; raise maxInlineBytes.",
             withoutUrl.Notice);
         Assert.EndsWith(
             " 3 page(s); text follows per page.",
@@ -348,7 +348,7 @@ public sealed class AutomationFileContentScanTests
                 Pdf.Length,
                 "sha",
                 Pdf,
-                100,
+                300,
                 contentUrl,
                 CancellationToken.None,
                 noContentUrlStep: noContentUrlStep);
