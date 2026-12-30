@@ -268,6 +268,37 @@ public sealed class VehicleWorkflowTerminalTests
                 CancellationToken.None));
     }
 
+    /// <summary>
+    /// The automatic lookup sweep runs each minute and sends one statement
+    /// text: a text that differs from run to run has SQL Server compile a plan
+    /// every time.
+    /// </summary>
+    [Fact]
+    public async Task TheAutomaticLookupSweepSendsTheSameStatementOnEveryRun()
+    {
+        var counter = new SqlStatementCounter();
+        await using var database = await LocalDbTestDatabase.CreateAsync(
+            configureDatabase: options => options.AddInterceptors(counter),
+            configureServices: services =>
+                services.AddSingleton(VehicleLookupAvailability.DevelopmentOfflineReplay));
+        await SeedCaseAsync(database, CaseLifecycleState.Review);
+        await using var scope = database.CreateAsyncScope();
+        var sweep = scope.ServiceProvider.GetRequiredService<IAutomaticVehicleLookupStore>();
+        counter.Reset();
+
+        for (var run = 0; run < 3; run++)
+        {
+            Assert.Equal(0, await sweep.EnqueueDueAsync(50, CancellationToken.None));
+        }
+
+        var candidateReads = counter.ReaderStatements
+            .Where(text => text.Contains("[VehicleLookupRequests]", StringComparison.Ordinal)
+                && text.Contains("[CaseDataFields]", StringComparison.Ordinal))
+            .ToList();
+        Assert.Equal(3, candidateReads.Count);
+        Assert.Single(candidateReads.Distinct(StringComparer.Ordinal));
+    }
+
     private static Task<LocalDbTestDatabase> CreateDatabaseAsync() =>
         LocalDbTestDatabase.CreateAsync(
             configureServices: services =>
