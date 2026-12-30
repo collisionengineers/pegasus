@@ -70,9 +70,8 @@ A Triage Case at the same address renders the Triage Case page instead
 A Case save lands only in Not ready, Review, With Engineer and Report sent;
 there every section edits under the lease, the Engineer sections (Damage,
 Valuation, Repair Spec, Decisions, Report) by every enabled staff role. Core
-refuses a save in Held, in a closed state and on an archived Case ("The Case
-cannot be saved in its current state."), and no lease can be claimed on an
-archived Case. On a closed or archived Case, **Edit Case** and section-head
+refuses a save in Held and in a closed state ("The Case
+cannot be saved in its current state."). On a closed Case, **Edit Case** and section-head
 **Edit** are absent. On a Held Case, an edit session is for Files (documents,
 tags and **In report**) and scheduled chases only: Case fields, Engineer
 sections, section-head **Edit**, image preparation (Crop, Rotate, order, drag
@@ -88,7 +87,7 @@ while a colleague holds the lease, and the Engineer's recorded outcome,
 roadworthiness and repair cost as a share of the Engineer's Value; Original
 case or Replacement case on a corrected Case ([cases](cases.md)); Edit Case,
 or Editing with its status word (Saving…, Saved {time}, or why the last
-change failed) and Done; Send photo link, absent on a closed or archived
+change failed) and Done; Send photo link, absent on a closed
 Case and while photo capture is off ([photo-capture](photo-capture.md));
 and the Actions menu.
 
@@ -111,7 +110,7 @@ AI drafts ready on the Case come first, each with its action. Then one step.
 On the [primary view](#inspection-and-audit-views) it is the primary
 report's own, a Held Case included; otherwise the first that applies:
 
-1. Closed or archived: none, and no card unless something else shows.
+1. Closed: none, and no card unless something else shows.
 2. An open task that takes over Next action, except on a Held Case, whose
    step stays the hold: the task is the step in place of every step that
    follows, its description with Complete (when tasks may change; returns to
@@ -165,7 +164,7 @@ report's own, a Held Case included; otherwise the first that applies:
   and focuses it while editing.
 - The Damage markers step has **View images** beside its control once an
   image can be read, opening the window Pop out opens.
-- Once Report sent is recorded, and on a closed Case that is not archived,
+- Once Report sent is recorded, and on a closed Case,
   open tasks follow the step, oldest first: each description opens the Tasks
   dialog, and each task offers Complete in one press (when tasks may change;
   returns to the Case without opening the dialog). A cancellation message
@@ -202,7 +201,7 @@ report's own, a Held Case included; otherwise the first that applies:
   rule reads as that same line). Undo audit is offered only while Core allows
   it, with the same Case authority.
 - Inside a session an item keeps it: the page holds the next lease and stays
-  editing, unless the action closed or archived the Case. Outside one it runs
+  editing, unless the action closed the Case. Outside one it runs
   under a lease claimed for that action and consumed by it; a refused or
   abandoned action frees it.
 - While a colleague holds the lease only Tasks, Log query, Send chaser and
@@ -212,17 +211,16 @@ report's own, a Held Case included; otherwise the first that applies:
 | --- | --- | --- |
 | Assign Engineer | Review, With Engineer | Eligible enabled staff (the viewer first, "Name (you)") or Unassigned |
 | Tasks | Always | |
-| Case alerts | Not closed or archived, and no colleague editing; no lease ([Case alerts](#case-alerts)) | Alert text |
+| Case alerts | Not closed, and no colleague editing; no lease ([Case alerts](#case-alerts)) | Alert text |
 | Mark report sent | With Engineer, assigned Engineer and a current report, not an initial one, stored or storing; either the current or primary report view | Channel; approved sending mailbox for E-mail; choose among matching detected e-mails when several exist |
 | Log query | Report sent | Channel (E-mail, Phone, WhatsApp, Other), Category (TPI Query: PAV, Salvage, Repair Costs, Consistency; Client Query: PAV, Salvage, Repair Costs; Miscellaneous), details |
 | Return to Review | With Engineer, Report sent | Reason |
 | Return to Engineer | Report sent | Reason |
 | Undo garage authorisation | Authorised Garage authorisation & invoice Audit, not closed or Held; a current initial report goes stale | Reason |
-| Return to work | Closed other than Created in error, not archived | Destination stage, reason |
-| Archive | Closed, not archived; greyed "Complete or cancel every open task first." while a task is open | |
+| Return to work | Closed other than Created in error | Destination stage, reason |
 | Unlink report evidence | With Engineer with Sent evidence recorded, as Core allows ([cases](cases.md)) | Reason |
 | Remove report sent mark | With Engineer after Return to Engineer, where the work has an active mark | Reason |
-| Send chaser | Not closed or archived, staff mail available; no lease ([reports-and-sending](reports-and-sending.md)) | |
+| Send chaser | Not closed, staff mail available; no lease ([reports-and-sending](reports-and-sending.md)) | |
 | Record chase | While editing, with a chase scheduled ([cases](cases.md)); recording it ends the edit session | Recipient, channel, content, outcome |
 | Place on Hold / Release Hold | Place on Hold: Not ready, Review or With Engineer; Release Hold: Held | Reason; optional Review on date |
 | Correct principal | Not closed, where the Case's origin allows | |
@@ -539,7 +537,7 @@ Inspection + Audit Cases, Create audit reads it: Hastings withholds the Audit
   **All from contact** feed lazily, each message with its delivery, edit and
   reaction marks as on the WhatsApp page. A picture still held by a Vehicle
   images record or Unidentified item links to its reference. On a
-  non-archived standard Case that feed's **Link to Case** carries an unticked **File ready media to Case**
+  standard Case that feed's **Link to Case** carries an unticked **File ready media to Case**
   choice (tickable while editing an open, non-Held Case, with a ready-file
   count line and outcome notice; shown disabled without an edit session or on a
   closed or Held Case; omitted on Triage;
@@ -559,7 +557,7 @@ Inspection + Audit Cases, Create audit reads it: Hastings withholds the Audit
   read as an estimate.
 - Images: while the lease is held a tile offers In report (posted at once,
   so readiness reads it without a save), order, Tag, Crop, Rotate and Print
-  on its own page. Crop is never offered on an archived Case.
+  on its own page.
 - After [Vehicle images merges](image-intake.md#pairing-and-merge),
   Images keeps a link by Image reference and a Summary with the record's
   registration, Registered time, Principal and source. Read the original
@@ -571,7 +569,7 @@ Inspection + Audit Cases, Create audit reads it: Hastings withholds the Audit
   Correspondence. The record's [linked chat](whatsapp.md#case-links)
   appears under WhatsApp, including messages around the photographs.
   These messages have the same paging and actions as any other link.
-- Take snapshot: on a Case that is not closed or archived, a confirmed MP4
+- Take snapshot: on a Case that is not closed, a confirmed MP4
   or MOV in the viewer offers Take snapshot, in or out of Edit mode, without
   waiting on or ending any lease. The frame files as a JPEG Image, in the
   report by default, named `{video-stem}-frame-{mm}m{ss}s.jpg`; the video
@@ -591,8 +589,8 @@ Inspection + Audit Cases, Create audit reads it: Hastings withholds the Audit
 
 - A Notes tab (every Case note) and a History tab (every other history
   entry, report downloads and previews included), each with its count. The
-  note box sits above the tabs, needs no session, is offered unless
-  archived, and the section opens on Notes. A chase reads back on History.
+  note box sits above the tabs and needs no session, and the section opens
+  on Notes. A chase reads back on History.
 - Notes includes entries from every Vehicle images record merged into
   the Case and the Unidentified item each came from. An Unidentified
   item linked straight to the Case contributes its notes while that link
@@ -613,7 +611,7 @@ Inspection + Audit Cases, Create audit reads it: Hastings withholds the Audit
   note), or pinned and unpinned by the pin at the end of its row, without a
   session. The pin is filled while the note is pinned; its word, **Pin** or
   **Unpin**, names it and shows when it is pointed at or focused. A pinned row
-  carries a navy bar and the word **Pinned**. A closed or archived Case takes
+  carries a navy bar and the word **Pinned**. A closed Case takes
   no pin or unpin. History records each, with the note's text. The Automation
   Actor pins and unpins through its tool and adds a note pinned (operator,
   21 December 2026: "Allow the Automation Actor").
@@ -691,7 +689,7 @@ has an **Urgent** filter.
   staff" over enabled staff accounts that can open Cases), and the past alerts
   table (`Alert`, `State` with cancellation actor and time). No ribbon mark is
   shown.
-- A closed or archived Case takes none of these and shows no pop-up. While a
+- A closed Case takes none of these and shows no pop-up. While a
   colleague is editing, an alert can be acknowledged only (**Cancel alert** is
   omitted from the pop-up and **Case alerts** is omitted from Actions).
 - History records raise, acknowledge and cancel, with the alert's text.
@@ -719,7 +717,7 @@ has an **Urgent** filter.
   "Task scheduled.". The When select posts `ordinary`, `current` or
   `stage:{Stage}` (the handler also accepts `stage` with a separate stage
   name) and whether the task takes over.
-- Held, closed or archived Cases, and a Case a colleague is editing, show
+- Held or closed Cases, and a Case a colleague is editing, show
   the list without actions. A task held by a disabled account reads
   Unassigned and has no option of its own.
 
@@ -729,7 +727,7 @@ has an **Urgent** filter.
   on this case".
 - Each row shows State (Query or Done, with the completion time and person
   below the Done chip once resolved), Category (category type and category
-  together; clicking it on any non-archived Case opens the Change category
+  together; clicking it opens the Change category
   dialog), Message, Raised (time and who raised it together), Assigned to
   (opening the assign dialog, with Take when the viewer does not hold it),
   and its actions.
@@ -743,7 +741,7 @@ has an **Urgent** filter.
   - for a staff-logged query: its channel tag and details.
 - Reply and Mark done on an open mail query while staff mail is available;
   Mark done on any other open query; Reopen on a Done query unless the Case
-  is archived or closed. No edit session is needed.
+  is closed. No edit session is needed.
 
 ## Inspection and Audit views
 

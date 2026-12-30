@@ -1076,7 +1076,7 @@ image content or raw candidate text.
   without bounds has zero area. Confidence breaks an area tie.
 - Apply the **0.80** bar to that read alone. Below it the read remains a
   suggestion unless a [WhatsApp burst](image-intake.md#whatsapp-bursts)
-  has exactly one matching registration among the unarchived Cases linked
+  has exactly one matching registration among the Cases linked
   to messages in its chat. In that burst the confirmed registration counts.
 - A confident read contained in a longer confident read of the same receipt
   or group (`AK24` beside `AK24UYD`) is not a distinct registration.

@@ -96,7 +96,7 @@ differences:
 
 | Scope | Label | What the consent page says it grants |
 | --- | --- | --- |
-| `automation.cases` | Cases | "Search and read Cases; update Case details and notes; hold, release, assign, close, reopen and archive Cases; open and work queries; dismiss Work Centre records; issue, extend and cancel photo links; take and renew edit leases." |
+| `automation.cases` | Cases | "Search and read Cases; update Case details and notes; hold, release, assign, close and reopen Cases; open and work queries; dismiss Work Centre records; issue, extend and cancel photo links; take and renew edit leases." |
 | `automation.intake` | Received files | "List the queue and submit sources; create Cases and accept received items; work Unidentified, Triage and Vehicle images records and upload groups, and register images." |
 | `automation.documents` | Documents | "Add, download, tag, retype and remove Case documents; generate the report, Repair Spec and images; record report approval; write report wording and prepare report images." |
 | `automation.assessment` | Assessment | "Read and update assessment values, valuations and estimates under an edit lease." |
@@ -281,7 +281,7 @@ and other Case work.
   `categoryType` and `category` unless `Miscellaneous`, optional `details`),
   marks a query done (`mark_done`), reopens a Done query (`reopen`), assigns
   an open query (`assign`), or updates the category of any open or Done query
-  on a non-archived Case (`change_category`: required `categoryType` and
+  (`change_category`: required `categoryType` and
   `category` unless `Miscellaneous`). `pegasus_mail_open_query` opens a query
   on a linked retained e-mail and requires the same `categoryType` and
   `category`.
@@ -295,9 +295,9 @@ and other Case work.
   is a task's own choice; `nextActionTaskId` is the open task set to take over
   that is the Case's step in the computed step's place, the oldest when
   several are, read as the page frame reads it, and null on a Held Case,
-  whose step stays the hold, on a closed or archived Case and when no open
+  whose step stays the hold, on a closed Case and when no open
   task is set to take over. `canChange` is false, and no task offers an act,
-  for a Held, closed or archived Case and while a colleague is editing it.
+  for a Held or closed Case and while a colleague is editing it.
   `pegasus_case_task_action` is the dialog's four acts through the same Core
   commands and fixed reasons: `add` (a `description` and a `when` of
   `ordinary`, `current` or `stage` with its `stage`, one of the offered stage
@@ -309,12 +309,11 @@ and other Case work.
   An input another act takes is refused, never dropped; a stage is named only
   with `when` `stage`, and an ordinary task takes over nothing. An act the
   dialog would not offer (a Held Case, or one a colleague is editing) is
-  refused before a lease is claimed; a closed or archived Case is Core's
+  refused before a lease is claimed; a closed Case is Core's
   refusal. The same act sent again under the same operation key, by the same
   caller with the same inputs and Case version, is answered with the task it
   recorded, before anything is read for the write or any lease is claimed,
-  with or without a token; the key with other inputs is refused. An open task
-  blocks only Archive.
+  with or without a token; the key with other inputs is refused.
 - `pegasus_case_activity_get` reads a Case's Notes (its own notes and merged
   records', each marked pinned or not and, on a merged record's, naming that
   record), History, queries (open first; each names the retained e-mail or
@@ -436,7 +435,7 @@ and other Case work.
   member of staff uses it. Citing an AI job is optional
   ([estimates](estimates.md)).
 - The Automation Actor may record report approval or mark a report sent;
-  approval and marking send nothing. An approval, archive, evidence link or
+  approval and marking send nothing. An approval, evidence link or
   report-sent mark it records reads back as the Automation actor.
 - `mark_report_sent` in `pegasus_report_action` records that the selected
   report, stored or storing, was sent by E-mail or WhatsApp; E-mail requires an
@@ -548,7 +547,7 @@ cause.
   is refused before any lease is claimed.
 - `pegasus_edit_begin`, `pegasus_edit_renew` and `pegasus_edit_end` hold a
   Case, a Triage Case or a Vehicle images record for multi-step work. A
-  write under the lease keeps it (archive always ends it), so one
+  write under the lease keeps it, so one
   token carries the whole piece of work, whoever writes: the Automation Actor, or a
   member of staff through a connector or signed in from Pegasus Desktop
   ([case-workspace](case-workspace.md); operator, 21 December 2026: "make desktop follow the
@@ -855,7 +854,7 @@ registration; never automatic registration without confirmation).
 | `pegasus_whatsapp_message_window` | Read-only: one message and up to 20 messages before and after it in its chat, oldest first (5 each by default), with `plateReads` per message: what Pegasus's plate reader read in its photographs. |
 | `pegasus_whatsapp_search` | Read-only: messages whose text, caption or file name holds the text, newest first, paged as the list. |
 | `pegasus_whatsapp_media_download` | Read-only: the kept file as native content, as the other download tools deliver one (an image as a JPEG block within `maxInlineBytes`, a PDF as page text, a small text file as text; any other file as metadata only), with its name, type, size and SHA-256. There is no URL for the original bytes, and no note in the result names one: a PDF cut short to fit says to raise `maxInlineBytes`, and a file that cannot be handed over says Pegasus has no other way to hand a WhatsApp file over. |
-| `pegasus_whatsapp_link_case` | Links 1 to 100 messages to any Case with an unarchived workflow (including an ended Case until it is archived) or a Triage Case, with an operation key of at most 50 characters, as staff do; a message already on the Case is left alone, so replaying the key changes nothing, and each message's outcome is returned. With `eligibleOnly` and `expectedVersions` (one per message) — as the WhatsApp classifier calls it — the destination must be an open, unarchived Case workflow at a non-terminal stage (never an ended or Triage Case), and a message is linked only while it still reads as it did: undecided, not revoked, with no Case link in any state, in a chat the chat list shows, of a type a Case can be about, not a photograph whose burst or intake record is still settling, and not one the automatic association is about to link to another Case; every other message is left and reported (`decided`, `stands_linked`, `was_unlinked`, `revoked`, `changed`, `hidden_chat`, `rule_points_elsewhere`, `burst_pending`, `ineligible_type`, `not_found`), and no follow-on may be asked. Without it, for a single message it may also, with the Case's expected version and edit lease, file its file (`fileAs` image or document) or record a chase (`recordChase`, with `chaseRecipient` and `chaseOutcome`), or open a query (`openQuery`, with required `queryCategoryType` and `queryCategory` unless `Miscellaneous`, and optional `queryDetails`); at most one of the three, each recorded once on the message's link. A `fileAs` or `recordChase` call that cannot hold the Case at the expected version is refused with nothing linked. |
+| `pegasus_whatsapp_link_case` | Links 1 to 100 messages to any Case with a workflow (including an ended Case) or a Triage Case, with an operation key of at most 50 characters, as staff do; a message already on the Case is left alone, so replaying the key changes nothing, and each message's outcome is returned. With `eligibleOnly` and `expectedVersions` (one per message) — as the WhatsApp classifier calls it — the destination must be an open Case workflow at a non-terminal stage (never an ended or Triage Case), and a message is linked only while it still reads as it did: undecided, not revoked, with no Case link in any state, in a chat the chat list shows, of a type a Case can be about, not a photograph whose burst or intake record is still settling, and not one the automatic association is about to link to another Case; every other message is left and reported (`decided`, `stands_linked`, `was_unlinked`, `revoked`, `changed`, `hidden_chat`, `rule_points_elsewhere`, `burst_pending`, `ineligible_type`, `not_found`), and no follow-on may be asked. Without it, for a single message it may also, with the Case's expected version and edit lease, file its file (`fileAs` image or document) or record a chase (`recordChase`, with `chaseRecipient` and `chaseOutcome`), or open a query (`openQuery`, with required `queryCategoryType` and `queryCategory` unless `Miscellaneous`, and optional `queryDetails`); at most one of the three, each recorded once on the message's link. A `fileAs` or `recordChase` call that cannot hold the Case at the expected version is refused with nothing linked. |
 | `pegasus_whatsapp_unlink_case` | Ends one message's link to a Case with a reason; replaying the key reports `replayed`. |
 | `pegasus_whatsapp_mark_no_case` | Marks 1 to 100 undecided messages `NoCaseNeeded` or `PrePegasusCase`. A message already decided, or linked to a Case, is reported (`already_marked`, `already_decided`, `stands_linked`) and left as it is. With `eligibleOnly` and `expectedVersions` a message is also left and reported when a link of it was ended (`was_unlinked`), it is revoked, it is not at the version read (`changed`), its chat is hidden (`hidden_chat`), the automatic association is about to link it (`rule_points_elsewhere`), its burst or intake record is still settling (`burst_pending`) or its type carries nothing a Case can be about (`ineligible_type`). |
 
@@ -1196,7 +1195,7 @@ other.
 - The market research job completion files one findings document and one
   AI market research card and completes the client's taken job. It takes no
   edit lease or Case version, so it never disturbs the Engineer's editing,
-  is refused on a closed or archived Case, and never sets the Engineer's
+  is refused on a closed Case, and never sets the Engineer's
   Value.
 - Jobs appear on the Work Centre ([work-centre](work-centre.md)) and on
   Administration › Automation & AI ([administration](administration.md)).

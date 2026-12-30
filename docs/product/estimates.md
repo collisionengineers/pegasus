@@ -447,7 +447,7 @@ Rules:
 - The type and mileage are one history line, "Estimate read: <file>", with
   what it set in the row's before and after; the VIN has its own line.
 - The reading is system work. It waits while a member of staff is editing
-  the Case, records nothing on a closed or archived Case, and records once
+  the Case, records nothing on a closed Case, and records once
   per version. A version already recorded as an estimate is never read again
   for these values.
 - A Garage authorisation and invoice Audit waits for a confirmed External

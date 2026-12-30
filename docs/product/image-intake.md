@@ -23,7 +23,7 @@ through the same Core commands, take the decisions it leaves to people.
   intake record straight away, even when an eligible Case already carries that
   registration; the upload still offers **Add to an existing case**, and the
   matching Case's page shows the unassigned record. An undecided manual upload
-  whose files are already held on one non-archived Case is closed automatically
+  whose files are already held on one Case is closed automatically
   as discarded instead of registering a duplicate.
 - An Image intake record is never a Case/PO. It merges into one Case, or staff
   close it with a reason. Nothing is deleted or reused.
@@ -235,11 +235,11 @@ supplies suggestions ([intake](intake.md) owns the upload pages).
   The record carries the registration as read, and staff correct a misread
   registration on the record.
 - The upload still offers **Add to an existing case** with the matched Cases,
-  which links and merges the registered record. Every non-archived Case with
+  which links and merges the registered record. Every Case with
   that registration also shows matching unassigned Vehicle images on its page
   so staff can review and link them there.
 - An undecided manual upload whose image members' bytes are all already held by
-  currently-associated receipts on one non-archived Case (whose filed documents
+  currently-associated receipts on one Case (whose filed documents
   have not been logically removed) never registers a duplicate Image intake.
   When every file in the upload is already on that Case, Pegasus closes the
   upload automatically as discarded — every retained file stays kept, it never
@@ -351,7 +351,7 @@ filed by the Worker's minute step as one submission per burst, channel
   images record, no Box folder), a burst every picture of which Pegasus
   already holds is marked and left alone. The check comes before the files'
   sizes are read and before any plate is. A picture is held when its bytes
-  (SHA-256) are on any Case that is not archived (one whose report was sent or
+  (SHA-256) are on any Case (one whose report was sent or
   that is closed included, a Triage Case included, and a picture staff took off
   the Case still counts) as the Case's own held-picture lookup finds it: a
   confirmed copy, or a pending one whose content is kept. A reservation with no
@@ -372,8 +372,7 @@ filed by the Worker's minute step as one submission per burst, channel
   filed) is taken under the same row conditions and lock order as a claim, in a
   serializable transaction, and only while every picture is still held and the
   destination is still the one judged; a skip is only ever taken on proof, so
-  when a picture was restaged, claimed, revoked or linked since, or a Case
-  archived or a record closed, nothing is marked and the burst is judged again
+  when a picture was restaged, claimed, revoked or linked since, or a record closed, nothing is marked and the burst is judged again
   on the next pass. A picture whose file is published afresh (different bytes)
   after it was marked loses the mark and is listed again; the same bytes again
   change nothing. A burst marked this way takes none of a pass's slots or plate
@@ -461,15 +460,15 @@ filed by the Worker's minute step as one submission per burst, channel
   earlier link or unlink of a receipt the record holds, a discarded
   submission, a closed or merged record or a resolved item. A decision
   about a separate file outside the Vehicle images record stays in place
-  and leaves that record free to move. An archived Case cannot take the
-  record. Archived Cases and live edits take no place in the five.
+  and leaves that record free to move. A live edit takes no place
+  in the five.
   A failed or interrupted attempt waits at least 15 minutes and gives
   untried records their turn. Ending a message link after filing leaves
   the pictures on the Case.
 - Pegasus identifies an automatic burst without a declared Case or typed
   registration from its photographs.
   A read at or above 0.80 counts as usual. For a lower read of a photograph's
-  largest plate, Pegasus checks the confirmed registrations of unarchived
+  largest plate, Pegasus checks the confirmed registrations of
   Cases with a standing message link made by staff or Automation in that chat
   at identification. As
   for a photo link, the current work's confirmed value takes precedence
@@ -684,7 +683,7 @@ below find exactly one target. Otherwise staff decide.
   Case could match. The page lists every eligible Case for the registration,
   unfiltered, with its Principal. Nothing is stored for this.
 - **Staff link.** **Add to an existing case** reaches any Case in any state
-  and any Triage Case, refusing only an archived Case. A staff decision is a
+  and any Triage Case. A staff decision is a
   reasoned override and stays authoritative; recovery never undoes a staff
   unlink or reassignment.
 - **Merge.** Every current image member must be associated before a group

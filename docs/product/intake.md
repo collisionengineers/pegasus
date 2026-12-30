@@ -245,7 +245,7 @@ still has no Case is decided on four signals:
   signal.
 
 Every signal with candidates contributes its whole set, and the message is
-linked only when the intersection is exactly one current, unarchived Case.
+linked only when the intersection is exactly one current Case.
 Pegasus abstains when nothing has a candidate, the signals disagree or leave
 several, the evidence changes before the write, the case match was
 Ambiguous, or the target is a Case the case match eliminated.
@@ -278,7 +278,7 @@ follows the existing gates; an e-mail left without a Case waits in No Case Found
   and raises no notice.
 - The write is append-only and idempotent; any earlier association row, a
   staff unlink included, stops it. It writes only the receipt's records, so
-  it never waits for a staff editor; it yields to an archived Case.
+  it never waits for a staff editor.
 - A No Case Found e-mail is decided again on the same signals when another
   message of its conversation comes to stand linked to a Case or open a
   Triage within two hours of its processing. After that, or once it has any
@@ -314,7 +314,7 @@ follows the existing gates; an e-mail left without a Case waits in No Case Found
   including the e-mail and any document carrying the pictures, still file.
   A message with several repeats adds one [History line](case-workspace.md#files).
 - A member of staff's association (a link or a declared upload) files on any
-  Case or Triage Case in any state; an archived Case never files.
+  Case or Triage Case in any state.
 - When a received e-mail's intake work is Failed: “An explicit link files the
   verified originals onto that Case, keeps the failure history and creates no
   new Case.”
@@ -373,7 +373,7 @@ extracted.”
   as a document's reading. A mileage the ladder leaves empty is not named as
   filled, and with nothing else filled the Case gains no History line.
 - It applies while the report has not been sent: `Not ready`, `Held`,
-  `Review` or `Report preparation`, no report-sent evidence, not archived
+  `Review` or `Report preparation`, no report-sent evidence
   ([CaseAssociationEligibility](../../src/Pegasus.Core/Intake/CaseAssociationEligibility.cs)),
   for a staff link as well. A Case with an Audit work fills that work.
 - It runs when the instruction's files are filed on the Case, while the
@@ -396,7 +396,7 @@ extracted.”
 **One combination model.** Automatic combination (an Image-initiated Case
 merging into a Case, or a Triage linking to one) needs a Case that has not
 sent its report: `Not ready`, `Held`, `Review` or `Report preparation`, no
-report-sent evidence, not archived
+report-sent evidence
 ([CaseAssociationEligibility](../../src/Pegasus.Core/Intake/CaseAssociationEligibility.cs)).
 Image pairing is [image-intake](image-intake.md)'s. Every record keeps its
 own reference and history.
@@ -565,7 +565,7 @@ number; a Case may have many Triages.
   files.
 - **Finding**: fills the Case's roadworthiness and repair outcome once, on a
   link with a finding or a linked Triage's first finding; only empty cells,
-  never on a closed or archived Case, tagged Triage. A superseding finding,
+  never on a closed Case, tagged Triage. A superseding finding,
   later link or unlink changes nothing.
 - **Manual link** needs a reason, the Triage edit scope and the Case's own
   edit lease. Any staff role may unlink or relink with a reason; an unlink
@@ -643,7 +643,7 @@ reported in the [destination's History](case-workspace.md#files) instead.
 **Add evidence** on a Case or Triage Case page opens Upload for that Case:
 the destination is the staff decision, made first.
 
-- Any Case or Triage Case in any state may be declared; an archived or
+- Any Case or Triage Case in any state may be declared; an
   unknown one is refused and the page falls back to an ordinary upload. The
   declaration travels with every file and is read again at post; the same
   upload presented for another Case is refused. A replay keeps the Case and
@@ -661,10 +661,10 @@ the destination is the staff decision, made first.
   shown, any still-processing files are reported under Files and refresh
   automatically once settled (on both ordinary Cases and Triage Cases, while
   deferring refresh during an active edit or open viewer), and any file
-  retained unlinked (such as a Case archived before filing) or failed
+  retained unlinked or failed
   terminally is reported there. Files appear within seconds, also while
   someone holds the Case's lease.
-- If the Case is gone or archived by processing time, the file stays
+- If the Case is gone by processing time, the file stays
   unlinked; an image becomes Unidentified.
 - For a skipped picture the Files notice links to the same
   [Upload review](#duplicate-pictures-on-upload) on a Case or Triage Case.
@@ -681,7 +681,7 @@ treats a unique match as consent. Each file reaches one row:
    While the record is Awaiting instruction, **Add to an
    existing case** on the upload (or reviewing the record from the matching
    Case's page) links and merges it ([image-intake](image-intake.md)). An
-   undecided upload whose files are all already held on one non-archived Case
+   undecided upload whose files are all already held on one Case
    is closed automatically as discarded instead of registering a duplicate;
    images left in an Unidentified item are offered Register images on the
    review.

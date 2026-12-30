@@ -323,7 +323,7 @@ page and its confirmation are [administration](administration.md)'s.
   even when two run at once.
 - **Delete** removes the account and its credentials, Glass's sessions and
   notifications; tasks assigned to it become unassigned. It is refused while
-  the account is the Engineer or Sign-off Engineer of an open, unarchived
+  the account is the Engineer or Sign-off Engineer of an open
   Case. History keeps the account as it was. Delete never deletes a Case.
 - Disable, Enable, a role change, Reset password, Force logout and Delete each
   move the account's security stamp, end its sessions and tokens, and clear

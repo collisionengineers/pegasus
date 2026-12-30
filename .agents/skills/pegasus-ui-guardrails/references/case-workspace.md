@@ -133,7 +133,7 @@ Important ownership decisions:
 - Notes owns the Case timeline as two tabs, Notes and History, and the Case note box above them.
   The box has **Pin to sidebar** beside Add Case note; each Case note row ends in its pin button (filled while
   pinned, its word **Pin** or **Unpin** shown on hover and focus), and a pinned row carries a navy bar and the
-  word `Pinned`; no pin on a closed or archived Case. Do not put a Record chase button back in Notes:
+  word `Pinned`; no pin on a closed Case. Do not put a Record chase button back in Notes:
   it is an Actions menu item.
 - Tasks is not a section: the Case's tasks are the
   Actions menu's Tasks dialog, a dense table (task, When, assignee, state chip; an Open or
@@ -205,15 +205,13 @@ offered while a colleague holds it. Typical entries include:
 - Undo audit, on a Case whose Audit Core allows to be undone
   ([Undo audit](../../../../docs/product/cases.md#undo-audit)) while no colleague is editing: the
   reason dialog (`_ReasonDialog`), as Return to Review;
-- Archive, greyed in a `.menu-gated` span whose `title` reads "Complete or cancel every open
-  task first." while the Case has an open task;
 - Send chaser, on any open Case where staff mail is composed in: a
   link to the chaser composer (`/Cases/{id}/Chaser`), no dialog, no lease, no reason; the
   composer pre-fills From (read-only on a reply to the instruction email, else a choice of
   Outgoing mailbox), To, Subject and Message and staff edit them there;
 - Record chase, beside Send chaser, while the edit lease is held and a chase is scheduled: its dialog
   (recipient, channel, content, outcome); recording it ends the edit session;
-- Case alerts, with the active count, on a Case neither closed nor archived while no colleague is
+- Case alerts, with the active count, on a Case that is not closed while no colleague is
   editing: opens the Case alerts dialog (compose row, active alerts, past alerts), loaded when it
   opens and acting through its own posts, which return with `?dialog=alerts`; no lease, no reason;
 - Place on Hold / Release Hold;
@@ -221,7 +219,7 @@ offered while a colleague holds it. Typical entries include:
 - Create audit, the one item always listed (on an Inspection + Audit or Audit Case, in every state): when
   Core refuses it, or a colleague holds the lease, it renders disabled inside a `.menu-gated`
   span whose `title` states the reason on hover. Do not extend this
-  treatment to other items, beyond Archive above, without the same explicit instruction.
+  treatment to other items without the same explicit instruction.
 
 Close case remains destructive, separated and styled in red.
 
@@ -419,7 +417,7 @@ the first outstanding Case requirement, else
 the state's step, else the report's first blocker, drawn in full with one full-width control. Do not
 list anything else in it, except that while the Case is Unassigned Take sits beside Assign Engineer,
 and that once Report sent is recorded the Case's open
-tasks are the step or follow it, in the blocker style, each description opening the Tasks dialog and, when tasks may change, its Complete finishing it in place. On a Garage authorisation & invoice Audit the **Authorise garage** blocker is the step ahead of the other report blockers, drawn in the blocker style with one full-width **Mark done** button that posts at once (`data-authorise-garage`; no dialog, no reason); it links no section, and while a colleague holds the lease it is its words alone. A Held Case's step is Release Hold; the repair invoice hold of a garage Audit also draws Upload after it (`data-next-upload`, opening Upload for this Case as Add evidence does). When no step remains, as on a closed or archived Case, the Next action is not drawn. Everything outstanding is the **Report not ready** card below, folded
+tasks are the step or follow it, in the blocker style, each description opening the Tasks dialog and, when tasks may change, its Complete finishing it in place. On a Garage authorisation & invoice Audit the **Authorise garage** blocker is the step ahead of the other report blockers, drawn in the blocker style with one full-width **Mark done** button that posts at once (`data-authorise-garage`; no dialog, no reason); it links no section, and while a colleague holds the lease it is its words alone. A Held Case's step is Release Hold; the repair invoice hold of a garage Audit also draws Upload after it (`data-next-upload`, opening Upload for this Case as Add evidence does). When no step remains, as on a closed Case, the Next action is not drawn. Everything outstanding is the **Report not ready** card below, folded
 until opened and remembered per browser (`data-collapse-folded`): the Case requirements (in any state), then every
 report blocker under its section's name, the requirement as its link to the section that owns the
 fact rather than repeating it. A stale generation's warning notice sits at the top of Next action;
