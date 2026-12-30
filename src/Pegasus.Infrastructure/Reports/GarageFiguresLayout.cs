@@ -52,8 +52,10 @@ internal static class GarageFiguresLayout
                         snapshot.Parts,
                         snapshot.PartsSums);
                     row.RelativeItem();
+                    // Once only: a table's header is drawn again on every page
+                    // its row runs on to, and the parts can run on for pages.
                     MoneyTable(
-                        row.ConstantItem(CostWidth, Unit.Millimetre),
+                        row.ConstantItem(CostWidth, Unit.Millimetre).ShowOnce(),
                         null,
                         AmountWidth,
                         AssessmentReportWording.RepairCostHeading,
