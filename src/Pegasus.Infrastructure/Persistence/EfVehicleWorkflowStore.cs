@@ -443,6 +443,10 @@ internal sealed class EfVehicleWorkflowStore(
         // against CaseWorkScope.CurrentWorkIds costs this read, which runs each
         // minute, tens of times the pages. A field of an undone Audit keeps its
         // work's id, which is no Case's, and falls out at the join to the Case.
+        // The Case id is a coalesce, which the provider knows is never null: a
+        // conditional reads as nullable, and the page test below then becomes a
+        // subquery whose alias the provider numbers afresh on every run, so SQL
+        // Server compiles a new plan each minute.
         var standingAudits = context.ActiveCaseWorks.AsNoTracking()
             .Where(work => work.Kind == CaseWorkKinds.Audit);
         var registrationFields =
@@ -456,7 +460,7 @@ internal sealed class EfVehicleWorkflowStore(
             where caseAudit == null
             select new
             {
-                CaseId = ownAudit != null ? ownAudit.CaseId : field.WorkId,
+                CaseId = (Guid?)ownAudit!.CaseId ?? field.WorkId,
                 field.ValueKind,
                 field.Value,
                 field.NormalizedRegistration
