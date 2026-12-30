@@ -14,7 +14,6 @@
       "receivedAtUtc": "<timestamp>",
       "origin": "mailbox",
       "hasOpenQuery": false,
-      "archived": false,
       "isTriage": false,
       "triageState": null,
       "isUrgent": false

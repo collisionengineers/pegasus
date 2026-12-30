@@ -274,7 +274,7 @@ describe("guardrails", () => {
     assert.equal(checkWindowWriteMessages(makeWindow([pdfMsg]), [pdfMsg.messageId], "link_case").ok, true);
   });
 
-  it("allows only non-terminal, non-Triage, non-archived Case destinations (CS1/CS2)", () => {
+  it("allows only non-terminal, non-Triage Case destinations (CS1/CS2)", () => {
     const makeCase = (overrides: Partial<WhatsAppCandidateCase>): WhatsAppCandidateCase => ({
       caseId: "case-open",
       caseReference: "SYN26001",
@@ -284,19 +284,16 @@ describe("guardrails", () => {
       principalCode: "SYN",
       caseType: "Inspection",
       state: "NotReady",
-      archived: false,
       isTriage: false,
       ...overrides,
     });
 
     const openCase = makeCase({ caseId: "case-open", state: "ReportPreparation" });
-    const archivedCase = makeCase({ caseId: "case-archived", caseReference: "SYN26005", state: "ReportSent", archived: true });
     const triageCase = makeCase({ caseId: "case-triage", caseReference: "TRG26001", caseType: "Triage", state: "Open", isTriage: true });
-    const terminalCase = makeCase({ caseId: "case-cancelled", caseReference: "SYN26006", state: "PrincipalCancelled", archived: false });
-    const unknownStateCase = makeCase({ caseId: "case-unknown", caseReference: "SYN26007", state: "Unknown", archived: false });
+    const terminalCase = makeCase({ caseId: "case-cancelled", caseReference: "SYN26006", state: "PrincipalCancelled" });
+    const unknownStateCase = makeCase({ caseId: "case-unknown", caseReference: "SYN26007", state: "Unknown" });
     const allowed = new Map([
       [openCase.caseId, openCase],
-      [archivedCase.caseId, archivedCase],
       [triageCase.caseId, triageCase],
       [terminalCase.caseId, terminalCase],
       [unknownStateCase.caseId, unknownStateCase],
@@ -308,12 +305,6 @@ describe("guardrails", () => {
     assert.equal(unknown.ok, false);
     if (!unknown.ok) {
       assert.equal(unknown.code, "unknown_case");
-    }
-
-    const archived = checkLinkCaseDestination("case-archived", allowed);
-    assert.equal(archived.ok, false);
-    if (!archived.ok) {
-      assert.equal(archived.code, "archived_case");
     }
 
     for (const id of ["case-triage", "case-cancelled", "case-unknown"]) {

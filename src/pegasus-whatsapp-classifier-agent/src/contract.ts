@@ -76,7 +76,6 @@ export interface WhatsAppCandidateCase {
   principalCode: string | null;
   caseType: string | null;
   state: string;
-  archived: boolean;
   isTriage: boolean;
   receivedAtUtc?: string | null;
 }

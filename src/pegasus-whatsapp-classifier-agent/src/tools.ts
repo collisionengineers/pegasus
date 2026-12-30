@@ -364,7 +364,7 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
 
   const readCase = tool(
     "read_case",
-    "Read-only. Reads one Pegasus Case's reference, registration, claimant, claim number, Principal, stage, and archive flag.",
+    "Read-only. Reads one Pegasus Case's reference, registration, claimant, claim number, Principal, and stage.",
     {
       caseId: z.string().min(1).describe("Case identifier"),
     },
@@ -440,7 +440,7 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
       const allowedCases = allowedCasesFor(args.windowId);
       const caseCheck = checkLinkCaseDestination(args.caseId, allowedCases);
       if (!caseCheck.ok) {
-        const abstain = caseCheck.code === "archived_case" || caseCheck.code === "ineligible_case_destination";
+        const abstain = caseCheck.code === "ineligible_case_destination";
         recordRefusal(args.windowId, uniqueIds, "link_case", caseCheck.code, caseCheck.message, abstain);
         log("link_case refused", { windowId: args.windowId, code: caseCheck.code, caseId: args.caseId, abstain });
         return text(caseCheck.message, true);

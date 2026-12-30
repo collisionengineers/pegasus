@@ -309,9 +309,8 @@ export function createSmokeCheckDriver(): ReplayDriver {
           continue;
         }
 
-        // Conservative smoke rule: if exactly one non-archived candidate Case matches a
+        // Conservative smoke rule: if exactly one candidate Case matches a
         // target's registration or merged plate read, link; otherwise leave for staff.
-        const openCandidates = detail.candidateCases.filter((c) => !c.archived);
         const targetSet = new Set(targetIds.map((id) => id.toLowerCase()));
         const targetMessages = detail.messages.filter((m) => targetSet.has(m.messageId.toLowerCase()));
         const mergedRefs = new Set<string>();
@@ -328,7 +327,7 @@ export function createSmokeCheckDriver(): ReplayDriver {
           }
         }
 
-        const matchedCases = openCandidates.filter((c) => {
+        const matchedCases = detail.candidateCases.filter((c) => {
           const byMerged = mergedRefs.has(c.caseReference.toLowerCase());
           const byReg = c.registration !== null
             && targetRegs.has(c.registration.replace(/[\s-]+/g, "").toLowerCase());

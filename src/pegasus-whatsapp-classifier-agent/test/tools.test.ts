@@ -91,7 +91,7 @@ describe("WhatsApp classifier tools", () => {
     assert.equal(pegasus.writes.length, 0);
   });
 
-  it("refuses linking to an unknown or archived Case and accepts Cases found via search_cases", async () => {
+  it("refuses linking to an unknown Case and accepts Cases found via search_cases", async () => {
     const { call, pegasus } = await setupTools();
     await call("read_window", { windowId: "W-SYN-01" });
 
@@ -105,10 +105,10 @@ describe("WhatsApp classifier tools", () => {
     assert.match(unknown.text, /not returned as a candidate or search result/i);
     assert.equal(pegasus.writes.length, 0);
 
-    // Search makes the open Case SYN26002 available; archived SYN26005 is never returned by searchCases.
-    const archivedSearch = await call("search_cases", { windowId: "W-SYN-01", query: "SYN26005" });
-    assert.equal(archivedSearch.isError, false);
-    assert.match(archivedSearch.text, /"count": 0/);
+    // Search makes the open Case SYN26002 available.
+    const found = await call("search_cases", { windowId: "W-SYN-01", query: "SYN26002" });
+    assert.equal(found.isError, false);
+    assert.match(found.text, /"count": 1/);
 
     const ok = await call("link_case", {
       windowId: "W-SYN-01",
@@ -120,7 +120,7 @@ describe("WhatsApp classifier tools", () => {
     assert.equal(pegasus.writes.length, 1);
   });
 
-  it("abstains on terminal-but-unarchived and Triage Case destinations without writing (CS1/CS2)", async () => {
+  it("abstains on terminal and Triage Case destinations without writing (CS1/CS2)", async () => {
     const fixture = structuredClone(loadSyntheticFixture());
     const w01 = fixture.windows.find((w) => w.windowId === "W-SYN-01");
     assert.ok(w01);
@@ -135,7 +135,6 @@ describe("WhatsApp classifier tools", () => {
       principalCode: "SYN",
       caseType: "Inspection",
       state: "PrincipalCancelled",
-      archived: false,
       isTriage: false,
     };
     const triageCase = {
@@ -147,7 +146,6 @@ describe("WhatsApp classifier tools", () => {
       principalCode: "SYN",
       caseType: "Triage",
       state: "Open",
-      archived: false,
       isTriage: true,
     };
     fixture.cases.push(terminalCase, triageCase);
@@ -160,7 +158,7 @@ describe("WhatsApp classifier tools", () => {
       windowId: "W-SYN-01",
       caseId: terminalCaseId,
       messageIds: ["40000000-0000-4000-8000-000000000001"],
-      reason: "Attempt link to terminal unarchived Case.",
+      reason: "Attempt link to terminal Case.",
     });
     assert.equal(terminalRes.isError, true);
     assert.match(terminalRes.text, /non-linkable state/i);
