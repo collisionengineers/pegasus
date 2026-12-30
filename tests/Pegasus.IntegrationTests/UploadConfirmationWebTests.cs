@@ -2307,7 +2307,7 @@ public sealed class UploadConfirmationWebTests
     /// <summary>
     /// Case Files (on both ordinary Cases and Triage Cases) and the
     /// <c>?handler=DeclaredUploads</c> status endpoint report pending,
-    /// retained-unlinked (e.g. Case archived before worker drain), and failed
+    /// retained-unlinked, and failed
     /// declared uploads while staying quiet once a declared upload has been
     /// linked to the Case.
     /// </summary>
@@ -2364,7 +2364,7 @@ public sealed class UploadConfirmationWebTests
         Assert.Contains(OperatorLabels.Upload.DeclaredUploadsFailed(1), failedHtml, StringComparison.Ordinal);
         await AssertDeclaredUploadsJsonAsync(client, caseId, pending: 0, retainedUnlinked: 0, failed: 1);
 
-        // Two more declared uploads that completed without ever being linked to the Case (e.g. Case archived before drain).
+        // Two more declared uploads that completed without ever being linked to the Case.
         var caseForm2 = await IntakeWebDriver.GetUploadFormTokensAsync(client);
         using (var response = await PostUploadWithProgressHeaderAsync(
             client,
@@ -2405,7 +2405,7 @@ public sealed class UploadConfirmationWebTests
                     SourceReaderVersion = "1",
                     Version = 1,
                     Decision = "needs_sorting",
-                    DecisionReason = "archived_before_filing",
+                    DecisionReason = "unlinked_before_filing",
                     EvidenceJson = "[]",
                     FieldsJson = "[]",
                     OcrCandidatesJson = "[]"
@@ -2508,7 +2508,7 @@ public sealed class UploadConfirmationWebTests
                     ExternalReceiptToken = $"long-unlinked-{longWaitUnlinkedStagedId:N}",
                     ReceivedAtUtc = twoHoursAgo, ProcessedAtUtc = fiveMinutesAgo,
                     SourceReaderKey = "test", SourceReaderVersion = "1", Version = 1,
-                    Decision = "needs_sorting", DecisionReason = "archived_before_filing",
+                    Decision = "needs_sorting", DecisionReason = "unlinked_before_filing",
                     EvidenceJson = "[]", FieldsJson = "[]", OcrCandidatesJson = "[]"
                 },
                 new IntakeWorkItemEntity

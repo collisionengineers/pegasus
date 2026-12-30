@@ -69,7 +69,7 @@
   "Pegasus.IntegrationTests.CaseReportApprovalWebTests": 1.99,
   "Pegasus.IntegrationTests.CaseReportWordingWebTests": 2.97,
   "Pegasus.IntegrationTests.CasesIndexWebTests": 163.33,
-  "Pegasus.IntegrationTests.CaseTaskArchivePersistenceTests": 215.28,
+  "Pegasus.IntegrationTests.CaseTaskPersistenceTests": 215.28,
   "Pegasus.IntegrationTests.CaseTasksWebTests": 11.53,
   "Pegasus.IntegrationTests.CaseValuationSectionWebTests": 32.0,
   "Pegasus.IntegrationTests.CaseValuationWebTests": 3.18,

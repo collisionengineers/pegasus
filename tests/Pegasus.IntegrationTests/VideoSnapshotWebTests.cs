@@ -32,7 +32,7 @@ public sealed class VideoSnapshotWebTests
         [StaffRole.Administrator]);
 
     [Fact]
-    public async Task ViewerOffersTakeSnapshotOnOpenCasesAndOmitsItOnClosedArchivedAndPopOutViews()
+    public async Task ViewerOffersTakeSnapshotOnOpenCasesAndOmitsItOnClosedAndPopOutViews()
     {
         var openStandard = await ReadCaseAsync(new RecordingCaseDetailsStore
         {
@@ -56,14 +56,6 @@ public sealed class VideoSnapshotWebTests
         });
         Assert.DoesNotContain("data-viewer-snapshot", closed, StringComparison.Ordinal);
         Assert.DoesNotContain("data-viewer-snapshot-form", closed, StringComparison.Ordinal);
-
-        var archived = await ReadCaseAsync(new RecordingCaseDetailsStore
-        {
-            State = CaseLifecycleState.ReportSent,
-            Archive = new(DateTimeOffset.UtcNow, Administrator, "Archived after retention.")
-        });
-        Assert.DoesNotContain("data-viewer-snapshot", archived, StringComparison.Ordinal);
-        Assert.DoesNotContain("data-viewer-snapshot-form", archived, StringComparison.Ordinal);
 
         var fixture = new PreparedImages();
         var windowStore = fixture.Store(CaseLifecycleState.ReportPreparation);

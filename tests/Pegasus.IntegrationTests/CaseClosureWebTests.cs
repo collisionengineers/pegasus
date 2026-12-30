@@ -17,20 +17,19 @@ namespace Pegasus.IntegrationTests;
 
 /// <summary>
 /// The Closure page: report approval is covered beside the workspace tests; these cover the
-/// terminal outcomes, reopening through the destination gates, and archiving.
+/// terminal outcomes, and reopening through the destination gates.
 /// </summary>
 [Trait("Category", "SqlServer")]
 public sealed class CaseClosureWebTests
 {
     [Fact]
-    public async Task ClosurePageBindsTerminalOutcomeReopenGatesAndArchive()
+    public async Task ClosurePageBindsTerminalOutcomeAndReopenGates()
     {
         var store = new RecordingCaseDetailsStore();
         using var workspace = await EnterEditModeAsync(store, services =>
         {
             Substitute<ICloseCase>(services, store);
             Substitute<IReopenCase>(services, store);
-            Substitute<IArchiveCase>(services, store);
         });
 
         using var closed = await workspace.PostAsync(
@@ -48,15 +47,11 @@ public sealed class CaseClosureWebTests
         using var reopenedWithNoDestination = await workspace.PostAsync(
             "Closure?handler=Reopen",
             workspace.MutationForm("reopen-no-destination", "Images still outstanding"));
-        using var archived = await workspace.PostAsync(
-            "Closure?handler=Archive",
-            workspace.MutationForm("archive-case", "Retention period reached"));
 
         AssertPrg(closed, store.CaseId);
         AssertPrg(reopenedToReview, store.CaseId);
         AssertPrg(reopenedToNotReady, store.CaseId);
         AssertPrg(reopenedWithNoDestination, store.CaseId);
-        AssertPrg(archived, store.CaseId);
 
         var closure = Assert.Single(store.Closures);
         AssertLeasedMutation(workspace, closure, "close-case", "Principal withdrew the instruction");
@@ -73,11 +68,6 @@ public sealed class CaseClosureWebTests
         Assert.Equal("reopen-no-destination", withNoDestination.OperationKey);
         Assert.Null(withNoDestination.Destination);
 
-        var archive = Assert.Single(store.Archives);
-        AssertLeasedMutation(workspace, archive, "archive-case", "Retention period reached");
-        var html = await workspace.GetWorkspaceAsync();
-        Assert.Contains("The terminal case was archived and is now read-only.", html, StringComparison.Ordinal);
-
         await AssertRefusalKeepsEditModeAsync(
             workspace,
             "Closure?handler=Close",
@@ -86,9 +76,8 @@ public sealed class CaseClosureWebTests
 
     /// <summary>
     /// Return to work (v41 K10): a closed Case other than Created in
-    /// error lists it in the Actions menu before Archive case. Its dialog, the
-    /// Archive dialog's frame, takes the stage to return to by its stage name
-    /// and a reason, and posts the Closure page's Reopen handler, which claims
+    /// error lists it in the Actions menu. Its dialog takes the stage to return
+    /// to by its stage name and a reason, and posts the Closure page's Reopen handler, which claims
     /// a lease for the action outside an edit session.
     /// </summary>
     [Theory]
@@ -97,7 +86,7 @@ public sealed class CaseClosureWebTests
     [InlineData(CaseLifecycleState.SourceEmailUnlinked, true)]
     [InlineData(CaseLifecycleState.CreatedInError, false)]
     [InlineData(CaseLifecycleState.ReportSent, false)]
-    public async Task AClosedCaseOffersReturnToWorkBeforeArchive(CaseLifecycleState state, bool offered)
+    public async Task AClosedCaseOffersReturnToWork(CaseLifecycleState state, bool offered)
     {
         var store = new RecordingCaseDetailsStore { State = state };
         using var workspace = await OpenEngineerWorkspaceAsync(store, services =>
@@ -115,9 +104,6 @@ public sealed class CaseClosureWebTests
         }
 
         Assert.Contains($"<span>{CaseWorkspaceLabels.Frame.ReturnToWork}</span>", bar[item..], StringComparison.Ordinal);
-        Assert.True(
-            item < bar.IndexOf("data-dialog-open=\"case-archive-dialog\"", StringComparison.Ordinal),
-            "Return to work is listed before Archive case.");
         var dialog = Section(html, "case-return-to-work-dialog_title");
         Assert.Contains($">{CaseWorkspaceLabels.Frame.ReturnToWork}</h2>", dialog, StringComparison.Ordinal);
         Assert.Contains($"/Cases/{store.CaseId:D}/Closure?handler=Reopen", dialog, StringComparison.OrdinalIgnoreCase);

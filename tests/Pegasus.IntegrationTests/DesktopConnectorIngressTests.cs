@@ -147,20 +147,18 @@ public sealed class DesktopConnectorIngressTests
         var leaseSentences = texts
             .Where(item => item.Text.Contains("token carries", StringComparison.Ordinal)
                 || item.Text.Contains("keeps the lease", StringComparison.Ordinal)
-                || item.Text.Contains("keeps it (archive", StringComparison.Ordinal)
+                || item.Text.Contains("under the lease keeps it", StringComparison.Ordinal)
                 || item.Text.Contains("ends the lease", StringComparison.Ordinal))
             .ToArray();
         Assert.Contains(leaseSentences, item => item.Where == "pegasus_edit_begin");
         Assert.Contains(leaseSentences, item => item.Where.EndsWith(".editLeaseToken", StringComparison.Ordinal));
 
-        // One sentence for every caller, with the one exception, archive, which ends the lease
-        // whoever archives (EfCaseWorkflowStore): no sentence promises retention without naming it,
-        // and none says what a write does for one caller only.
+        // One sentence for every caller: none says what a write does for one caller only.
         Assert.All(
             leaseSentences.Where(item => item.Where == "pegasus_edit_begin"
                 || item.Where.EndsWith(".editLeaseToken", StringComparison.Ordinal)),
             item => Assert.Contains(
-                "A write under the lease keeps it (archive always ends it)", item.Text, StringComparison.Ordinal));
+                "A write under the lease keeps it", item.Text, StringComparison.Ordinal));
         Assert.All(texts, item =>
         {
             Assert.DoesNotContain("from Pegasus Desktop ends", item.Text, StringComparison.Ordinal);

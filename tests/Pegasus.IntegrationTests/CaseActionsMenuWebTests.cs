@@ -579,7 +579,7 @@ public sealed class CaseActionsMenuWebTests
     /// Send chaser is offered on any open Case while staff mail is available
     /// (operator, 5 October 2026): a link to this Case's chaser page
     /// (operator, 12 October 2026), with no dialog and no lease. A closed
-    /// Case, archived or not, and a host without staff mail offer none.
+    /// Case and a host without staff mail offer none.
     /// </summary>
     [Fact]
     public async Task SendChaserIsOfferedOnAnOpenCaseWhileStaffMailIsAvailable()

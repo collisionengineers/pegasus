@@ -384,9 +384,6 @@ public sealed class PhotoCaptureListScaleTests(ITestOutputHelper output)
             PhotoCaptureState.Opened, PhotoCaptureState.Expired
         ];
 
-        /// <summary>The pattern slot whose Links we sent capture is Expired because its Case is archived.</summary>
-        private const int ArchivedCaseSlot = 7;
-
         /// <summary>Two zones that do not touch, so the sender marked two damaged areas.</summary>
         private static readonly string[] MarkedZones = ["fd", "rp"];
 
@@ -504,32 +501,25 @@ public sealed class PhotoCaptureListScaleTests(ITestOutputHelper output)
 
         /// <summary>
         /// <paramref name="count"/> more captures, half on each tab, with the
-        /// Cases the Links we sent half are sent from: two links to a Case,
-        /// and one archived Case to every twenty links.
+        /// Cases the Links we sent half are sent from: two links to a Case.
         /// </summary>
         public async Task AddCapturesAsync(int count)
         {
             var linksWeSent = (count + 1) / 2;
             var liveCases = new List<(Guid Id, string Reference)>();
-            var archivedCases = new List<(Guid Id, string Reference)>();
             await using (var context = await database.CreateContextAsync())
             {
                 context.ChangeTracker.AutoDetectChangesEnabled = false;
                 for (var index = 0; index < Math.Max(1, linksWeSent / 2); index++)
                 {
-                    liveCases.Add(AddCase(context, archived: false));
-                }
-
-                for (var index = 0; index < Math.Max(1, linksWeSent / 20); index++)
-                {
-                    archivedCases.Add(AddCase(context, archived: true));
+                    liveCases.Add(AddCase(context));
                 }
 
                 await context.SaveChangesAsync();
             }
 
-            Count("Cases", liveCases.Count + archivedCases.Count);
-            Count("CaseWorkflows", liveCases.Count + archivedCases.Count);
+            Count("Cases", liveCases.Count);
+            Count("CaseWorkflows", liveCases.Count);
 
             var sentInRun = 0;
             var comingInRun = 0;
@@ -542,7 +532,7 @@ public sealed class PhotoCaptureListScaleTests(ITestOutputHelper output)
                     var index = Captures++;
                     if (index % 2 == 0)
                     {
-                        AddLinkWeSent(context, index / 2, sentInRun++, liveCases, archivedCases);
+                        AddLinkWeSent(context, index / 2, sentInRun++, liveCases);
                     }
                     else
                     {
@@ -558,20 +548,18 @@ public sealed class PhotoCaptureListScaleTests(ITestOutputHelper output)
             PegasusDbContext context,
             int tabIndex,
             int runIndex,
-            List<(Guid Id, string Reference)> liveCases,
-            List<(Guid Id, string Reference)> archivedCases)
+            List<(Guid Id, string Reference)> liveCases)
         {
             var slot = tabIndex % StatePattern.Length;
             var intended = StatePattern[slot];
-            var archived = slot == ArchivedCaseSlot;
-            var target = archived ? archivedCases[runIndex % archivedCases.Count] : liveCases[runIndex / 2 % liveCases.Count];
+            var target = liveCases[runIndex / 2 % liveCases.Count];
             var quick = tabIndex % 5 == 4;
             var capture = NewCapture(
                 tabIndex * 2,
                 intended,
                 PhotoCaptureOrigin.CaseLink,
                 openedAsMade: false,
-                expiredByTime: intended == PhotoCaptureState.Expired && !archived);
+                expiredByTime: intended == PhotoCaptureState.Expired);
             capture.CaseId = target.Id;
             capture.CaseReference = target.Reference;
             capture.Destination = PhotoCaptureCodes.ToCode(PhotoCaptureDestination.Case);
@@ -589,7 +577,7 @@ public sealed class PhotoCaptureListScaleTests(ITestOutputHelper output)
                 IssuedByStaffId = capture.IssuedByStaffId
             });
             Count("PhotoCaptureTokens", 1);
-            var items = AddItemsAndBatch(context, capture, intended, submissionGroupId: null, repairer: false, archived);
+            var items = AddItemsAndBatch(context, capture, intended, submissionGroupId: null, repairer: false);
             linksWeSentItems += items;
             Tally(linksWeSentStates, intended);
         }
@@ -647,7 +635,7 @@ public sealed class PhotoCaptureListScaleTests(ITestOutputHelper output)
                 capture.SubmissionGroupId = submissionGroupId;
             }
 
-            var items = AddItemsAndBatch(context, capture, intended, submissionGroupId, repairer, caseArchived: false);
+            var items = AddItemsAndBatch(context, capture, intended, submissionGroupId, repairer);
             comingInItems += items;
             Tally(comingInStates, intended);
         }
@@ -724,8 +712,7 @@ public sealed class PhotoCaptureListScaleTests(ITestOutputHelper output)
             PhotoCaptureEntity capture,
             PhotoCaptureState intended,
             Guid? submissionGroupId,
-            bool repairer,
-            bool caseArchived)
+            bool repairer)
         {
             List<ItemShape> shapes = !HasPhotos(intended) ? []
                 : intended == PhotoCaptureState.SomethingMissing ? missingPlateShapes : fullShapes;
@@ -784,7 +771,7 @@ public sealed class PhotoCaptureListScaleTests(ITestOutputHelper output)
                 PhotoCaptureItemPresence.Of(items),
                 PhotoCaptureRequiredItems.VinRequired(mapped, repairer, handedOn: false));
             var photographs = items.Count(item => PhotoCaptureStory.IsPhotographKind(item.Kind));
-            var state = PhotoCaptureStatus.Evaluate(mapped, missing, photographs, Now, caseArchived);
+            var state = PhotoCaptureStatus.Evaluate(mapped, missing, photographs, Now);
             if (state != intended)
             {
                 throw new InvalidOperationException(
@@ -832,7 +819,7 @@ public sealed class PhotoCaptureListScaleTests(ITestOutputHelper output)
             return groupId;
         }
 
-        private (Guid Id, string Reference) AddCase(PegasusDbContext context, bool archived)
+        private (Guid Id, string Reference) AddCase(PegasusDbContext context)
         {
             var caseId = Guid.NewGuid();
             var sequence = nextCaseSequence++;
@@ -846,14 +833,9 @@ public sealed class PhotoCaptureListScaleTests(ITestOutputHelper output)
             context.CaseWorkflows.Add(new CaseWorkflowEntity
             {
                 CaseId = caseId,
-                State = archived ? nameof(CaseLifecycleState.PrincipalCancelled) : nameof(CaseLifecycleState.NotReady),
+                State = nameof(CaseLifecycleState.NotReady),
                 Version = 1,
-                ConcurrencyToken = Guid.NewGuid(),
-                ArchivedAtUtc = archived ? Now.AddDays(-1) : null,
-                ArchivedByKind = archived ? "Staff" : null,
-                ArchivedBySubjectId = archived ? "staff:test" : null,
-                ArchivedByRolesJson = archived ? "[]" : null,
-                ArchiveReason = archived ? "Archived for the scale test." : null
+                ConcurrencyToken = Guid.NewGuid()
             });
             return (caseId, reference);
         }

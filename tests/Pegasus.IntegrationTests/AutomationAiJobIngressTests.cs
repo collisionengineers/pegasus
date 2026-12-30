@@ -1312,13 +1312,11 @@ public sealed class AutomationAiJobIngressTests
 
     /// <summary>
     /// Filing without the Case edit lease leaves one Case-state guard: the Case
-    /// must be open. An archived Case and one in a terminal state refuse the
-    /// result and nothing is written.
+    /// must be open. A Case in a terminal state refuses the result and nothing
+    /// is written.
     /// </summary>
-    [Theory]
-    [InlineData("archived")]
-    [InlineData("terminal")]
-    public async Task MarketResearchCompletionIsRefusedForAnArchivedOrTerminalCaseAndWritesNothing(string closure)
+    [Fact]
+    public async Task MarketResearchCompletionIsRefusedForATerminalCaseAndWritesNothing()
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
         using var mcpFactory = WithAutomationMcp(factory);
@@ -1337,17 +1335,16 @@ public sealed class AutomationAiJobIngressTests
                     null,
                     null,
                     Staff,
-                    $"market-research-{closure}-seed",
+                    "market-research-terminal-seed",
                     AiJobPolicy.DefaultExpiry),
                 CancellationToken.None);
             taken = await services.GetRequiredService<IWorkAiJob>().TakeAsync(
-                new(created.JobId, created.Version, Client, $"market-research-{closure}-take"),
+                new(created.JobId, created.Version, Client, "market-research-terminal-take"),
                 CancellationToken.None);
         }
 
-        await (await factory.DatabaseAsync).ExecuteAsync(closure == "archived"
-            ? $"UPDATE CaseWorkflows SET ArchivedAtUtc = SYSDATETIMEOFFSET(), ArchivedByKind = N'Staff', ArchivedBySubjectId = N'staff', ArchivedByRolesJson = N'[]', ArchiveReason = N'Test archive' WHERE CaseId = '{caseId:D}'"
-            : $"UPDATE CaseWorkflows SET State = '{nameof(Pegasus.Core.Workflow.CaseLifecycleState.PrincipalCancelled)}' WHERE CaseId = '{caseId:D}'");
+        await (await factory.DatabaseAsync).ExecuteAsync(
+            $"UPDATE CaseWorkflows SET State = '{nameof(Pegasus.Core.Workflow.CaseLifecycleState.PrincipalCancelled)}' WHERE CaseId = '{caseId:D}'");
 
         using var client = mcpFactory.CreateClient();
         var token = await RequestTokenAsync(client, JobsScope);
@@ -1359,7 +1356,7 @@ public sealed class AutomationAiJobIngressTests
                 taken.JobId,
                 taken.Version,
                 caseId,
-                $"mcp:market-research-{closure}-complete"));
+                "mcp:market-research-terminal-complete"));
 
         Assert.Equal("Taken", await (await factory.DatabaseAsync).ScalarAsync<string>(
             $"SELECT State FROM AiJobs WHERE JobId = '{taken.JobId:D}'"));

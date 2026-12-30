@@ -263,23 +263,21 @@ public sealed class CaseFilingReplayListingTests
 
     /// <summary>
     /// A pipeline association to a Case it may no longer file on, or to a
-    /// Triage Case, and any association to an archived Case, is neither listed
+    /// Triage Case, is neither listed
     /// nor evaluated one by one: the page uses a bounded number of statements
     /// regardless of how many there are (OO-1465-T5). With Engineer (ReportPreparation) is a state the
     /// pipeline files into, so it is listed.
     /// </summary>
     [Theory]
-    [InlineData("report-sent", nameof(ActorKind.SystemWorker), nameof(CaseLifecycleState.ReportSent), false, false)]
-    [InlineData("report-evidence", nameof(ActorKind.SystemWorker), nameof(CaseLifecycleState.NotReady), true, false)]
-    [InlineData("cancelled", nameof(ActorKind.SystemWorker), nameof(CaseLifecycleState.PrincipalCancelled), false, false)]
-    [InlineData("archived", nameof(ActorKind.Staff), nameof(CaseLifecycleState.Review), false, true)]
-    [InlineData("system-to-triage", nameof(ActorKind.SystemWorker), null, false, false)]
+    [InlineData("report-sent", nameof(ActorKind.SystemWorker), nameof(CaseLifecycleState.ReportSent), false)]
+    [InlineData("report-evidence", nameof(ActorKind.SystemWorker), nameof(CaseLifecycleState.NotReady), true)]
+    [InlineData("cancelled", nameof(ActorKind.SystemWorker), nameof(CaseLifecycleState.PrincipalCancelled), false)]
+    [InlineData("system-to-triage", nameof(ActorKind.SystemWorker), null, false)]
     public async Task AnIneligibleTargetIsNeitherListedNorEvaluated(
         string row,
         string actor,
         string? state,
-        bool reportSent,
-        bool archived)
+        bool reportSent)
     {
         Assert.NotEmpty(row);
         await using var harness = await Harness.CreateAsync();
@@ -288,7 +286,7 @@ public sealed class CaseFilingReplayListingTests
         {
             var caseId = state is null
                 ? await harness.AddTriageCaseAsync()
-                : await harness.AddCaseAsync(Enum.Parse<CaseLifecycleState>(state), reportSent, archived);
+                : await harness.AddCaseAsync(Enum.Parse<CaseLifecycleState>(state), reportSent);
             await harness.AddReceiptAsync(caseId, Enum.Parse<ActorKind>(actor), linkedAtUtc.AddSeconds(index));
         }
         var withEngineer = await harness.AddReceiptAsync(
@@ -374,7 +372,7 @@ public sealed class CaseFilingReplayListingTests
 
     /// <summary>
     /// The SQL predicate mirrors <see cref="CaseFilingTargetRule"/>: over every
-    /// state, report sent or not, archived or not, a live lease or not, for
+    /// state, report sent or not, a live lease or not, for
     /// both kinds of association, and over Triage Cases and origin receipts, a
     /// pair is listed exactly when the rule answers Current.
     /// </summary>
@@ -391,14 +389,11 @@ public sealed class CaseFilingReplayListingTests
             {
                 foreach (var reportSent in new[] { false, true })
                 {
-                    foreach (var archived in new[] { false, true })
+                    foreach (var leased in new[] { false, true })
                     {
-                        foreach (var leased in new[] { false, true })
-                        {
-                            var caseId = await harness.AddCaseAsync(
-                                state, reportSent, archived, leased ? now.AddHours(1) : now.AddMinutes(-1));
-                            pairs.Add((caseId, (await harness.AddReceiptAsync(caseId, actor, linkedAtUtc)).ReceiptId));
-                        }
+                        var caseId = await harness.AddCaseAsync(
+                            state, reportSent, leased ? now.AddHours(1) : now.AddMinutes(-1));
+                        pairs.Add((caseId, (await harness.AddReceiptAsync(caseId, actor, linkedAtUtc)).ReceiptId));
                     }
                 }
             }
@@ -724,7 +719,6 @@ public sealed class CaseFilingReplayListingTests
         public async Task<Guid> AddCaseAsync(
             CaseLifecycleState state,
             bool reportSent = false,
-            bool archived = false,
             DateTimeOffset? editLeaseExpiresAtUtc = null)
         {
             await using var context = await Database.CreateContextAsync();
@@ -744,11 +738,6 @@ public sealed class CaseFilingReplayListingTests
                 Version = 1,
                 ConcurrencyToken = Guid.NewGuid(),
                 ReportSentEvidenceId = reportSent ? Guid.NewGuid() : null,
-                ArchivedAtUtc = archived ? DateTimeOffset.UtcNow.AddDays(-1) : null,
-                ArchivedByKind = archived ? nameof(ActorKind.Staff) : null,
-                ArchivedBySubjectId = archived ? "staff:test" : null,
-                ArchivedByRolesJson = archived ? "[]" : null,
-                ArchiveReason = archived ? "test" : null,
                 EditLeaseHolder = leased ? "staff:test" : null,
                 EditLeaseHolderKind = leased ? nameof(ActorKind.Staff) : null,
                 EditLeaseTokenHash = leased ? new string('A', 64) : null,

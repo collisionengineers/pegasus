@@ -13,7 +13,7 @@ using Pegasus.Infrastructure.Persistence;
 namespace Pegasus.IntegrationTests;
 
 [Trait("Category", "SqlServer")]
-public sealed class CaseTaskArchivePersistenceTests
+public sealed class CaseTaskPersistenceTests
 {
     [Fact]
     public async Task TaskMutationsFailClosedWithoutTheCurrentActorsActiveLease()
@@ -173,8 +173,8 @@ public sealed class CaseTaskArchivePersistenceTests
     }
 
     /// <summary>
-    /// Archive is refused while a task is open, so a closed Case's page reads
-    /// the task in the way although no report was ever sent.
+    /// A closed Case's page reads its open tasks although no report was ever
+    /// sent.
     /// </summary>
     [Fact]
     public async Task AClosedUnsentCaseReadsItsOpenTasksOnItsPageFrame()
@@ -254,132 +254,6 @@ public sealed class CaseTaskArchivePersistenceTests
     }
 
     [Fact]
-    public async Task ArchiveRejectsAClosedCaseWithAnOpenTask()
-    {
-        await using var harness = await Harness.CreateAsync();
-        await harness.SeedOpenTaskAsync(Guid.NewGuid());
-        await harness.SetWorkflowStateAsync(
-            harness.TaskCaseId,
-            CaseLifecycleState.PrincipalCancelled);
-        await harness.SetCustodyStateAsync(harness.TaskCaseId, "confirmed");
-        var lease = await harness.Leases.ClaimAsync(
-            new(harness.TaskCaseId, 0, harness.UserActor, "claim-closed-archive"),
-            default);
-
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => harness.ArchiveCase.ExecuteAsync(
-                new(
-                    harness.TaskCaseId,
-                    0,
-                    harness.UserActor,
-                    "archive-closed-open-task",
-                    "Exercise the archive open task gate",
-                    lease.Token),
-                default));
-
-        Assert.Equal(CaseTaskRules.OpenTasksBlockTerminal, error.Message);
-    }
-
-    [Fact]
-    public async Task ArchiveOfACaseWithAnAuditRequiresItsConfirmedAuditFolderAndCompletedAuditCustodyWork()
-    {
-        await using var harness = await Harness.CreateAsync();
-        await harness.SetCaseTypeAsync(harness.TaskCaseId, "inspection_and_audit");
-        await harness.AddAuditWorkAsync(harness.TaskCaseId);
-        var request = await PrepareArchiveRequestAsync(harness, "audit-custody");
-        await harness.SetAuditCustodyAsync(harness.TaskCaseId, confirmed: false);
-        var auditCustodyWorkId = await harness.AddExternalWorkAsync(
-            harness.TaskCaseId,
-            "failed",
-            ExternalWorkKinds.CreateAuditReferenceCustody);
-
-        var missingConfirmation = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => harness.ArchiveCase.ExecuteAsync(request, default));
-        Assert.Contains("custody is confirmed", missingConfirmation.Message, StringComparison.Ordinal);
-
-        await harness.SetAuditCustodyAsync(harness.TaskCaseId, confirmed: true);
-        var failedRequiredWork = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => harness.ArchiveCase.ExecuteAsync(request, default));
-        Assert.Contains("required durable work", failedRequiredWork.Message, StringComparison.Ordinal);
-
-        await harness.SetExternalWorkStateAsync(auditCustodyWorkId, "completed");
-        _ = await harness.AddExternalWorkAsync(
-            harness.TaskCaseId,
-            "failed",
-            ExternalWorkKinds.VehicleLookup);
-        var archived = await harness.ArchiveCase.ExecuteAsync(request, default);
-        Assert.NotNull(archived.Archive);
-    }
-
-    /// <summary>
-    /// A standalone Audit keeps its files in its own Case folder: it has no
-    /// Audit work, so archiving it asks for no a. folder.
-    /// </summary>
-    [Fact]
-    public async Task ArchiveOfAStandaloneAuditNeedsNoAuditFolder()
-    {
-        await using var harness = await Harness.CreateAsync();
-        await harness.SetCaseTypeAsync(harness.TaskCaseId, "audit");
-        var request = await PrepareArchiveRequestAsync(harness, "standalone-audit");
-
-        var archived = await harness.ArchiveCase.ExecuteAsync(request, default);
-
-        Assert.NotNull(archived.Archive);
-    }
-
-    /// <summary>
-    /// The automatic requests settle themselves on a closed Case, so one still waiting, the Experian check among them, never
-    /// holds up the Case's archive.
-    /// </summary>
-    [Fact]
-    public async Task ArchiveIsNotHeldByAWaitingAutomaticRequest()
-    {
-        await using var harness = await Harness.CreateAsync();
-        var request = await PrepareArchiveRequestAsync(harness, "automatic-requests");
-        foreach (var kind in EfAutomaticRequestStore.WorkKinds)
-        {
-            _ = await harness.AddExternalWorkAsync(harness.TaskCaseId, "pending", kind);
-        }
-
-        var archived = await harness.ArchiveCase.ExecuteAsync(request, default);
-
-        Assert.NotNull(archived.Archive);
-        Assert.Contains(ExternalWorkKinds.VehicleHistoryCheck, EfAutomaticRequestStore.WorkKinds);
-    }
-
-    [Fact]
-    public async Task DashboardWorkDoesNotHoldUpArchiveInAnyState()
-    {
-        await using var harness = await Harness.CreateAsync();
-        var request = await PrepareArchiveRequestAsync(harness, "dashboard-work");
-        foreach (var state in new[] { "completed", "pending", "failed" })
-            _ = await harness.AddExternalWorkAsync(harness.TaskCaseId, state, ExternalWorkKinds.DashboardPhoto);
-
-        var archived = await harness.ArchiveCase.ExecuteAsync(request, default);
-        Assert.NotNull(archived.Archive);
-    }
-
-    [Fact]
-    public async Task ArchiveFailsClosedForAnUnknownExternalWorkKindEvenWhenCompleted()
-    {
-        await using var harness = await Harness.CreateAsync();
-        var request = await PrepareArchiveRequestAsync(harness, "unknown-work");
-        var unknownWorkId = await harness.AddExternalWorkAsync(
-            harness.TaskCaseId,
-            "pending",
-            "unrecognized_archive_kind");
-        await harness.SetExternalWorkStateAsync(unknownWorkId, "completed");
-
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(
-            () => harness.ArchiveCase.ExecuteAsync(request, default));
-
-        Assert.Contains("unrecognized work", error.Message, StringComparison.Ordinal);
-        var workflow = await harness.WorkflowStore.GetAsync(harness.TaskCaseId, default);
-        Assert.Null(workflow?.Archive);
-    }
-
-
-    [Fact]
     public async Task ConcurrentTaskCreationAndClosureUnderOneLeaseCommitExactlyOne()
     {
         await using var harness = await Harness.CreateAsync();
@@ -428,7 +302,7 @@ public sealed class CaseTaskArchivePersistenceTests
     }
 
     [Fact]
-    public async Task TaskTransitionsAreVersionedReplaySafePermanentAndArchivedCasesStayReadOnly()
+    public async Task TaskTransitionsAreVersionedReplaySafeAndPermanent()
     {
         await using var harness = await Harness.CreateAsync();
         var firstTaskId = Guid.NewGuid();
@@ -572,77 +446,13 @@ public sealed class CaseTaskArchivePersistenceTests
             harness.TaskCaseId,
             cancelled.CaseVersion,
             harness.UserActor,
-            "case-close-before-archive",
+            "case-close",
             "The provider cancelled this case",
             closeLease.Token,
             CaseClosureOutcome.PrincipalCancelled);
         var closed = await harness.CloseCase.ExecuteAsync(closeRequest, default);
         var closeReplay = await harness.CloseCase.ExecuteAsync(closeRequest, default);
         Assert.Equal(closed, closeReplay);
-        var archiveLease = await harness.Leases.ClaimAsync(
-            new(harness.TaskCaseId, closed.Version, harness.UserActor, "claim-case-archive"),
-            default);
-        var archiveRequest = new ArchiveCaseRequest(
-            harness.TaskCaseId,
-            closed.Version,
-            harness.UserActor,
-            "case-archive",
-            "Retain the completed file as read-only",
-            archiveLease.Token);
-        await Assert.ThrowsAsync<InvalidOperationException>(
-            () => harness.ArchiveCase.ExecuteAsync(archiveRequest, default));
-        await harness.SetCustodyStateAsync(harness.TaskCaseId, "confirmed");
-        var pendingWorkId = await harness.AddExternalWorkAsync(
-            harness.TaskCaseId,
-            "pending");
-        await Assert.ThrowsAsync<InvalidOperationException>(
-            () => harness.ArchiveCase.ExecuteAsync(archiveRequest, default));
-        await harness.SetExternalWorkStateAsync(pendingWorkId, "completed");
-        var archived = await harness.ArchiveCase.ExecuteAsync(archiveRequest, default);
-        var archiveReplay = await harness.ArchiveCase.ExecuteAsync(archiveRequest, default);
-
-        Assert.Equal(archived.CaseId, archiveReplay.CaseId);
-        Assert.Equal(archived.Identity.CaseId, archiveReplay.Identity.CaseId);
-        Assert.Equal(archived.Identity.PrincipalCode, archiveReplay.Identity.PrincipalCode);
-        Assert.Equal(archived.Identity.Year, archiveReplay.Identity.Year);
-        Assert.Equal(archived.Identity.Sequence, archiveReplay.Identity.Sequence);
-        Assert.Equal(archived.Identity.Reference, archiveReplay.Identity.Reference);
-        Assert.Equal(archived.Identity.AuditReference, archiveReplay.Identity.AuditReference);
-        Assert.Equal(archived.State, archiveReplay.State);
-        Assert.Equal(archived.AssignedEngineerId, archiveReplay.AssignedEngineerId);
-        Assert.Equal(archived.ReportApproval, archiveReplay.ReportApproval);
-        Assert.Equal(archived.ReportSentEvidence, archiveReplay.ReportSentEvidence);
-        Assert.Equal(archived.DueWork, archiveReplay.DueWork);
-        Assert.Equal(archived.ClosureOutcome, archiveReplay.ClosureOutcome);
-        Assert.Equal(archived.OriginalCaseId, archiveReplay.OriginalCaseId);
-        Assert.Equal(archived.ReplacementCaseId, archiveReplay.ReplacementCaseId);
-        Assert.Equal(archived.Version, archiveReplay.Version);
-        var originalArchive = Assert.IsType<CaseArchive>(archived.Archive);
-        var replayedArchive = Assert.IsType<CaseArchive>(archiveReplay.Archive);
-        Assert.Equal(originalArchive.ArchivedAtUtc, replayedArchive.ArchivedAtUtc);
-        Assert.Equal(originalArchive.Reason, replayedArchive.Reason);
-        Assert.Equal(originalArchive.ArchivedBy.Kind, replayedArchive.ArchivedBy.Kind);
-        Assert.Equal(
-            originalArchive.ArchivedBy.SubjectId,
-            replayedArchive.ArchivedBy.SubjectId);
-        Assert.Equal(
-            originalArchive.ArchivedBy.Roles.OrderBy(role => role).ToArray(),
-            replayedArchive.ArchivedBy.Roles.OrderBy(role => role).ToArray());
-        Assert.NotNull(archived.Archive);
-        Assert.Equal("Retain the completed file as read-only", archived.Archive.Reason);
-        Assert.Equal(CaseLifecycleState.PrincipalCancelled, archived.State);
-        await Assert.ThrowsAsync<CaseArchivedException>(() => harness.Leases.ClaimAsync(
-            new(harness.TaskCaseId, archived.Version, harness.AdministratorActor, "claim-archived-case"),
-            default));
-        await Assert.ThrowsAsync<CaseArchivedException>(() => harness.CreateTask.ExecuteAsync(
-            CreateRequest(
-                harness,
-                Guid.NewGuid(),
-                archived.Version,
-                harness.AdministratorActor,
-                "task-after-archive",
-                "unavailable-after-archive"),
-            default));
 
         var lateCreateReplay = await harness.CreateTask.ExecuteAsync(createRequest, default);
         Assert.Equal(created, lateCreateReplay);
@@ -685,48 +495,9 @@ public sealed class CaseTaskArchivePersistenceTests
         Assert.Equal(cancelled, lateCancelReplay);
         Assert.Equal(2L, await harness.CountAsync("CaseTasks"));
         Assert.Equal(6L, await harness.CountHistoryAsync("case_task"));
-        Assert.Equal(1L, await harness.CountHistoryAsync("case", "case_archived"));
         Assert.Equal(1L, await harness.CountStateAsync(CaseTaskState.Completed));
         Assert.Equal(1L, await harness.CountStateAsync(CaseTaskState.Cancelled));
         Assert.Equal(1L, await harness.CountCaseAsync(harness.TaskCaseId));
-    }
-
-    private static async Task<ArchiveCaseRequest> PrepareArchiveRequestAsync(
-        Harness harness,
-        string operationSuffix)
-    {
-        var closeLease = await harness.Leases.ClaimAsync(
-            new(
-                harness.TaskCaseId,
-                0,
-                harness.UserActor,
-                $"claim-close-{operationSuffix}"),
-            default);
-        var closed = await harness.CloseCase.ExecuteAsync(
-            new(
-                harness.TaskCaseId,
-                0,
-                harness.UserActor,
-                $"close-{operationSuffix}",
-                "Prepare a terminal case for archive readiness testing",
-                closeLease.Token,
-                CaseClosureOutcome.PrincipalCancelled),
-            default);
-        await harness.SetCustodyStateAsync(harness.TaskCaseId, "confirmed");
-        var archiveLease = await harness.Leases.ClaimAsync(
-            new(
-                harness.TaskCaseId,
-                closed.Version,
-                harness.UserActor,
-                $"claim-archive-{operationSuffix}"),
-            default);
-        return new(
-            harness.TaskCaseId,
-            closed.Version,
-            harness.UserActor,
-            $"archive-{operationSuffix}",
-            "Exercise exact archive readiness policy",
-            archiveLease.Token);
     }
 
     [Fact]
@@ -914,7 +685,6 @@ public sealed class CaseTaskArchivePersistenceTests
             CancelTask = services.GetRequiredService<ICancelCaseTask>();
             TransitionCase = services.GetRequiredService<ITransitionCase>();
             CloseCase = services.GetRequiredService<ICloseCase>();
-            ArchiveCase = services.GetRequiredService<IArchiveCase>();
         }
 
         public MutableCaseTimeProvider TimeProvider { get; }
@@ -936,7 +706,6 @@ public sealed class CaseTaskArchivePersistenceTests
         public ICancelCaseTask CancelTask { get; }
         public ITransitionCase TransitionCase { get; }
         public ICloseCase CloseCase { get; }
-        public IArchiveCase ArchiveCase { get; }
 
         public Task ExecuteSqlAsync(string sql) => database.ExecuteAsync(sql);
         public Task<T> ScalarAsync<T>(string sql) => database.ScalarAsync<T>(sql);
@@ -1052,35 +821,6 @@ public sealed class CaseTaskArchivePersistenceTests
 
         public Task<long> ReadWorkflowVersionAsync(Guid caseId) => database.ScalarAsync<long>(
             $"SELECT Version FROM CaseWorkflows WHERE CaseId = '{caseId:D}'");
-
-        public Task SetCustodyStateAsync(Guid caseId, string state) => database.ExecuteAsync(
-            $"UPDATE Cases SET CustodyState = '{state}' WHERE Id = '{caseId:D}'");
-
-        public Task SetCaseTypeAsync(Guid caseId, string type) => database.ExecuteAsync(
-            $"UPDATE Cases SET Type = '{type}' WHERE Id = '{caseId:D}'");
-
-        public async Task<Guid> AddExternalWorkAsync(
-            Guid caseId,
-            string state,
-            string kind = ExternalWorkKinds.VehicleLookup)
-        {
-            var workId = Guid.NewGuid();
-            await database.ExecuteAsync(
-                $"INSERT INTO ExternalWorkItems (Id, CaseId, Kind, OperationKey, State, AttemptCount, DueAtUtc) VALUES ('{workId:D}', '{caseId:D}', '{kind}', 'archive-readiness-{workId:N}', '{state}', 0, '2026-07-30T09:00:00+00:00')");
-            return workId;
-        }
-
-        public Task SetAuditCustodyAsync(Guid caseId, bool confirmed) =>
-            database.ExecuteAsync(confirmed
-                ? $"UPDATE Cases SET AuditReference = N'a.' + Reference, AuditCustodyRemoteId = 'audit-custody-remote-id', AuditCustodyConfirmedAtUtc = '2026-07-30T09:01:00+00:00' WHERE Id = '{caseId:D}'"
-                : $"UPDATE Cases SET AuditReference = N'a.' + Reference, AuditCustodyRemoteId = NULL, AuditCustodyConfirmedAtUtc = NULL WHERE Id = '{caseId:D}'");
-
-        /// <summary>The Case's Audit work, as Create audit adds it.</summary>
-        public Task AddAuditWorkAsync(Guid caseId) => database.ExecuteAsync(
-            $"INSERT INTO CaseWorks (Id, CaseId, Kind, CreatedAtUtc) VALUES ('{Guid.NewGuid():D}', '{caseId:D}', 'audit', '2026-07-30T09:00:00+00:00')");
-
-        public Task SetExternalWorkStateAsync(Guid workId, string state) => database.ExecuteAsync(
-            $"UPDATE ExternalWorkItems SET State = '{state}', CompletedAtUtc = '2026-07-30T09:01:00+00:00' WHERE Id = '{workId:D}'");
 
         public Task SetWorkflowStateAsync(Guid caseId, CaseLifecycleState state) => database.ExecuteAsync(
             $"UPDATE CaseWorkflows SET State = '{state}' WHERE CaseId = '{caseId:D}'");

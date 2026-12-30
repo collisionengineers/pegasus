@@ -574,7 +574,7 @@ public sealed class MailWorkspaceWebTests
 
     /// <summary>
     /// The Case / PO picker's search reads each destination's workflow state,
-    /// version, archived flag and Triage version from the search rows
+    /// version and Triage version from the search rows
     /// themselves: no statement reads the workflow or Triage table without the
     /// Case search's own join.
     /// </summary>

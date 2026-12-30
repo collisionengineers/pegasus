@@ -1199,13 +1199,13 @@ public sealed class CaseViewsWebTests
     }
 
     /// <summary>
-    /// A closed Case that still has an open task lists Archive greyed with the
-    /// same sentence (operator, 6 October 2026).
+    /// A closed Case that still has an open task keeps its Next action card,
+    /// holding the task list without Complete.
     /// </summary>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task OpenTasksGreyArchive(bool declaredSend)
+    public async Task AClosedCaseListsItsOpenTasksWithoutComplete(bool declaredSend)
     {
         var store = new RecordingCaseDetailsStore
         {
@@ -1216,44 +1216,33 @@ public sealed class CaseViewsWebTests
         {
             store.Works = DeclaredSendWork(store.CaseId, InspectionSentAtUtc);
         }
-        var condition = Pegasus.Core.Tasks.CaseTaskRules.OpenTasksBlockTerminal;
         using var host = new ReadingHost(store, services =>
             Substitute<IGetCasePageFrame>(
                 services,
                 new PageFrameWithOpenTasks(store, [new(Guid.NewGuid(), "Return the keys")])));
 
         var html = await host.ReadAsync($"/Cases/{store.CaseId:D}");
-        var bar = RecordBar(html);
 
-        Assert.Contains($"<span class=\"menu-gated\" title=\"{condition}\" data-open-tasks-condition=\"{condition}\">", bar, StringComparison.Ordinal);
-        Assert.Contains("disabled aria-disabled=\"true\" data-archive-case>", bar, StringComparison.Ordinal);
-        Assert.DoesNotContain("data-dialog-open=\"case-archive-dialog\"", bar, StringComparison.Ordinal);
-
-        // The task remains, so the card is drawn, holding the task list without Complete.
         Assert.Contains("data-open-tasks>", NextAction(html), StringComparison.Ordinal);
         Assert.DoesNotContain("handler=CompleteCaseTask", NextAction(html), StringComparison.Ordinal);
     }
 
     /// <summary>
-    /// A closed or archived Case with nothing left to do draws no Next action
+    /// A closed Case with nothing left to do draws no Next action
     /// card, not one reading None with a Notes link (operator, 19 October
     /// 2026).
     /// </summary>
     [Theory]
-    [InlineData(CaseLifecycleState.PrincipalCancelled, false)]
-    [InlineData(CaseLifecycleState.CollisionEngineersRejected, false)]
-    [InlineData(CaseLifecycleState.CreatedInError, false)]
-    [InlineData(CaseLifecycleState.SourceEmailUnlinked, false)]
-    [InlineData(CaseLifecycleState.ReportSent, true)]
-    public async Task AClosedOrArchivedCaseDrawsNoNextActionCard(CaseLifecycleState state, bool archived)
+    [InlineData(CaseLifecycleState.PrincipalCancelled)]
+    [InlineData(CaseLifecycleState.CollisionEngineersRejected)]
+    [InlineData(CaseLifecycleState.CreatedInError)]
+    [InlineData(CaseLifecycleState.SourceEmailUnlinked)]
+    public async Task AClosedCaseDrawsNoNextActionCard(CaseLifecycleState state)
     {
         var store = new RecordingCaseDetailsStore
         {
             State = state,
-            ReportSentEvidence = SentEvidence(InspectionSentAtUtc),
-            Archive = archived
-                ? new(InspectionSentAtUtc, ActionActor.SystemWorker("archiver"), "Archived for this test")
-                : null
+            ReportSentEvidence = SentEvidence(InspectionSentAtUtc)
         };
         using var host = new ReadingHost(store);
 

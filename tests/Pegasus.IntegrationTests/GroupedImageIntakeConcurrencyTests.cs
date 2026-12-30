@@ -685,7 +685,7 @@ public sealed class GroupedImageIntakeConcurrencyTests
     {
         // Reproduces EO16JTZ: a 2-file manual group where the non-image sibling
         // failed processing (so it has no IntakeReceipt row), yet both immutable
-        // SourceHash values are already held on one common non-archived Case.
+        // SourceHash values are already held on one common Case.
         using var factory = new IntakeWebApplicationFactory(
             "Development",
             true,

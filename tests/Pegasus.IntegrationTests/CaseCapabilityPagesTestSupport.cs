@@ -1443,7 +1443,6 @@ internal static partial class CaseWebTestSupport
                 AssignedEngineerId = AssignedEngineerId,
                 ReportSentEvidence = ReportSentEvidence,
                 HasOpenQuery = HasOpenQuery,
-                Archive = Archive,
                 AuditWorkflow = AuditWorkflow
             };
 

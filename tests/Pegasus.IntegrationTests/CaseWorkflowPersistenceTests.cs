@@ -1840,7 +1840,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
     /// <summary>
     /// The Case commands read no Case of their own (eff-07-l, register A3-06): the
     /// transition store asks each state rule of the workflow it reads under its lock,
-    /// before the archive, lease and version checks, and says it in the words the
+    /// before the lease and version checks, and says it in the words the
     /// command always used. A refusal changes nothing.
     /// </summary>
     [Fact]
@@ -1899,10 +1899,6 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             () => new OpenCaseQuery(harness.Store).ExecuteAsync(
                 new(caseId, actor, "open-in-review", null, CaseQueryChannel.Phone, null,
                     CaseQueryCategoryType.Miscellaneous, null), default));
-        await RefusedAsync(
-            "Only a terminal case can be archived.",
-            () => new ArchiveCase(harness.Store).ExecuteAsync(
-                new ArchiveCaseRequest(caseId, 0, actor, "archive-in-review", "Retain", token), default));
         await RefusedAsync(
             "A case can return to Engineer only from Report sent.",
             () => new ReturnCaseToEngineer(harness.Store).ExecuteAsync(
@@ -2080,9 +2076,9 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
     }
 
     /// <summary>
-    /// Category change works on an open or Done query of a non-archived Case,
+    /// Category change works on an open or Done query,
     /// writes a case_query_category_changed history entry, replays idempotently,
-    /// and is refused on a withdrawn query or an archived Case.
+    /// and is refused on a withdrawn query.
     /// </summary>
     [Fact]
     public async Task ChangeQueryCategoryUpdatesOpenAndDoneQueriesAndRecordsHistory()
@@ -2148,24 +2144,6 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             new ChangeCaseQueryCategory(harness.Store).ExecuteAsync(
                 new(withdrawnId, actor, "cat-change-withdrawn", CaseQueryCategoryType.TpiQuery, CaseQueryCategory.Pav),
-                CancellationToken.None));
-
-        // Archived Case is refused.
-        await using (var archive = await harness.Factory.CreateDbContextAsync())
-        {
-            var workflow = await archive.CaseWorkflows.SingleAsync(item => item.CaseId == harness.CaseId);
-            workflow.ArchivedAtUtc = harness.TimeProvider.GetUtcNow();
-            workflow.ArchivedByKind = nameof(ActorKind.Staff);
-            workflow.ArchivedBySubjectId = actor.SubjectId;
-            workflow.ArchivedByRolesJson = System.Text.Json.JsonSerializer.Serialize(
-                actor.Roles.OrderBy(role => role));
-            workflow.ArchiveReason = "Archived for test.";
-            await archive.SaveChangesAsync();
-        }
-
-        await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            new ChangeCaseQueryCategory(harness.Store).ExecuteAsync(
-                new(queryId, actor, "cat-change-archived", CaseQueryCategoryType.Miscellaneous, null),
                 CancellationToken.None));
     }
 
@@ -3588,7 +3566,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
     }
 
     [Fact]
-    public async Task ArchivedCaseProjectionRetainsPersistedSignOffEngineer()
+    public async Task CaseProjectionRetainsPersistedSignOffEngineer()
     {
         await using var harness = await WorkflowHarness.CreateAsync(database);
         var signOffEngineerId = Guid.NewGuid();
@@ -3597,25 +3575,18 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             true,
             StaffRole.Engineer,
             isSignOffEngineer: true);
-        var archivedBy = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]);
+        var reader = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]);
         await using (var context = await harness.Factory.CreateDbContextAsync())
         {
             var workflow = await context.CaseWorkflows.SingleAsync(
                 item => item.CaseId == harness.CaseId);
             workflow.SignOffEngineerId = signOffEngineerId;
-            workflow.ArchivedAtUtc = harness.TimeProvider.GetUtcNow();
-            workflow.ArchivedByKind = archivedBy.Kind.ToString();
-            workflow.ArchivedBySubjectId = archivedBy.SubjectId;
-            workflow.ArchivedByRolesJson = System.Text.Json.JsonSerializer.Serialize(
-                archivedBy.Roles.OrderBy(role => role));
-            workflow.ArchiveReason = "Projection test archive";
             await context.SaveChangesAsync();
         }
 
         var details = Assert.IsType<CaseHeader>(
-            await harness.QueryStore.GetHeaderAsync(new(harness.CaseId, archivedBy), default));
+            await harness.QueryStore.GetHeaderAsync(new(harness.CaseId, reader), default));
 
-        Assert.NotNull(details.Workflow.Archive);
         Assert.Equal(signOffEngineerId, details.Workflow.SignOffEngineerId);
         Assert.NotEqual(details.Workflow.AssignedEngineerId, details.Workflow.SignOffEngineerId);
     }

@@ -52,12 +52,10 @@ internal static partial class CaseWebTestSupport
 
     internal sealed partial class RecordingCaseDetailsStore :
         ICloseCase,
-        IReopenCase,
-        IArchiveCase
+        IReopenCase
     {
         public List<CloseCaseRequest> Closures { get; } = [];
         public List<ReopenCaseRequest> Reopenings { get; } = [];
-        public List<ArchiveCaseRequest> Archives { get; } = [];
 
         Task<CaseWorkflowRecord> ICloseCase.ExecuteAsync(
             CloseCaseRequest request,
@@ -85,19 +83,6 @@ internal static partial class CaseWebTestSupport
                 State = request.Destination == CaseReopenDestination.Review
                     ? CaseLifecycleState.Review
                     : CaseLifecycleState.NotReady
-            });
-        }
-
-        Task<CaseWorkflowRecord> IArchiveCase.ExecuteAsync(
-            ArchiveCaseRequest request,
-            CancellationToken cancellationToken)
-        {
-            ThrowNextFailure();
-            Archives.Add(request);
-            ConsumeLease();
-            return Task.FromResult(CreateWorkflow() with
-            {
-                Archive = new(_now, request.Actor, request.Reason)
             });
         }
     }

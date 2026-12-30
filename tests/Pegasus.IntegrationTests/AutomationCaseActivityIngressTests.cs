@@ -28,7 +28,7 @@ public sealed class AutomationCaseActivityIngressTests
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
         using var host = WithDesktopSignIn(factory);
         using var desktop = CreateConnector(host);
-        var (staffId, token) = await SignedInStaffAsync(host, desktop, "desktop-activity", StaffRole.Engineer);
+        var (_, token) = await SignedInStaffAsync(host, desktop, "desktop-activity", StaffRole.Engineer);
         var caseId = await SeedAcceptedCaseAsync(host);
         var rpc = 0;
 
@@ -240,36 +240,25 @@ public sealed class AutomationCaseActivityIngressTests
             Assert.True(history.GetProperty("items").GetArrayLength() > 0);
         }
 
-        // A closed Case, and an archived one, offer none of these and take none.
+        // A closed Case offers none of these and takes none.
         var database = await factory.DatabaseAsync;
         await database.ExecuteAsync(
             $"UPDATE CaseWorkflows SET State = '{nameof(CaseLifecycleState.PrincipalCancelled)}' WHERE CaseId = '{caseId:D}'");
-        foreach (var archive in new[] { false, true })
+        using (var read = await PostMcpAsync(desktop, token, ToolCallPayload(++rpc, "pegasus_case_activity_get", new { caseId })))
         {
-            if (archive)
-            {
-                // Archived by the signed-in member of staff with their one role, as the frame reads an archive.
-                var archivedByRoles = JsonSerializer.Serialize(new[] { StaffRole.Engineer });
-                await database.ExecuteAsync(
-                    $"UPDATE CaseWorkflows SET ArchivedAtUtc = SYSDATETIMEOFFSET(), ArchivedByKind = N'Staff', ArchivedBySubjectId = N'{staffId:D}', ArchivedByRolesJson = N'{archivedByRoles}', ArchiveReason = N'Test archive' WHERE CaseId = '{caseId:D}'");
-            }
+            var activity = await ReadStructuredContentAsync(read);
+            Assert.False(activity.GetProperty("canManageAlerts").GetBoolean());
+            Assert.False(activity.GetProperty("canAcknowledgeAlerts").GetBoolean());
+            Assert.False(activity.GetProperty("canPinNotes").GetBoolean());
+            Assert.Empty(activity.GetProperty("activeAlerts").EnumerateArray());
+        }
 
-            using (var read = await PostMcpAsync(desktop, token, ToolCallPayload(++rpc, "pegasus_case_activity_get", new { caseId })))
-            {
-                var activity = await ReadStructuredContentAsync(read);
-                Assert.False(activity.GetProperty("canManageAlerts").GetBoolean());
-                Assert.False(activity.GetProperty("canAcknowledgeAlerts").GetBoolean());
-                Assert.False(activity.GetProperty("canPinNotes").GetBoolean());
-                Assert.Empty(activity.GetProperty("activeAlerts").EnumerateArray());
-            }
-
-            using (var refused = await PostMcpAsync(desktop, token, ToolCallPayload(++rpc, "pegasus_case_activity_action", new
-            {
-                caseId, operationKey = archive ? "mcp:activity-archived" : "mcp:activity-closed", action = "raise_alert", text = "Too late."
-            })))
-            {
-                _ = await RefusalAsync(refused);
-            }
+        using (var refused = await PostMcpAsync(desktop, token, ToolCallPayload(++rpc, "pegasus_case_activity_action", new
+        {
+            caseId, operationKey = "mcp:activity-closed", action = "raise_alert", text = "Too late."
+        })))
+        {
+            _ = await RefusalAsync(refused);
         }
     }
 

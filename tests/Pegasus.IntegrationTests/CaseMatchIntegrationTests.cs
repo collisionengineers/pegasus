@@ -1214,39 +1214,6 @@ public sealed class CaseMatchIntegrationTests
     }
 
     /// <summary>
-    /// An archived Case's claim reference that is shaped like a plate does not
-    /// stop the same token being read as the registration of a Case that can
-    /// still take the follow-up.
-    /// </summary>
-    [Fact]
-    public async Task AnArchivedCasesPlateShapedClaimReferenceDoesNotHideALiveCasesRegistration()
-    {
-        await using var harness = await Harness.CreateAsync();
-        var archivedCaseId = (await harness.AcceptAsync("mail-subject-archived-claim-first")).Identity.CaseId;
-        await using (var context = await harness.Factory.CreateDbContextAsync())
-        {
-            await context.Database.ExecuteSqlInterpolatedAsync(
-                $"UPDATE CaseMatchIndex SET DurableClaimToken = {"AB12CDE"} WHERE CaseId = {archivedCaseId}");
-        }
-
-        await harness.ArchiveCaseAsync(archivedCaseId);
-        var secondReceiptId = await harness.SeedManualUploadReceiptAsync("mail-subject-archived-claim-second-upload");
-        var liveCaseId = (await harness.AcceptAsync("mail-subject-archived-claim-second", secondReceiptId)).Identity.CaseId;
-        var store = new EfIntakeMutationStore(harness.Factory);
-        var receipt = await harness.SeedRetainedMailReceiptAsync(
-            "subject-archived-claim-token",
-            null,
-            null,
-            subject: "Re: Your Reg: AB12CDE");
-
-        var evidence = await store.GetAsync(receipt, null, CancellationToken.None);
-
-        Assert.Empty(evidence!.ClaimReferenceCaseIds);
-        Assert.Equal("AB12CDE", evidence.NormalizedVehicleRegistration);
-        Assert.Equal(liveCaseId, Assert.Single(evidence.RegistrationCandidates).CaseId);
-    }
-
-    /// <summary>
     /// A thread that names one of the Cases sharing the subject's registration
     /// decides between them: the thread still wins.
     /// </summary>
@@ -1280,37 +1247,6 @@ public sealed class CaseMatchIntegrationTests
             firstCaseId,
             (await context.IntakeManualAssociations.AsNoTracking()
                 .SingleAsync(item => item.IntakeReceiptId == followUp)).CaseId);
-    }
-
-    /// <summary>
-    /// An archived Case is dropped from every signal's candidate set before the
-    /// Core policy sees it, so a reply chain or claim that points only at an
-    /// archived Case links nothing (D16).
-    /// </summary>
-    [Fact]
-    public async Task AnArchivedCaseIsNeverAnAssociationCandidate()
-    {
-        await using var harness = await Harness.CreateAsync();
-        var caseId = (await harness.AcceptAsync("mail-archived-accept")).Identity.CaseId;
-        var store = new EfIntakeMutationStore(harness.Factory);
-        var original = await harness.SeedRetainedMailReceiptAsync(
-            "archived-original",
-            null,
-            null,
-            messageIdentity: "<archived-original@example.test>");
-        await AssociateAsync(store, original, caseId);
-        await harness.ArchiveCaseAsync(caseId);
-
-        var reply = await harness.SeedRetainedMailReceiptAsync(
-            "archived-reply",
-            null,
-            null,
-            messageIdentity: "<archived-reply@example.test>",
-            replyIdentities: ["archived-original@example.test"]);
-
-        var evidence = await store.GetAsync(reply, null, CancellationToken.None);
-        Assert.Empty(evidence!.ReplyCaseIds);
-        Assert.Null(await new AssociateRetainedMailWithCase(store, store, TimeProvider.System).ExecuteAsync(reply, IntakeDecision.NeedsSorting));
     }
 
     /// <summary>
@@ -1776,13 +1712,6 @@ public sealed class CaseMatchIntegrationTests
             await using var context = await Factory.CreateDbContextAsync();
             await context.Database.ExecuteSqlInterpolatedAsync(
                 $"UPDATE CaseMatchIndex SET IncidentDate = {incidentDate} WHERE CaseId = {caseId}");
-        }
-
-        public async Task ArchiveCaseAsync(Guid caseId)
-        {
-            await using var context = await Factory.CreateDbContextAsync();
-            await context.Database.ExecuteSqlInterpolatedAsync(
-                $"UPDATE CaseWorkflows SET ArchivedAtUtc = {StartUtc}, ArchivedByKind = {"Staff"}, ArchivedBySubjectId = {"test-staff"}, ArchivedByRolesJson = {"[]"}, ArchiveReason = {"Test archive."} WHERE CaseId = {caseId}");
         }
 
         /// <summary>

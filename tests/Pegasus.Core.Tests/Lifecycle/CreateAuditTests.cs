@@ -425,7 +425,7 @@ public sealed class CreateAuditTests
         Assert.Equal(
             expected,
             AuditPolicy.Refusal(
-                CaseType.InspectionAndAudit, CaseLifecycleState.ReportPreparation, false, false, true, limit));
+                CaseType.InspectionAndAudit, CaseLifecycleState.ReportPreparation, false, true, limit));
         Assert.Equal(
             expected,
             AuditPolicy.Refusal(CaseType.InspectionAndAudit, Workflow(CaseLifecycleState.ReportPreparation), PrimaryOnly(), limit));
@@ -440,26 +440,25 @@ public sealed class CreateAuditTests
 
         Assert.Equal(
             AuditRefusal.Held,
-            AuditPolicy.Refusal(CaseType.InspectionAndAudit, CaseLifecycleState.Held, false, false, true, never));
+            AuditPolicy.Refusal(CaseType.InspectionAndAudit, CaseLifecycleState.Held, false, true, never));
         Assert.Equal(
             AuditRefusal.NoAssignedEngineer,
-            AuditPolicy.Refusal(CaseType.InspectionAndAudit, CaseLifecycleState.ReportPreparation, false, false, false, never));
+            AuditPolicy.Refusal(CaseType.InspectionAndAudit, CaseLifecycleState.ReportPreparation, false, false, never));
         Assert.Equal(
             AuditRefusal.NotInspectionAndAudit,
-            AuditPolicy.Refusal(CaseType.Inspection, CaseLifecycleState.ReportPreparation, false, false, true, never));
+            AuditPolicy.Refusal(CaseType.Inspection, CaseLifecycleState.ReportPreparation, false, true, never));
         Assert.Equal(
             AuditRefusal.GarageAudit,
             AuditPolicy.Refusal(
                 CaseType.Audit,
                 CaseLifecycleState.ReportPreparation,
                 false,
-                false,
                 true,
                 never,
                 AuditWorkflowKind.GarageAuthorisationAndInvoice));
         // Claim Source limits apply only to Inspection + Audit Cases, never to standalone Audits.
         Assert.Null(
-            AuditPolicy.Refusal(CaseType.Audit, CaseLifecycleState.ReportPreparation, false, false, true, never));
+            AuditPolicy.Refusal(CaseType.Audit, CaseLifecycleState.ReportPreparation, false, true, never));
         Assert.Equal("Audit not produced — Alder Direct rule (no audit on any Case).", never.Notice);
         Assert.Equal("Audit not produced — Bracken Brokers rule (no audit on Total loss).", totalLoss.Notice);
         Assert.Equal(totalLoss.Notice, new AuditCreationException(CaseId, AuditRefusal.ClaimSourceLimit, totalLoss).Message);

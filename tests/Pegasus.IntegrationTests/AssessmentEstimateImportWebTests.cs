@@ -781,27 +781,23 @@ public sealed partial class AssessmentEstimateImportWebTests
         Assert.Empty(store.LeaseClaims);
     }
 
-    // Report sent is editable (operator, 11 October 2026), so no open state
-    // reads the assessment read-only any more; an archived Case is the one
-    // readable Case that refuses the import.
+    // Report sent is editable (operator, 11 October 2026), so every open state
+    // takes the import; a closed Case takes none.
     [Fact]
-    public async Task AnArchivedCaseCannotStoreAnEstimate()
+    public async Task AClosedCaseCannotStoreAnEstimate()
     {
         var caseId = Guid.NewGuid();
         var store = new RecordingStores(caseId);
         using var baseFactory = IntakeWebApplicationFactory.WithoutDatabase();
         using var factory = Compose(baseFactory, store);
         using var engineerClient = CreateEngineerClient(factory);
+        var html = await GetHtmlAsync(engineerClient, $"/Cases/{caseId:D}?section=estimate");
 
-        store.CaseState = CaseLifecycleState.Review;
-        store.AssessmentState = CaseLifecycleState.ReportPreparation;
-        store.CaseArchive = new(DateTimeOffset.UtcNow,
-            ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]), "Test archive");
-        var archivedHtml = await GetHtmlAsync(engineerClient, $"/Cases/{caseId:D}?section=estimate");
-        using var archivedForm = ImportForm(AntiforgeryValue(archivedHtml), caseId, NewOperationKey(), AudatexEstimateFixture.Build());
-        using var archivedResponse = await engineerClient.PostAsync($"/Cases/{caseId:D}?handler=ImportEstimate", archivedForm);
+        store.CaseState = CaseLifecycleState.PrincipalCancelled;
+        using var form = ImportForm(AntiforgeryValue(html), caseId, NewOperationKey(), AudatexEstimateFixture.Build());
+        using var response = await engineerClient.PostAsync($"/Cases/{caseId:D}?handler=ImportEstimate", form);
 
-        Assert.Equal(HttpStatusCode.Redirect, archivedResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Empty(store.DocumentCalls);
         Assert.Empty(store.AddedDocuments);
         Assert.Empty(store.SavedEstimates);
@@ -2752,8 +2748,6 @@ public sealed partial class AssessmentEstimateImportWebTests
 
         public CaseLifecycleState AssessmentState { get; set; } = CaseLifecycleState.ReportPreparation;
 
-        public CaseArchive? CaseArchive { get; set; }
-
         private int leaseCounter;
         private int importedMutations;
         private int documentMutations;
@@ -2871,10 +2865,7 @@ public sealed partial class AssessmentEstimateImportWebTests
         private CaseWorkflowRecord Workflow() =>
             new CaseWorkflowRecord(
                 caseId, new CaseIdentity(caseId, "QDOS", 2026, 42, "QDOS-2026-00042"), CaseState, null, null,
-                null, null, null, null, null, WorkflowVersion)
-            {
-                Archive = CaseArchive
-            };
+                null, null, null, null, null, WorkflowVersion);
 
         /// <summary>The Case's workflow row alone, as the lease reclaim after an immediate post reads it.</summary>
         Task<CaseWorkflowRecord?> ICaseWorkflowQueries.GetAsync(Guid id, CancellationToken cancellationToken) =>

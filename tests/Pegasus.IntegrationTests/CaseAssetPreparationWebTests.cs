@@ -674,43 +674,6 @@ public sealed class CaseAssetPreparationWebTests
     }
 
     /// <summary>
-    /// The read-only end of the Case is still read-only. A Report sent Case is
-    /// editable (operator, 11 October 2026); once the Case is archived nothing
-    /// about the record is edited, preparation included, and the refusal is
-    /// the page's — the store never sees the save.
-    /// </summary>
-    [Fact]
-    public async Task ACropIsRefusedOnceTheCaseIsArchived()
-    {
-        var fixture = new PreparedImages();
-        var store = fixture.Store();
-        using var workspace = await EnterEngineerEditModeAsync(store, services =>
-        {
-            Substitute<ICaseAssetPreparationQueries>(services, store);
-            Substitute<ISaveCaseWorkspace>(services, store);
-        });
-        store.State = CaseLifecycleState.PrincipalCancelled;
-        store.Archive = new(
-            DateTimeOffset.UtcNow,
-            ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]),
-            "Retention period reached");
-
-        using var response = await workspace.Client.PostAsync(
-            $"/Cases/{store.CaseId:D}?handler=Save",
-            workspace.MutationForm(
-                "0a0b0c0d0e0f01020304050607080902",
-                "Cropped a report image.",
-                CropFields(fixture.OverviewOccurrenceId)));
-
-        AssertPrg(response, store.CaseId);
-        Assert.Empty(store.Saves);
-        Assert.Contains(
-            "role=\"alert\"",
-            await workspace.GetWorkspaceAsync(),
-            StringComparison.Ordinal);
-    }
-
-    /// <summary>
     /// A genuine preparation version conflict is a changed Case like any
     /// other: staff read the shared refusal, never the occurrence or the
     /// versions the store compared.

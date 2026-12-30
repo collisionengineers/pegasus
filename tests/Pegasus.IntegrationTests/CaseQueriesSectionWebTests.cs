@@ -209,26 +209,6 @@ public sealed class CaseQueriesSectionWebTests
         Assert.DoesNotContain("query-wa-link", row.Markup, StringComparison.Ordinal);
     }
 
-    /// <summary>
-    /// On an archived Case the Queries section still shows each query's
-    /// category as plain text without the Change category dialog button.
-    /// </summary>
-    [Fact]
-    public async Task AnArchivedCaseShowsCategoryWithoutChangeButton()
-    {
-        var store = new RecordingCaseDetailsStore
-        {
-            State = CaseLifecycleState.PrincipalCancelled,
-            Archive = new(RaisedAtUtc, ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]), "Archived"),
-            Queries = [StaffQuery(CaseQueryChannel.Phone, "Asked about PAV", resolved: true)]
-        };
-
-        var row = Assert.Single(Rows(QueriesBody(await ReadQueriesAsync(store, fragment: false))));
-
-        Assert.Contains("Miscellaneous", row.Markup, StringComparison.Ordinal);
-        Assert.DoesNotContain("data-query-category-edit", row.Markup, StringComparison.Ordinal);
-    }
-
     /// <summary>Without staff mail an open mail query's subject still opens the message, and the row offers no Reply.</summary>
     [Fact]
     public async Task WithoutStaffMailAMailQueryOpensItsMessageAndOffersNoReply()

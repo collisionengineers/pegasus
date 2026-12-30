@@ -302,7 +302,7 @@ public sealed class CaseAssetPreparationPersistenceTests
         Assert.Equal(preparedCrop, initiallyPrepared.Crop);
 
         await harness.SetWorkflowStateAsync(CaseLifecycleState.Held);
-        // A held Case remains leaseable until archived. This is a
+        // A held Case remains leaseable. This is a
         // valid lease for the exact current version, so the asserted error can
         // only be the Case save's state guard.
         var lease = await harness.AcquireLeaseAsync(caseVersionAfterPreparation);

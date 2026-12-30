@@ -99,8 +99,6 @@ internal static partial class CaseWebTestSupport
 
         public IReadOnlyList<CaseQueryItem> Queries { get; set; } = [];
 
-        public CaseArchive? Archive { get; set; }
-
         public List<OpenCaseQueryRequest> QueryOpens { get; } = [];
 
         public List<CaseQueryActRequest> QueryDone { get; } = [];

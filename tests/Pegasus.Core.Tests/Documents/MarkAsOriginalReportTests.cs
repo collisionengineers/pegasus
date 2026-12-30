@@ -84,7 +84,7 @@ public sealed class MarkAsOriginalReportTests
         Assert.False(OriginalReportPolicy.ReadsTheDocuments(
             CaseType.Audit, AuditWorkflowKind.GarageAuthorisationAndInvoice, null));
         Assert.False(OriginalReportPolicy.AwaitsRecognition(
-            CaseType.Audit, AuditWorkflowKind.GarageAuthorisationAndInvoice, CaseLifecycleState.NotReady, false, null, false));
+            CaseType.Audit, AuditWorkflowKind.GarageAuthorisationAndInvoice, CaseLifecycleState.NotReady, null, false));
         var refused = Assert.Throws<InvalidOperationException>(() =>
             OriginalReportPolicy.RequireEligible(
                 CaseType.Audit,

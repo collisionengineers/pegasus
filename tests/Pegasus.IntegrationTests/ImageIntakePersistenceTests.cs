@@ -591,7 +591,7 @@ public sealed class ImageIntakePersistenceTests
 
     /// <summary>
     /// The pairing sweep runs every minute and usually finds nothing awaiting
-    /// an instruction. That costs one read: no Case, lease, archive or association
+    /// an instruction. That costs one read: no Case, lease or association
     /// read follows it.
     /// </summary>
     [Fact]
@@ -1053,44 +1053,6 @@ public sealed class ImageIntakePersistenceTests
         await ClaimLeaseAsync(services, caseId, StaffActor(), "bounded-pairing-lease");
         Assert.Empty(await store.ListPendingPairingAsync(50, null, CancellationToken.None));
         Assert.Empty(await store.ListPendingPairingAsync(50, caseId, CancellationToken.None));
-    }
-
-    /// <summary>
-    /// A staff link reaches a Case in any state except an archived one. The
-    /// archive check reads only the Cases the waiting records are linked to.
-    /// </summary>
-    [Fact]
-    public async Task PendingPairingSkipsARecordStaffLinkedToAnArchivedCase()
-    {
-        using var factory = new IntakeWebApplicationFactory("Development", true,
-            recognitionEngine: new FakeVrmRecognitionEngine());
-        using var client = IntakeWebDriver.CreateClient(factory);
-        var imageReceipt = await UploadImageAsync(factory, client);
-        var origin = await UploadCaseOriginAsync(factory, client, "AUTO-LINK-01");
-        await using var scope = factory.Services.CreateAsyncScope();
-        var services = scope.ServiceProvider;
-        await RegisterAsync(services, imageReceipt, "AB12CDE", "archived-link-image");
-        var caseId = await SeedCaseAsync(services, origin, "IMG26032",
-            nameof(CaseLifecycleState.Review), "XY34ZZZ");
-        var store = services.GetRequiredService<IImageIntakeStore>();
-        var receipts = services.GetRequiredService<IIntakeReceiptQueries>();
-        var lease = await ClaimLeaseAsync(services, caseId, StaffActor(), "archived-link-lease");
-        var receipt = await receipts.GetAsync(imageReceipt, CancellationToken.None);
-        await services.GetRequiredService<IIntakeMutationStore>().LinkAsync(new(
-            imageReceipt, caseId, receipt!.Version, 0, lease.Token, StaffActor(), "archived-link",
-            "Staff confirmed this source belongs with this instruction."),
-            DateTimeOffset.UtcNow, CancellationToken.None);
-        var contextFactory = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
-        await using var context = await contextFactory.CreateDbContextAsync();
-        await context.Database.ExecuteSqlInterpolatedAsync(
-            $"UPDATE CaseWorkflows SET EditLeaseExpiresAtUtc = {DateTimeOffset.UtcNow.AddMinutes(-1)} WHERE CaseId = {caseId}");
-        Assert.Equal(imageReceipt,
-            Assert.Single(await store.ListPendingPairingAsync(50, null, CancellationToken.None)).OriginReceiptId);
-
-        await context.Database.ExecuteSqlInterpolatedAsync(
-            $"UPDATE CaseWorkflows SET ArchivedAtUtc = {DateTimeOffset.UtcNow}, ArchivedByKind = {nameof(ActorKind.Staff)}, ArchivedBySubjectId = {Guid.NewGuid().ToString()}, ArchivedByRolesJson = {"[\"Administrator\"]"}, ArchiveReason = {"Archived for the test."} WHERE CaseId = {caseId}");
-
-        Assert.Empty(await store.ListPendingPairingAsync(50, null, CancellationToken.None));
     }
 
     /// <summary>

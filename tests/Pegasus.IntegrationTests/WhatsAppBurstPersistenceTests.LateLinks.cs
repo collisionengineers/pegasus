@@ -343,10 +343,8 @@ public sealed partial class WhatsAppBurstPersistenceTests
         Assert.All(messages, row => Assert.Equal(id, row.IntakeRecord?.Id));
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AnArchiveOrALiveEditAfterDiscoveryGuardsTheWriteAndLeavesTheNextSlotFree(bool archive)
+    [Fact]
+    public async Task ALiveEditAfterDiscoveryGuardsTheWriteAndLeavesTheNextSlotFree()
     {
         var clock = new SweepClock();
         using var host = new IntakeWebApplicationFactory("Development", true, clock, recognitionEngine: new FakeVrmRecognitionEngine());
@@ -363,29 +361,16 @@ public sealed partial class WhatsAppBurstPersistenceTests
         Assert.Equal(first, stale.CaseId);
         await using var db = await database.CreateContextAsync();
         var workflow = await db.CaseWorkflows.SingleAsync(row => row.CaseId == first);
-        if (archive)
-        {
-            workflow.ArchivedAtUtc = At;
-            workflow.ArchivedByKind = nameof(ActorKind.Staff);
-            workflow.ArchivedBySubjectId = "staff-1";
-            workflow.ArchivedByRolesJson = "[]";
-            workflow.ArchiveReason = "test";
-            await db.SaveChangesAsync();
-            await Assert.ThrowsAsync<CaseArchivedException>(() => store.LinkBurstAsync(stale, default));
-        }
-        else
-        {
-            workflow.EditLeaseHolder = "staff-1";
-            workflow.EditLeaseHolderKind = nameof(ActorKind.Staff);
-            workflow.EditLeaseTokenHash = new string('A', 64);
-            workflow.EditLeaseExpiresAtUtc = clock.GetUtcNow().AddMinutes(25);
-            await db.SaveChangesAsync();
-            await Assert.ThrowsAsync<IntakeAssociationConflictException>(() => store.LinkBurstAsync(stale, default));
-        }
+        workflow.EditLeaseHolder = "staff-1";
+        workflow.EditLeaseHolderKind = nameof(ActorKind.Staff);
+        workflow.EditLeaseTokenHash = new string('A', 64);
+        workflow.EditLeaseExpiresAtUtc = clock.GetUtcNow().AddMinutes(25);
+        await db.SaveChangesAsync();
+        await Assert.ThrowsAsync<IntakeAssociationConflictException>(() => store.LinkBurstAsync(stale, default));
 
         var sweep = ActivatorUtilities.CreateInstance<ReconcileLinkedWhatsAppBursts>(services);
-        // The refusal has reached its retry time. An archive or a live
-        // edit must still leave the one available slot for the next Case.
+        // The refusal has reached its retry time. A live edit
+        // must still leave the one available slot for the next Case.
         clock.AdvanceMinutes(15);
         var refused = new List<Guid>();
         Assert.Equal(1, await sweep.ExecuteAsync(1, (group, _) => refused.Add(group), default));
@@ -393,12 +378,9 @@ public sealed partial class WhatsAppBurstPersistenceTests
         Assert.Equal(stale.GroupId, await db.UnidentifiedItems.Where(row => row.State == nameof(UnidentifiedState.Open))
             .Select(row => row.OriginId).SingleAsync());
         Assert.Equal(second, await db.IntakeManualAssociations.Select(row => row.CaseId).SingleAsync());
-        if (!archive)
-        {
-            clock.AdvanceMinutes(10);
-            Assert.Equal(1, await sweep.ExecuteAsync(1, (group, _) => refused.Add(group), default));
-            Assert.True(await db.IntakeManualAssociations.AnyAsync(row => row.CaseId == first));
-        }
+        clock.AdvanceMinutes(10);
+        Assert.Equal(1, await sweep.ExecuteAsync(1, (group, _) => refused.Add(group), default));
+        Assert.True(await db.IntakeManualAssociations.AnyAsync(row => row.CaseId == first));
         Assert.Empty(refused);
     }
 
