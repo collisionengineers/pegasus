@@ -112,12 +112,13 @@ describe("WhatsApp classifier tools", () => {
 
     const ok = await call("link_case", {
       windowId: "W-SYN-01",
-      caseId: "10000000-0000-4000-8000-000000000001",
+      caseId: "10000000-0000-4000-8000-000000000002",
       messageIds: ["40000000-0000-4000-8000-000000000001"],
-      reason: "Matched AB12CDE to SYN26001.",
+      reason: "Found SYN26002 by search.",
     });
     assert.equal(ok.isError, false);
     assert.equal(pegasus.writes.length, 1);
+    assert.equal(pegasus.writes[0]?.caseId, "10000000-0000-4000-8000-000000000002");
   });
 
   it("abstains on terminal and Triage Case destinations without writing (CS1/CS2)", async () => {
