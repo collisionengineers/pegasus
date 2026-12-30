@@ -664,6 +664,139 @@ public sealed partial class AssessmentReportDraftWebTests
     }
 
     /// <summary>
+    /// The garage figures are offered beside a report that has a file, in
+    /// reading mode and on a stale report too, and open as an unretained PDF
+    /// naming the Case's Repairer. Opening them records the view.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheReportCardPrintsTheGarageFigures(bool stale)
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = Guid.NewGuid();
+        var generation = new FakeCurrentGeneration(caseId, stale: stale);
+        var renderer = new GarageFiguresRenderer();
+        var presentations = new RecordingPresentations();
+        using var factory = WithGarageFigures(baseFactory, caseId, generation, renderer, presentations);
+        using var client = Client(factory);
+
+        var card = ReportCard(await GetHtmlAsync(client, $"/Cases/{caseId:D}?section=report"));
+        var link = CardLink(card, "data-report-garage-figures", "Garage figures");
+        Assert.Contains("<span>Garage figures</span>", link, StringComparison.Ordinal);
+        Assert.Contains("data-document-preview", link, StringComparison.Ordinal);
+        Assert.Contains($"generationId={generation.Record.Id:D}", link, StringComparison.Ordinal);
+
+        using var response = await client.GetAsync(
+            $"/Cases/{caseId:D}?handler=GarageFigures&generationId={generation.Record.Id:D}");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("application/pdf", response.Content.Headers.ContentType?.MediaType);
+        Assert.Equal("inline", response.Content.Headers.ContentDisposition?.DispositionType);
+        Assert.Equal("Exclusive Repair Network", renderer.Snapshot!.Garage);
+        var recorded = Assert.Single(presentations.Requests);
+        Assert.True(recorded.GarageFigures);
+        Assert.Equal(generation.Record.Snapshot.CurrentEstimateId, recorded.EstimateId);
+        Assert.Equal(generation.Record.Snapshot.CurrentEstimateVersion, recorded.EstimateVersion);
+    }
+
+    [Fact]
+    public async Task AReportWithNoFileHasNoGarageFigures()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = Guid.NewGuid();
+        var generation = new FakeCurrentGeneration(caseId, reportStatus: CaseReportArtifactStatus.Pending);
+        var renderer = new GarageFiguresRenderer();
+        var presentations = new RecordingPresentations();
+        using var factory = WithGarageFigures(baseFactory, caseId, generation, renderer, presentations);
+        using var client = Client(factory);
+
+        var card = ReportCard(await GetHtmlAsync(client, $"/Cases/{caseId:D}?section=report"));
+        using var response = await client.GetAsync(
+            $"/Cases/{caseId:D}?handler=GarageFigures&generationId={generation.Record.Id:D}");
+
+        Assert.DoesNotContain("data-report-garage-figures", card, StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Null(renderer.Snapshot);
+        Assert.Empty(presentations.Requests);
+    }
+
+    private static WebApplicationFactory<Program> WithGarageFigures(
+        IntakeWebApplicationFactory baseFactory,
+        Guid caseId,
+        FakeCurrentGeneration generation,
+        GarageFiguresRenderer renderer,
+        RecordingPresentations presentations) =>
+        WithCurrentGeneration(baseFactory, caseId, generation)
+            .WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<ICaseDataQueries>();
+                services.AddSingleton<ICaseDataQueries>(new RepairerCaseData(caseId));
+                services.RemoveAll<IEstimateDocumentRenderer>();
+                services.AddSingleton<IEstimateDocumentRenderer>(renderer);
+                services.RemoveAll<IEstimateDocumentPresentationStore>();
+                services.AddSingleton<IEstimateDocumentPresentationStore>(presentations);
+            }));
+
+    /// <summary>A Case whose Repairer is Exclusive Repair Network.</summary>
+    private sealed class RepairerCaseData(Guid caseId) : ICaseDataQueries
+    {
+        public Task<CaseDataProjection?> GetAsync(Guid id, CaseWorkSelector work, CancellationToken cancellationToken)
+        {
+            var data = AssessmentWorkspaceTestData.Create(FullAssessmentProjection(caseId)).Data;
+            return Task.FromResult<CaseDataProjection?>(data with
+            {
+                Inspection = data.Inspection with
+                {
+                    RepairerName = new CaseField<string>(
+                        new CaseDataValue<string>(
+                            "Exclusive Repair Network",
+                            CaseDataValueKind.Fact,
+                            new CaseDataSource(CaseDataSourceKind.IntakeEvidence, "instruction.pdf", "page 1", "extraction", 1)),
+                        null,
+                        null),
+                },
+            });
+        }
+
+        public Task<IReadOnlyList<Pegasus.Core.Vehicle.MileageSourceLine>> GetMileageSourcesAsync(
+            Guid id, CaseWorkSelector work, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<Pegasus.Core.Vehicle.MileageSourceLine>>([]);
+    }
+
+    private sealed class GarageFiguresRenderer : IEstimateDocumentRenderer
+    {
+        public string EngineVersion => "test/1";
+
+        public GarageFiguresSnapshot? Snapshot { get; private set; }
+
+        public Task<RenderedReportArtifact> RenderAsync(
+            EstimateDocumentSnapshot snapshot, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<RenderedReportArtifact> RenderAsync(
+            GarageFiguresSnapshot snapshot, CancellationToken cancellationToken = default)
+        {
+            Snapshot = snapshot;
+            return Task.FromResult(new RenderedReportArtifact(
+                "CE_100_garage_figures.pdf", "%PDF-garage"u8.ToArray(), 1, new string('a', 64),
+                GarageFiguresSnapshot.TemplateVersion, EngineVersion));
+        }
+    }
+
+    private sealed class RecordingPresentations : IEstimateDocumentPresentationStore
+    {
+        public List<RecordEstimateDocumentPreviewRequest> Requests { get; } = [];
+
+        public Task RecordPreviewedAsync(
+            RecordEstimateDocumentPreviewRequest request, CancellationToken cancellationToken = default)
+        {
+            Requests.Add(request);
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>
     /// The card says when the report was generated and where its file stands,
     /// in the words Files uses for a file, on a chip whose colour is green only
     /// once the file is stored. A report that was never drawn gives no date. No

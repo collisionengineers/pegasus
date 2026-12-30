@@ -138,6 +138,11 @@ internal sealed class EfWhatsAppStore(
             : await context.Set<RetainedWhatsAppMessageEntity>()
                 .Where(item => messageIds.Contains(item.ProviderMessageId))
                 .ToDictionaryAsync(item => item.ProviderMessageId, StringComparer.Ordinal, cancellationToken);
+        // A message Pegasus does not keep gets no row. One it already holds
+        // still takes what the reader says of it, until the purge removes it.
+        var parentTypes = await ParentTypesAsync(context, messageInputs, messages, chats, cancellationToken);
+        messageInputs.RemoveAll(input => !messages.ContainsKey(input.ProviderMessageId!)
+            && !WhatsAppContentTypes.IsKept(input.MessageType, parentTypes.GetValueOrDefault(input.ProviderMessageId!)));
         var accepted = 0;
         foreach (var input in messageInputs)
         {
@@ -240,6 +245,57 @@ internal sealed class EfWhatsAppStore(
             }
         }
         return new(accepted, updated);
+    }
+
+    /// <summary>
+    /// For each message the batch would add that names a parent in its own
+    /// chat: the parent's type, from the batch itself or else from the store.
+    /// </summary>
+    private static async Task<Dictionary<string, string?>> ParentTypesAsync(
+        PegasusDbContext context,
+        List<WhatsAppMessageInput> inputs,
+        Dictionary<string, RetainedWhatsAppMessageEntity> stored,
+        Dictionary<string, WhatsAppChatEntity> chats,
+        CancellationToken cancellationToken)
+    {
+        var children = inputs
+            .Where(input => !string.IsNullOrEmpty(input.ParentAlbumMessageKey) && !stored.ContainsKey(input.ProviderMessageId!))
+            .ToList();
+        var parentTypes = new Dictionary<string, string?>(StringComparer.Ordinal);
+        if (children.Count == 0)
+        {
+            return parentTypes;
+        }
+
+        var inBatch = LastWins(inputs, input => input.ProviderMessageId!)
+            .ToDictionary(input => input.ProviderMessageId!, StringComparer.Ordinal);
+        var keys = children.Select(input => input.ParentAlbumMessageKey!)
+            .Where(key => !inBatch.ContainsKey(key))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        List<HeldParent> held = keys.Count == 0
+            ? []
+            : await context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking()
+                .Where(item => keys.Contains(item.ProviderMessageId))
+                .Select(item => new HeldParent(item.ProviderMessageId, item.MessageType, item.ChatId))
+                .ToListAsync(cancellationToken);
+        var heldByKey = held.ToDictionary(item => item.ProviderMessageId, StringComparer.Ordinal);
+        foreach (var child in children)
+        {
+            if (inBatch.TryGetValue(child.ParentAlbumMessageKey!, out var sent))
+            {
+                parentTypes[child.ProviderMessageId!] =
+                    string.Equals(sent.ChatJid, child.ChatJid, StringComparison.Ordinal) ? sent.MessageType : null;
+            }
+            else if (heldByKey.TryGetValue(child.ParentAlbumMessageKey!, out var parent)
+                && chats.TryGetValue(child.ChatJid!, out var chat)
+                && chat.Id == parent.ChatId)
+            {
+                parentTypes[child.ProviderMessageId!] = parent.MessageType;
+            }
+        }
+
+        return parentTypes;
     }
 
     private static string MergeMessageEvidence(WhatsAppMessageInput input, string? previous, bool bootstrap,
@@ -1346,7 +1402,19 @@ internal sealed class EfWhatsAppStore(
         PegasusDbContext context,
         DateTimeOffset cutoffUtc) =>
         context.Set<RetainedWhatsAppMessageEntity>()
-            .Where(item => item.TimestampUtc < cutoffUtc
+            // Old enough, or of a kind Pegasus does not keep whatever its age
+            // (WhatsAppContentTypes.IsKept): one held from before the rule, or
+            // an HD copy that reached Pegasus ahead of its standard copy.
+            .Where(item => (item.TimestampUtc < cutoffUtc
+                    || item.MessageType == WhatsAppContentTypes.Album
+                    || (item.MessageType == WhatsAppContentTypes.Image
+                        && item.ParentAlbumMessageKey != null
+                        && context.Set<RetainedWhatsAppMessageEntity>().Any(parent =>
+                            // ProviderMessageId is a binary-collated column and the parent key is not.
+                            parent.ProviderMessageId
+                                == EF.Functions.Collate(item.ParentAlbumMessageKey, PegasusDbContext.BinaryCollation)
+                            && parent.ChatId == item.ChatId
+                            && parent.MessageType == WhatsAppContentTypes.Image)))
                 && item.IntakeReceiptId == null
                 && !context.Set<WhatsAppMessageCaseLinkEntity>().Any(link => link.MessageId == item.Id)
                 && !context.Set<WhatsAppBurstClaimMemberEntity>().Any(member =>
@@ -1388,6 +1456,8 @@ internal sealed class EfWhatsAppStore(
     }
 
     private sealed record PurgeCandidate(Guid Id, string? StagedBlobKey);
+
+    private sealed record HeldParent(string ProviderMessageId, string MessageType, Guid ChatId);
 
     /// <summary>The batch's items by key, the last of two with one key winning.</summary>
     private static List<T> LastWins<T>(IReadOnlyList<T>? items, Func<T, string> key) =>

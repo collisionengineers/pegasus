@@ -962,13 +962,13 @@ public sealed class EfCaseReportGenerationStore(
             request.CaseId,
             CaseReportPresentationEvents.EstimateDocumentPreviewed,
             OperationKeyOf(
-                "case-estimate-document-previewed",
+                request.GarageFigures ? "case-garage-figures-previewed" : "case-estimate-document-previewed",
                 request.EstimateId.ToString("D"),
                 request.EstimateVersion.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 request.Actor,
                 request.OccurredAtUtc),
             request.Actor,
-            "Estimate document previewed",
+            request.GarageFigures ? "Garage figures previewed" : "Estimate document previewed",
             request.OccurredAtUtc,
             cancellationToken).ConfigureAwait(false);
     }

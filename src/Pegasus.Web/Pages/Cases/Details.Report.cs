@@ -1015,6 +1015,53 @@ public sealed partial class DetailsModel
     }
 
     /// <summary>
+    /// Prints the garage figures of the generation the report card shows, as
+    /// an unretained document: nothing is filed and no lease is taken.
+    /// </summary>
+    public async Task<IActionResult> OnGetGarageFiguresAsync(
+        Guid id,
+        Guid generationId,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetActor(out var actor))
+        {
+            return Forbid();
+        }
+        if (!await HasAssessmentAccessAsync(id, actor, cancellationToken))
+        {
+            return NotFound();
+        }
+
+        PrintedGarageFigures? printed;
+        try
+        {
+            printed = await HttpContext.RequestServices.GetRequiredService<PrintGarageFigures>()
+                .ExecuteAsync(id, WorkSelector, generationId, actor, cancellationToken);
+        }
+        catch (Exception exception) when (exception is ReportRenderRejectedException or TimeoutException)
+        {
+            LogCaseCommandFailed(logger, id, "print_garage_figures", exception);
+            if (Request.Headers.ContainsKey("X-Pegasus-Document-Preview"))
+            {
+                return EnhancedPreviewRefusal(GarageFiguresSnapshot.NotGenerated);
+            }
+            TempData["CaseError"] = GarageFiguresSnapshot.NotGenerated;
+            return RedirectToReport(id);
+        }
+        if (printed is null)
+        {
+            return NotFound();
+        }
+
+        await estimateDocumentPresentations.RecordPreviewedAsync(
+            new(actor, id, printed.EstimateId, printed.EstimateVersion, DateTimeOffset.UtcNow) { GarageFigures = true },
+            cancellationToken);
+        Response.Headers.ContentDisposition =
+            new ContentDispositionHeaderValue("inline") { FileName = printed.Artifact.SuggestedFileName }.ToString();
+        return File(printed.Artifact.Pdf, "application/pdf");
+    }
+
+    /// <summary>
     /// Sends the current generation's report in one step (operator, 6 October
     /// 2026): the staff-reviewed recipients, the documents chosen and the
     /// message submitted go to A's staff send transport under this form's

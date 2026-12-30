@@ -699,8 +699,10 @@ in with `pegasus_estimate_import`.
 `pegasus_estimate_get` returns the live spec, its supplementary and its
 versions. `pegasus_estimate_save` can change the existing supplementary's
 reason and report explanation or dismiss it. `pegasus_estimate_preview`
-scales proposed lines and pricing, compares versions or opens the live
-Estimate document. A delivered document records
+scales proposed lines and pricing, compares versions, opens the live
+Estimate document or, with `garage_figures`, opens the
+[garage figures](reports-and-sending.md#generating-a-report) of the work's
+current report. A delivered document records
 `case_estimate_document_previewed`. If it cannot be returned inline, it says "Open it on
 the Case page." The document has no stored download link. For an estimate
 document, file with `semanticRole` `ExternalEstimate`. Repeat a Pending filing

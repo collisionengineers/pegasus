@@ -1,3 +1,4 @@
+using System.Globalization;
 using Pegasus.Core.Reports;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
@@ -495,6 +496,46 @@ internal static class ReportChrome
         });
         RowCell(table.Cell()).AlignMiddle().AlignRight().Text(amount);
     }
+
+    /// <summary>
+    /// Parts under a red heading row: quantity, description and amount, then
+    /// the sums set as a money table's are. The heading row is repeated when
+    /// the list runs onto another page.
+    /// </summary>
+    internal static void PartsTable(
+        IContainer container,
+        float quantityWidthMillimetres,
+        float amountWidthMillimetres,
+        IReadOnlyList<string> headings,
+        IReadOnlyList<GarageFiguresPart> parts,
+        IReadOnlyList<ReportCostRow> sums) => container.Table(table =>
+        {
+            table.ColumnsDefinition(columns =>
+            {
+                columns.ConstantColumn(quantityWidthMillimetres, Unit.Millimetre);
+                columns.RelativeColumn();
+                columns.ConstantColumn(amountWidthMillimetres, Unit.Millimetre);
+            });
+            table.Header(header =>
+            {
+                HeaderCell(header.Cell()).Text(headings[0]);
+                HeaderCell(header.Cell()).Text(headings[1]);
+                HeaderCell(header.Cell()).AlignRight().Text(headings[2]);
+            });
+            foreach (var part in parts)
+            {
+                RowCell(table.Cell()).Text(part.Quantity.ToString(CultureInfo.InvariantCulture));
+                RowCell(table.Cell()).Text(part.Description);
+                RowCell(table.Cell()).AlignRight()
+                    .Text(part.Amount is { } amount ? AssessmentReportWording.Money(amount) : string.Empty);
+            }
+            foreach (var sum in sums)
+            {
+                var shaded = sum.Kind == ReportCostRowKind.Total;
+                RowCell(table.Cell().ColumnSpan(2), shaded).AlignRight().Text(sum.Label).Bold();
+                RowCell(table.Cell(), shaded).AlignRight().Text(sum.Value).Bold();
+            }
+        });
 
     /// <summary>
     /// A list under a red title row, its items in two columns reading across

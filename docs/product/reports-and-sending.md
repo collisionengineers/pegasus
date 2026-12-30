@@ -355,6 +355,20 @@ Materials, Parts and Other (Specialist) boxes print amounts
 before discount, each discount box the category's own discount plus its share
 of the overall one, Total Disc their sum, and the Labour rate 0.00%.
 
+**Garage figures** prints a generated report's parts and repair cost for the
+garage, once the report has a file, on every outcome and in any state of the
+Case. It is an unretained document
+(`case_estimate_document_previewed`, "Garage figures previewed"): it is not
+filed, takes no edit lease and changes nothing. Its figures, vehicle, date
+and Our Ref are the ones the generation froze, so it agrees with the report it
+sits beside, a stale one included; "Garage:" is the Case's Repairer when it is
+printed, left out when there is none. Parts lists the New part lines at unit
+price times quantity, an unpriced one blank. A parts discount, its share of an
+overall one included, prints as one "Parts Discount" row, so the parts come to
+the report's Parts figure. The other table is the report's Repair Cost
+Calculation. A document that cannot be made reads "The garage figures could
+not be generated."
+
 ### The ULA Invoice
 
 A Principal whose "Principal's own invoice" setting is ULA Invoice gets it

@@ -351,6 +351,19 @@
                             <span>@ReportLabels.OpenFeeNote</span>
                         </a>
                     }
+                    @if (cardReport is not null)
+                    {
+                        @* The report's parts and repair cost for the garage,
+                           printed from what the generation froze; it is not
+                           filed (operator, 29 December 2026). *@
+                        <a class="btn btn--small" asp-page="/Cases/Details" asp-page-handler="GarageFigures"
+                           asp-route-id="@caseId" asp-route-generationId="@generation.Id" asp-route-view="@Model.ViewRoute"
+                           target="_blank" rel="noopener" data-report-garage-figures
+                           data-document-preview data-busy-label="@OperatorLabels.Busy.Loading" data-file-name="@ReportLabels.GarageFigures" data-no-inplace>
+                            <svg class="icon" aria-hidden="true"><use href="@IconSprite.Href("icon-file-text")" /></svg>
+                            <span>@ReportLabels.GarageFigures</span>
+                        </a>
+                    }
                 </div>
             }
         </div>

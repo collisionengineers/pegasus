@@ -1061,6 +1061,7 @@ public static class DependencyInjection
         services.AddScoped<UndoAudit>();
         services.AddScoped<GenerateCaseAssessmentReportDraft>();
         services.AddScoped<IRenderCaseEstimateDocument, RenderCaseEstimateDocument>();
+        services.AddScoped<PrintGarageFigures>();
         return services;
     }
     public static IServiceCollection AddLocalApprovedInbox(
