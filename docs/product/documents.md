@@ -81,7 +81,9 @@ MP4 and MOV video without reading it.
   material are told apart from scans.
 - Each attachment, file inside an attached archive, inline image, DOCX image,
   OpenDocument image and PDF image object is its own asset occurrence with its
-  hash and provenance. A collage is never split.
+  hash and provenance, except that strips of one photograph in a PDF are
+  [joined](image-intake.md#what-counts-as-a-photograph) into one. A collage is
+  never split.
 - The Word compound-file reader reports an unexpected header minor version
   instead of refusing the file, and does not read mini-stream allocation
   entries that point past the end of the mini stream.
