@@ -1129,6 +1129,22 @@ function Invoke-Provision {
     }
 }
 
+function Invoke-DatabaseBootstrap {
+    # The runtime principals and the permission census. Its pass is a row of the
+    # record: a resumed run of a release whose migration applied runs it again
+    # until the row is there, because the full smoke reads no grants (#3128).
+    param([Parameter(Mandatory)][string] $Root)
+    Invoke-ReleaseScript -Root $Root -Name 'Invoke-AzureDatabaseBootstrap.ps1' -Failure 'Database bootstrap failed.' -Arguments @(
+        '-Environment', $releaseEnvironment, '-ManifestPath', $script:manifestPath, '-ManifestSha256', $ApprovedManifestSha256)
+    Set-RecordValue 'Database bootstrap' ("passed at $([DateTimeOffset]::UtcNow.ToString('HH:mm:ss'))Z")
+}
+
+function Select-MigrationSources {
+    # The migration sources among a range's changed paths.
+    param([string[]] $Paths = @())
+    return @($Paths | Where-Object { $_ -like "$migrationsDirectory/*" -and (Test-PegasusMigrationSource -Name (Split-Path -Leaf $_)) })
+}
+
 function Invoke-Migration {
     # The migration recipe: the manifest- and environment-bound gate, the
     # bundle from the validated manifest against the process-local Production
@@ -1195,6 +1211,9 @@ function Invoke-Migration {
         [Environment]::SetEnvironmentVariable($entry.Key, $entry.Value, 'Process')
     }
 
+    # A bootstrap pass from before this migration says nothing about it.
+    Remove-RecordValue 'Database bootstrap'
+
     # The restore point is read and recorded before the first SQL
     # statement; it is the input to the runbook's point-in-time restore.
     $sqlServer = [string]$values['AZURE_SQL_SERVER_FQDN'] -replace '\.database\.windows\.net$', ''
@@ -1215,8 +1234,7 @@ function Invoke-Migration {
     finally {
         Pop-Location
     }
-    Invoke-ReleaseScript -Root $Root -Name 'Invoke-AzureDatabaseBootstrap.ps1' -Failure 'Database bootstrap failed.' -Arguments @(
-        '-Environment', $releaseEnvironment, '-ManifestPath', $script:manifestPath, '-ManifestSha256', $ApprovedManifestSha256)
+    Invoke-DatabaseBootstrap -Root $Root
     $head = Read-MigrationHead -Values $values
     if ($head -cne [string]$Manifest.migrationIdentity) {
         throw "The live migration head is $head, not the manifest's $($Manifest.migrationIdentity). Nothing starts."
@@ -1512,7 +1530,7 @@ function Invoke-Preflight {
     $files = @(Invoke-Git -Arguments @('diff', '--name-only', "$mainSha..$devSha"))
     $deployable = @($files | Where-Object { $_ -match $deployablePattern })
     $provisionFiles = @($files | Where-Object { $_ -match $provisionPattern })
-    $migrationFiles = @($files | Where-Object { $_ -like "$migrationsDirectory/*" -and $_ -match '/\d{14}_[A-Za-z0-9]+\.cs$' })
+    $migrationFiles = @(Select-MigrationSources -Paths $files)
 
     Write-Host ''
     Write-Host '--- Deployed state ---'
@@ -1696,6 +1714,13 @@ function Invoke-NormalRoute {
         Write-Host "Migration head $head differs from the manifest's $($Manifest.migrationIdentity): applying the additive migration first."
         Invoke-Migration -Root $Root -Manifest $Manifest
     }
+    elseif (@(Select-MigrationSources -Paths @(Invoke-Git -Arguments @('diff', '--name-only', "origin/main..$ApprovedReleaseSha"))).Count -gt 0) {
+        # The release adds a migration and the head is already the
+        # candidate's: an earlier run applied it, and may have stopped at the
+        # database bootstrap (#3128).
+        if (-not $script:record.Contains('Database bootstrap')) { Invoke-DatabaseBootstrap -Root $Root }
+        if (-not $script:record.Contains('Migration')) { Set-RecordValue 'Migration' ("head $head, applied before this run") }
+    }
     else {
         Set-RecordValue 'Migration' ("none (head $head)")
     }
@@ -1829,6 +1854,9 @@ function Invoke-DestructiveRoute {
         # however caused, can run the old package against the new schema; the
         # deployment endpoint stays available while the site is stopped.
         if ([string](Get-WebSite).state -cne 'Stopped') { throw 'The Web App must read back Stopped before the new package is deployed.' }
+        # An earlier run may have applied the migration and stopped at the
+        # database bootstrap; it passes before the new package goes on (#3128).
+        if (-not $script:record.Contains('Database bootstrap')) { Invoke-DatabaseBootstrap -Root $Root }
         Publish-Web -PackagePath $WebPackagePath -Restart $false
         if ([string](Get-WebSite).state -cne 'Stopped') { throw 'The Web App did not remain Stopped after the package deployment.' }
         # One provision with both activations approved (operator, 30 October

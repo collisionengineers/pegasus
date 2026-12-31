@@ -253,6 +253,8 @@ release is abandoned after confirming the site is healthy, run
 clear it and read the table back empty. After SQL began, recovery is forward only: the same
 `-Execute` line is run again and the script resumes from where the estate is
 (Web `Stopped` before or after the migration, or already serving the release).
+A migration's release, on either route, runs the database bootstrap again on a
+resume before `web.zip` deploys, until the record shows it passed.
 It never contains twice, never starts a package before the new `web.zip` is on
 the stopped site and never starts the packages from before the release. A resume
 with a new build runs the earlier run's Worker until `worker.zip` is published.

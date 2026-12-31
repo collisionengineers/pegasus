@@ -19,7 +19,8 @@ cases prove the order of the containment writes, that nothing starts before the
 new Web package is on the stopped site, that a resumed run never contains
 twice, when provision runs, and that a stale or unapproved input is refused
 before any write. The full smoke is stopped at its run-from-package read by
-the fake, so no case reaches SQL or the public origin.
+the fake and the database bootstrap is the fixture's own stand-in, so no case
+reaches SQL or the public origin.
 
 .EXAMPLE
 pwsh ./scripts/Test-ReleaseValidation.ps1
@@ -551,6 +552,14 @@ if ($env:PEGASUS_TEST_FULL_SMOKE -eq 'pass' -and $Arguments -contains '-BaseUri'
 & pwsh -NoLogo -NoProfile -File $env:PEGASUS_TEST_REAL_SMOKE_PATH @Arguments
 exit $LASTEXITCODE
 '@
+    # The database bootstrap reads and writes SQL, so the fixture's copy of it
+    # records the call and passes or fails as the case says.
+    Set-Content -LiteralPath (Join-Path $seed 'scripts/Invoke-AzureDatabaseBootstrap.ps1') -Encoding ascii -Value @'
+param([string] $Environment, [string] $ManifestPath, [string] $ManifestSha256)
+Add-Content -LiteralPath $env:PEGASUS_TEST_AZ_ARGUMENTS_PATH -Value "bootstrap $Environment $ManifestSha256"
+if ($env:PEGASUS_TEST_BOOTSTRAP -eq 'fail') { [Console]::Error.WriteLine('Fixture database bootstrap refused.'); exit 1 }
+exit 0
+'@
     # A real build needs the SDKs; a case that builds places its artifacts
     # with New-FixtureArtifacts first.
     Set-Content -LiteralPath (Join-Path $seed 'scripts/Build-ReleaseArtifacts.ps1') -Value 'exit 0' -Encoding ascii
@@ -659,6 +668,8 @@ function Invoke-ReleaseCase {
         [string] $ClassifierActivation = '',
         [string] $WhatsAppReaders = '',
         [string] $SqlMode = '',
+        # 'fail' makes the fixture's database bootstrap fail.
+        [string] $Bootstrap = '',
         [switch] $WithoutCountdownChoice
     )
     if (-not $WithoutCountdownChoice -and $Arguments -contains '-Execute' -and $Arguments -notcontains '-CountdownMinutes' -and $Arguments -notcontains '-SkipCountdown') { $Arguments += '-SkipCountdown' }
@@ -689,6 +700,7 @@ function Invoke-ReleaseCase {
     $env:PEGASUS_TEST_REAL_SMOKE_PATH = $productionSmoke
     $env:PEGASUS_TEST_FULL_SMOKE = $FullSmoke
     $env:PEGASUS_TEST_SQL_MODE = $SqlMode
+    $env:PEGASUS_TEST_BOOTSTRAP = $Bootstrap
     try {
         $output = @(& pwsh -NoLogo -NoProfile -File $releaseScript @Arguments -RepositoryRoot $WorkRoot -PollSeconds 0 2>&1 | ForEach-Object { "$_" })
         $exitCode = $LASTEXITCODE
@@ -697,7 +709,7 @@ function Invoke-ReleaseCase {
         $env:PATH = $savedPath
         foreach ($name in 'PEGASUS_TEST_AZ_ARGUMENTS_PATH', 'PEGASUS_TEST_RELEASE_STATE_PATH', 'PEGASUS_TEST_AZD_VALUES_PATH',
             'PEGASUS_TEST_AZ_COMPILED_TEMPLATE_PATH', 'PEGASUS_TEST_AZ_SETTING_NAMES', 'PEGASUS_TEST_MIGRATION_HEAD',
-            'PEGASUS_TEST_REAL_SMOKE_PATH', 'PEGASUS_TEST_FULL_SMOKE', 'PEGASUS_TEST_SQL_MODE') {
+            'PEGASUS_TEST_REAL_SMOKE_PATH', 'PEGASUS_TEST_FULL_SMOKE', 'PEGASUS_TEST_SQL_MODE', 'PEGASUS_TEST_BOOTSTRAP') {
             Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
         }
     }
@@ -1512,6 +1524,32 @@ try {
     Assert-True ((Get-CallCount $result.Calls 'azd provision*--no-state*') -eq 1) $case 'did not provision with --no-state.' $result.Diagnostic
     Assert-True ([string]$result.Estate.worker.disabled -eq 'false') $case 'left the Worker census disabled after its provision.' $result.Diagnostic
 
+    # #3128: the migration applied and the database bootstrap failed. A resumed
+    # run finds the head at the candidate's, and runs the bootstrap again before
+    # web.zip deploys until the record shows it passed.
+    Remove-Item -LiteralPath $sharedRecordPath -Force -ErrorAction SilentlyContinue
+    $resumedAfterSql = $executeDestructive + @('-ApprovedOldWebSourceSha', $oldWebSha)
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $resumedAfterSql -MigrationHead $identity -Bootstrap 'fail' `
+        -Estate (New-Estate -NewSha $releaseSha -WebState 'Stopped' -WebServing $false -WorkerState 'Stopped' -WorkerDisabled 'true' -ClassifierState 'Stopped')
+    $case = 'Destructive route resumed with the database bootstrap still failing'
+    Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains('Database bootstrap failed.')) $case 'did not stop at the bootstrap.' $result.Diagnostic
+    Assert-True ((Get-CallIndex $result.Calls 'bootstrap pegasus-prod *') -ge 0) $case 'did not run the bootstrap again.' $result.Diagnostic
+    Assert-NoCall -Result $result -Case $case -Patterns @('az webapp deploy*', 'azd provision*', 'az webapp start*', 'az functionapp start*')
+
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $resumedAfterSql -MigrationHead $identity `
+        -Estate (New-Estate -NewSha $releaseSha -WebState 'Stopped' -WebServing $false -WorkerState 'Stopped' -WorkerDisabled 'true' -ClassifierState 'Stopped')
+    $case = 'Destructive route resumed until the database bootstrap passes'
+    Assert-Order -Result $result -Case $case -Patterns @('bootstrap pegasus-prod *', 'az webapp deploy*--restart false*')
+    $saved = Get-Content -Raw -LiteralPath $sharedRecordPath | ConvertFrom-Json
+    Assert-True ($null -ne $saved.PSObject.Properties['Database bootstrap']) $case 'did not record the bootstrap pass.' $result.Diagnostic
+
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $resumedAfterSql -MigrationHead $identity `
+        -Estate (New-Estate -NewSha $releaseSha -WebState 'Stopped' -WebServing $false -WorkerState 'Stopped' -WorkerDisabled 'true' -ClassifierState 'Stopped')
+    $case = 'Destructive route resumed after a recorded database bootstrap'
+    Assert-True ((Get-CallIndex $result.Calls 'az webapp deploy*') -ge 0) $case 'did not deploy the Web package.' $result.Diagnostic
+    Assert-NoCall -Result $result -Case $case -Patterns @('bootstrap *')
+    Remove-Item -LiteralPath $sharedRecordPath -Force -ErrorAction SilentlyContinue
+
     # #1930: the approved run reads the environment the operator repaired in
     # the primary checkout, not the copy the preflight took.
     $primaryEnvironment = Join-Path $fixture.Work '.azure/pegasus-prod/.env'
@@ -1527,7 +1565,7 @@ try {
     Assert-True ($result.Output.Contains("Version: $releaseVersion (MINOR above v$liveVersion).")) $case 'did not accept the approved version as one step above the tag.' $result.Diagnostic
     Assert-True ($result.Output.Contains("Web App read back Running, ready and at $releaseSha / $releaseVersion")) $case 'did not read the release version back from the site.' $result.Diagnostic
     Assert-True ((& git -C $fixture.Bare rev-parse main).Trim() -eq $fixture.MainSha) $case 'promoted main before the smoke passed.' $result.Diagnostic
-    Assert-NoCall -Result $result -Case $case -Patterns @('azd provision*', 'azd env set*', 'az webapp stop*', 'az functionapp stop*', 'az functionapp config appsettings set*', '*--track-status*')
+    Assert-NoCall -Result $result -Case $case -Patterns @('azd provision*', 'azd env set*', 'az webapp stop*', 'az functionapp stop*', 'az functionapp config appsettings set*', '*--track-status*', 'bootstrap *')
     Assert-Order -Result $result -Case $case -Patterns @(
         'az webapp deploy*--restart true*',
         'az rest*/health/ready*',
@@ -1728,6 +1766,7 @@ try {
         'Web deployment web-deployment-1',
         "Migration head $identity, applied before this run",
         'Provision azd provision --no-state succeeded',
+        'Database bootstrap passed at',
         'Smoke passed at') {
         Assert-True ($result.Output.Contains($row)) $case "the printed record lacks '$row'." $result.Diagnostic
     }
@@ -2117,6 +2156,41 @@ try {
     Assert-True ($result.Output.Contains('Box__ClientSecret') -and $result.Output.Contains('box-client-secret') -and $result.Output.Contains('AccessToKeyVaultDenied')) $case 'did not report the unresolved reference in smoke.' $result.Diagnostic
     Assert-True ((Get-CallCount $result.Calls 'az rest*pegasus-prod-web-252ow37gij/config/configreferences/appsettings*') -eq 6) $case 'did not retry the smoke check 6 times.' $result.Diagnostic
     Assert-True (-not $result.Output.Contains('WEBSITE_RUN_FROM_PACKAGE')) $case 'passed the Key Vault reference check instead of stopping smoke.' $result.Diagnostic
+
+    # #3128, the Normal route: the release adds a migration, the first run
+    # applied it and failed at the database bootstrap, and the resumed run finds
+    # the head at the candidate's.
+    $addedMigration = Join-Path $fixture.Work 'src/Pegasus.Infrastructure/Persistence/Migrations/20991231000000_FixtureAddition.cs'
+    Set-Content -LiteralPath $addedMigration -Value '// fixture migration' -Encoding ascii
+    & git -C $fixture.Work @($fixture.Git) add -A
+    & git -C $fixture.Work @($fixture.Git) commit --quiet -m 'feat: add a migration'
+    & git -C $fixture.Work push --quiet origin dev
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to push the fixture commit that adds a migration.' }
+    $addedSha = (& git -C $fixture.Work rev-parse HEAD).Trim()
+    $addedWorktree = Join-Path (Split-Path -Parent $fixture.Work) "pegasus-worktrees/release-$($addedSha.Substring(0, 8))"
+    & git -C $fixture.Work worktree add --quiet --detach $addedWorktree $addedSha
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to add the fixture worktree for the added migration.' }
+    Copy-Item -Recurse -LiteralPath (Join-Path $fixture.Work '.azure') -Destination (Join-Path $addedWorktree '.azure')
+    $addedArtifacts = New-FixtureArtifacts -Worktree $addedWorktree -Sha $addedSha
+    $executeAdded = @('-Execute', '-Version', $releaseVersion, '-Route', 'Normal', '-ApprovedReleaseSha', $addedSha, '-ApprovedManifestSha256', $addedArtifacts.ManifestSha256)
+
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $executeAdded -Estate (New-Estate -NewSha $addedSha) -MigrationHead $addedArtifacts.MigrationIdentity -Bootstrap 'fail'
+    $case = 'Normal route resumed after its migration with the database bootstrap failing'
+    Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains('Database bootstrap failed.')) $case 'did not stop at the bootstrap.' $result.Diagnostic
+    Assert-NoCall -Result $result -Case $case -Patterns @('az webapp deploy*', 'az functionapp deployment source config-zip*')
+
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $executeAdded -Estate (New-Estate -NewSha $addedSha) -MigrationHead $addedArtifacts.MigrationIdentity
+    $case = 'Normal route resumed after its migration'
+    Assert-Order -Result $result -Case $case -Patterns @('bootstrap pegasus-prod *', 'az webapp deploy*')
+    $saved = Get-Content -Raw -LiteralPath (Join-Path $addedWorktree "artifacts/releases/$releaseVersion/release-record.json") | ConvertFrom-Json
+    Assert-True ($null -ne $saved.PSObject.Properties['Database bootstrap']) $case 'did not record the bootstrap pass.' $result.Diagnostic
+    Assert-True ([string]$saved.Migration -eq "head $($addedArtifacts.MigrationIdentity), applied before this run") $case 'did not record the migration.' $result.Diagnostic
+
+    # The cases after this one are about templates: dev loses the migration.
+    & git -C $fixture.Work @($fixture.Git) rm --quiet -- 'src/Pegasus.Infrastructure/Persistence/Migrations/20991231000000_FixtureAddition.cs'
+    & git -C $fixture.Work @($fixture.Git) commit --quiet -m 'chore: remove the fixture migration'
+    & git -C $fixture.Work push --quiet origin dev
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to push the fixture commit that removes the migration.' }
 
     # A candidate dropping a broken live Key Vault reference is allowed through preflight on a provisioning release.
     $brokenDroppedRef = @(@{
