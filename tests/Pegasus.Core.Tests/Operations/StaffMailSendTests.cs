@@ -220,6 +220,45 @@ public sealed class StaffMailSendTests
         Assert.False(Assert.Single(reader.Requests).PendingCopy);
     }
 
+    /// <summary>
+    /// The sender and the mailbox are checked before the draft and before each
+    /// attachment, not once for them all: a member of staff who loses the
+    /// right to send, or a mailbox switched off, after the first of two files
+    /// is attached stops the second and the send.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnAuthorityLostBetweenTwoAttachmentsStopsTheSecondAndTheSend(bool senderLost)
+    {
+        var bytes = new byte[] { 1, 2, 3, 4 };
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+        var first = new StaffMailAttachment(
+            Guid.NewGuid(), Guid.NewGuid(), hash, bytes.Length, "report.pdf", "application/pdf");
+        var second = new StaffMailAttachment(
+            Guid.NewGuid(), Guid.NewGuid(), hash, bytes.Length, "fee-note.pdf", "application/pdf");
+        var command = Command(ActionActor.Staff(Guid.NewGuid(), [StaffRole.User])) with { Attachments = [first, second] };
+        var transport = new Transport();
+        // The draft is the first check, the first file the second.
+        var mailboxes = new Mailboxes(command.ApprovedMailboxId, command.ExpectedMailboxGeneration)
+        {
+            SenderLostFromCheck = senderLost ? 3 : null,
+            ClosedFromCheck = senderLost ? null : 3
+        };
+        var send = new StaffMailSend(
+            new Store(), mailboxes, new Reader(bytes, first, second), transport,
+            TimeProvider.System, new ExecutionLock(), NoJobs, NoConfirm);
+
+        var result = await send.SendAsync(command, CancellationToken.None);
+
+        Assert.Equal(StaffMailState.Failed, result.State);
+        Assert.Equal("staff_send_authorization_lost", result.FailureCode);
+        Assert.Equal(3, mailboxes.CurrentStaffChecks);
+        Assert.Equal(1, transport.CreateCount);
+        Assert.Equal("report.pdf", Assert.Single(transport.AttachedNames));
+        Assert.Equal(0, transport.SendCount);
+    }
+
     [Fact]
     public async Task IntakeAttachmentIsOpenedByItsAuthorizedReceiptIdentity()
     {
@@ -1190,11 +1229,23 @@ public sealed class StaffMailSendTests
         /// <summary>How many times the staff account was checked in the mailbox's own read.</summary>
         public int CurrentStaffChecks { get; private set; }
 
+        /// <summary>The check from which the sender may no longer send, counted from one.</summary>
+        public int? SenderLostFromCheck { get; init; }
+
+        /// <summary>The check from which the mailbox can no longer send, counted from one.</summary>
+        public int? ClosedFromCheck { get; init; }
+
         public Task<ApprovedStaffSendMailbox?> GetForCurrentStaffAsync(
             string actorSubjectId, Guid mailboxId, CancellationToken cancellationToken)
         {
             CurrentStaffChecks++;
-            return GetAsync(mailboxId, cancellationToken);
+            if (CurrentStaffChecks >= SenderLostFromCheck)
+            {
+                return Task.FromException<ApprovedStaffSendMailbox?>(new UnauthorizedAccessException());
+            }
+            return CurrentStaffChecks >= ClosedFromCheck
+                ? Task.FromResult<ApprovedStaffSendMailbox?>(null)
+                : GetAsync(mailboxId, cancellationToken);
         }
 
         public Task<ApprovedStaffSendMailbox?> GetAsync(Guid mailboxId, CancellationToken cancellationToken) =>

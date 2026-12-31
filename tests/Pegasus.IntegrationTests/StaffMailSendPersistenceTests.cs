@@ -2405,6 +2405,14 @@ public sealed class StaffMailSendPersistenceTests
         Assert.Null(await store.GetForCurrentStaffAsync(actor.SubjectId, closed.Id, CancellationToken.None));
         Assert.Null(await store.GetForCurrentStaffAsync(actor.SubjectId, Guid.NewGuid(), CancellationToken.None));
 
+        // Disabled, with the casework role still held.
+        await SetEnabledAsync(false);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => store.GetForCurrentStaffAsync(actor.SubjectId, open.Id, CancellationToken.None));
+        await SetEnabledAsync(true);
+        Assert.NotNull(await store.GetForCurrentStaffAsync(actor.SubjectId, open.Id, CancellationToken.None));
+
+        // Enabled, with no casework role.
         await using (var db = await factory.CreateDbContextAsync())
         {
             await db.UserRoles.Where(role => role.UserId == staffId).ExecuteDeleteAsync();
@@ -2413,6 +2421,13 @@ public sealed class StaffMailSendPersistenceTests
             () => store.GetForCurrentStaffAsync(actor.SubjectId, open.Id, CancellationToken.None));
         await Assert.ThrowsAsync<UnauthorizedAccessException>(
             () => store.GetForCurrentStaffAsync(Guid.NewGuid().ToString("D"), open.Id, CancellationToken.None));
+
+        async Task SetEnabledAsync(bool enabled)
+        {
+            await using var db = await factory.CreateDbContextAsync();
+            Assert.Equal(1, await db.Users.Where(user => user.Id == staffId)
+                .ExecuteUpdateAsync(update => update.SetProperty(user => user.IsEnabled, enabled)));
+        }
     }
 
     [Fact]

@@ -597,7 +597,7 @@ public sealed class CaseReportDeliveryPersistenceTests(ITestOutputHelper output)
     [Fact]
     public async Task ASendOfAReportAndItsFeeNoteStaysWithinItsStatements()
     {
-        const int ceiling = 89;
+        const int ceiling = 51;
         await using var harness = await Harness.CreateAsync();
         await harness.SeedSendingStaffAsync();
         await harness.SeedRetainedInstructionAsync([]);
