@@ -1332,15 +1332,20 @@ internal sealed class GlassMcpTools(
         ActionActor actor, Guid caseId, long expectedVersion, long expectedSessionVersion, string key,
         string requestHash, string? editLeaseToken, CancellationToken cancellationToken)
     {
-        // The same finish again, on whichever session it named: the session as
-        // it stands. A held estimate is landed by a finish with its own key.
-        if (await store.FindAutomationReplayAsync(caseId, StaffId(actor), key, requestHash, cancellationToken) is { } recorded)
+        var session = await sessions.GetAutomationForCaseAsync(caseId, StaffId(actor), cancellationToken);
+        // A finish that holds its estimate is only half done: its key with the
+        // versions read since lands the estimate, under the lease below.
+        var landsHeld = session is { State: GlassRepairEstimateSessionState.AwaitingImport, Automation: { } held }
+            && string.Equals(held.FinishOperationKey, key, StringComparison.Ordinal)
+            && !string.Equals(held.FinishRequestHash, requestHash, StringComparison.Ordinal);
+        // The same finish again, on whichever session it named: the session as it stands.
+        if (!landsHeld
+            && await store.FindAutomationReplayAsync(caseId, StaffId(actor), key, requestHash, cancellationToken) is { } recorded)
         {
             return (recorded, GlassRepairEstimateSessionPolicy.AutomationActDone(recorded, key));
         }
 
         RequireAvailable();
-        var session = await sessions.GetAutomationForCaseAsync(caseId, StaffId(actor), cancellationToken);
         if (session is not null
             && string.Equals(session.Automation?.FinishOperationKey, key, StringComparison.Ordinal)
             && session.State != GlassRepairEstimateSessionState.AwaitingImport)
@@ -1364,7 +1369,8 @@ internal sealed class GlassMcpTools(
             expectedVersion,
             editLeaseToken,
             actor,
-            key,
+            // The finish that held the estimate used up the claim its key derives.
+            landsHeld ? Pegasus.Core.Workflow.OneCommandEditAuthority.DeriveOperationKey(key, $":{Guid.NewGuid():N}") : key,
             async token =>
             {
                 using var reservation = queue.Reserve(id);

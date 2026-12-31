@@ -532,13 +532,17 @@ internal sealed class ReportMcpTools(
         }
 
         // A repeat is answered before the act's subject is read: a recorded
-        // act may have changed what the Case holds.
+        // act may have changed what the Case holds, and an Audit created since
+        // an approval leaves its report on the first work.
         if (verb != "mark_report_sent"
             && await findReplay.ExecuteAsync(caseId, key, actor, callerRequestHash, verb, null, cancellationToken))
         {
             return new ActOutcome(
                 "Recorded",
-                verb == "record_approval" ? await ApprovedAsync(actor, caseId, selector, artifactId!.Value, cancellationToken) : null,
+                verb == "record_approval"
+                    ? await ApprovedAsync(actor, caseId, selector, artifactId!.Value, cancellationToken)
+                        ?? await ApprovedAsync(actor, caseId, CaseWorkSelector.Primary, artifactId.Value, cancellationToken)
+                    : null,
                 [],
                 null,
                 null,

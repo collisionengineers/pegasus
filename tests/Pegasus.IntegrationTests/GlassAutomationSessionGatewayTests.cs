@@ -229,27 +229,36 @@ public sealed partial class GlassRepairEstimateGatewayTests
 
     /// <summary>
     /// When the Case moved on, or a member of staff holds it, the return is
-    /// held, as for staff; a later finish lands it under the authority that
-    /// call proves, and sends nothing more to the editor.
+    /// held, as for staff; a later finish, with the same key or a new one,
+    /// lands it under the authority that call proves, and sends nothing more to
+    /// the editor. The landing call's fingerprint replaces the held one's, so
+    /// its repeat is known for a finished act.
     /// </summary>
-    [Fact]
-    public async Task AHeldFinishIsLandedByTheNextFinish()
+    [Theory]
+    [InlineData("mcp:finish-1")]
+    [InlineData("mcp:finish-2")]
+    public async Task AHeldFinishIsLandedByTheNextFinish(string landingKey)
     {
+        var (heldHash, landingHash) = (new string('a', 64), new string('b', 64));
         var harness = Harness.Create();
         var session = await AutomationStartAsync(harness);
         harness.Mva.Respond("GET /ere/aco/selected.php", _ => EditorPage("selected.html", null));
         harness.Import.Refusal = new CaseEditLeaseExpiredException(harness.CaseId, Harness.CaseVersion);
 
-        var held = await AutomationFinishAsync(harness, session);
+        var held = await AutomationFinishAsync(harness, session, callerRequestHash: heldHash);
 
         Assert.Equal(GlassRepairEstimateSessionState.AwaitingImport, held.State);
         Assert.Null(held.Automation?.DraftSpecificationId);
+        Assert.Equal(heldHash, held.Automation?.RequestHashOf("mcp:finish-1"));
+        Assert.False(GlassRepairEstimateSessionPolicy.AutomationActDone(held, "mcp:finish-1"));
         harness.Import.Refusal = null;
         var saves = harness.Mva.Count("GET /ere/aco/service.php");
 
-        var landed = await AutomationFinishAsync(harness, held, "mcp:finish-2");
+        var landed = await AutomationFinishAsync(harness, held, landingKey, landingHash);
 
         Assert.Equal(GlassRepairEstimateSessionState.Completed, landed.State);
+        Assert.Equal(landingHash, landed.Automation?.RequestHashOf(landingKey));
+        Assert.True(GlassRepairEstimateSessionPolicy.AutomationActDone(landed, landingKey));
         Assert.Equal(harness.Import.EstimateId, landed.Automation?.DraftSpecificationId);
         Assert.Equal(saves, harness.Mva.Count("GET /ere/aco/service.php"));
         Assert.Equal(2, harness.Import.Requests.Count);
@@ -426,10 +435,12 @@ public sealed partial class GlassRepairEstimateGatewayTests
 
     /// <summary>The Automation's finish of the session as last read: the prepare half, then its work inline.</summary>
     private static async Task<GlassRepairEstimateSession> AutomationFinishAsync(
-        Harness harness, GlassRepairEstimateSession session, string operationKey = "mcp:finish-1")
+        Harness harness, GlassRepairEstimateSession session, string operationKey = "mcp:finish-1",
+        string? callerRequestHash = null)
     {
         var step = await harness.Gateway.PrepareAutomationFinishAsync(
-            FinishRequest(harness, session, operationKey), CancellationToken.None);
+            FinishRequest(harness, session, operationKey) with { CallerRequestHash = callerRequestHash },
+            CancellationToken.None);
         return await harness.ContinueAsync(harness.Connector, step, CancellationToken.None);
     }
 }

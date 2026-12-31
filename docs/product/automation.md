@@ -360,7 +360,8 @@ and other Case work.
   acts, custody retry, Unidentified close, the dismissal of a registration
   reading, WhatsApp links, or set Principal, registration correction or Close
   on a Vehicle images record returns the record as it stands now with
-  `isReplay` true. Read tools say what is offered (`canDismiss` on an
+  `isReplay` true; a repeated Create audit, Undo audit or Mark report sent
+  returns the version and state that act left. Read tools say what is offered (`canDismiss` on an
   Unidentified reading, `canLeave` on an upload, a photo link's acts).
 - `pegasus_unidentified_action` `link_case` is **Link to Case** on an
   Unidentified item: it links the item's received file to a Case or Triage
@@ -525,9 +526,10 @@ cause.
   `pegasus_report_action`, report send, Glass's start and finish,
   document acts, custody retry, and Triage
   assignment, Case link, note, finding,
-  response-evidence and state changes check an identical repeat before the
-  version is checked or a one-command lease is claimed; a changed request with
-  the same key is refused. A Triage replay returns the current detail, not the
+  response-evidence and state changes answer the identical repeat of a finished
+  act from its record, whatever the version is now, and claim no one-command
+  lease for it; a changed request with the same key is refused, except the
+  `finish` that lands a held Glass's estimate. A Triage replay returns the current detail, not the
   first answer. A change of a message's linked Case is one write: the message
   is never left with no Case. A repeated original-report mark that changed
   nothing runs the same check under a lease. The repeat of a finished call
@@ -544,7 +546,8 @@ cause.
   the ordinary lease and recovery rules: a report generation until every
   document it makes is stored or storing, a Create audit or Undo audit until
   its replacement report is recorded, a Glass's start until its estimate is
-  open, and a report send that stopped before the provider was asked to send
+  open (a session that has ended is answered as it stands, with its state and
+  failure code), and a report send that stopped before the provider was asked to send
   with no outcome recorded. A send recorded as Failed, as when its caller left
   before it was sent, is answered as Failed; sending again needs a new key.
 - A connector's or the Automation Actor's report send is one send for its
@@ -936,8 +939,9 @@ reason.
   estimate with no position is not saved: `finish` is refused with "The
   estimate has no positions; close the session instead." and the session stays
   open. When the Case moved on or a member of staff holds it, the estimate is
-  held as a staff return is, and a later `finish` with a new key lands it. The
-  same `finish` again answers the session as it stands.
+  held as a staff return is, and a later `finish` with the versions read since
+  lands it, under the same key or a new one. The identical `finish` again
+  answers the session as it stands.
 - `close` ends the session without saving, with a reason of 1 to 2,000
   characters. Nothing is sent to Glass's and no Case lease is taken. A `finish`
   or `close` with no connector session of the person's holding the login on the

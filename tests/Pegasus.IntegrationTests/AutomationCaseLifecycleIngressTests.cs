@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
@@ -99,16 +100,31 @@ public sealed class AutomationCaseLifecycleIngressTests
         report.SnapshotJson = snapshot.ToJsonString();
         report.State = nameof(CaseReportGenerationState.Confirmed);
         await read.SaveChangesAsync();
-        using var undo = await PostMcpAsync(client, token, ToolCallPayload(712, "pegasus_case_action", new
+        var undoArguments = new
         {
             caseId, expectedVersion = await GetWorkflowVersionAsync(host, caseId), auditWorkId,
             reason = "Created in error", operationKey = "mcp:court-grant-undo", action = "undo_audit"
-        }));
+        };
+        using var undo = await PostMcpAsync(client, token, ToolCallPayload(712, "pegasus_case_action", undoArguments));
         var undone = await ReadStructuredContentAsync(undo);
         Assert.Equal(documents ? "replace" : "stale", undone.GetProperty("primaryReport").GetString());
         Assert.Equal(documents ? 2 : 0, generator.Calls);
         Assert.Equal(nameof(CaseReportGenerationState.Stale), await read.Set<CaseReportGenerationEntity>().AsNoTracking()
             .Where(item => item.Id == report.Id).Select(item => item.State).SingleAsync());
+
+        if (!documents)
+        {
+            // Finished, with no replacement to record: its repeat brings no lease and claims none.
+            Task<long> ClaimsAsync() => read.CaseWorkflows.AsNoTracking().Where(item => item.CaseId == caseId)
+                .Select(item => item.EditLeaseGeneration).SingleAsync();
+            var claims = await ClaimsAsync();
+            using var undoRetry = await PostMcpAsync(client, token, ToolCallPayload(713, "pegasus_case_action", undoArguments));
+            var undoReplay = await ReadStructuredContentAsync(undoRetry);
+            Assert.True(undoReplay.GetProperty("isReplay").GetBoolean());
+            Assert.Equal("stale", undoReplay.GetProperty("primaryReport").GetString());
+            Assert.Equal(undone.GetProperty("caseVersion").GetInt64(), undoReplay.GetProperty("caseVersion").GetInt64());
+            Assert.Equal(claims, await ClaimsAsync());
+        }
     }
 
     private sealed class RefusingAuditReportGenerator : IGenerateCaseReport
@@ -953,7 +969,8 @@ public sealed class AutomationCaseLifecycleIngressTests
         Assert.Equal("mark_report_sent", mark.GetProperty("action").GetString());
         Assert.Equal(generationId, mark.GetProperty("generationId").GetGuid());
         Assert.Empty(mark.GetProperty("artifacts").EnumerateArray());
-        var originalMarkContent = mark.GetRawText();
+        Assert.False(mark.GetProperty("isReplay").GetBoolean());
+        var originalMarkContent = WithoutIsReplay(mark);
         var markedVersion = mark.GetProperty("caseVersion").GetInt64();
         Assert.Equal(nameof(CaseLifecycleState.ReportSent), mark.GetProperty("state").GetString());
         Guid declarationIdAfterMark;
@@ -1001,6 +1018,7 @@ public sealed class AutomationCaseLifecycleIngressTests
         var laterGenerationId = await SeedConfirmedAssessmentReportAsync(mcpFactory, caseId, documentOrdinal: 2);
         await SupersedeReportGenerationAsync(mcpFactory, generationId, laterGenerationId);
         Assert.NotEqual(generationId, laterGenerationId);
+        var claims = await LeaseClaimsAsync();
         using var replay = await PostMcpAsync(client, token, ToolCallPayload(73, "pegasus_report_action", new
         {
             caseId,
@@ -1011,7 +1029,9 @@ public sealed class AutomationCaseLifecycleIngressTests
             channel = "WhatsApp"
         }));
         var replayed = await ReadStructuredContentAsync(replay);
-        Assert.Equal(originalMarkContent, replayed.GetRawText());
+        Assert.True(replayed.GetProperty("isReplay").GetBoolean());
+        Assert.Equal(originalMarkContent, WithoutIsReplay(replayed));
+        Assert.Equal(claims, await LeaseClaimsAsync());
         Assert.Empty(replayed.GetProperty("artifacts").EnumerateArray());
 
         const string crossVerbKey = "mcp:return-after-report-mark";
@@ -1075,7 +1095,8 @@ public sealed class AutomationCaseLifecycleIngressTests
             Assert.Equal(markedVersion, originalResult.GetProperty("caseVersion").GetInt64());
             Assert.Equal(nameof(CaseLifecycleState.ReportSent), originalResult.GetProperty("state").GetString());
             Assert.Equal(generationId, originalResult.GetProperty("generationId").GetGuid());
-            Assert.Equal(originalMarkContent, originalResult.GetRawText());
+            Assert.True(originalResult.GetProperty("isReplay").GetBoolean());
+            Assert.Equal(originalMarkContent, WithoutIsReplay(originalResult));
         }
 
         using (var changedGeneration = await PostMcpAsync(client, token, ToolCallPayload(74, "pegasus_report_action", new
@@ -1153,6 +1174,22 @@ public sealed class AutomationCaseLifecycleIngressTests
             .Select(item => item.Id)
             .ToArrayAsync();
         Assert.Equal(tasksAfterMark, tasksAfterReplays.Order().ToArray());
+
+        async Task<long> LeaseClaimsAsync()
+        {
+            await using var claimScope = mcpFactory.Services.CreateAsyncScope();
+            await using var db = await claimScope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+            return await db.CaseWorkflows.AsNoTracking().Where(item => item.CaseId == caseId)
+                .Select(item => item.EditLeaseGeneration).SingleAsync();
+        }
+
+        static string WithoutIsReplay(JsonElement answer)
+        {
+            var content = JsonNode.Parse(answer.GetRawText())!.AsObject();
+            content.Remove("isReplay");
+            return content.ToJsonString();
+        }
     }
 
     [Fact]

@@ -169,12 +169,18 @@ public sealed class AutomationGlassIngressTests
     }
 
     /// <summary>
-    /// The finish whose estimate is held, sent again, answers the held session
-    /// as it stands, not as a finished act and with no Case lease; its key with
-    /// the versions read since is a changed request and is refused.
+    /// A finish sent again answers its session as it stands with no Case lease:
+    /// as a finished act once its estimate landed, and as an unfinished one
+    /// while it is held. Its key with other versions is refused once landed;
+    /// while held it goes on to land the estimate under a lease of its own,
+    /// not the one its first call claimed, and that lease refuses a Case
+    /// version that is not the Case's.
     /// </summary>
-    [Fact]
-    public async Task ARepeatedFinishOfAHeldEstimateAnswersTheSessionAsItStands()
+    [Theory]
+    [InlineData(GlassRepairEstimateSessionState.AwaitingImport, false, "the case changed since it was read")]
+    [InlineData(GlassRepairEstimateSessionState.Completed, true, "already used with different details")]
+    public async Task ARepeatedFinishAnswersItsSessionAsItStands(
+        GlassRepairEstimateSessionState state, bool landed, string changedRefusal)
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
         using var mcpFactory = WithGlass(WithAutomationMcp(factory));
@@ -194,7 +200,7 @@ public sealed class AutomationGlassIngressTests
         var sessionId = await SeedConnectorSessionAsync(
             mcpFactory, caseId,
             work: new GlassAutomationWork { FinishOperationKey = "mcp:finish-held", FinishRequestHash = fingerprint },
-            state: GlassRepairEstimateSessionState.AwaitingImport, version: 7);
+            state: state, version: 7);
 
         using (var repeat = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_glass_session_act", new
         {
@@ -202,22 +208,30 @@ public sealed class AutomationGlassIngressTests
         })))
         {
             var answered = await ReadStructuredContentAsync(repeat);
-            Assert.False(answered.GetProperty("isReplay").GetBoolean());
+            Assert.Equal(landed, answered.GetProperty("isReplay").GetBoolean());
             var session = answered.GetProperty("session");
             Assert.Equal(sessionId, session.GetProperty("sessionId").GetGuid());
-            Assert.Equal("AwaitingImport", session.GetProperty("state").GetString());
+            Assert.Equal(state.ToString(), session.GetProperty("state").GetString());
             Assert.Equal(7, session.GetProperty("version").GetInt64());
         }
-        using (var changed = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_glass_session_act", new
-        {
-            caseId, action = "finish", operationKey = "mcp:finish-held", expectedVersion = version, expectedSessionVersion = 7
-        })))
-        {
-            Assert.Contains("already used with different details", await RefusalAsync(changed), StringComparison.Ordinal);
-        }
-
         Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>(
             $"SELECT COUNT(*) FROM CaseEditLeaseOperations WHERE CaseId = '{caseId:D}'"));
+
+        // The claim the first finish made for its one command, given back.
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        {
+            var person = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+            var leases = scope.ServiceProvider.GetRequiredService<Pegasus.Core.Workflow.ILeaseCaseForEdit>();
+            var claimed = await leases.ClaimAsync(
+                new(caseId, version, person, "mcp:finish-held:lease"), CancellationToken.None);
+            await leases.ReleaseAsync(
+                new(caseId, person, "mcp:finish-held:lease:release", claimed.Token), CancellationToken.None);
+        }
+        using var changed = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_glass_session_act", new
+        {
+            caseId, action = "finish", operationKey = "mcp:finish-held", expectedVersion = version + 1, expectedSessionVersion = 7
+        }));
+        Assert.Contains(changedRefusal, await RefusalAsync(changed), StringComparison.Ordinal);
     }
 
     /// <summary>
