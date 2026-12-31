@@ -3131,12 +3131,15 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
             // picture.
             var withoutPicture = await AddImageVersionAsync(estate, 60, now.AddHours(-2), withPlainThumbnail: false);
             await AddInReportImageAsync(estate, withoutPicture, "never-in-report", preparedAtUtc: null);
+            Guid withoutPictureOccurrenceId;
             await using (var db = await estate.Database.CreateContextAsync())
             {
-                (await db.Set<DocumentOccurrenceEntity>().SingleAsync(item => item.VersionId == withoutPicture)).InReport = false;
+                var added = await db.Set<DocumentOccurrenceEntity>().SingleAsync(item => item.VersionId == withoutPicture);
+                added.InReport = false;
+                withoutPictureOccurrenceId = added.Id;
                 await db.SaveChangesAsync();
             }
-            await PutInReportAsync(withoutPicture);
+            await PutInReportAsync(withoutPictureOccurrenceId);
             commands.Reset();
             var listed = Assert.Single(await recent.ListAsync(5, CancellationToken.None));
             Assert.Equal(withoutPicture, listed.VersionId);
