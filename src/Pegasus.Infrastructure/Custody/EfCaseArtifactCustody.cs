@@ -1579,13 +1579,7 @@ internal sealed partial class EfCaseArtifactCustody(
                     && row.IntakeAssetId.HasValue && assetIds.Contains(row.IntakeAssetId.Value)
                     && (row.OperationKey.StartsWith("case-intake:") || row.OperationKey.StartsWith("upload:")))
                 .Select(row => row.IntakeAssetId!.Value).ToArrayAsync(cancellationToken);
-            if (skips.Length != 0)
-            {
-                assetIds = [.. assetIds.Except(skips)];
-                var types = await db.IntakeAssets.Where(asset => assetIds.Contains(asset.Id))
-                    .Select(asset => asset.MediaType).ToArrayAsync(cancellationToken);
-                promotionPlan = promotionPlan with { HasSelectedPhotographs = types.Any(InstructionEvidenceImages.IsImage) };
-            }
+            assetIds = [.. assetIds.Except(skips)];
         }
         // A withdrawal can admit several pictures after this plan was
         // written. A completed plan already proved its original files.
@@ -1609,44 +1603,41 @@ internal sealed partial class EfCaseArtifactCustody(
         }
         // A file removed from the Case is nothing left to file (operator,
         // 31 December 2026). An open plan neither files it again nor waits
-        // for it: it completes on the files that are left, and its
-        // photographs count only while one of them is. A picture reopened
+        // for it: it completes on the files that are left. A picture reopened
         // under a completed plan and then removed holds back no other.
         var removed = await RemovedPlannedAssetsAsync(db, caseId, receiptId, assetIds, cancellationToken);
-        if (removed.Length != 0)
-        {
-            assetIds = [.. assetIds.Except(removed)];
-            var kept = await db.IntakeAssets.Where(asset => assetIds.Contains(asset.Id))
-                .Select(asset => asset.MediaType).ToArrayAsync(cancellationToken);
-            promotionPlan = promotionPlan with
-            {
-                HasSelectedPhotographs = promotionPlan.HasSelectedPhotographs
-                    && kept.Any(InstructionEvidenceImages.IsImage)
-            };
-        }
+        assetIds = [.. assetIds.Except(removed)];
         var keys = assetIds.Select(assetId =>
             AutomaticCaseEvidencePromotionOperationKey.For(caseId, receiptId, assetId)).ToArray();
-        var confirmed = await (
+        var filed = await (
             from occurrence in db.Set<DocumentOccurrenceEntity>().AsNoTracking()
             join version in db.Set<DocumentVersionEntity>().AsNoTracking()
                 on occurrence.VersionId equals version.Id
             where occurrence.CaseId == caseId
                 && keys.Contains(occurrence.OperationKey)
-                && version.CustodyStatus == DocumentCustodyStatus.Confirmed
                 && !version.IsLogicallyRemoved
-            select occurrence.OperationKey)
-            .Distinct()
-            .CountAsync(cancellationToken);
-        if (confirmed != keys.Length)
+            select new { occurrence.OperationKey, occurrence.SemanticRole, version.CustodyStatus })
+            .ToArrayAsync(cancellationToken);
+        // A photograph is a file whose type on the Case is Image, whatever
+        // its format: one staff retyped does not count towards the images
+        // (operator, 31 December 2026). It stays a planned file, so an open
+        // plan still waits for it. Under a completed plan only the reopened
+        // set's photographs are in question, so there it holds back no other.
+        var owed = completed
+            ? keys.Except(filed.Where(item => item.SemanticRole != DocumentSemanticRole.Image)
+                .Select(item => item.OperationKey))
+            : keys;
+        if (owed.Except(filed.Where(item => item.CustodyStatus == DocumentCustodyStatus.Confirmed)
+                .Select(item => item.OperationKey)).Any())
         {
             return false;
         }
         if (completed)
         {
-            // Box confirmed a reopened picture, or staff removed one Box
-            // still owed: either can leave every picture of the set confirmed
-            // (operator, 31 December 2026). A set with none left completes
-            // nothing.
+            // Box confirmed a reopened picture, or staff removed or retyped
+            // one Box still owed: each can leave every photograph of the set
+            // confirmed (operator, 31 December 2026). A set with none left
+            // completes nothing.
             if (reopenedImageKey is not null && !promotionPlan.DefersCaseImageCompletion
                 && keys.Concat(removed.Select(assetId =>
                     AutomaticCaseEvidencePromotionOperationKey.For(caseId, receiptId, assetId))).Contains(reopenedImageKey)
@@ -1655,8 +1646,11 @@ internal sealed partial class EfCaseArtifactCustody(
                         && item.SemanticRole == DocumentSemanticRole.Image,
                     cancellationToken))
             {
+                // A picture retyped and typed back to Image can bring the set
+                // here twice, so the line's key names the Case version too.
                 await EfDocumentCustodyStore.CompleteReconciledImageIfNeededAsync(db, caseId,
-                    ActionActor.SystemWorker("intake-processing"), reopenedImageKey, nowUtc, cancellationToken);
+                    ActionActor.SystemWorker("intake-processing"), $"{reopenedImageKey}:{expectedCaseVersion}",
+                    nowUtc, cancellationToken);
             }
             return true;
         }
@@ -1713,7 +1707,9 @@ internal sealed partial class EfCaseArtifactCustody(
         var workflow = await db.CaseWorkflows
             .Include(item => item.Case)
             .SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken);
-        if (!promotionPlan.HasSelectedPhotographs || workflow is null || promotionPlan.DefersCaseImageCompletion
+        var hasPhotographs = promotionPlan.HasSelectedPhotographs
+            && filed.Any(item => item.SemanticRole == DocumentSemanticRole.Image);
+        if (!hasPhotographs || workflow is null || promotionPlan.DefersCaseImageCompletion
             || workflow.Case.ImagesComplete)
         {
             // Nothing on the Case changes here, so the row records the version

@@ -905,21 +905,39 @@ internal sealed partial class EfDocumentCustodyStore(
         // Removing the last file Box still owed can leave every other file of
         // its receipt's filing confirmed. The replay may no longer look at
         // that filing, so its completion is asked for here, after the save
-        // that records the removal (operator, 31 December 2026). A linked
-        // failed mail's files need the Box proofs only its replay supplies,
-        // so the owner completes one here only when nothing is left of it.
+        // that records the removal (operator, 31 December 2026).
+        await CompleteFilingOfOwedFileAsync(
+            context, occurrence, version, occurrence.SemanticRole, timeProvider.GetUtcNow(), cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Asks the filing's one owner whether it is complete once staff removed
+    /// or retyped a file Box still owed, in their transaction and after its
+    /// save. <paramref name="roleBefore"/> is the type the file had until
+    /// then. A linked failed mail's files need the Box proofs only its replay
+    /// supplies, so the owner completes one here only when nothing is left of
+    /// it.
+    /// </summary>
+    private static async Task CompleteFilingOfOwedFileAsync(
+        PegasusDbContext context,
+        DocumentOccurrenceEntity occurrence,
+        DocumentVersionEntity version,
+        DocumentSemanticRole roleBefore,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
         if (version.CustodyStatus == DocumentCustodyStatus.Pending
             && await ReconcilePendingArtifactCustody.AutomaticPromotionTargetAsync(
-                context, command.CaseId, occurrence.OperationKey, cancellationToken)
+                context, occurrence.CaseId, occurrence.OperationKey, cancellationToken)
                 is { IsCurrent: true } promotion)
         {
             await EfCaseArtifactCustody.CompleteAutomaticPromotionIfReadyAsync(
-                context, command.CaseId, promotion.ReceiptId, promotion.ExpectedCaseVersion,
-                timeProvider.GetUtcNow(), cancellationToken, promotion.PlanAssociationVersion,
-                reopenedImageKey: promotion.ReopenedImage && occurrence.SemanticRole == DocumentSemanticRole.Image
+                context, occurrence.CaseId, promotion.ReceiptId, promotion.ExpectedCaseVersion,
+                now, cancellationToken, promotion.PlanAssociationVersion,
+                reopenedImageKey: promotion.ReopenedImage && roleBefore == DocumentSemanticRole.Image
                     ? occurrence.OperationKey : null);
         }
-        await transaction.CommitAsync(cancellationToken);
     }
 
     Task<OriginalReportRecorded> IMarkAsOriginalReportStore.MarkAsOriginalReportAsync(
@@ -1525,6 +1543,14 @@ internal sealed partial class EfDocumentCustodyStore(
                 context, workflow, command.Actor, null, now, cancellationToken))
         {
             await context.SaveChangesAsync(cancellationToken);
+        }
+        // A picture that is no longer an Image does not count towards the
+        // Case's images, so retyping the last one Box still owed completes
+        // them on the photographs left, as a removal does (operator,
+        // 31 December 2026).
+        if (beforeRole == DocumentSemanticRole.Image)
+        {
+            await CompleteFilingOfOwedFileAsync(context, occurrence, version, beforeRole, now, cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
     }
