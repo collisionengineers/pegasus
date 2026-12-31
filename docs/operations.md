@@ -153,7 +153,7 @@ Handlers: the 1.5.1 column is from the unsampled `AppServiceHTTPLogs`
 | --- | --- | --- | --- | --- | --- | --- |
 | `Save` | 110 / 0.21 s / 0.58 s | 320 / 0.34 s / 1.30 s | 119 / 0.28 s / 0.78 s | 1.0 s | 3.4 s | 0.3 s |
 | `GenerateReport` | 6 / 9.1 s / 12.1 s | 27 / 0.99 s / 4.5 s | 11 / 6.7 s / 15.8 s | 11.4 s | 42 s | 2 s |
-| `SendReport` | 3 / 2.0 s / 5.5 s | 21 / 2.1 s / 4.4 s | 8 / 1.7 s / 3.7 s | 7.3 s | 22 s | 3 s |
+| `SendReport` | 3 / 2.0 s / 5.5 s | 21 / 2.1 s / 4.4 s | 8 / 1.7 s / 3.7 s | 7.3 s | 22 s | 3 s; 5 s with an attachment over 3 MB |
 
 In the week the Cases list and Search are within budget; every other page and
 handler above is over its budget. `GET /Mail/Index` counts text searches with
