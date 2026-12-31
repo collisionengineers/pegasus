@@ -98,7 +98,7 @@ public sealed class EfEditScopeStore(
         // The scope's lock waited for any link in flight. One that committed is about to close the
         // record, so no edit begins on it; an edit already open refused the link instead.
         if (claim != EditScopeClaim.Resume
-            && await AwaitsClosureByLinkAsync(context, request.ScopeKind, request.RecordId, cancellationToken))
+            && await AwaitsClosureByLinkAsync(context, request.ScopeKind, request.RecordId, now, cancellationToken))
         {
             throw new EditScopeVersionConflictException(
                 request.ScopeKind, request.RecordId, request.ExpectedVersion, currentVersion.Value);
@@ -614,7 +614,7 @@ public sealed class EfEditScopeStore(
         CancellationToken cancellationToken)
     {
         if (!EditScopeAuthority.IsHeld(scope.ExpiresAtUtc, now)
-            && await AwaitsClosureByLinkAsync(context, scopeKind, scope.RecordId, cancellationToken))
+            && await AwaitsClosureByLinkAsync(context, scopeKind, scope.RecordId, now, cancellationToken))
         {
             throw new EditScopeExpiredException(scopeKind, scope.RecordId);
         }
@@ -626,14 +626,19 @@ public sealed class EfEditScopeStore(
     /// the merge is owed. The link commits before the item is resolved and the pictures are merged, so
     /// an edit begun in between would be closed under its holder. A manual upload staff have linked in
     /// part is not: it waits for their remaining links
-    /// (<see cref="ImageIntakeCasePairing.AwaitsStaffCompletion"/>), and is edited as before.
+    /// (<see cref="ImageIntakeCasePairing.AwaitsStaffCompletion"/>), and is edited as before. Nor is a
+    /// record whose latest link is older than an edit lasts (<see cref="IsAboutToClose"/>).
     /// </summary>
     private static async Task<bool> AwaitsClosureByLinkAsync(
-        PegasusDbContext context, EditScopeKind scopeKind, Guid recordId, CancellationToken cancellationToken)
+        PegasusDbContext context,
+        EditScopeKind scopeKind,
+        Guid recordId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
     {
         if (scopeKind == EditScopeKind.Unidentified)
         {
-            return await ItemAwaitsResolutionByLinkAsync(context, recordId, cancellationToken);
+            return await ItemAwaitsResolutionByLinkAsync(context, recordId, now, cancellationToken);
         }
         if (scopeKind != EditScopeKind.ImageIntake)
         {
@@ -657,9 +662,10 @@ public sealed class EfEditScopeStore(
             context, linked.OriginReceiptId, linked.SubmissionGroupId, cancellationToken);
         var links = await context.IntakeManualAssociations.AsNoTracking()
             .Where(link => pictures.Contains(link.IntakeReceiptId))
-            .Select(link => new { link.CaseId, link.IsActive })
+            .Select(link => new { link.CaseId, link.IsActive, link.LinkedAtUtc })
             .ToListAsync(cancellationToken);
         return links.All(link => link.IsActive && link.CaseId == linked.CaseId)
+            && links.Any(link => IsAboutToClose(link.LinkedAtUtc, now))
             && !ImageIntakeCasePairing.AwaitsStaffCompletion(
                 EfIntakeReceiptStore.ParseSourceChannel(linked.SourceChannel),
                 staffStarted: true,
@@ -667,13 +673,22 @@ public sealed class EfEditScopeStore(
     }
 
     /// <summary>
+    /// A link closes its record within moments, or something stopped it: the request ended before the
+    /// item was resolved, or the merge waits for its Case's editor. The record is held for the closure
+    /// no longer than an edit lasts, so nothing that stops one keeps staff out of the record.
+    /// </summary>
+    private static bool IsAboutToClose(DateTimeOffset linkedAtUtc, DateTimeOffset now) =>
+        linkedAtUtc.Add(EditScopeAuthority.Duration) > now;
+
+    /// <summary>
     /// Whether <see cref="ReconcileUnidentifiedDestinations"/> is about to resolve the open item for a
     /// link of its material, by that owner's own tests: an upload's item waits for every member's work
-    /// to complete, so one whose member failed is never resolved and stays open to an edit. An item
-    /// reopened after the link was made is open because somebody wants it open, and is edited too.
+    /// to complete, so one whose member failed is not resolved for its links and stays open to an edit.
+    /// An item reopened after the link was made is edited too, because somebody chose to open it again;
+    /// the sweep resolves it once more when it reaches it, and that ends the edit.
     /// </summary>
     private static async Task<bool> ItemAwaitsResolutionByLinkAsync(
-        PegasusDbContext context, Guid itemId, CancellationToken cancellationToken)
+        PegasusDbContext context, Guid itemId, DateTimeOffset now, CancellationToken cancellationToken)
     {
         var open = nameof(UnidentifiedState.Open);
         var item = await context.UnidentifiedItems.AsNoTracking()
@@ -718,7 +733,7 @@ public sealed class EfEditScopeStore(
         var linkedAtUtc = await context.IntakeManualAssociations.AsNoTracking()
             .Where(link => receiptIds.Contains(link.IntakeReceiptId) && link.IsActive)
             .MaxAsync(link => (DateTimeOffset?)link.LinkedAtUtc, cancellationToken);
-        if (linkedAtUtc is null)
+        if (linkedAtUtc is not { } latestLinkAtUtc || !IsAboutToClose(latestLinkAtUtc, now))
         {
             return false;
         }
@@ -729,7 +744,7 @@ public sealed class EfEditScopeStore(
             entry => entry.UnidentifiedItemId == itemId
                 && entry.PreviousState == nameof(UnidentifiedState.Resolved)
                 && entry.NewState == open
-                && entry.OccurredAtUtc >= linkedAtUtc
+                && entry.OccurredAtUtc >= latestLinkAtUtc
                 && !(entry.ActorKind == nameof(ActorKind.Automation)
                     && entry.ActorSubjectId == ReconcileUnidentifiedDestinations.AutomationActorId),
             cancellationToken);
@@ -774,6 +789,8 @@ public sealed class EfEditScopeStore(
     /// refuses nothing: system work moves the record's version and leaves the scope standing, as
     /// it does a Case lease, and the caller has already refused any version but the record's own.
     /// The write renews a member of staff's scope as a heartbeat does, so the edit carries on past it.
+    /// A lapsed scope whose record a link is about to close is not renewed: the write is made, and the
+    /// edit stays ended.
     /// </summary>
     internal static async Task RequireAsync(
         PegasusDbContext context,
@@ -792,7 +809,9 @@ public sealed class EfEditScopeStore(
         var scope = await FindForUpdateAsync(context, scopeKind, recordId, cancellationToken);
         Require(scope, scopeKind, recordId, actor, leaseToken, now);
         scope!.ProvenThroughAssistant = actor.ThroughAssistant;
-        if (actor.Kind == ActorKind.Staff)
+        if (actor.Kind == ActorKind.Staff
+            && (EditScopeAuthority.IsHeld(scope.ExpiresAtUtc, now)
+                || !await AwaitsClosureByLinkAsync(context, scopeKind, recordId, now, cancellationToken)))
         {
             scope.ExpiresAtUtc = now.Add(EditScopeAuthority.Duration);
         }

@@ -933,10 +933,13 @@ scope, and the page then offers the record's changes.
   pressed at the same moment never both go through: either the link meets the
   edit and is refused, or Edit is refused as changed once the link stands,
   because the link is about to close the record. A lapsed edit does not stop
-  a link, and is not carried on or handed over once the link stands. An
-  Unidentified item its links will not close still takes an edit: one
-  reopened after the link, or an upload with a file that failed. A connector
-  or Desktop write by the person holding the scope runs under it.
+  a link. Once the link stands, a lapsed edit is not carried on or handed
+  over: a save under it is still made, and does not renew it. A link holds the
+  record this way for five minutes at most, so a record nothing has closed by
+  then takes an edit. Two Unidentified items take one at once: an upload with
+  a file that failed, and an item reopened while its link stands, until
+  automatic resolution closes it again. A connector or Desktop write by the
+  person holding the scope runs under it.
 - System work never yields to a scope: merging, pairing, filing, a recorded
   reply and automatic resolution go on, and where they move the record's
   version the edit stands. The automatic link that closes a Triage Case and the

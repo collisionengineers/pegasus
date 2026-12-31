@@ -518,6 +518,68 @@ public sealed class RecordEditSessionWebTests
         Assert.Null(await RecordEditTestDriver.HolderAsync(factory, kind, recordId));
     }
 
+    /// <summary>
+    /// A save under a lapsed edit is made, and carries the edit on, unless a link stands: the record
+    /// is about to close, so the edit stays ended.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASaveUnderALapsedEditCarriesItOnOnlyWhileNoLinkStands(bool linked)
+    {
+        const EditScopeKind kind = EditScopeKind.ImageIntake;
+        var clock = Clock();
+        using var factory = LinkFactory(clock);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var principalId = await ImageIntakeTestData.SeedPrincipalAsync(factory.Services, "BETA");
+        var (recordId, link) = await SeedLinkAsync(factory, client, kind);
+        var colleague = await ColleagueAsync(factory);
+        var edit = await RecordEditTestDriver.ClaimAsAsync(factory, kind, recordId, colleague);
+        clock.Advance(EditScopeAuthority.Duration + TimeSpan.FromSeconds(1));
+        await using var scope = factory.Services.CreateAsyncScope();
+        if (linked)
+        {
+            await CommitLinkAsync(scope.ServiceProvider, link);
+        }
+
+        var saved = await scope.ServiceProvider.GetRequiredService<IImageIntakeStore>().SetPrincipalAsync(
+            new(recordId, principalId, colleague, edit.RecordVersion) { EditLeaseToken = edit.Token },
+            CancellationToken.None);
+
+        Assert.Equal(principalId, saved.PrincipalId);
+        Assert.Equal(
+            linked ? null : colleague.SubjectId,
+            await RecordEditTestDriver.HolderAsync(factory, kind, recordId));
+    }
+
+    /// <summary>
+    /// Whatever kept a link from closing its record, the record is held for it no longer than an edit
+    /// lasts, and then takes an edit.
+    /// </summary>
+    [Theory]
+    [InlineData(EditScopeKind.Unidentified)]
+    [InlineData(EditScopeKind.ImageIntake)]
+    public async Task ARecordItsLinkHasNotClosedTakesAnEditOnceAnEditWouldHaveLapsed(EditScopeKind kind)
+    {
+        var clock = Clock();
+        using var factory = LinkFactory(clock);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (recordId, link) = await SeedLinkAsync(factory, client, kind);
+        var colleague = await ColleagueAsync(factory);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await CommitLinkAsync(scope.ServiceProvider, link);
+        }
+
+        clock.Advance(EditScopeAuthority.Duration - TimeSpan.FromSeconds(1));
+        await Assert.ThrowsAsync<EditScopeVersionConflictException>(() =>
+            RecordEditTestDriver.ClaimAsAsync(factory, kind, recordId, colleague));
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await RecordEditTestDriver.ClaimAsAsync(factory, kind, recordId, colleague);
+        Assert.Equal(colleague.SubjectId, await RecordEditTestDriver.HolderAsync(factory, kind, recordId));
+    }
+
     /// <summary>An item staff reopened keeps its link and takes an edit: the link has closed it once already.</summary>
     [Fact]
     public async Task AnItemReopenedAfterItsLinkTakesAnEdit()

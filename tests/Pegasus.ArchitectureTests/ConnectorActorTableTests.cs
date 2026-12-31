@@ -60,7 +60,7 @@ public sealed partial class ConnectorActorTableTests
         ("Pegasus.Infrastructure/Persistence/EfCaseQueryStore.cs", 1, "Reads a recorded actor back by kind."),
         ("Pegasus.Infrastructure/Persistence/EfCaseWorkflowStore.cs", 4, "Lease rules by holder kind, the Stop's release of Automation leases, and a recorded actor read back."),
         ("Pegasus.Infrastructure/Persistence/EfCreateAuditStore.cs", 1, "Recognises a system fill's recorder when Create audit copies assessment fields."),
-        ("Pegasus.Infrastructure/Persistence/EfEditScopeStore.cs", 1, "Nobody is asked to hand over an Automation scope."),
+        ("Pegasus.Infrastructure/Persistence/EfEditScopeStore.cs", 2, "Nobody is asked to hand over an Automation scope, and the system recorder's own reopening of an Unidentified item is told from anybody else's, the connector's included."),
         ("Pegasus.Infrastructure/Persistence/EfGlassRepairEstimateSessionStore.cs", 2, "Reads a session's recorded owner back by kind."),
         ("Pegasus.Infrastructure/Persistence/EfImageIntakeStore.cs", 1, "Reads a recorded actor back by kind."),
         ("Pegasus.Infrastructure/Persistence/EfInstructionCaseFill.cs", 2, "Names a system fill's recorder."),
