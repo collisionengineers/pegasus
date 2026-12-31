@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   runModelAgent,
+  RunTimeLimitMs,
   type ModelAgentOptions,
   type ModelAgentResult,
 } from "./agent.js";
@@ -50,6 +51,11 @@ import {
 export const MaxFailedAttempts = 3;
 const ServerListPageSize = 100;
 
+/** Collecting takes no further window after this much of RunTimeLimitMs, so the model has the rest. */
+export const CollectionTimeLimitMs = RunTimeLimitMs / 2;
+/** With less than this left the sweep ends as failed instead of calling the model. */
+export const MinimumModelTimeMs = 60 * 1000;
+
 export interface FailedTargetHydration {
   windowId: string;
   reason: string;
@@ -65,6 +71,8 @@ export interface CollectedWindowBatch {
   pagesScanned: number;
   awaitingDecisionCount: number;
   nextCursor: ScanCursor | null;
+  /** Set when the time for collecting ran out; nextCursor resumes at the first window not taken. */
+  ranOutOfTime?: true;
 }
 
 export interface SweepSummary {
@@ -111,15 +119,18 @@ export interface RunWhatsAppClassifierOptions {
  *   that page are resumed on the next sweep without starvation.
  * - Per-window hydration errors (e.g. unavailable header or PDF evidence) are
  *   recorded in failedTargets for recoverable run evidence rather than dropped.
+ * - Once outOfTime answers true no further page or window is read, and the batch
+ *   so far is returned with the cursor at the first window not taken.
  */
 export async function collectWindowBatch(
   config: Pick<WhatsAppClassifierConfig, "batch" | "scanPages">,
   pegasus: Pick<WhatsAppClassifierPegasus, "listEligibleWindows" | "getWindow">,
   reviewed: ReviewedStore,
   initialCursor: ScanCursor | null = null,
-  options?: { wrapToHead?: boolean },
+  options?: { wrapToHead?: boolean; outOfTime?: () => boolean },
 ): Promise<CollectedWindowBatch> {
   const wrapToHead = options?.wrapToHead ?? true;
+  const outOfTime = options?.outOfTime ?? (() => false);
   const batch = new Map<string, WhatsAppWindowSummary>();
   const details = new Map<string, WhatsAppWindowDetail>();
   const fingerprints = new Map<string, string>();
@@ -133,7 +144,22 @@ export async function collectWindowBatch(
   let awaitingDecisionCount = 0;
   let wrappedToHead = false;
 
+  const stoppedAt = (nextCursor: ScanCursor | null): CollectedWindowBatch => ({
+    batch,
+    details,
+    fingerprints,
+    abstainedTargets,
+    failedTargets,
+    pagesScanned,
+    awaitingDecisionCount,
+    nextCursor,
+    ranOutOfTime: true,
+  });
+
   for (let page = 0; page < config.scanPages; page++) {
+    if (outOfTime()) {
+      return stoppedAt(cursor);
+    }
     const pageStartCursor = cursor;
     const listed = await pegasus.listEligibleWindows(ServerListPageSize, cursor);
     pagesScanned++;
@@ -144,6 +170,10 @@ export async function collectWindowBatch(
     for (let itemIndex = 0; itemIndex < listed.items.length; itemIndex++) {
       const summary = listed.items[itemIndex]!;
       const isLastOnPage = itemIndex === listed.items.length - 1;
+
+      if (outOfTime()) {
+        return stoppedAt(listed.items[itemIndex - 1]?.anchorCursor ?? pageStartCursor);
+      }
 
       if (seenWindows.has(summary.windowId)) {
         continue;
@@ -379,6 +409,7 @@ export async function runWhatsAppClassifier(
   const log: Logger = options.log ?? (() => {});
   const now = options.now ?? (() => new Date());
   const startedAt = now();
+  const timeLeftMs = () => RunTimeLimitMs - (now().getTime() - startedAt.getTime());
   const runId = options.runId ?? randomUUID();
   const runAgentFn = options.runAgentFn ?? runModelAgent;
 
@@ -485,7 +516,9 @@ export async function runWhatsAppClassifier(
 
     try {
       const initialCursor = config.dryRun ? null : ((await activeReviewed.getCursor?.()) ?? null);
-      const collected = await collectWindowBatch(config, pegasus, activeReviewed, initialCursor);
+      const collected = await collectWindowBatch(config, pegasus, activeReviewed, initialCursor, {
+        outOfTime: () => timeLeftMs() <= RunTimeLimitMs - CollectionTimeLimitMs,
+      });
 
       if (options.mirror) {
         for (const { summary, messages } of collected.details.values()) {
@@ -540,6 +573,9 @@ export async function runWhatsAppClassifier(
       if (eligibleWindows === 0 && abstainedHydrationTargets.length === 0 && failedHydrationTargets.length === 0) {
         if (!config.dryRun) {
           await activeReviewed.setCursor?.(collected.nextCursor);
+        }
+        if (collected.ranOutOfTime) {
+          throw new Error("The sweep ran out of time before it reached an eligible window.");
         }
         // Aligned with #2523 ClassifierRunPolicy.OutcomeOf("nothing eligible") and awaitingDecision = 0 for WhatsApp.
         ending = emptyRun("nothing eligible", 0);
@@ -602,6 +638,11 @@ export async function runWhatsAppClassifier(
           items,
         };
       } else {
+        const timeLimitMs = timeLeftMs();
+        if (timeLimitMs < MinimumModelTimeMs) {
+          // The cursor stays where it was, so the next sweep takes these windows again.
+          throw new Error("The sweep ran out of time before the model was called.");
+        }
         const toolOptions = {
           runId,
           pegasus,
@@ -624,6 +665,7 @@ export async function runWhatsAppClassifier(
             windowCount: eligibleWindows,
             targetCount: healthyTargets.length,
             log,
+            timeLimitMs,
           },
           {
             windows: [...collected.batch.values()],

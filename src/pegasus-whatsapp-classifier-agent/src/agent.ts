@@ -17,7 +17,8 @@ import {
   type Logger,
 } from "./tools.js";
 
-const RunTimeLimitMs = 12 * 60 * 1000;
+/** A sweep's time from its start, collecting included: inside the Functions host's 14 minutes (host.json). */
+export const RunTimeLimitMs = 12 * 60 * 1000;
 
 /** Calls per window: read_window, up to 2 case searches/reads, and 1 decision/leave call. */
 export const TurnsPerWindow = 5;
