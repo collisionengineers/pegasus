@@ -2325,7 +2325,7 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
                 context.Set<IntakeMailRouteDecisionEntity>().Add(new()
                 {
                     IntakeReceiptId = receipt.Id,
-                    Disposition = "Accepted",
+                    Disposition = "accepted",
                     PrincipalCode = "QDOS",
                     PredicatesJson = "[]",
                     Reason = "Fixture route.",
