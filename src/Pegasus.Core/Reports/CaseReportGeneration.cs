@@ -21,7 +21,11 @@ public sealed record GenerateCaseReportRequest(
     string OperationKey, CaseReportArtifactKind Kind, string Reason,
     Guid? TargetGenerationId = null,
     CaseWorkSelector Work = CaseWorkSelector.Current,
-    string? FeeNoteOperationKey = null);
+    string? FeeNoteOperationKey = null)
+{
+    /// <summary>The fingerprint of a connector's original request, retained separately from the command's replay identity.</summary>
+    public string? CallerRequestHash { get; init; }
+}
 public interface IGenerateCaseReport
 {
     Task<CaseReportGenerationResult> ExecuteAsync(
@@ -438,7 +442,11 @@ public sealed record FreezeCaseReportGenerationRequest(
     Guid? TargetGenerationId = null,
     CaseWorkSelector Work = CaseWorkSelector.Current,
     string? FeeNoteOperationKey = null,
-    string? FeeNoteReason = null);
+    string? FeeNoteReason = null)
+{
+    /// <summary>The fingerprint of a connector's original request, retained separately from the command's replay identity.</summary>
+    public string? CallerRequestHash { get; init; }
+}
 
 public sealed record ConfirmCaseReportArtifactRequest(
     ActionActor Actor,
@@ -490,6 +498,16 @@ public interface ICaseReportGenerationStore
     /// </summary>
     Task<CaseReportFreezeResult> FreezeAsync(
         FreezeCaseReportGenerationRequest request, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The generation, as it is now, whose artifact the connector call with this fingerprint froze,
+    /// or null when none is recorded; a different request under the key is a conflict. Whether that
+    /// call finished is <see cref="CaseReportActs.IsCompleteAsync"/>'s to say.
+    /// </summary>
+    Task<CaseReportGenerationRecord?> FindCallerReplayAsync(
+        ActionActor actor, Guid caseId, string operationKey, string callerRequestHash,
+        CancellationToken cancellationToken) =>
+        Task.FromResult<CaseReportGenerationRecord?>(null);
 
     Task<CaseReportGenerationRecord> ConfirmArtifactAsync(
         ConfirmCaseReportArtifactRequest request, CancellationToken cancellationToken);
@@ -1165,7 +1183,10 @@ public sealed class GenerateCaseReport(
                         request.TargetGenerationId,
                         request.Work,
                         request.FeeNoteOperationKey,
-                        request.FeeNoteOperationKey is null ? null : CaseReportActs.ReasonFor(CaseReportArtifactKind.FeeNote)),
+                        request.FeeNoteOperationKey is null ? null : CaseReportActs.ReasonFor(CaseReportArtifactKind.FeeNote))
+                    {
+                        CallerRequestHash = request.CallerRequestHash,
+                    },
                     cancellationToken).ConfigureAwait(false);
             }
             catch { freezeTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }

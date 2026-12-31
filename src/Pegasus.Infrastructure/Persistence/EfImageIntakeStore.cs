@@ -3511,6 +3511,34 @@ public sealed class EfImageVrmSuggestionStore(
             id => (IReadOnlyList<ImageVrmSuggestion>)byReceipt[id].Select(Map).ToArray());
     }
 
+    public async Task<ImageVrmSuggestion?> FindDispositionReplayAsync(
+        Guid suggestionId,
+        string operationKey,
+        string callerRequestHash,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var decided = await context.ImageVrmSuggestions.AsNoTracking().SingleOrDefaultAsync(
+            item => item.Id == suggestionId,
+            cancellationToken);
+        if (decided?.DispositionRequestHash is not { } recordedHash
+            || !string.Equals(decided.DispositionOperationKey, operationKey, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        RequireSameDisposition(recordedHash, callerRequestHash);
+        return Map(decided);
+    }
+
+    private static void RequireSameDisposition(string recordedHash, string callerRequestHash)
+    {
+        if (!CaseOperationReplay.FixedTimeEquals(recordedHash, callerRequestHash))
+        {
+            throw new UnidentifiedOperationConflictException();
+        }
+    }
+
     public async Task<ImageVrmSuggestion> SetDispositionAsync(
         ImageVrmSuggestionDispositionRequest request,
         CancellationToken cancellationToken)
@@ -3539,6 +3567,11 @@ public sealed class EfImageVrmSuggestionStore(
                 $"Image VRM suggestion '{request.SuggestionId}' was not found.");
         if (string.Equals(entity.DispositionOperationKey, operationKey, StringComparison.Ordinal))
         {
+            if (entity.DispositionRequestHash is { } recordedHash && request.CallerRequestHash is { } requestHash)
+            {
+                RequireSameDisposition(recordedHash, requestHash);
+            }
+
             return Map(entity);
         }
 
@@ -3552,6 +3585,7 @@ public sealed class EfImageVrmSuggestionStore(
         entity.DispositionActor = $"{request.Actor.Kind}:{request.Actor.SubjectId}";
         entity.DispositionReason = request.Reason.Trim();
         entity.DispositionOperationKey = operationKey;
+        entity.DispositionRequestHash = request.CallerRequestHash;
         entity.DisposedAtUtc = timeProvider?.GetUtcNow() ?? TimeProvider.System.GetUtcNow();
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);

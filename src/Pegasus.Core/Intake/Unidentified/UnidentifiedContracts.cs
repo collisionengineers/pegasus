@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
@@ -298,6 +299,9 @@ public sealed record ResolveUnidentifiedRequest(
     /// for the change. Null when the system itself records where the material went, which takes none.
     /// </summary>
     public string? EditLeaseToken { get; init; }
+
+    [JsonIgnore]
+    public string? CallerRequestHash { get; init; }
 }
 
 public sealed record ReopenUnidentifiedRequest(
@@ -310,6 +314,9 @@ public sealed record ReopenUnidentifiedRequest(
 {
     /// <inheritdoc cref="ResolveUnidentifiedRequest.EditLeaseToken" />
     public string? EditLeaseToken { get; init; }
+
+    [JsonIgnore]
+    public string? CallerRequestHash { get; init; }
 }
 
 public sealed record UnidentifiedRegisterResult(UnidentifiedItem Item, bool IsReplay);
@@ -324,6 +331,9 @@ public sealed record UnidentifiedRegistrationAttempt(
 
 public interface IUnidentifiedStore
 {
+    Task<bool> HasCallerReplayAsync(Guid itemId, string operationKey, string callerRequestHash, CancellationToken cancellationToken = default) =>
+        Task.FromResult(false);
+
     Task<UnidentifiedRegisterResult> RegisterAsync(
         RegisterUnidentifiedRequest request,
         CancellationToken cancellationToken = default);
@@ -845,6 +855,9 @@ public sealed record CloseUnidentifiedRequest(
 {
     /// <summary>The token of the item's edit scope the closure is made under.</summary>
     public string? EditLeaseToken { get; init; }
+
+    [JsonIgnore]
+    public string? CallerRequestHash { get; init; }
 }
 
 public interface ICloseUnidentified
@@ -881,7 +894,8 @@ public sealed class CloseUnidentified(IResolveUnidentified resolve) : ICloseUnid
                 TargetReference: null,
                 request.ClosedAtUtc)
             {
-                EditLeaseToken = request.EditLeaseToken
+                EditLeaseToken = request.EditLeaseToken,
+                CallerRequestHash = request.CallerRequestHash
             },
             cancellationToken);
     }

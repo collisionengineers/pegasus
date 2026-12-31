@@ -167,6 +167,16 @@ public static class RepairSpecificationPolicy
 
 public interface IRepairSpecificationStore
 {
+    Task<EstimateActReplay?> FindActReplayAsync(Guid caseId, string operationKey, string callerRequestHash,
+        CancellationToken cancellationToken) => Task.FromResult<EstimateActReplay?>(null);
+    Task<EstimateImportResult?> FindImportedCallerReplayAsync(
+        Guid caseId, CaseWorkSelector work, string operationKey, string sourceSha256,
+        string callerRequestHash, CancellationToken cancellationToken) => Task.FromResult<EstimateImportResult?>(null);
+
+    Task<EstimateImportResult> BindSourceHashReplayWithCallerAsync(
+        Guid caseId, CaseWorkSelector work, string operationKey, string sourceSha256,
+        Guid estimateId, ActionActor actor, string? callerRequestHash, CancellationToken cancellationToken) =>
+        BindSourceHashReplayAsync(caseId, work, operationKey, sourceSha256, estimateId, actor, cancellationToken);
     /// <summary>Checks persisted current edit authority without consuming it.</summary>
     Task RequireImportAuthorityAsync(ImportRawEstimateRequest request, CancellationToken cancellationToken);
 

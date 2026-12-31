@@ -1278,14 +1278,6 @@ public sealed record SaveEstimateRequest(
     /// </summary>
     public string? Vin { get; init; }
 
-    /// <summary>
-    /// The SHA-256, in hexadecimal, of what a caller sent when this request is built from it and
-    /// from the estimate as it stands, so that a repeat of the call is known
-    /// (<see cref="ISaveEstimate.FindReplayAsync"/>). It is recorded with the save and is no part
-    /// of the request's own replay identity.
-    /// </summary>
-    [JsonIgnore]
-    public string? CallerRequestHash { get; init; }
 }
 
 public sealed record DuplicateEstimateRequest(

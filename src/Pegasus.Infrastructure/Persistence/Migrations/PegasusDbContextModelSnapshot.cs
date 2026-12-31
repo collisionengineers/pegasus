@@ -5029,6 +5029,11 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
 
+                    b.Property<string>("DispositionRequestHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("nchar(64)")
+                        .IsFixedLength();
+
                     b.Property<string>("EngineKey")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -8652,6 +8657,11 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("CallerRequestHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("nchar(64)")
+                        .IsFixedLength();
+
                     b.Property<string>("ComposeMode")
                         .IsRequired()
                         .HasMaxLength(20)
@@ -9373,6 +9383,11 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("RequestHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("nchar(64)")
+                        .IsFixedLength();
 
                     b.Property<string>("TargetId")
                         .HasMaxLength(200)
@@ -10140,6 +10155,32 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("WhatsAppBurstClaimMembers", (string)null);
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.WhatsAppCaseLinkReplayEntity", b =>
+                {
+                    b.Property<Guid>("CaseId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("OperationKey")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTimeOffset>("LinkedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("RequestHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nchar(64)")
+                        .IsFixedLength();
+
+                    b.Property<string>("ResultJson")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("CaseId", "OperationKey");
+
+                    b.ToTable("WhatsAppCaseLinkReplays", (string)null);
                 });
 
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.WhatsAppChatContactLinkEntity", b =>
@@ -12382,6 +12423,15 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         .WithOne()
                         .HasForeignKey("Pegasus.Infrastructure.Persistence.WhatsAppBurstClaimMemberEntity", "MessageId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.WhatsAppCaseLinkReplayEntity", b =>
+                {
+                    b.HasOne("Pegasus.Infrastructure.Persistence.CaseEntity", null)
+                        .WithMany()
+                        .HasForeignKey("CaseId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 

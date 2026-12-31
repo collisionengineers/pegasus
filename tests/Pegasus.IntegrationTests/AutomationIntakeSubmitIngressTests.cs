@@ -104,6 +104,8 @@ public sealed class AutomationIntakeSubmitIngressTests
             Assert.Equal("Open", detail.GetProperty("item").GetProperty("state").GetString());
         }
 
+        var originalVersion = version;
+
         // A stale version is refused before anything moves.
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(7, "pegasus_unidentified_resolve", new
         {
@@ -142,6 +144,7 @@ public sealed class AutomationIntakeSubmitIngressTests
         {
             version = (await ReadStructuredContentAsync(response)).GetProperty("item").GetProperty("version").GetInt64();
         }
+        var resolvedVersion = version;
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(11, "pegasus_unidentified_reopen", new
         {
             reference,
@@ -257,6 +260,44 @@ public sealed class AutomationIntakeSubmitIngressTests
               AND EventKind = N'pegasus_unidentified_reopen'
               AND Outcome = N'Succeeded'
             """));
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(90, "pegasus_unidentified_resolve", new
+        {
+            reference, expectedVersion = originalVersion, reason = "Not ours.", targetKind = "Closed",
+            operationKey = "mcp:unidentified-resolve"
+        })))
+        {
+            var replay = await ReadStructuredContentAsync(response);
+            Assert.True(replay.GetProperty("isReplay").GetBoolean());
+            Assert.NotEqual("Open", replay.GetProperty("state").GetString());
+        }
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(91, "pegasus_unidentified_resolve", new
+        {
+            reference, expectedVersion = originalVersion + 1, reason = "Not ours.", targetKind = "Closed",
+            operationKey = "mcp:unidentified-resolve"
+        })))
+        {
+            _ = await ReadErrorTextAsync(response);
+        }
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(92, "pegasus_unidentified_reopen", new
+        {
+            reference, expectedVersion = resolvedVersion, reason = "The close was the wrong call.",
+            operationKey = "mcp:unidentified-reopen"
+        })))
+        {
+            var replay = await ReadStructuredContentAsync(response);
+            Assert.True(replay.GetProperty("isReplay").GetBoolean());
+            Assert.Equal("Open", replay.GetProperty("state").GetString());
+            Assert.Equal(resolvedVersion + 1, replay.GetProperty("version").GetInt64());
+        }
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(93, "pegasus_unidentified_reopen", new
+        {
+            reference, expectedVersion = resolvedVersion + 1, reason = "The close was the wrong call.",
+            operationKey = "mcp:unidentified-reopen"
+        })))
+        {
+            _ = await ReadErrorTextAsync(response);
+        }
     }
 
     /// <summary>

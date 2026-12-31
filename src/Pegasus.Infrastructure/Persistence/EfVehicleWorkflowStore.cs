@@ -33,6 +33,34 @@ internal sealed class EfVehicleWorkflowStore(
         CancellationToken cancellationToken) =>
         StoreConcurrencyRetry.ExecuteAsync(token => RequestOnceAsync(command, token), cancellationToken);
 
+    public async Task<RequestedVehicleLookup?> FindCallerReplayAsync(
+        Guid caseId, string operationKey, string callerRequestHash, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await CaseOperationReplay.FindCallerReplayAsync(
+                context, caseId, operationKey, null, callerRequestHash, cancellationToken)
+            ? Replayed(await RequestedAsync(context, caseId, operationKey, cancellationToken)
+                ?? throw new InvalidDataException("The vehicle lookup request is unavailable."))
+            : null;
+    }
+
+    private static Task<VehicleLookupRequestEntity?> RequestedAsync(
+        PegasusDbContext context, Guid caseId, string operationKey, CancellationToken cancellationToken) =>
+        context.Set<VehicleLookupRequestEntity>()
+            .AsNoTracking()
+            .Include(item => item.WorkItem)
+            .SingleOrDefaultAsync(
+                item => item.CaseId == caseId && item.OperationKey == operationKey,
+                cancellationToken);
+
+    private static RequestedVehicleLookup Replayed(VehicleLookupRequestEntity request) => new(
+        request.WorkItemId,
+        request.CaseId,
+        request.Registration,
+        EfVehicleLookupWorkStore.MapWorkState(request.WorkItem),
+        request.ResultingCaseVersion,
+        IsReplay: true);
+
     private async Task<RequestedVehicleLookup> RequestOnceAsync(
         RequestVehicleLookupCommand command,
         CancellationToken cancellationToken)
@@ -43,13 +71,7 @@ internal sealed class EfVehicleWorkflowStore(
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, command.CaseId, cancellationToken);
 
-        var replay = await context.Set<VehicleLookupRequestEntity>()
-            .AsNoTracking()
-            .Include(item => item.WorkItem)
-            .SingleOrDefaultAsync(
-                item => item.CaseId == command.CaseId
-                    && item.OperationKey == command.OperationKey,
-                cancellationToken);
+        var replay = await RequestedAsync(context, command.CaseId, command.OperationKey, cancellationToken);
         if (replay is not null)
         {
             RequireMatchingFingerprint(
@@ -57,13 +79,7 @@ internal sealed class EfVehicleWorkflowStore(
                 command.OperationKey,
                 replay.RequestFingerprint,
                 fingerprint);
-            return new(
-                replay.WorkItemId,
-                replay.CaseId,
-                replay.Registration,
-                EfVehicleLookupWorkStore.MapWorkState(replay.WorkItem),
-                replay.ResultingCaseVersion,
-                IsReplay: true);
+            return Replayed(replay);
         }
 
         if (await OperationKeyExistsAsync(context, command.CaseId, command.OperationKey, cancellationToken))
@@ -154,7 +170,8 @@ internal sealed class EfVehicleWorkflowStore(
             "vehicle_lookup_requested",
             beforeVersion,
             workflow.Version,
-            nowUtc);
+            nowUtc,
+            CaseOperationReplay.WithCallerRequestHash(null, command.CallerRequestHash));
         AddActionHistory(
             context,
             command.CaseId,
@@ -737,7 +754,8 @@ internal sealed class EfVehicleWorkflowStore(
         string eventType,
         long beforeVersion,
         long afterVersion,
-        DateTimeOffset occurredAtUtc) =>
+        DateTimeOffset occurredAtUtc,
+        string? resultJson = null) =>
         context.CaseWorkflowEvents.Add(new()
         {
             Id = Guid.NewGuid(),
@@ -752,7 +770,8 @@ internal sealed class EfVehicleWorkflowStore(
             Reason = reason,
             OccurredAtUtc = occurredAtUtc,
             BeforeVersion = beforeVersion,
-            AfterVersion = afterVersion
+            AfterVersion = afterVersion,
+            ResultJson = resultJson
         });
 
     private static void AddActionHistory(

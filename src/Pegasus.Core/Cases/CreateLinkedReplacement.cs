@@ -66,6 +66,13 @@ public sealed class CreateLinkedReplacement(
         return outcome;
     }
 
+    public Task<CaseAcceptanceOutcome?> FindReplayAsync(
+        Guid caseId, string operationKey, ActionActor actor, string callerRequestHash, CancellationToken cancellationToken)
+    {
+        StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
+        return _store.FindCallerReplayAsync(caseId, operationKey, callerRequestHash, cancellationToken);
+    }
+
     private static void RequireText(
         string value,
         int maximumLength,

@@ -250,6 +250,37 @@ public sealed class EfGlassRepairEstimateSessionStore(
             .FirstOrDefault(session => GlassAutomationPositionPolicy.Find(session.Automation, operationKey) is not null);
     }
 
+    public async Task<GlassRepairEstimateSession?> FindAutomationReplayAsync(
+        Guid caseId, Guid pegasusUserId, string operationKey, string callerRequestHash,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(operationKey);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var entities = await context.Set<GlassRepairEstimateSessionEntity>()
+            .AsNoTracking()
+            .Where(item => item.CaseId == caseId && item.UserId == pegasusUserId
+                && item.OwnerKind == GlassSessionOwner.Automation && item.AutomationJson != null)
+            .OrderByDescending(item => item.CreatedAtUtc)
+            .ThenByDescending(item => item.Id)
+            .ToListAsync(cancellationToken);
+        foreach (var session in entities.Select(ToSession))
+        {
+            if (session.Automation?.RequestHashOf(operationKey) is not { } recorded)
+            {
+                continue;
+            }
+
+            return CaseOperationReplay.FixedTimeEquals(recorded, callerRequestHash)
+                ? session
+                : throw new GlassRepairEstimateSessionConflictException(
+                    GlassRepairEstimateSessionConflict.OperationKey,
+                    session.Id,
+                    $"Operation key '{operationKey}' was already used with different details.");
+        }
+
+        return null;
+    }
+
     /// <summary>
     /// One statement on the Case, as <see cref="GetForCaseWithBuildAsync"/>
     /// makes: the Case's staff sessions that are <c>Active</c>, and the newest

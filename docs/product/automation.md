@@ -350,12 +350,18 @@ and other Case work.
   so, and the page, its handler and the tool all follow it: a new act the
   page would not offer is refused. A repeat of an act already recorded (the
   same operation key, or Leave on an upload already left) gets the first
-  answer again, except Triage note, finding, response-evidence and state
+  answer again, except Triage assignment, Case link, note, finding, response-evidence and state
   replays return the current Triage detail, a repeated pre-Case image act
   returns the photograph as it stands now, and a repeated link, unlink or
   change of a message's linked Case, correction of its e-mail type, estimate
-  save, or set Principal, registration correction or Close on a Vehicle images
-  record returns the record as it stands now with `isReplay` true. Read tools say what is offered (`canDismiss` on an
+  save and acts, Case details, assessment, valuation save and completed fetch,
+  report wording and image preparation, any act of `pegasus_case_action` or
+  `pegasus_report_action`, report send, Glass's start and finish, document
+  acts, custody retry, Unidentified close, the dismissal of a registration
+  reading, WhatsApp links, or set Principal, registration correction or Close
+  on a Vehicle images record returns the record as it stands now with
+  `isReplay` true; a repeated Create audit, Undo audit or Mark report sent
+  returns the version and state that act left. Read tools say what is offered (`canDismiss` on an
   Unidentified reading, `canLeave` on an upload, a photo link's acts).
 - `pegasus_unidentified_action` `link_case` is **Link to Case** on an
   Unidentified item: it links the item's received file to a Case or Triage
@@ -511,21 +517,50 @@ cause.
 
 **Writes and leases.**
 
-- Every change takes an operation key. Document add, Case task acts, Mark
-  report sent, estimate save, Link to Case on an Unidentified item, the link,
+- Every change takes an operation key. Document add, Case task acts, estimate
+  import, save and acts, every act on an Unidentified item, the link,
   unlink and change of a message's linked Case, the correction of its e-mail
-  type, every act of `pegasus_image_intake_action`, and Triage note, finding,
-  response-evidence and state changes check an identical repeat before the
-  version is checked or a one-command lease is claimed; a changed request with
-  the same key is refused. A Triage replay returns the current detail, not the
+  type, every act of `pegasus_image_intake_action`, assessment and Case detail
+  saves, valuation saves and completed fetches, report wording and image preparation, WhatsApp links
+  with filing or chasing, every act of `pegasus_case_action` and
+  `pegasus_report_action`, report send, Glass's start and finish,
+  document acts, custody retry, and Triage
+  assignment, Case link, note, finding,
+  response-evidence and state changes answer the identical repeat of a finished
+  act from its record, whatever the version is now, and claim no one-command
+  lease for it; a changed request with the same key is refused, except the
+  `finish` that lands a held Glass's estimate. A Triage replay returns the current detail, not the
   first answer. A change of a message's linked Case is one write: the message
-  is never left with no Case. The other one-command writes (estimate import and
-  the other estimate acts, assessment and Case details, Case actions, document
-  actions, Glass's, valuations, report generation, wording, image preparation
-  and sending, linking a Triage to its instruction Case, the other acts on an
-  Unidentified item, and a WhatsApp link that also files or chases) need their
-  lease before their own replay check. A new write with a stale version is
-  refused and nothing is written.
+  is never left with no Case. A repeated original-report mark that changed
+  nothing runs the same check under a lease. The repeat of a finished call
+  renders, sends, files and asks a provider for nothing, so it is answered
+  whether or not that provider is connected now. A call that wrote
+  nothing has nothing to repeat and runs as a new one: a history check
+  Experian held no vehicle for asks Experian again. A new
+  write with a stale version is refused and nothing is written. A record that
+  holds no caller fingerprint is checked under the lease. A repeated Case close
+  is refused once the Case was reopened to Report sent; a repeated reopen to
+  Report sent is refused when the sent evidence or mark has gone; a repeated
+  Unidentified reopen returns the state the reopen left.
+- A call interrupted part way is not finished by its repeat, which follows
+  the ordinary lease and recovery rules: a report generation until every
+  document it makes is stored or storing, a Create audit or Undo audit until
+  its replacement report is recorded, a Glass's start until its estimate is
+  open (a session that has ended is answered as it stands, with its state and
+  failure code), and a report send that stopped before the provider was asked to send
+  with no outcome recorded. A send recorded as Failed, as when its caller left
+  before it was sent, is answered as Failed; sending again needs a new key.
+- A connector's or the Automation Actor's report send is one send for its
+  operation key, whichever mailbox it leaves from. The key with anything
+  changed is refused; when no mailbox was named and the default changed before
+  the send reached the provider, that is a change too.
+- If a WhatsApp link was accepted but its filing or chase did not finish, a
+  repeat completes the pending action under a Case lease at the current
+  version; a live lease still refuses it until that lease ends.
+- A valuation fetch that stopped after a paid answer but before its card was
+  saved follows the ordinary lease rules on another call; the ledger reuses
+  the paid answer when the source, guide month, registration and mileage still
+  name the same ask.
 - An ordinary edit given no edit lease token runs under the Case lease the
   member of staff the call acts as already holds (a colleague's lease refuses
   the call), or else claims the record's lease through the same Core port as
@@ -730,7 +765,9 @@ Pegasus can schedule mail for the Worker to dispatch in their name.
   operation ([reports-and-sending](reports-and-sending.md)): the same
   approved mailboxes, From default, operation-key replay, Sent evidence and
   Submitted-is-not-Sent rule. An Unknown send is never resent; its key is
-  replayed. An ambiguous provider answer returns the Unknown operation.
+  replayed. A report send already with the provider, or ended, is answered from
+  its record with no Case lease. An ambiguous provider answer returns the
+  Unknown operation.
 - An Automation Actor send's operation, history and the Case's Notes line
   name the Automation Actor, never a member of staff; a send through a
   connector or from Pegasus Desktop names the person, and a connector's carries
@@ -868,7 +905,7 @@ gateway staff sessions use ([estimates](estimates.md#glasss-estimating-sessions)
 Only a connector calls them: the Automation Actor's own token and a member of
 staff signed in from Pegasus Desktop are refused each with "Your account is not
 allowed to do this." On a host that does not compose Glass's each is refused with "Glass's
-is not available." Each takes the Case and finds the session on it.
+is not available.", except a repeated `start` or `finish` its record answers. Each takes the Case and finds the session on it.
 
 **A connector's own sessions.** A session signs in with the Glass's login of
 the person whose connector it is. Any connector of theirs acts in it, because a
@@ -889,7 +926,8 @@ reason.
   press of **Glass's** does, and opens the estimate in Glass's editor, which
   stays open between calls. It never reopens a spec already on the Case. While
   the connector's own session on the Case still holds the login, `start`
-  continues it. The same operation key names the same session.
+  continues it. The same operation key names the same session, and once that
+  start opened its estimate its repeat asks Glass's nothing.
 - A Glass's login holds one live session. While the person's login is held
   on another Case, `start` is refused before Glass's is asked, with "The
   Glass's account is in use by a member of staff on Case {reference}." or "The
@@ -901,7 +939,8 @@ reason.
   estimate with no position is not saved: `finish` is refused with "The
   estimate has no positions; close the session instead." and the session stays
   open. When the Case moved on or a member of staff holds it, the estimate is
-  held as a staff return is, and a later `finish` lands it. The same finish key
+  held as a staff return is, and a later `finish` with the versions read since
+  lands it, under the same key or a new one. The identical `finish` again
   answers the session as it stands.
 - `close` ends the session without saving, with a reason of 1 to 2,000
   characters. Nothing is sent to Glass's and no Case lease is taken. A `finish`

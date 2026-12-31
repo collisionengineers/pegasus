@@ -27,9 +27,45 @@ public sealed class EfRepairSpecificationStore(
     /// </summary>
     internal static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
+    public async Task<EstimateActReplay?> FindActReplayAsync(Guid caseId, string operationKey,
+        string callerRequestHash, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        if (!await CaseOperationReplay.FindCallerReplayAsync(context, caseId, operationKey, null, callerRequestHash, cancellationToken))
+            return null;
+        var eventType = await context.CaseWorkflowEvents.AsNoTracking()
+            .Where(item => item.CaseId == caseId && item.OperationKey == operationKey)
+            .Select(item => item.EventType).SingleAsync(cancellationToken);
+        return eventType == "estimate_discarded"
+            ? new EstimateActReplay(Estimate: null)
+            : new(await ReplayedAsync(context, caseId, operationKey, eventType, cancellationToken));
+    }
+
     private sealed record SourceHashReplaySnapshot(
         string SourceSha256,
-        Guid EstimateId = default);
+        Guid EstimateId = default,
+        string? CallerRequestHash = null);
+
+    public async Task<EstimateImportResult?> FindImportedCallerReplayAsync(
+        Guid caseId, CaseWorkSelector work, string operationKey, string sourceSha256,
+        string callerRequestHash, CancellationToken cancellationToken)
+    {
+        if (await FindSavedEstimateAsync(caseId, operationKey, callerRequestHash, cancellationToken) is { } saved)
+            return new(saved.SpecificationId);
+
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var binding = await context.ActionHistory.AsNoTracking().SingleOrDefaultAsync(
+            item => item.AggregateType == CaseAggregateType && item.AggregateId == caseId.ToString("D")
+                && item.CorrelationId == operationKey && item.EventKind == SourceHashReplayEventType,
+            cancellationToken);
+        if (binding?.AfterJson is null) return null;
+        var snapshot = JsonSerializer.Deserialize<SourceHashReplaySnapshot>(binding.AfterJson, JsonOptions);
+        if (snapshot?.CallerRequestHash is null) return null;
+        if (!string.Equals(binding.CorrelationId, operationKey, StringComparison.Ordinal)
+            || !CaseOperationReplay.FixedTimeEquals(snapshot.CallerRequestHash, callerRequestHash))
+            throw new CaseOperationConflictException(caseId, operationKey);
+        return await ReadSourceHashReplayAsync(context, binding, work, sourceSha256, cancellationToken);
+    }
 
     public async Task RequireImportAuthorityAsync(ImportRawEstimateRequest request, CancellationToken cancellationToken)
     {
@@ -63,13 +99,24 @@ public sealed class EfRepairSpecificationStore(
             : await ReadSourceHashReplayAsync(context, binding, work, normalizedSha256, cancellationToken);
     }
 
-    public async Task<EstimateImportResult> BindSourceHashReplayAsync(
+    public Task<EstimateImportResult> BindSourceHashReplayAsync(
         Guid caseId,
         CaseWorkSelector work,
         string operationKey,
         string sourceSha256,
         Guid estimateId,
         ActionActor actor,
+        CancellationToken cancellationToken) =>
+        BindSourceHashReplayWithCallerAsync(caseId, work, operationKey, sourceSha256, estimateId, actor, null, cancellationToken);
+
+    public async Task<EstimateImportResult> BindSourceHashReplayWithCallerAsync(
+        Guid caseId,
+        CaseWorkSelector work,
+        string operationKey,
+        string sourceSha256,
+        Guid estimateId,
+        ActionActor actor,
+        string? callerRequestHash,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(actor);
@@ -91,6 +138,17 @@ public sealed class EfRepairSpecificationStore(
                 cancellationToken);
         if (existing is not null)
         {
+            if (callerRequestHash is not null && existing.AfterJson is { } recordedJson)
+            {
+                using var recorded = JsonDocument.Parse(recordedJson);
+                if (recorded.RootElement.ValueKind == JsonValueKind.Object
+                    && recorded.RootElement.TryGetProperty("callerRequestHash", out var caller)
+                    && caller.ValueKind == JsonValueKind.String
+                    && caller.GetString() is { } recordedHash
+                    && (!string.Equals(existing.CorrelationId, operationKey, StringComparison.Ordinal)
+                        || !CaseOperationReplay.FixedTimeEquals(recordedHash, callerRequestHash)))
+                    throw new CaseOperationConflictException(caseId, operationKey);
+            }
             if (existing.EventKind == SourceHashReplayEventType)
             {
                 return await ReadSourceHashReplayAsync(context, existing, work, normalizedSha256, cancellationToken);
@@ -133,7 +191,7 @@ public sealed class EfRepairSpecificationStore(
             CorrelationId = operationKey,
             Reason = ImportRawEstimate.ImportReason,
             BeforeJson = JsonSerializer.Serialize(new SourceHashReplaySnapshot(normalizedSha256), JsonOptions),
-            AfterJson = JsonSerializer.Serialize(new SourceHashReplaySnapshot(normalizedSha256, estimateId), JsonOptions),
+            AfterJson = JsonSerializer.Serialize(new SourceHashReplaySnapshot(normalizedSha256, estimateId, callerRequestHash), JsonOptions),
             PolicyVersion = $"{RepairSpecificationPolicy.PolicyKey}/source-replay"
         });
         await context.SaveChangesAsync(cancellationToken);
@@ -224,7 +282,7 @@ public sealed class EfRepairSpecificationStore(
             "estimate_scaled",
             replayHash,
             new { entity.Id, entity.Version, entity.Name, Lines = entity.Lines.Count },
-            now);
+            now, request.CallerRequestHash);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Map(entity);
@@ -314,7 +372,7 @@ public sealed class EfRepairSpecificationStore(
             "estimate_restored",
             requestHash,
             new { entity.Id, entity.Version, entity.Name, Lines = entity.Lines.Count },
-            now);
+            now, request.CallerRequestHash);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Map(entity);
@@ -405,7 +463,7 @@ public sealed class EfRepairSpecificationStore(
             "estimate_scaling_removed",
             requestHash,
             new { entity.Id, entity.Version, entity.Name, Lines = entity.Lines.Count },
-            now);
+            now, request.CallerRequestHash);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Map(entity);
@@ -751,7 +809,7 @@ public sealed class EfRepairSpecificationStore(
         }
         AddHistory(context, workflow, request.Actor, request.OperationKey, request.Reason,
             "estimate_duplicated", requestHash,
-            new { entity.Id, entity.Version, entity.Name, SourceEstimateId = original.Id }, now);
+            new { entity.Id, entity.Version, entity.Name, SourceEstimateId = original.Id }, now, request.CallerRequestHash);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Map(entity);
@@ -797,7 +855,7 @@ public sealed class EfRepairSpecificationStore(
             .ExecuteDeleteAsync(cancellationToken);
         context.CaseRepairSpecifications.Remove(entity);
         AddHistory(context, workflow, request.Actor, request.OperationKey, request.Reason,
-            "estimate_discarded", requestHash, new { entity.Id, entity.Version, entity.Name }, now);
+            "estimate_discarded", requestHash, new { entity.Id, entity.Version, entity.Name }, now, request.CallerRequestHash);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
@@ -1414,7 +1472,7 @@ public sealed class EfRepairSpecificationStore(
     private static void AddHistory(
         PegasusDbContext context, CaseWorkflowEntity workflow, ActionActor actor,
         string operationKey, string reason, string eventType, string requestHash, object after,
-        DateTimeOffset now) =>
+        DateTimeOffset now, string? callerRequestHash = null) =>
         CaseMutationHistory.Add(
             context,
             workflow,
@@ -1428,7 +1486,8 @@ public sealed class EfRepairSpecificationStore(
             "{}",
             JsonSerializer.Serialize(after, JsonOptions),
             $"{RepairSpecificationPolicy.PolicyKey}/v{RepairSpecificationPolicy.PolicyVersion}",
-            now);
+            now,
+            resultJson: callerRequestHash is null ? null : JsonSerializer.Serialize(new { callerRequestHash }, JsonOptions));
 }
 
 /// <summary>

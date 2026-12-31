@@ -16,6 +16,36 @@ namespace Pegasus.IntegrationTests;
 public sealed class AutomationValuationPreviewIngressTests
 {
     [Fact]
+    public async Task ValuationSaveReplaysWithoutAClaimAndRejectsChangedCards()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcp = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcp);
+        using var client = mcp.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var version = await GetWorkflowVersionAsync(mcp, caseId);
+        var request = new
+        {
+            caseId, expectedVersion = version, operationKey = "mcp:valuation-replay",
+            guideCards = new[] { new { source = "Glasses", retailValue = 12_500m, tradeValue = 10_250m, guideMonth = "2026-04" } }
+        };
+        using var first = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_valuation_save", request));
+        var saved = await ReadStructuredContentAsync(first);
+        Assert.False(saved.GetProperty("isReplay").GetBoolean());
+        using var repeat = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_valuation_save", request));
+        var replay = await ReadStructuredContentAsync(repeat);
+        Assert.True(replay.GetProperty("isReplay").GetBoolean());
+        Assert.Equal(saved.GetProperty("caseVersion").GetInt64(), replay.GetProperty("caseVersion").GetInt64());
+        using var changed = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_valuation_save", new
+        {
+            caseId, expectedVersion = version, operationKey = "mcp:valuation-replay",
+            guideCards = new[] { new { source = "Glasses", retailValue = 12_501m, tradeValue = 10_250m, guideMonth = "2026-04" } }
+        }));
+        Assert.NotEmpty(await ReadErrorTextAsync(changed));
+        Assert.Equal(saved.GetProperty("caseVersion").GetInt64(), await GetWorkflowVersionAsync(mcp, caseId));
+    }
+
+    [Fact]
     public async Task MissingBasisIsRefusedWithoutWriting()
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);

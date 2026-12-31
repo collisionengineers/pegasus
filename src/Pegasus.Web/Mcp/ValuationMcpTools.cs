@@ -36,7 +36,8 @@ internal sealed record ValuationSaveToolResult(
     string OperationKey,
     IReadOnlyList<AppliedValuation>? AppliedValuations = null,
     IReadOnlyList<ValuationPreset>? Presets = null,
-    bool? ClaimantVatRegistered = null);
+    bool? ClaimantVatRegistered = null,
+    bool IsReplay = false);
 
 internal sealed record ValuationGetToolResult(
     Guid CaseId,
@@ -48,7 +49,8 @@ internal sealed record ValuationGetToolResult(
     long? CaseVersion,
     IReadOnlyList<ValuationToolItem> Valuations,
     string OperationKey,
-    [property: Description("Suggested prior total loss deduction (0.20) when the latest Experian check found a write-off and no valuation has been saved yet, else null.")] decimal? SuggestedPriorTotalLossPercentage = null);
+    [property: Description("Suggested prior total loss deduction (0.20) when the latest Experian check found a write-off and no valuation has been saved yet, else null.")] decimal? SuggestedPriorTotalLossPercentage = null,
+    bool IsReplay = false);
 
 internal sealed record GuideCardToolInput(
     [property: Description("The guide the figures come from: Glasses, Cazana, Brego, SuperCap or Cap; or ManualMarketResearch, market research typed on the case, which carries its retail value only. The Engineer's Value is not a card: write assessment.values.engineer with pegasus_assessment_update.")] string Source,
@@ -79,6 +81,7 @@ internal sealed record ValuationAdoptionToolInput(
 internal sealed class ValuationMcpTools(
     IGetCaseHeader getCaseHeader,
     ISaveCaseWorkspace saveCaseWorkspace,
+    FindCaseWorkspaceSave findWorkspaceSave,
     IListCaseValuations listValuations,
     IListAppliedValuations listAppliedValuations,
     IListValuationPresets listValuationPresets,
@@ -152,6 +155,9 @@ internal sealed class ValuationMcpTools(
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
                 var (selector, _) = await AutomationCaseWork.ReadWorkAsync(
                     getCaseHeader, caseId, context.Actor, work, cancellationToken);
+                var callerRequestHash = AutomationReplayHash.For("pegasus_valuation_save", context.Actor,
+                    new { expectedVersion, guideCards, adoption, reason, work });
+                var replayed = await findWorkspaceSave.FindReplayAsync(caseId, key, context.Actor, callerRequestHash, cancellationToken);
                 var recordedAt = LondonCalendar.TimeAt(timeProvider.GetUtcNow());
                 var cards = (guideCards ?? [])
                     .Select(card =>
@@ -177,7 +183,10 @@ internal sealed class ValuationMcpTools(
                 {
                     throw new McpException("Name at least one guide card or a calculation to record.");
                 }
-                var saved = await leases.RunCaseAsync(
+                var savedVersion = replayed
+                    ? (await getCaseHeader.ExecuteAsync(new(caseId, context.Actor), cancellationToken)
+                        ?? throw new McpException("The case was not found.")).Workflow.Version
+                    : (await leases.RunCaseAsync(
                     caseId,
                     expectedVersion,
                     editLeaseToken,
@@ -186,20 +195,21 @@ internal sealed class ValuationMcpTools(
                     token => saveCaseWorkspace.ExecuteAsync(
                         new(caseId, expectedVersion, context.Actor, key, reason, token)
                         {
+                            CallerRequestHash = callerRequestHash,
                             Work = selector,
                             Valuation = new(cards, selection),
                         },
                         cancellationToken),
-                    cancellationToken);
+                    cancellationToken)).Version;
                 var valuations = await listValuations.ExecuteAsync(caseId, selector, cancellationToken);
                 var applied = await listAppliedValuations.ExecuteAsync(caseId, selector, cancellationToken);
                 var presets = await listValuationPresets.ExecuteAsync(context.Actor, cancellationToken);
                 var section = await getValuationSection.ExecuteAsync(new(caseId, context.Actor, Work: selector), cancellationToken);
                 return new ValuationSaveToolResult(
                     caseId,
-                    saved.Version,
+                    savedVersion,
                     valuations.Select(Map).ToArray(),
-                    key, applied, presets, VatRegistered(section));
+                    key, applied, presets, VatRegistered(section), replayed);
             },
             cancellationToken);
     }
@@ -212,7 +222,7 @@ internal sealed class ValuationMcpTools(
         Idempotent = false,
         OpenWorld = true,
         UseStructuredContent = true)]
-    [Description("Runs the Valuation section's Get valuation for one guide source and records that source's card on the case with the figures it answers, as a member of staff pressing Get valuation and saving does. Pegasus asks the source's connected provider (Glass's, Brego, Cazana, or CAP through Experian) for the case's confirmed registration and mileage in the guide month, files the provider's own valuation report on the case afterwards and fills an empty case VIN the provider names (Glass's, Brego and Cazana offer both; CAP offers neither). CAP is valued only as it stands today, so its card is always the current month. Outcome Recorded carries the figures; Unavailable (no connected provider, or it could not answer), VehicleAge (the source does not value a vehicle of this age), NoVehicleData (the source holds no data for the registration), MileageTooHigh and MileageTooLow (the source does not value a vehicle at this mileage), Declined (the source answered without a valuation and gave no more specific reason) and AlreadyAsked (the case's card already holds the source's answer for this guide month at the current registration and mileage, the source is still answering that ask, or its answer is from before Pegasus kept the figures, so it is not asked or charged again) record nothing. Adopting a basis card, which writes the report's Retail and Trade values, stays with pegasus_valuation_save; the Engineer's Value stays with pegasus_assessment_update. A source is asked once per case and guide month at its confirmed registration and mileage: only an answer with figures uses that ask, and a corrected registration or mileage allows one more. An answer already paid for that no card of the work holds is Recorded from its stored figures, with no second ask or charge. Needs the expected case version.")]
+    [Description("Runs the Valuation section's Get valuation for one guide source and records that source's card on the case with the figures it answers, as a member of staff pressing Get valuation and saving does. Pegasus asks the source's connected provider (Glass's, Brego, Cazana, or CAP through Experian) for the case's confirmed registration and mileage in the guide month, files the provider's own valuation report on the case afterwards and fills an empty case VIN the provider names (Glass's, Brego and Cazana offer both; CAP offers neither). CAP is valued only as it stands today, so its card is always the current month. Outcome Recorded carries the figures; a repeat returns the card as it stands, which can be none. Unavailable (no connected provider, or it could not answer), VehicleAge (the source does not value a vehicle of this age), NoVehicleData (the source holds no data for the registration), MileageTooHigh and MileageTooLow (the source does not value a vehicle at this mileage), Declined (the source answered without a valuation and gave no more specific reason) and AlreadyAsked (the case's card already holds the source's answer for this guide month at the current registration and mileage, the source is still answering that ask, or its answer is from before Pegasus kept the figures, so it is not asked or charged again) record nothing. Adopting a basis card, which writes the report's Retail and Trade values, stays with pegasus_valuation_save; the Engineer's Value stays with pegasus_assessment_update. A source is asked once per case and guide month at its confirmed registration and mileage: only an answer with figures uses that ask, and a corrected registration or mileage allows one more. An answer already paid for that no card of the work holds is Recorded from its stored figures, with no second ask or charge. Needs the expected case version.")]
     public async Task<ValuationGetToolResult> GetValuationAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
@@ -236,6 +246,23 @@ internal sealed class ValuationMcpTools(
                 var valuationSource = ParseGuideSource(source);
                 // An omitted month is the fetch's own default: the accident month, else the current one.
                 var month = ParseGuideMonth(guideMonth);
+                var callerRequestHash = AutomationReplayHash.For("pegasus_valuation_get", context.Actor,
+                    new { expectedVersion, source, guideMonth, reason, work });
+                var replay = await findWorkspaceSave.FindValuationReplayAsync(
+                    caseId, key, context.Actor, callerRequestHash, cancellationToken);
+                if (replay is not null)
+                {
+                    var current = await listValuations.ExecuteAsync(caseId, selector, cancellationToken);
+                    var card = current.FirstOrDefault(item => item.Details.Source == replay.Source
+                        && item.Details.GuideMonth == replay.GuideMonth);
+                    var header = await getCaseHeader.ExecuteAsync(new(caseId, context.Actor), cancellationToken)
+                        ?? throw new McpException("The case was not found.");
+                    var suggested = await listAppliedValuations.SuggestedPriorTotalLossAsync(caseId, selector, cancellationToken);
+                    return new ValuationGetToolResult(caseId, "Recorded", null,
+                        card?.Details.RetailValue, card?.Details.TradeValue,
+                        card?.Details.GuideMonth?.ToString("yyyy-MM", CultureInfo.InvariantCulture),
+                        header.Workflow.Version, current.Select(Map).ToArray(), key, suggested, IsReplay: true);
+                }
                 var fetched = await leases.RunCaseAsync(
                     caseId,
                     expectedVersion,
@@ -286,6 +313,8 @@ internal sealed class ValuationMcpTools(
                         var saved = await saveCaseWorkspace.ExecuteAsync(
                             new(caseId, expectedVersion, context.Actor, key, reason, token)
                             {
+                                CallerRequestHash = callerRequestHash,
+                                CallerValuationTarget = new(valuationSource, quote.GuideMonth),
                                 Work = selector,
                                 Valuation = new([card], null),
                             },

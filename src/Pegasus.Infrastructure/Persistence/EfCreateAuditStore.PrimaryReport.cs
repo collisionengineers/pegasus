@@ -19,8 +19,8 @@ public sealed partial class EfCreateAuditStore
     private sealed record PrimaryReportChange(
         AuditPrimaryReportIntent Intent, Guid[] SendingOperationIds, Guid[] AffectedPrimaryGenerationIds)
     {
-        public string ResultJson() =>
-            JsonSerializer.Serialize(new { SendingOperationIds, AffectedPrimaryGenerationIds });
+        public string? ResultJson(string? callerRequestHash) => CaseOperationReplay.WithCallerRequestHash(
+            JsonSerializer.Serialize(new { SendingOperationIds, AffectedPrimaryGenerationIds }), callerRequestHash);
     }
 
     /// <summary>

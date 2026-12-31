@@ -288,6 +288,16 @@ internal sealed class WhatsAppMessageCaseLinkEntity
     public string? UnlinkReason { get; set; }
 }
 
+/// <summary>Request evidence for an Automation link and its optional follow-on.</summary>
+internal sealed class WhatsAppCaseLinkReplayEntity
+{
+    public Guid CaseId { get; set; }
+    public required string OperationKey { get; set; }
+    public required string RequestHash { get; set; }
+    public DateTimeOffset LinkedAtUtc { get; set; }
+    public string? ResultJson { get; set; }
+}
+
 internal static class WhatsAppModelConfiguration
 {
     // Provider ids and JIDs are compared byte for byte, never case-folded.
@@ -493,6 +503,16 @@ internal static class WhatsAppModelConfiguration
                 .WithMany()
                 .HasForeignKey(item => item.MessageId)
                 .OnDelete(DeleteBehavior.Cascade);
+        });
+
+        builder.Entity<WhatsAppCaseLinkReplayEntity>(entity =>
+        {
+            entity.ToTable("WhatsAppCaseLinkReplays");
+            entity.HasKey(item => new { item.CaseId, item.OperationKey });
+            entity.Property(item => item.OperationKey).HasMaxLength(100);
+            entity.Property(item => item.RequestHash).HasMaxLength(64).IsFixedLength().IsRequired();
+            entity.HasOne<CaseEntity>().WithMany().HasForeignKey(item => item.CaseId)
+                .OnDelete(DeleteBehavior.Restrict);
         });
 
         builder.Entity<WhatsAppMessageCaseLinkEntity>(entity =>

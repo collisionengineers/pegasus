@@ -33,6 +33,28 @@ public sealed class EfCaseWorkspaceStore(
 {
     internal const string EventType = "case_workspace_saved";
 
+    public async Task<bool> FindReplayAsync(Guid caseId, string operationKey, string callerRequestHash, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await CaseOperationReplay.FindCallerReplayAsync(
+            context, caseId, operationKey, EventType, callerRequestHash, cancellationToken);
+    }
+
+    public async Task<CaseValuationReplayTarget?> FindValuationReplayAsync(Guid caseId, string operationKey,
+        string callerRequestHash, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        if (!await CaseOperationReplay.FindCallerReplayAsync(context, caseId, operationKey, EventType, callerRequestHash, cancellationToken))
+            return null;
+        var json = await context.CaseWorkflowEvents.AsNoTracking()
+            .Where(item => item.CaseId == caseId && item.OperationKey == operationKey)
+            .Select(item => item.ResultJson).SingleAsync(cancellationToken);
+        using var result = JsonDocument.Parse(json!);
+        return result.RootElement.TryGetProperty("callerValuationTarget", out var target) && target.ValueKind == JsonValueKind.Object
+            ? target.Deserialize<CaseValuationReplayTarget>(JsonOptions)
+            : null;
+    }
+
     public async Task<long?> FindSaveAsync(Guid caseId, string operationKey, ActionActor actor, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
@@ -817,7 +839,9 @@ public sealed class EfCaseWorkspaceStore(
                     session.Line,
                     changed,
                     request.Reason,
-                    beforeData.ClaimSourceName));
+                    beforeData.ClaimSourceName),
+            resultJson: request.CallerRequestHash is null ? null : JsonSerializer.Serialize(
+                new { request.CallerRequestHash, request.CallerValuationTarget }, JsonOptions));
         await EfVehicleLookupWorkStore.RecordEstimateDispositionAsync(
             context,
             workflow,

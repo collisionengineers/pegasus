@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
@@ -625,6 +626,64 @@ internal sealed class CaseMutationGuard
 /// </summary>
 internal static class CaseOperationReplay
 {
+    public static async Task<bool> FindCallerReplayAsync(
+        PegasusDbContext context, Guid caseId, string operationKey, string? eventType,
+        string callerRequestHash, CancellationToken cancellationToken)
+    {
+        var recorded = await context.CaseWorkflowEvents.AsNoTracking()
+            .Where(item => item.CaseId == caseId && item.OperationKey == operationKey)
+            .Select(item => new { item.EventType, item.OperationKey, item.ResultJson })
+            .SingleOrDefaultAsync(cancellationToken);
+        return recorded is not null
+            && (eventType is null || recorded.EventType == eventType)
+            && IsCallerReplay(caseId, operationKey, recorded.OperationKey, recorded.ResultJson, callerRequestHash);
+    }
+
+    /// <summary>
+    /// Whether a recorded result names this connector call: false when it names none, and a
+    /// conflict when it names another.
+    /// </summary>
+    public static bool IsCallerReplay(
+        Guid caseId, string operationKey, string recordedOperationKey, string? resultJson, string callerRequestHash)
+    {
+        if (resultJson is null)
+        {
+            return false;
+        }
+
+        using var result = JsonDocument.Parse(resultJson);
+        if (result.RootElement.ValueKind != JsonValueKind.Object
+            || !result.RootElement.TryGetProperty("callerRequestHash", out var sent)
+            || sent.ValueKind != JsonValueKind.String
+            || sent.GetString() is not { } sentHash)
+        {
+            return false;
+        }
+
+        if (!string.Equals(recordedOperationKey, operationKey, StringComparison.Ordinal)
+            || !FixedTimeEquals(sentHash, callerRequestHash))
+        {
+            throw new CaseOperationConflictException(caseId, operationKey);
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// An event's result with the connector call it records, as
+    /// <see cref="FindCallerReplayAsync"/> reads it; unchanged for a write no connector call made.
+    /// </summary>
+    public static string? WithCallerRequestHash(string? resultJson, string? callerRequestHash)
+    {
+        if (callerRequestHash is null)
+        {
+            return resultJson;
+        }
+
+        var result = resultJson is null ? new JsonObject() : JsonNode.Parse(resultJson)!.AsObject();
+        result["callerRequestHash"] = callerRequestHash;
+        return result.ToJsonString();
+    }
+
     public static async Task<bool> FindAsync(
         PegasusDbContext context,
         Guid caseId,

@@ -127,6 +127,30 @@ public sealed class AutomationImageIntakeIngressTests
             Assert.False(dismissed.GetProperty("isReplay").GetBoolean());
         }
 
+        // The same dismissal again answers from the reading, which no longer offers Dismiss;
+        // the key with another reason is refused.
+        foreach (var (rpcId, reason) in new[] { (40, "No plate is visible."), (41, "The plate is unreadable.") })
+        {
+            using var response = await PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_unidentified_action", new
+            {
+                reference,
+                action = "dismiss_reading",
+                reason,
+                readingId,
+                operationKey = "mcp:dismiss-reading"
+            }));
+            if (rpcId == 40)
+            {
+                var repeat = await ReadStructuredContentAsync(response);
+                Assert.True(repeat.GetProperty("isReplay").GetBoolean());
+                Assert.Equal("Dismissed", repeat.GetProperty("reading").GetProperty("disposition").GetString());
+            }
+            else
+            {
+                Assert.Contains("already used for a different Unidentified request", await ReadErrorTextAsync(response), StringComparison.Ordinal);
+            }
+        }
+
         // Register images needs the registration, as the record's dialog does.
         using (var refused = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_unidentified_action", new
         {

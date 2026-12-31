@@ -27,6 +27,38 @@ namespace Pegasus.IntegrationTests;
 public sealed class AutomationCaseDetailsParityIngressTests
 {
     [Fact]
+    public async Task CaseDetailsReplayWithoutAClaimAndRejectAChangedRequest()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var version = await GetWorkflowVersionAsync(mcpFactory, caseId);
+        var request = new { caseId, expectedVersion = version, operationKey = "mcp:details-replay", claimantName = "First name" };
+
+        using var first = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_case_update_details", request));
+        var saved = await ReadStructuredContentAsync(first);
+        Assert.False(saved.GetProperty("isReplay").GetBoolean());
+        using var repeat = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_case_update_details", request));
+        var replay = await ReadStructuredContentAsync(repeat);
+        Assert.True(replay.GetProperty("isReplay").GetBoolean());
+        Assert.Equal(saved.GetProperty("caseVersion").GetInt64(), replay.GetProperty("caseVersion").GetInt64());
+
+        using var changed = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_case_update_details", new
+        {
+            caseId, expectedVersion = version, operationKey = "mcp:details-replay", claimantName = "Changed name"
+        }));
+        Assert.NotEmpty(await ReadErrorTextAsync(changed));
+        Assert.Equal(saved.GetProperty("caseVersion").GetInt64(), await GetWorkflowVersionAsync(mcpFactory, caseId));
+
+        await (await factory.DatabaseAsync).ExecuteAsync(
+            $"UPDATE CaseWorkflowEvents SET ResultJson = NULL WHERE CaseId = '{caseId:D}' AND OperationKey = N'mcp:details-replay'");
+        using var legacyRepeat = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_case_update_details", request));
+        Assert.NotEmpty(await ReadErrorTextAsync(legacyRepeat));
+    }
+
+    [Fact]
     public async Task CaseGetIncludesUrgencyActsInItsOrdinaryHistory()
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);

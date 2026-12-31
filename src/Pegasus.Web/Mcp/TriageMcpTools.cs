@@ -278,6 +278,9 @@ internal sealed class TriageMcpTools(
                 },
                 cancellationToken),
             cancellationToken,
+            hasReplay: async (actor, key) => await findReplay.CaseLinkAsync(
+                new(caseId, instructionCaseId, expectedTriageVersion, expectedCaseVersion, actor, key, reason, string.Empty),
+                parsedAction == TriageLinkAction.Link, cancellationToken) is not null,
             validate: (actor, key) =>
             {
                 // The refusals the claim would otherwise hide behind an edit
@@ -304,6 +307,11 @@ internal sealed class TriageMcpTools(
         CancellationToken cancellationToken = default)
     {
         var parsedAction = AutomationMcpErrors.ParseName<TriageAssignAction>(action, "action must be Assign or Unassign.");
+        async Task<bool> HasReplayAsync(ActionActor actor, string key) =>
+            await findReplay.AssignmentAsync(
+                new(caseId, expectedVersion, actor, key, UnassignTriage.Reason),
+                parsedAction == TriageAssignAction.Assign ? assigneeId : null, cancellationToken) is not null;
+
         return MutateAsync("pegasus_triage_assign", caseId, expectedVersion, operationKey, editLeaseToken,
             async (actor, key, token) =>
             {
@@ -315,6 +323,7 @@ internal sealed class TriageMcpTools(
 
                 await assign.ExecuteAsync(new(caseId, expectedVersion, assigneeId!.Value, actor, key, string.Empty) { EditLeaseToken = token }, cancellationToken);
             }, cancellationToken,
+            hasReplay: HasReplayAsync,
             validate: async (actor, key) =>
             {
                 if (parsedAction == TriageAssignAction.Unassign)
@@ -330,13 +339,16 @@ internal sealed class TriageMcpTools(
                 // The assignee is chosen from the eligible roster, as on the
                 // Triage page; a choice outside it is no choice.
                 var staffId = assigneeId ?? throw new McpException("Assign needs assigneeId.");
+                TriageLifecycleRules.ValidateAssign(new(caseId, expectedVersion, staffId, actor, key, string.Empty));
+                if (string.IsNullOrWhiteSpace(editLeaseToken) && await HasReplayAsync(actor, key))
+                {
+                    return;
+                }
                 var roster = await engineerChoices.GetAsync(actor, cancellationToken);
                 if (roster.All(choice => choice.StaffId != staffId))
                 {
                     throw new McpException("The assignee is not an enabled member of staff.");
                 }
-
-                TriageLifecycleRules.ValidateAssign(new(caseId, expectedVersion, staffId, actor, key, string.Empty));
             });
     }
 

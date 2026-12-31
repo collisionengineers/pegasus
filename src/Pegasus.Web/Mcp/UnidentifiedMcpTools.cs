@@ -24,7 +24,8 @@ internal sealed record UnidentifiedToolItem(
     string SafeDetail,
     string State,
     DateTimeOffset CreatedAtUtc,
-    long Version);
+    long Version,
+    bool IsReplay = false);
 
 internal sealed record UnidentifiedListToolResult(
     IReadOnlyList<UnidentifiedQueueToolItem> Items,
@@ -552,16 +553,21 @@ internal sealed class UnidentifiedMcpTools(
                 var normalizedReference = RequireReference(reference);
                 var item = await store.GetByReferenceAsync(normalizedReference, cancellationToken)
                     ?? throw new McpException("The Unidentified reference was not found.");
-                var closed = await leases.RunScopeAsync(
-                    EditScopeKind.Unidentified, item.Id, expectedVersion, heldToken: null, context.Actor, key,
-                    token => close.ExecuteAsync(
-                        new(item.Id, expectedVersion, context.Actor, key, reason, timeProvider.GetUtcNow())
-                        {
-                            EditLeaseToken = token
-                        },
-                        cancellationToken),
-                    cancellationToken);
-                return Map(closed.Item);
+                StaffAuthorization.Require(context.Actor, StaffAccessRight.PerformCasework);
+                var hash = AutomationReplayHash.For("pegasus_unidentified_resolve", context.Actor,
+                    new { reference, expectedVersion, reason, targetKind });
+                var request = new CloseUnidentifiedRequest(item.Id, expectedVersion, context.Actor, key, reason, timeProvider.GetUtcNow())
+                {
+                    CallerRequestHash = hash
+                };
+                var replay = await store.HasCallerReplayAsync(item.Id, key, hash, cancellationToken);
+                var closed = replay
+                    ? await close.ExecuteAsync(request, cancellationToken)
+                    : await leases.RunScopeAsync(
+                        EditScopeKind.Unidentified, item.Id, expectedVersion, heldToken: null, context.Actor, key,
+                        token => close.ExecuteAsync(request with { EditLeaseToken = token }, cancellationToken),
+                        cancellationToken);
+                return Map(closed.Item) with { IsReplay = closed.IsReplay };
             },
             cancellationToken);
     }
@@ -658,6 +664,22 @@ internal sealed class UnidentifiedMcpTools(
                             readingId ?? throw new McpException("dismiss_reading needs readingId."),
                             "reading identifier");
                         itemContext.RequireReading(reading);
+                        var dismissReason = reason ?? throw new McpException("dismiss_reading needs reason.");
+                        var dismissHash = AutomationReplayHash.For("pegasus_unidentified_action", context.Actor,
+                            new { reference, action, readingId, reason });
+                        if (await dismissReading.FindReplayAsync(
+                                itemContext, reading, context.Actor, key, dismissHash, cancellationToken) is { } recorded)
+                        {
+                            return new UnidentifiedActionToolResult(
+                                await ReloadAsync(item, cancellationToken),
+                                "dismiss_reading",
+                                ImageIntakeId: null,
+                                ImageIntakeReference: null,
+                                RegistrationReadingToolItem.From(recorded),
+                                IsReplay: true,
+                                key);
+                        }
+
                         var current = itemContext.RegistrationReadings.First(candidate => candidate.Id == reading);
                         // A reading already decided is refused unless this key decided it.
                         var decided = current.Disposition != ImageVrmSuggestionDisposition.Pending;
@@ -667,11 +689,10 @@ internal sealed class UnidentifiedMcpTools(
                                 "dismiss_reading is not offered on this reading; pegasus_unidentified_get lists the readings that offer it.");
                         }
 
-                        var dismissReason = reason ?? throw new McpException("dismiss_reading needs reason.");
                         var dismissed = await leases.RunScopeAsync(
                             EditScopeKind.Unidentified, item.Id, item.Version, heldToken: null, context.Actor, key,
                             _ => dismissReading.ExecuteAsync(
-                                itemContext, reading, context.Actor, dismissReason, key, cancellationToken),
+                                itemContext, reading, context.Actor, dismissReason, key, cancellationToken, dismissHash),
                             cancellationToken);
                         return new UnidentifiedActionToolResult(
                             await ReloadAsync(item, cancellationToken),
@@ -862,16 +883,21 @@ internal sealed class UnidentifiedMcpTools(
                 var normalizedReference = RequireReference(reference);
                 var item = await store.GetByReferenceAsync(normalizedReference, cancellationToken)
                     ?? throw new McpException("The Unidentified reference was not found.");
-                var result = await leases.RunScopeAsync(
-                    EditScopeKind.Unidentified, item.Id, expectedVersion, heldToken: null, context.Actor, key,
-                    token => reopen.ExecuteAsync(
-                        new(item.Id, expectedVersion, context.Actor, key, reason, timeProvider.GetUtcNow())
-                        {
-                            EditLeaseToken = token
-                        },
-                        cancellationToken),
-                    cancellationToken);
-                return Map(result.Item);
+                StaffAuthorization.Require(context.Actor, StaffAccessRight.PerformCasework);
+                var hash = AutomationReplayHash.For("pegasus_unidentified_reopen", context.Actor,
+                    new { reference, expectedVersion, reason });
+                var request = new ReopenUnidentifiedRequest(item.Id, expectedVersion, context.Actor, key, reason, timeProvider.GetUtcNow())
+                {
+                    CallerRequestHash = hash
+                };
+                var replay = await store.HasCallerReplayAsync(item.Id, key, hash, cancellationToken);
+                var result = replay
+                    ? await reopen.ExecuteAsync(request, cancellationToken)
+                    : await leases.RunScopeAsync(
+                        EditScopeKind.Unidentified, item.Id, expectedVersion, heldToken: null, context.Actor, key,
+                        token => reopen.ExecuteAsync(request with { EditLeaseToken = token }, cancellationToken),
+                        cancellationToken);
+                return Map(result.Item) with { IsReplay = result.IsReplay };
             },
             cancellationToken);
     }

@@ -45,6 +45,16 @@ public sealed class EfLinkedCaseReplacementStore(
         return fromPrincipalApi ? Pegasus.Core.Intake.IntakeSourceChannel.PrincipalApi : null;
     }
 
+    public async Task<CaseAcceptanceOutcome?> FindCallerReplayAsync(
+        Guid caseId, string operationKey, string callerRequestHash, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await CaseOperationReplay.FindCallerReplayAsync(
+                context, caseId, operationKey, null, callerRequestHash, cancellationToken)
+            ? await LoadReplayOutcomeAsync(context, caseId, cancellationToken)
+            : null;
+    }
+
     private async Task<CaseAcceptanceOutcome> CreateOnceAsync(
         CreateLinkedReplacementRequest request,
         string requestHash,
@@ -236,7 +246,8 @@ public sealed class EfLinkedCaseReplacementStore(
             "case_created_in_error_replaced",
             now,
             beforeVersion,
-            original.Version);
+            original.Version,
+            CaseOperationReplay.WithCallerRequestHash(null, request.CallerRequestHash));
         AddWorkflowEvent(
             context,
             replacementWorkflow,
@@ -445,7 +456,8 @@ public sealed class EfLinkedCaseReplacementStore(
         string eventType,
         DateTimeOffset occurredAtUtc,
         long beforeVersion,
-        long afterVersion) => context.CaseWorkflowEvents.Add(new CaseWorkflowEventEntity
+        long afterVersion,
+        string? resultJson = null) => context.CaseWorkflowEvents.Add(new CaseWorkflowEventEntity
         {
             Id = Guid.NewGuid(),
             CaseId = workflow.CaseId,
@@ -460,7 +472,8 @@ public sealed class EfLinkedCaseReplacementStore(
             Reason = reason,
             OccurredAtUtc = occurredAtUtc,
             BeforeVersion = beforeVersion,
-            AfterVersion = afterVersion
+            AfterVersion = afterVersion,
+            ResultJson = resultJson
         });
 
     private static bool IsTerminal(string state) => state is

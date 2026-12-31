@@ -1109,6 +1109,7 @@ public sealed partial class GlassRepairEstimateGateway(
             FailureCode: null)
         {
             OwnerKind = ActorKind.Automation,
+            Automation = GlassAutomationWork.Claim(null, operationKey, request.CallerRequestHash),
         };
 
         var creation = await store.CreateAsync(
@@ -1165,6 +1166,11 @@ public sealed partial class GlassRepairEstimateGateway(
             RequireReopenable(provider);
         }
 
+        session = session with
+        {
+            Automation = GlassAutomationWork.Claim(
+                session.Automation, request.OperationKey.Trim(), request.CallerRequestHash),
+        };
         session = await WriteAsync(session, session.State, null, provider, material.CallbackDigest,
             Kept(material), cancellationToken);
         return new(session, GlassRepairEstimateContinuation.AutomationStart);
@@ -1235,6 +1241,7 @@ public sealed partial class GlassRepairEstimateGateway(
         }
 
         provider.Editor = EditorState.Of(read.Session);
+        session = session with { Automation = GlassAutomationWork.Open(session.Automation) };
         return await WriteAsync(session, GlassRepairEstimateSessionState.Active, null, provider, digest, kept,
             CancellationToken.None);
     }
@@ -1295,7 +1302,11 @@ public sealed partial class GlassRepairEstimateGateway(
         provider.LeaseToken = request.LeaseToken;
         session = session with
         {
-            Automation = (session.Automation ?? new GlassAutomationWork()) with { FinishOperationKey = operationKey },
+            Automation = (session.Automation ?? new GlassAutomationWork()) with
+            {
+                FinishOperationKey = operationKey,
+                FinishRequestHash = request.CallerRequestHash,
+            },
         };
         if (held)
         {

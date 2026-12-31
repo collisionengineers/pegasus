@@ -117,6 +117,10 @@ public sealed record StaffMailSendCommand(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ReportDispatchRecord? ReportDispatch { get; init; }
 
+    /// <summary>The fingerprint of a connector's original request, no part of the payload hash.</summary>
+    [JsonIgnore]
+    public string? CallerRequestHash { get; init; }
+
     [JsonIgnore]
     public Guid? ScheduleId { get; internal init; }
 

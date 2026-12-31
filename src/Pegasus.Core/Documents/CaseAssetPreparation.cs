@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Workflow;
@@ -251,7 +252,11 @@ public sealed record SetCaseImageInReportCommand(
     ActionActor Actor,
     string OperationKey,
     long ExpectedCaseVersion,
-    string EditLeaseToken);
+    string EditLeaseToken)
+{
+    [JsonIgnore]
+    public string? CallerRequestHash { get; init; }
+}
 
 public interface ISetCaseImageInReport
 {

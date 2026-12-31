@@ -597,6 +597,14 @@ public sealed class TriageReplayTests
             CancellationToken cancellationToken) =>
             Task.FromResult<TriageOperationReplay?>(null);
 
+        public Task<TriageOperationReplay?> ProbeCaseLinkReplayAsync(
+            TriageCaseLinkRequest request, bool linking, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<TriageOperationReplay?> ProbeAssignmentReplayAsync(
+            TriageMutationRequest request, Guid? assigneeId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task<TriageOperationReplay?> ProbeUnlinkResponseEvidenceReplayAsync(
             TriageResponseEvidenceUnlinkRequest request,
             CancellationToken cancellationToken) =>

@@ -25,6 +25,38 @@ public sealed partial class EfCaseWorkflowStore(
     internal const string ClaimLeaseOperationKind = "claim";
     internal const string ReleaseLeaseOperationKind = "release";
 
+    public async Task<bool> IsLiveLeaseAsync(Guid caseId, ActionActor actor, string token, CancellationToken cancellationToken)
+    {
+        StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var workflow = await context.CaseWorkflows.AsNoTracking().SingleOrDefaultAsync(
+            item => item.CaseId == caseId, cancellationToken);
+        var now = timeProvider.GetUtcNow();
+        if (workflow is null || !CaseEditAuthority.IsHeld(workflow.EditLeaseExpiresAtUtc, now)) return false;
+        try
+        {
+            CaseMutationGuard.RequireLease(workflow, actor, token, now);
+            return true;
+        }
+        catch (CaseEditLeaseExpiredException) { return false; }
+        catch (CaseEditLeaseConflictException) { return false; }
+    }
+
+    public async Task<bool> FindCallerReplayAsync(Guid caseId, string operationKey, string callerRequestHash,
+        string action, CaseReopenDestination? destination, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        if (!await CaseOperationReplay.FindCallerReplayAsync(context, caseId, operationKey, null, callerRequestHash, cancellationToken))
+            return false;
+        if (action is "close" or "reopen")
+        {
+            var workflow = await WorkflowQuery(context, tracking: false).SingleAsync(item => item.CaseId == caseId, cancellationToken);
+            if (action == "close") RequireCloseReplay(workflow);
+            else await RequireReopenReplayAsync(context, workflow, destination, cancellationToken);
+        }
+        return true;
+    }
+
     public async Task<CaseWorkflowRecord?> GetAsync(Guid caseId, CancellationToken cancellationToken)
     {
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
@@ -1776,13 +1808,7 @@ public sealed partial class EfCaseWorkflowStore(
         refuse: workflow => CaseLifecycleRules.RequireClosureIsAllowed(StateOf(workflow)),
         // A replay of a Close is exempt only while the Case is still closed; a
         // Case reopened to Report sent refuses the retried key as it always did.
-        refuseReplay: workflow =>
-        {
-            if (!CaseLifecycleRules.IsTerminal(StateOf(workflow)))
-            {
-                CaseLifecycleRules.RequireClosureIsAllowed(StateOf(workflow));
-            }
-        },
+        refuseReplay: RequireCloseReplay,
         afterEvent: (context, workflow, now) =>
         {
             if (CaseRejectionEmailPolicy.RecordsNotSent(request))
@@ -1791,6 +1817,12 @@ public sealed partial class EfCaseWorkflowStore(
             }
             return Task.CompletedTask;
         });
+
+    private static void RequireCloseReplay(CaseWorkflowEntity workflow)
+    {
+        if (!CaseLifecycleRules.IsTerminal(StateOf(workflow)))
+            CaseLifecycleRules.RequireClosureIsAllowed(StateOf(workflow));
+    }
 
     private static string RejectionEmailNotSentKey(Guid caseId, string closeOperationKey) =>
         $"rejection-email-not-sent:{Hash($"{caseId:D}|{closeOperationKey}")}";
@@ -2074,11 +2106,14 @@ public sealed partial class EfCaseWorkflowStore(
                 request.Destination,
                 workflow.ReportSentEvidence is not null
                     || await HasActiveCurrentDeclarationAsync(context, workflow.CaseId, token)),
-        refuseReplayAsync: async (context, workflow, token) =>
-            CaseLifecycleRules.RequireReopenDestinationIsAllowed(
-                request.Destination,
-                workflow.ReportSentEvidence is not null
-                    || await HasActiveCurrentDeclarationAsync(context, workflow.CaseId, token)));
+        refuseReplayAsync: (context, workflow, token) =>
+            RequireReopenReplayAsync(context, workflow, request.Destination, token));
+
+    private static async Task RequireReopenReplayAsync(PegasusDbContext context, CaseWorkflowEntity workflow,
+        CaseReopenDestination? destination, CancellationToken cancellationToken) =>
+        CaseLifecycleRules.RequireReopenDestinationIsAllowed(destination,
+            workflow.ReportSentEvidence is not null
+                || await HasActiveCurrentDeclarationAsync(context, workflow.CaseId, cancellationToken));
 
     public Task<CaseDueWork> RecordManualChaseAsync(ManualChaseRecord request, CancellationToken cancellationToken) =>
         StoreConcurrencyRetry.ExecuteAsync(token => RecordManualChaseOnceAsync(request, token), cancellationToken);
@@ -2174,10 +2209,25 @@ public sealed partial class EfCaseWorkflowStore(
                 "whatsapp-case-actions/v1");
         }
 
+        RecordCallerRequest(context, request.CaseId, request.OperationKey.Trim(), request.CallerRequestHash);
         CaseMutationGuard.EndWriteLease(workflow);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Map(due);
+    }
+
+    /// <summary>Marks the event just added with the connector call it records; a staff write leaves it as it is.</summary>
+    private static void RecordCallerRequest(
+        PegasusDbContext context, Guid caseId, string operationKey, string? callerRequestHash)
+    {
+        if (callerRequestHash is null)
+        {
+            return;
+        }
+
+        var recorded = context.CaseWorkflowEvents.Local
+            .Single(item => item.CaseId == caseId && item.OperationKey == operationKey);
+        recorded.ResultJson = CaseOperationReplay.WithCallerRequestHash(recorded.ResultJson, callerRequestHash);
     }
 
     /// <summary>
@@ -2393,6 +2443,7 @@ public sealed partial class EfCaseWorkflowStore(
             now,
             beforeJson,
             recordedAfterJson);
+        RecordCallerRequest(context, request.CaseId, operationKey, request.CallerRequestHash);
         if (afterEvent is not null)
         {
             await afterEvent(context, workflow, now);

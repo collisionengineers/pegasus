@@ -634,6 +634,16 @@ public interface ITriageStore : ITriageQueries, ITriageResponseEvidenceCandidate
         TriageState targetState,
         CancellationToken cancellationToken);
 
+    Task<TriageOperationReplay?> ProbeCaseLinkReplayAsync(
+        TriageCaseLinkRequest request,
+        bool linking,
+        CancellationToken cancellationToken);
+
+    Task<TriageOperationReplay?> ProbeAssignmentReplayAsync(
+        TriageMutationRequest request,
+        Guid? assigneeId,
+        CancellationToken cancellationToken);
+
     Task<TriageOperationReplay?> ProbeLinkResponseEvidenceReplayAsync(
         TriageResponseEvidenceLinkRequest request,
         CancellationToken cancellationToken);

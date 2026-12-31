@@ -249,6 +249,17 @@ public sealed class VehicleHistoryCheckTests
     }
 
     [Fact]
+    public async Task ARecordedCheckIsAnsweredWithNoProviderConnected()
+    {
+        var check = new RunVehicleHistoryCheck(
+            [], new FixedCaseData("AB12CDE"), new SaveAssessment(new RecordingAssessmentStore { Recorded = true }),
+            new KeptHistoryAnswers());
+
+        Assert.True(await check.FindReplayAsync(
+            Guid.NewGuid(), "mcp:check-1", Engineer, new string('a', 64), CancellationToken.None));
+    }
+
+    [Fact]
     public async Task WithNoProviderTheCheckIsUnavailableAndNotConnected()
     {
         var store = new RecordingAssessmentStore();
@@ -568,6 +579,12 @@ public sealed class VehicleHistoryCheckTests
         public List<SaveAssessmentRequest> Saves { get; } = [];
 
         public Exception? Refusal { get; set; }
+
+        public bool Recorded { get; init; }
+
+        public Task<bool> FindReplayAsync(
+            Guid caseId, string operationKey, string callerRequestHash, CancellationToken cancellationToken) =>
+            Task.FromResult(Recorded);
 
         public Task<CaseAssessmentProjection?> GetAsync(Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken) =>
             throw new NotSupportedException();

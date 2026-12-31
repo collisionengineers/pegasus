@@ -41,6 +41,23 @@ public sealed class VehicleWorkflowTests
     }
 
     [Fact]
+    public async Task ARecordedLookupIsAnsweredOnceLookupsAreUnavailable()
+    {
+        var recorded = new RequestedVehicleLookup(
+            Guid.NewGuid(), RequestCommand().CaseId, "AB12CDE", VehicleLookupWorkState.Pending, 4, true);
+        var unavailable = new RequestVehicleLookup(
+            new RecordingRequestStore { Recorded = recorded },
+            VehicleLookupAvailability.Unavailable,
+            new CommittedWorkPublisherDouble());
+
+        Assert.Equal(recorded, await unavailable.FindReplayAsync(
+            recorded.CaseId, "mcp:lookup-1", Staff, new string('a', 64), CancellationToken.None));
+        await Assert.ThrowsAsync<StaffAuthorizationException>(() => unavailable.FindReplayAsync(
+            recorded.CaseId, "mcp:lookup-1", ActionActor.SystemWorker("vehicle-test"), new string('a', 64),
+            CancellationToken.None));
+    }
+
+    [Fact]
     public async Task ExactRequestIsNormalizedAndDelegatedOnce()
     {
         var store = new RecordingRequestStore();
@@ -425,6 +442,12 @@ public sealed class VehicleWorkflowTests
     private sealed class RecordingRequestStore : IRequestVehicleLookupStore
     {
         public List<RequestVehicleLookupCommand> Commands { get; } = [];
+
+        public RequestedVehicleLookup? Recorded { get; init; }
+
+        public Task<RequestedVehicleLookup?> FindCallerReplayAsync(
+            Guid caseId, string operationKey, string callerRequestHash, CancellationToken cancellationToken) =>
+            Task.FromResult(Recorded);
 
         public Task<RequestedVehicleLookup> RequestAsync(
             RequestVehicleLookupCommand command,

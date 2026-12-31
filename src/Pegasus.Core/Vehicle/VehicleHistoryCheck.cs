@@ -250,7 +250,11 @@ public sealed record RunVehicleHistoryCheckRequest(
     ActionActor Actor,
     string OperationKey,
     string EditLeaseToken,
-    string Registration);
+    string Registration)
+{
+    /// <summary>The fingerprint of a connector's original request, retained separately from the command's replay identity.</summary>
+    public string? CallerRequestHash { get; init; }
+}
 
 /// <summary>
 /// Run Experian check: asks the connected provider about the
@@ -296,6 +300,18 @@ public sealed class RunVehicleHistoryCheck(
         return (data.Vehicle.Registration.Confirmed ?? data.Vehicle.Registration.Fact)?.Value;
     }
 
+    /// <summary>
+    /// Whether an identical connector call already recorded its answer, whether or not a provider
+    /// is connected now. A check Experian held no vehicle for wrote nothing, so its repeat is a
+    /// new check.
+    /// </summary>
+    public Task<bool> FindReplayAsync(
+        Guid caseId, string operationKey, ActionActor actor, string callerRequestHash, CancellationToken cancellationToken)
+    {
+        StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
+        return _saveAssessment.FindReplayAsync(caseId, operationKey, actor, callerRequestHash, cancellationToken);
+    }
+
     public async Task<VehicleHistoryCheckOutcome> ExecuteAsync(
         RunVehicleHistoryCheckRequest request,
         CancellationToken cancellationToken)
@@ -339,6 +355,7 @@ public sealed class RunVehicleHistoryCheck(
             new Dictionary<string, string?>(StringComparer.Ordinal))
         {
             HistoryCheckRegistration = registration,
+            CallerRequestHash = request.CallerRequestHash,
         };
         // One check at a time for a Case and registration, to the end of its
         // save: a second waits, then finds what the first left.

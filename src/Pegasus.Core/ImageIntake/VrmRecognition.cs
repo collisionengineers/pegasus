@@ -303,7 +303,11 @@ public sealed record ImageVrmSuggestionDispositionRequest(
     ImageVrmSuggestionDisposition Disposition,
     ActionActor Actor,
     string Reason,
-    string OperationKey);
+    string OperationKey)
+{
+    /// <summary>The fingerprint of a connector's original request; null for a staff decision.</summary>
+    public string? CallerRequestHash { get; init; }
+}
 
 /// <summary>
 /// Persists every recognition run's outcome bound to its retained source
@@ -332,4 +336,16 @@ public interface IVrmSuggestionStore
     Task<ImageVrmSuggestion> SetDispositionAsync(
         ImageVrmSuggestionDispositionRequest request,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The reading as the connector call with this fingerprint decided it, or
+    /// null when that key decided nothing here or recorded no fingerprint; a
+    /// different request under the key is refused.
+    /// </summary>
+    Task<ImageVrmSuggestion?> FindDispositionReplayAsync(
+        Guid suggestionId,
+        string operationKey,
+        string callerRequestHash,
+        CancellationToken cancellationToken) =>
+        Task.FromResult<ImageVrmSuggestion?>(null);
 }

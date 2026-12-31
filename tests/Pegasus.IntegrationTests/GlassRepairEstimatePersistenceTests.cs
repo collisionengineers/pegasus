@@ -1050,12 +1050,31 @@ public sealed class GlassRepairEstimatePersistenceTests
                 automation.Session with
                 {
                     OwnerKind = ActorKind.Automation,
-                    Automation = new GlassAutomationWork { FinishOperationKey = "mcp:finish-1" },
+                    Automation = new GlassAutomationWork
+                    {
+                        FinishOperationKey = "mcp:finish-1",
+                        Starts = [new GlassAutomationStart("mcp:start-1", new string('a', 64), Opened: true)],
+                    },
                 },
                 automation.ProtectedProviderState,
                 automation.CallbackDigest),
             CancellationToken.None);
         Assert.True(isNew);
+
+        // The start is found by its fingerprint, for its own person alone, and
+        // refused with another; a finish that recorded none is found by none.
+        var replay = await harness.Store.FindAutomationReplayAsync(
+            harness.CaseId, harness.UserId, "mcp:start-1", new string('a', 64), CancellationToken.None);
+        Assert.Equal(created.Session.Id, replay?.Id);
+        Assert.True(Assert.Single(replay!.Automation!.Starts).Opened);
+        Assert.Null(await harness.Store.FindAutomationReplayAsync(
+            harness.CaseId, harness.OtherUserId, "mcp:start-1", new string('a', 64), CancellationToken.None));
+        Assert.Null(await harness.Store.FindAutomationReplayAsync(
+            harness.CaseId, harness.UserId, "mcp:finish-1", new string('a', 64), CancellationToken.None));
+        var changed = await Assert.ThrowsAsync<GlassRepairEstimateSessionConflictException>(() =>
+            harness.Store.FindAutomationReplayAsync(
+                harness.CaseId, harness.UserId, "mcp:start-1", new string('b', 64), CancellationToken.None));
+        Assert.Contains("already used with different details", changed.Message, StringComparison.Ordinal);
 
         var read = await harness.NewStore().GetAsync(created.Session.Id, CancellationToken.None);
         Assert.NotNull(read);
