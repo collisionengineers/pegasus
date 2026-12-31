@@ -304,8 +304,8 @@ public sealed partial class DetailsModel(
     /// <summary>
     /// The requirements the current configured policy reports as unmet,
     /// accompanied by the Case's due-work reason where available, each with
-    /// the section that clears it: the original report is marked on Files
-    /// (operator, 8 October 2026); the rest arrive with the Case's details.
+    /// the section that clears it; an Audit's missing original report, which
+    /// is marked on Files (operator, 8 October 2026), comes last.
     /// </summary>
     public IReadOnlyList<CaseRequirement> OutstandingRequirements
     {
@@ -330,10 +330,6 @@ public sealed partial class DetailsModel(
                     null,
                     "files"));
             }
-            if (OriginalReportMissing)
-            {
-                requirements.Add(new(Labels.OriginalReportMissing, "Audit", null, "files"));
-            }
             requirements.AddRange(data.Completeness.Evaluation.MissingRequirements
                 .Select(requirement => new CaseRequirement(
                     Labels.RequirementMissing(requirement),
@@ -341,6 +337,10 @@ public sealed partial class DetailsModel(
                     why,
                     Labels.RequirementSection(requirement),
                     InstructionDraftFields.CaseDataFieldName(requirement))));
+            if (OriginalReportMissing)
+            {
+                requirements.Add(new(Labels.OriginalReportMissing, "Audit", null, "files"));
+            }
             return requirements;
         }
     }

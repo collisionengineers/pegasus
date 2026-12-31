@@ -1709,11 +1709,13 @@ public sealed class CasesIndexWebTests
     }
 
     /// <summary>
-    /// A Not ready Audit kept without its original report names Original
-    /// report missing first, as the Case page's aside lists it, ahead of its
-    /// incomplete images. The queue reads whether its Audits' reports are
-    /// filed in one document query for the page; selecting a Case, an
-    /// Audit or an Inspection, adds none.
+    /// A Not ready Audit kept without its original report names its
+    /// incomplete images first and Original report missing after them, in
+    /// the Missing column, the quick detail and the Case page's aside,
+    /// while the list beneath the quick detail names the reminder with
+    /// Files. The queue reads whether its Audits' reports are filed in one
+    /// document query for the page; selecting a Case, an Audit or an
+    /// Inspection, adds none.
     /// </summary>
     [Fact]
     public async Task AnAuditWithoutItsOriginalReportNamesItAsTheAsideDoes()
@@ -1734,14 +1736,72 @@ public sealed class CasesIndexWebTests
         var audit = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab=not_ready&selected={auditId:D}");
         var auditDocumentReads = counter.CountContaining("[DocumentOccurrences]");
 
-        Assert.Matches(CurrentWork(Pegasus.Web.Presentation.OperatorLabels.RequirementMissing("Images")), inspection);
-        Assert.Matches(CurrentWork(Pegasus.Web.Presentation.OperatorLabels.OriginalReportMissing), audit);
+        var imagesStep = Pegasus.Web.Presentation.OperatorLabels.RequirementMissing("Images");
+        Assert.Matches(CurrentWork(imagesStep), inspection);
+        Assert.Matches(CurrentWork(imagesStep), audit);
+        Assert.Matches(
+            "<span class=\"cases-lack[^\"]*\">Images and original report missing</span>",
+            audit);
+        var quickRequirements = Regex.Match(
+            audit,
+            "<section class=\"cases-outstanding\">.*?</section>",
+            RegexOptions.Singleline).Value;
+        Assert.Matches(
+            $"<strong>{Regex.Escape(imagesStep)}</strong>.*<strong>{Regex.Escape(Pegasus.Web.Presentation.OperatorLabels.OriginalReportMissing)}</strong>\\s*<small>Files</small>",
+            quickRequirements);
         // The Not ready queue reads what holds its Cases once for the page,
         // so neither selection adds a document read of its own.
         Assert.InRange(inspectionDocumentReads, 0, 1);
         Assert.InRange(auditDocumentReads, 0, inspectionDocumentReads);
-        Assert.Contains(
+        var page = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{auditId:D}");
+        Assert.Contains(AsideStep(imagesStep), page, StringComparison.Ordinal);
+        Assert.DoesNotContain(
             AsideStep(Pegasus.Web.Presentation.OperatorLabels.OriginalReportMissing),
+            page,
+            StringComparison.Ordinal);
+        var requirements = Regex.Match(
+            page,
+            "<div class=\"outstanding-block\" data-case-requirements>.*?</ul>",
+            RegexOptions.Singleline).Value;
+        Assert.Contains(imagesStep, requirements, StringComparison.Ordinal);
+        Assert.Contains(
+            Pegasus.Web.Presentation.OperatorLabels.OriginalReportMissing,
+            requirements,
+            StringComparison.Ordinal);
+        Assert.True(
+            requirements.IndexOf(Pegasus.Web.Presentation.OperatorLabels.OriginalReportMissing, StringComparison.Ordinal)
+                > requirements.IndexOf(imagesStep, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A Not ready Audit that lacks only its original report still shows
+    /// Original report missing, in the Missing column, in Current work, in
+    /// the quick detail's requirements list and as the Case page's Next
+    /// action step.
+    /// </summary>
+    [Fact]
+    public async Task AnAuditThatLacksOnlyItsReportStillShowsTheReminder()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var auditId = await SeedImagesIncompleteCaseAsync(
+            factory, client, "QD21 REP", "QUICK-DETAIL-14", CaseLifecycleState.NotReady, audit: true);
+        await using (var context = await (await factory.DatabaseAsync).CreateContextAsync())
+        {
+            (await context.Cases.SingleAsync(item => item.Id == auditId)).ImagesComplete = true;
+            await context.SaveChangesAsync();
+        }
+        var reminder = Pegasus.Web.Presentation.OperatorLabels.OriginalReportMissing;
+
+        var queue = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab=not_ready&selected={auditId:D}");
+        Assert.Matches($"<span class=\"cases-lack[^\"]*\">{Regex.Escape(reminder)}</span>", queue);
+        Assert.Matches(CurrentWork(reminder), queue);
+        Assert.Matches(
+            $"<strong>{Regex.Escape(reminder)}</strong>\\s*<small>Files</small>",
+            queue);
+        Assert.Contains(
+            AsideStep(reminder),
             await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{auditId:D}"),
             StringComparison.Ordinal);
     }
