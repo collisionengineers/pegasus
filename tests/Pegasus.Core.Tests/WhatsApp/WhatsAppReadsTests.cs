@@ -235,6 +235,32 @@ public sealed class WhatsAppReadsTests
     }
 
     [Fact]
+    public async Task TheChatCountIsAskedForANormalizedQueryWithoutThePageAndNeedsStaff()
+    {
+        var reads = new RecordingReads();
+        var read = new ReadWhatsAppChats(reads);
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        var principal = ActionActor.Principal(Guid.NewGuid());
+
+        await Assert.ThrowsAsync<StaffAuthorizationException>(
+            () => read.CountChatsAsync(principal, null, CancellationToken.None));
+        Assert.Null(reads.Counted);
+        Assert.Null(reads.Chats);
+
+        Assert.Equal(7, await read.CountChatsAsync(
+            staff, new(WhatsAppChatScope.Unread, "  oakwood  ", -4, 0, WhatsAppContactFilter.NoContact, "  Business "),
+            CancellationToken.None));
+        Assert.Equal(WhatsAppChatScope.Unread, reads.Counted!.Scope);
+        Assert.Equal("oakwood", reads.Counted.Search);
+        Assert.Equal(0, reads.Counted.Skip);
+        Assert.Equal(WhatsAppPage.DefaultTake, reads.Counted.Take);
+        Assert.Equal(WhatsAppContactFilter.NoContact, reads.Counted.Contact);
+        Assert.Equal("Business", reads.Counted.AuditSeedCategory);
+        // The count reads no page.
+        Assert.Null(reads.Chats);
+    }
+
+    [Fact]
     public async Task TheSuggestedLinksListRequiresStaffAndNormalizesQueryToSuggestedLinksScope()
     {
         var reads = new RecordingReads();
@@ -379,6 +405,14 @@ public sealed class WhatsAppReadsTests
         {
             Chats = query;
             return Task.FromResult(new WhatsAppChatPage([], 0));
+        }
+
+        public WhatsAppChatQuery? Counted { get; private set; }
+
+        public Task<int> CountChatsAsync(WhatsAppChatQuery query, CancellationToken cancellationToken)
+        {
+            Counted = query;
+            return Task.FromResult(7);
         }
 
         public Task<WhatsAppSuggestedLinkPage> ListSuggestedLinksAsync(

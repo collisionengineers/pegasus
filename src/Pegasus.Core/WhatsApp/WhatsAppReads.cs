@@ -502,6 +502,9 @@ public interface IWhatsAppReads
 
     Task<WhatsAppChatPage> ListChatsAsync(WhatsAppChatQuery query, CancellationToken cancellationToken);
 
+    /// <summary>How many chats match the query's filters, read without their page.</summary>
+    Task<int> CountChatsAsync(WhatsAppChatQuery query, CancellationToken cancellationToken);
+
     /// <summary>
     /// One page of suggested chat-to-contact links across the filtered chats
     /// (including chats already confirmed to another contact type), ordered
@@ -605,6 +608,15 @@ public sealed class ReadWhatsAppChats(IWhatsAppReads reads)
     {
         Authorize(actor);
         return reads.ListChatsAsync(
+            (query ?? new WhatsAppChatQuery(WhatsAppChatScope.All, null, 0, WhatsAppPage.DefaultTake)).Normalized(),
+            cancellationToken);
+    }
+
+    /// <summary>How many chats match the query's filters, under the chat list's rules, without their page.</summary>
+    public Task<int> CountChatsAsync(ActionActor actor, WhatsAppChatQuery? query, CancellationToken cancellationToken)
+    {
+        Authorize(actor);
+        return reads.CountChatsAsync(
             (query ?? new WhatsAppChatQuery(WhatsAppChatScope.All, null, 0, WhatsAppPage.DefaultTake)).Normalized(),
             cancellationToken);
     }

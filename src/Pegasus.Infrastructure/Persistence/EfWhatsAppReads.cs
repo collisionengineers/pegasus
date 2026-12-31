@@ -252,16 +252,28 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
                     && message.RevokedAtUtc == null
                     && message.TriageDisposition == EfWhatsAppStore.UndecidedDisposition
                     && !links.Any(link => link.MessageId == message.Id)),
-                Last = messages
+                // The last message as three single-value subqueries: each is one
+                // top-1 seek on the chat's messages, by the index on chat, time and
+                // id, where one projection of the three ranked every retained
+                // message of each listed chat. The order is total, so all three
+                // read one row.
+                LastAtUtc = messages
                     .Where(message => message.ChatId == chat.Id)
                     .OrderByDescending(message => message.TimestampUtc)
                     .ThenByDescending(message => message.Id)
-                    .Select(message => new
-                    {
-                        message.TimestampUtc,
-                        message.FromMe,
-                        Text = message.Body ?? message.Caption ?? message.FileName
-                    })
+                    .Select(message => (DateTimeOffset?)message.TimestampUtc)
+                    .FirstOrDefault(),
+                LastFromMe = messages
+                    .Where(message => message.ChatId == chat.Id)
+                    .OrderByDescending(message => message.TimestampUtc)
+                    .ThenByDescending(message => message.Id)
+                    .Select(message => (bool?)message.FromMe)
+                    .FirstOrDefault(),
+                LastText = messages
+                    .Where(message => message.ChatId == chat.Id)
+                    .OrderByDescending(message => message.TimestampUtc)
+                    .ThenByDescending(message => message.Id)
+                    .Select(message => message.Body ?? message.Caption ?? message.FileName)
                     .FirstOrDefault()
             })
             .AsNoTracking()
@@ -283,11 +295,18 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
                 row.UnreadCount,
                 row.MessageCount,
                 row.NeedsCaseCount,
-                Clip(row.Last?.Text),
-                row.Last?.FromMe,
-                row.Last?.TimestampUtc,
+                Clip(row.LastText),
+                row.LastFromMe,
+                row.LastAtUtc,
                 contacts[row.Id].ToList()))
         ], total);
+    }
+
+    public async Task<int> CountChatsAsync(WhatsAppChatQuery query, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var chats = await FilterChatsAsync(context, query, cancellationToken);
+        return await chats.CountAsync(cancellationToken);
     }
 
     public async Task<WhatsAppSuggestedLinkPage> ListSuggestedLinksAsync(
