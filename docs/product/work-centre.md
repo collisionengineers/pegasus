@@ -225,8 +225,8 @@ Europe/London, both to the instant of the read. All are office-wide.
 | E-mails received | Mailbox receipts; uploads, other channels and pictures [split off](image-intake.md#image-intake-records) an e-mail are not counted |
 
 On a phone (under 600px wide) the five counts take two short rows and Activity
-is drawn under the panel of tabs; read aloud and by keyboard it still follows
-Office queues.
+is drawn under the panel of tabs, where reading and tab order also reach it.
+With script off, reading and tab order reach it straight after Office queues.
 
 Each card reads on its own. A failed read shows the card's unavailable
 notice ("Activity is unavailable." for Activity) and no figure. A dismissal
@@ -257,7 +257,8 @@ list cannot be read it says **Scheduled e-mails are unavailable.**
   refresh keep it. One search box in the panel head applies `q` to the
   active tab, on the server.
 - On a phone the tabs are one strip that scrolls sideways to the tab in view,
-  and every row is a card.
+  and every row is a card. With script off the strip wraps onto further lines,
+  so the open tab shows.
 
 ### Needs attention
 
