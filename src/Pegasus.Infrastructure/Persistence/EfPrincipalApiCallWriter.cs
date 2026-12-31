@@ -16,6 +16,8 @@ internal sealed class PrincipalApiCallEntity
     public required string KeyId { get; set; }
     public DateTimeOffset CalledAtUtc { get; set; }
     public required string Route { get; set; }
+    /// <summary>Empty on a call recorded before the column existed.</summary>
+    public string? RequestTarget { get; set; }
     public int StatusCode { get; set; }
     public int DurationMilliseconds { get; set; }
 }
@@ -34,6 +36,7 @@ internal static class PrincipalApiCallModelConfiguration
                 .IsFixedLength()
                 .IsRequired();
             entity.Property(item => item.Route).HasMaxLength(200).IsRequired();
+            entity.Property(item => item.RequestTarget).HasMaxLength(PrincipalApiCall.RequestTargetMaxLength);
             entity.HasOne<PrincipalEntity>()
                 .WithMany()
                 .HasForeignKey(item => item.PrincipalId)
@@ -57,6 +60,7 @@ internal sealed class EfPrincipalApiCallWriter(IDbContextFactory<PegasusDbContex
             KeyId = answered.KeyId,
             CalledAtUtc = answered.CalledAtUtc,
             Route = answered.Route,
+            RequestTarget = answered.RequestTarget,
             StatusCode = answered.StatusCode,
             DurationMilliseconds = (int)answered.Duration.TotalMilliseconds
         });

@@ -87,16 +87,21 @@ A credential is `pgs_<key id>_<secret>`, presented as
 
 Every call Pegasus answers for an accepted credential leaves one permanent
 row in `PrincipalApiCalls`: when it was made, the Principal, the key id
-presented, the method and route, the status and the duration in
-milliseconds.
+presented, the method and route, what was asked for, the status and the
+duration in milliseconds.
 
 - A refused or failed call is recorded with the status it was given, a
   paused submission's 403 and a 500 included.
 - A request refused before a credential is accepted has no Principal, so it
   is not in this record: a missing or rejected credential and a refused rate
   are security events, and an unmatched route is neither.
-- The route is its pattern, such as `/api/principal/v1/cases/{reference}`;
-  the reference or id asked for is not kept.
+- The route is its pattern, such as `/api/principal/v1/cases/{reference}`,
+  which names the kind of call.
+- What was asked for is the path and query string of the request: the Case
+  reference or submission id, and a list call's `since`, `limit` and
+  `cursor`, on a refused or failed call as on an answered one. Only its
+  first 2,048 characters are kept. The credential is sent in the
+  `Authorization` header, which is not recorded.
 - A record that cannot be written is logged as an error and does not change
   the answer.
 - No page shows the record; it is read with a query.
