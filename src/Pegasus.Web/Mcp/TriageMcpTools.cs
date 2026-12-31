@@ -67,6 +67,7 @@ internal sealed class TriageMcpTools(
 {
     private const string TriageIdDescription = "The Triage Case identifier (caseId from pegasus_triage_list).";
     private const string VersionDescription = "The Triage version the caller observed; a stale value fails closed.";
+    private const string NoteVersionDescription = "The Triage version the caller observed. It is not checked: the note is added whatever the Triage's version is now. A retry sends the same value.";
     private const string ReasonDescription = "Why, for the Triage history (at most 500 characters).";
     private const string HeldLeaseDescription = AutomationToolText.TriageLeaseToken;
     private const string LeaseDescription = HeldLeaseDescription + " An identical committed retry without a lease replays without claiming one and returns current Triage detail, not the original snapshot.";
@@ -344,7 +345,7 @@ internal sealed class TriageMcpTools(
     [Description("Adds a note to the Triage's permanent history, as a member of staff adds one: append-only, recorded under whom this connection acts as, never edited or replaced; a correction is another note. It needs no edit lease and leaves the Triage's version as it is, so it is taken while somebody edits the Triage. At most 500 characters.")]
     public Task<TriageDetailToolResult> AddNoteAsync(
         [Description(TriageIdDescription)] Guid caseId,
-        [Description(VersionDescription)] long expectedVersion,
+        [Description(NoteVersionDescription)] long expectedVersion,
         [Description("The note text, at most 500 characters.")] string note,
         [Description(AutomationToolText.OperationKey)] string operationKey,
         [Description("Not needed: a note takes no edit lease.")] string? editLeaseToken = null,
