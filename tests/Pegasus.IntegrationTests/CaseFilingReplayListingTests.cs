@@ -718,7 +718,8 @@ public sealed class CaseFilingReplayListingTests
     /// A planned file removed from the Case is recorded: nothing is left to
     /// file for it (operator, 31 December 2026, #3145). Whether or not Box
     /// has its copy, it waits for nothing and the filer's plan step settles
-    /// the set.
+    /// the set. A look between two whole looks, which the Worker makes almost
+    /// every minute, counts it as the whole look does.
     /// </summary>
     [Theory]
     [InlineData(DocumentCustodyStatus.Pending)]
@@ -740,15 +741,27 @@ public sealed class CaseFilingReplayListingTests
                     .SetProperty(version => version.IsLogicallyRemoved, true)
                     .SetProperty(version => version.IsCurrent, false));
         }
+        var store = new EfCaseFilingReplayStore(
+            harness.Factory, new UnavailableCaseCustody(), look: new CaseFilingReplayLook());
+        var cutoff = IntakeEscapeWindow.LatestClosedStart(DateTimeOffset.UtcNow);
+
+        var whole = Assert.Single(await store.ListDueAsync(null, cutoff, 50, default));
+        harness.Commands.Reset();
+        var between = Assert.Single(await store.ListDueAsync(null, cutoff, 50, default));
+        // Only a look between two whole looks names the receipts it asks for.
+        Assert.True(harness.Commands.CountMatching(text =>
+            text.Contains("OPENJSON", StringComparison.Ordinal)
+            && text.Contains("[IntakeManualAssociations]", StringComparison.Ordinal)) == 1, harness.Commands.Describe());
+        foreach (var listed in new[] { whole, between })
+        {
+            Assert.Equal(seeded.ReceiptId, listed.ReceiptId);
+            Assert.Equal(1, listed.PlannedOccurrences);
+            Assert.Equal(1, listed.RecordedOccurrences);
+            Assert.Equal(0, listed.PendingOccurrences);
+        }
+
         var promotion = new ScriptedPromotionStore(null);
-
-        var listed = Assert.Single(await harness.ListAsync());
         await harness.Sweep(promotion).ExecuteAsync(20);
-
-        Assert.Equal(seeded.ReceiptId, listed.ReceiptId);
-        Assert.Equal(1, listed.PlannedOccurrences);
-        Assert.Equal(1, listed.RecordedOccurrences);
-        Assert.Equal(0, listed.PendingOccurrences);
         Assert.Equal(1, promotion.Calls);
     }
 
