@@ -507,18 +507,17 @@ public static class ThirdPartyReportProfiles
     /// Whether one document's pages select the capture role: its signature
     /// matched and no other did, the same count <see cref="Select"/> decides by.
     /// </summary>
-    internal static bool IsVehicleCapture(IReadOnlyList<ThirdPartySourcePage> pages)
-    {
-        if (pages.Count == 0)
-        {
-            return false;
-        }
+    internal static bool IsVehicleCapture(IReadOnlyList<ThirdPartySourcePage> pages) =>
+        SoleSignature(pages) is { Role: ThirdPartyDocumentRole.VehicleCapture };
 
-        var document = Document(pages);
-        var lines = LinesDocument(pages);
-        var matched = Compiled.Where(candidate => candidate.Matches(document, lines)).Take(2).ToArray();
-        return matched is [{ Signature.Role: ThirdPartyDocumentRole.VehicleCapture }];
-    }
+    /// <summary>
+    /// Whether one document's pages select the photo sheet role: it lists its
+    /// photographs by file name and no other signature claims it, the same
+    /// count <see cref="Select"/> decides by and the role intake records for
+    /// the file.
+    /// </summary>
+    internal static bool IsPhotoSheet(IReadOnlyList<ThirdPartySourcePage> pages) =>
+        SoleSignature(pages) is { Role: ThirdPartyDocumentRole.ImageEvidence };
 
     /// <summary>
     /// Every signature one document's own text matches for filing: the table
@@ -541,17 +540,24 @@ public static class ThirdPartyReportProfiles
     /// <see cref="Select"/> selects, the reading intake records as Analyzed and
     /// the original report's recognition reads.
     /// </summary>
-    internal static bool IsRecognisedReport(IReadOnlyList<ThirdPartySourcePage> pages)
+    internal static bool IsRecognisedReport(IReadOnlyList<ThirdPartySourcePage> pages) =>
+        SoleSignature(pages) is { Family: not null };
+
+    /// <summary>
+    /// The one signature of the whole table one document's pages match, or
+    /// null when none or more than one does.
+    /// </summary>
+    private static ThirdPartyDocumentSignature? SoleSignature(IReadOnlyList<ThirdPartySourcePage> pages)
     {
         if (pages.Count == 0)
         {
-            return false;
+            return null;
         }
 
         var document = Document(pages);
         var lines = LinesDocument(pages);
-        return Compiled.Where(candidate => candidate.Matches(document, lines)).Take(2).ToArray()
-            is [{ Signature.Family: not null }];
+        var matched = Compiled.Where(candidate => candidate.Matches(document, lines)).Take(2).ToArray();
+        return matched.Length == 1 ? matched[0].Signature : null;
     }
 
     private static string Document(IReadOnlyList<ThirdPartySourcePage> pages) =>

@@ -122,6 +122,62 @@ public sealed class StructuredIntakeSourceReaderTests
     }
 
     /// <summary>
+    /// #3142: a photo sheet whose sender's file held each photograph twice
+    /// prints the same photographs on both of its pages, in another order.
+    /// Read by the real reader, the sheet that lists its photographs by file
+    /// name keeps every placement; the same PDF listing none is no photo
+    /// sheet, and the every-page test keeps none.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task APhotoSheetKeepsThePhotographsItPrintsOnBothPages(bool listsFileNames)
+    {
+        const string left = "100 0 0 141 60 500";
+        const string right = "100 0 0 141 320 500";
+        var first = Jpeg(PhotographPixels(41));
+        var second = Jpeg(PhotographPixels(42));
+        var result = await ReadAsync(new TestEmail(
+            "repair-images.pdf",
+            "application/pdf",
+            BuildPdf(
+                new PdfFixturePage(
+                    PhotoSheetPage(1, listsFileNames),
+                    SheetPhotograph(first, left),
+                    SheetPhotograph(second, right)),
+                new PdfFixturePage(
+                    PhotoSheetPage(2, listsFileNames),
+                    SheetPhotograph(second, left),
+                    SheetPhotograph(first, right)))));
+
+        var retained = InstructionEvidenceImages
+            .RetentionCandidates(result, VehicleCaptureImages.Designate(result))
+            .Where(candidate => candidate.Kind == IntakeAssetKind.EmbeddedImage)
+            .ToArray();
+
+        Assert.Equal(4, result.AssetCandidates.Count(asset => asset.Kind == IntakeAssetKind.EmbeddedImage));
+        if (listsFileNames)
+        {
+            Assert.Equal(4, retained.Length);
+        }
+        else
+        {
+            Assert.Empty(retained);
+        }
+    }
+
+    private static PdfFixtureImage SheetPhotograph(byte[] jpeg, string placement) => new(
+        PhotoWidth,
+        PhotoHeight,
+        "/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode",
+        jpeg,
+        placement);
+
+    private static string PhotoSheetPage(int page, bool listsFileNames) => listsFileNames
+        ? $"Our Ref: Your Ref: EHR000001 Page {page} AB12 CDE - IMAGE 1.jpg AB12 CDE - IMAGE 2.jpg AB12 CDE - IMAGE 3.jpg AB12 CDE - IMAGE 4.jpg"
+        : $"Our Ref: Your Ref: EHR000001 Page {page} of the repair images sent with the inspection request for this vehicle today";
+
+    /// <summary>
     /// #1493: an e-mail's PDF attachment is stated whatever its media
     /// type says, the reader's own test, and a PDF of photographs alone states
     /// no text layer.
