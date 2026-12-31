@@ -105,6 +105,55 @@ public sealed class AutomationGlassIngressTests
     }
 
     /// <summary>
+    /// The start that opened a session, sent again, answers that session with
+    /// no Case lease and asks Glass's nothing; its key with anything changed
+    /// is refused.
+    /// </summary>
+    [Fact]
+    public async Task ARepeatedStartAnswersItsSessionWithNoLeaseAndAChangedOneIsRefused()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithGlass(WithAutomationMcp(factory));
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        using var client = CreateConnector(mcpFactory);
+        var token = await GlassConnectorTokenAsync(mcpFactory, client);
+        var version = await GetWorkflowVersionAsync(mcpFactory, caseId);
+        // The fingerprint of the start below, as the tool takes it.
+        var fingerprint = AutomationReplayHash.For(
+            "pegasus_glass_session_act",
+            ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]),
+            new
+            {
+                caseId, action = "start", expectedVersion = (long?)version,
+                expectedSessionVersion = (long?)null, reason = (string?)null
+            });
+        var sessionId = await SeedConnectorSessionAsync(mcpFactory, caseId, work: new GlassAutomationWork
+        {
+            Starts = [new GlassAutomationStart("mcp:start-repeat", fingerprint, Opened: true)],
+        });
+
+        using (var repeat = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_glass_session_act", new
+        {
+            caseId, action = "start", operationKey = "mcp:start-repeat", expectedVersion = version
+        })))
+        {
+            var answered = await ReadStructuredContentAsync(repeat);
+            Assert.True(answered.GetProperty("isReplay").GetBoolean());
+            Assert.Equal(sessionId, answered.GetProperty("session").GetProperty("sessionId").GetGuid());
+        }
+        using (var changed = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_glass_session_act", new
+        {
+            caseId, action = "start", operationKey = "mcp:start-repeat", expectedVersion = version + 1
+        })))
+        {
+            Assert.Contains("already used with different details", await RefusalAsync(changed), StringComparison.Ordinal);
+        }
+
+        Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseEditLeaseOperations WHERE CaseId = '{caseId:D}'"));
+    }
+
+    /// <summary>
     /// A person with no enabled Glass's login reads no account: it is their
     /// own login the tools act under, and they have none.
     /// </summary>
@@ -1422,7 +1471,8 @@ public sealed class AutomationGlassIngressTests
     /// its protected state holds an open editor on the scripted estimator.
     /// </summary>
     private static async Task<Guid> SeedConnectorSessionAsync(
-        WebApplicationFactory<Program> factory, Guid caseId, bool withEditor = false)
+        WebApplicationFactory<Program> factory, Guid caseId, bool withEditor = false,
+        GlassAutomationWork? work = null)
     {
         var sessionId = Guid.NewGuid();
         await using var scope = factory.Services.CreateAsyncScope();
@@ -1443,6 +1493,7 @@ public sealed class AutomationGlassIngressTests
                     FailureCode: null)
                 {
                     OwnerKind = ActorKind.Automation,
+                    Automation = work,
                 },
                 protectedProviderState: withEditor
                     ? OpenEditorState(scope.ServiceProvider)

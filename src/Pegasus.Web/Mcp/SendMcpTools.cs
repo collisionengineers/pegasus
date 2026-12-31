@@ -25,7 +25,8 @@ internal sealed record ReportSendToolResult(
     [property: Description("The Case's lifecycle state after the send.")] string CaseState,
     string OperationKey,
     [property: Description("The other work's report generation the same e-mail carried, when otherReport was asked for.")] Guid? OtherGenerationId = null,
-    [property: Description("The file names the e-mail carries, in order: the report and the companion documents attached, the filed estimates the Principal's rules attach, then the other work's report and its documents when otherReport was asked for. Report what was sent from this list, not from what was asked for.")] IReadOnlyList<string>? Attachments = null);
+    [property: Description("The file names the e-mail carries, in order: the report and the companion documents attached, the filed estimates the Principal's rules attach, then the other work's report and its documents when otherReport was asked for. Report what was sent from this list, not from what was asked for.")] IReadOnlyList<string>? Attachments = null,
+    bool IsReplay = false);
 
 internal sealed record MailSendToolResult(
     [property: Description("The send operation; replaying the same operation key with the same content returns it.")] Guid OperationId,
@@ -81,7 +82,7 @@ internal sealed class SendMcpTools(
     public async Task<ReportSendToolResult> SendReportAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
-        [Description("Caller idempotency key prefixed 'mcp:'; replaying the same key returns the same send without sending again.")] string operationKey,
+        [Description("Caller idempotency key prefixed 'mcp:'. The same call again answers the same send as it stands with isReplay true and never sends again; one that stopped before the provider was asked to send goes on under its lease. The key with anything changed is refused, and so is a send that stopped before the provider was asked when the default sending mailbox has changed since.")] string operationKey,
         [Description("The covering message sent with the report, as written (plain text, line breaks kept).")] string coveringMessage,
         [Description(AutomationCaseWork.WorkDescription)] string? work = null,
         [Description("The generation to send (pegasus_report_list), one whose report is stored or storing; omit for the work's current generation. Only the work's current generation is sendable.")] Guid? generationId = null,
@@ -118,14 +119,30 @@ internal sealed class SendMcpTools(
                     : new(
                         Recipients(to, "To").Select(recipient => recipient.Address).ToArray(),
                         Recipients(cc, "Cc").Select(recipient => recipient.Address).ToArray());
+                var otherKinds = otherReport == true ? ParseAttach(otherAttach) : null;
+                var otherNames = otherReport == true ? ParseAttachmentNames(otherAttachmentNames) : null;
+                var requested = generationId is { } named
+                    ? AutomationMcpErrors.RequireId(named, "generation identifier")
+                    : (Guid?)null;
+                var callerRequestHash = AutomationReplayHash.For("pegasus_report_send", actor, new
+                {
+                    caseId, expectedVersion, coveringMessage, work, generationId, expectedGenerationVersion, to, cc,
+                    attach, otherReport, otherAttach, fromMailbox, subject,
+                    attachmentNames = Ordered(attachmentNames), otherAttachmentNames = Ordered(otherAttachmentNames),
+                    deleteCaseCorrespondence, caseDocumentIds, caseDocumentNames = Ordered(caseDocumentNames)
+                });
+                if (await sendCaseReport.FindReplayAsync(actor, caseId, key, callerRequestHash, cancellationToken) is { } sent)
+                {
+                    return await AnswerAsync(
+                        caseId,
+                        await AutomationCaseWork.NameOfAsync(getCaseHeader, caseId, actor, sent.WorkKind, cancellationToken),
+                        sent.Operation.ContextId, sent.Operation, key, sent.OtherGenerationId, isReplay: true, cancellationToken);
+                }
                 await RequireReportSendableAsync(actor, caseId, cancellationToken);
                 // With no mailbox named, the send itself takes the default.
                 var from = fromMailbox is null
                     ? null
                     : Named((await senders.OptionsAsync(caseId, cancellationToken)).Mailboxes, fromMailbox);
-                var requested = generationId is { } named
-                    ? AutomationMcpErrors.RequireId(named, "generation identifier")
-                    : (Guid?)null;
                 var generation = requested is { } wanted
                     ? (await reportGenerations.ListAsync(actor, caseId, selector, cancellationToken))
                         .FirstOrDefault(item => item.Id == wanted)
@@ -143,7 +160,7 @@ internal sealed class SendMcpTools(
                     {
                         throw new McpException("The Case has no other work's report to send; otherReport needs a Case that has its Audit and the other work's generated report.");
                     }
-                    second = new(other.Id, other.Version, ParseAttach(otherAttach), ParseAttachmentNames(otherAttachmentNames));
+                    second = new(other.Id, other.Version, otherKinds, otherNames);
                 }
 
                 StaffMailOperation operation;
@@ -176,7 +193,10 @@ internal sealed class SendMcpTools(
                                 // Offered Case files, refused unless offered,
                                 // and the names given the Case's files.
                                 OfferedFileIds: caseDocumentIds,
-                                CaseFileNames: fileNames),
+                                CaseFileNames: fileNames)
+                            {
+                                CallerRequestHash = callerRequestHash,
+                            },
                             cancellationToken),
                         cancellationToken);
                 }
@@ -194,23 +214,43 @@ internal sealed class SendMcpTools(
                     throw new McpException("The case was not found.");
                 }
 
-                var workflow = await workflowQueries.GetAsync(caseId, cancellationToken)
-                    ?? throw new McpException("The case was not found.");
-                return new ReportSendToolResult(
-                    caseId,
-                    workName,
-                    generation.Id,
-                    operation.Id,
-                    operation.State.ToString(),
-                    operation.FailureCode,
-                    workflow.Version,
-                    workflow.State.ToString(),
-                    key,
-                    second?.GenerationId,
-                    operation.AttachmentFileNames ?? []);
+                return await AnswerAsync(
+                    caseId, workName, generation.Id, operation, key, second?.GenerationId, isReplay: false, cancellationToken);
             },
             cancellationToken);
     }
+
+    /// <summary>A report send's answer: the operation, with the Case as it stands now.</summary>
+    private async Task<ReportSendToolResult> AnswerAsync(
+        Guid caseId,
+        string workName,
+        Guid generationId,
+        StaffMailOperation operation,
+        string key,
+        Guid? otherGenerationId,
+        bool isReplay,
+        CancellationToken cancellationToken)
+    {
+        var workflow = await workflowQueries.GetAsync(caseId, cancellationToken)
+            ?? throw new McpException("The case was not found.");
+        return new(
+            caseId,
+            workName,
+            generationId,
+            operation.Id,
+            operation.State.ToString(),
+            operation.FailureCode,
+            workflow.Version,
+            workflow.State.ToString(),
+            key,
+            otherGenerationId,
+            operation.AttachmentFileNames ?? [],
+            isReplay);
+    }
+
+    /// <summary>Names by key in one order, so the order a caller lists them in is no change of request.</summary>
+    private static SortedDictionary<string, string>? Ordered(Dictionary<string, string>? names) =>
+        names is null ? null : new(names, StringComparer.Ordinal);
 
     [McpServerTool(
         Name = "pegasus_mail_send",

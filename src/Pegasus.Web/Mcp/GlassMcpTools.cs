@@ -313,7 +313,8 @@ internal sealed record GlassPositionActToolResult(
 internal sealed record GlassSessionActToolResult(
     Guid CaseId,
     GlassSessionToolItem? Session,
-    string OperationKey);
+    string OperationKey,
+    bool IsReplay = false);
 
 /// <summary>
 /// A member of staff's Glass's sessions through their connector: it starts a
@@ -482,21 +483,23 @@ internal sealed class GlassMcpTools(
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
                 RequireConnector(context);
                 RequireAvailable();
-                var session = action?.Trim() switch
+                var requestHash = AutomationReplayHash.For("pegasus_glass_session_act", context.Actor,
+                    new { caseId, action, expectedVersion, expectedSessionVersion, reason });
+                var (session, isReplay) = action?.Trim() switch
                 {
                     "start" => await StartAsync(
                         context.Actor, caseId, RequireValue(expectedVersion, "expectedVersion"), key,
-                        editLeaseToken, cancellationToken),
+                        requestHash, editLeaseToken, cancellationToken),
                     "finish" => await FinishAsync(
                         context.Actor, caseId, RequireValue(expectedVersion, "expectedVersion"),
-                        RequireValue(expectedSessionVersion, "expectedSessionVersion"), key, editLeaseToken,
-                        cancellationToken),
-                    "close" => await CloseAsync(
+                        RequireValue(expectedSessionVersion, "expectedSessionVersion"), key, requestHash,
+                        editLeaseToken, cancellationToken),
+                    "close" => (await CloseAsync(
                         context.Actor, caseId, RequireValue(expectedSessionVersion, "expectedSessionVersion"),
-                        reason, cancellationToken),
+                        reason, cancellationToken), false),
                     _ => throw new McpException("The action must be one of: start, finish, close."),
                 };
-                return new GlassSessionActToolResult(caseId, Map(session), key);
+                return new GlassSessionActToolResult(caseId, Map(session), key, isReplay);
             },
             cancellationToken);
     }
@@ -1243,16 +1246,24 @@ internal sealed class GlassMcpTools(
     /// new session's id comes from the operation key, so a replay names the
     /// same one.
     /// </summary>
-    private async Task<GlassRepairEstimateSession?> StartAsync(
-        ActionActor actor, Guid caseId, long expectedVersion, string key, string? editLeaseToken,
+    private async Task<(GlassRepairEstimateSession? Session, bool IsReplay)> StartAsync(
+        ActionActor actor, Guid caseId, long expectedVersion, string key, string requestHash, string? editLeaseToken,
         CancellationToken cancellationToken)
     {
+        // The same start again, once it opened its estimate: the session as it
+        // stands, whatever a later call did to it, and Glass's is asked nothing.
+        if (await store.FindAutomationReplayAsync(caseId, StaffId(actor), key, requestHash, cancellationToken) is { } started
+            && GlassRepairEstimateSessionPolicy.AutomationActDone(started, key))
+        {
+            return (started, true);
+        }
+
         // Work already in hand for the connector's session here is not
         // overtaken: the session is answered as it stands.
         var current = await sessions.GetAutomationForCaseAsync(caseId, StaffId(actor), cancellationToken);
         if (current is not null && queue.IsInFlight(current.Id))
         {
-            return current;
+            return (current, false);
         }
 
         var sessionId = AutomationMcpErrors.DeriveOperationGuid("glass-start", actor, key);
@@ -1262,7 +1273,7 @@ internal sealed class GlassMcpTools(
             && GlassRepairEstimateSessionPolicy.OccupiesAccount(current.State)
                 ? current.Id
                 : (Guid?)null;
-        return await leases.RunCaseAsync(
+        var opened = await leases.RunCaseAsync(
             caseId,
             expectedVersion,
             editLeaseToken,
@@ -1279,7 +1290,10 @@ internal sealed class GlassMcpTools(
                 try
                 {
                     step = await gateway.PrepareAutomationLaunchAsync(
-                        new GlassRepairEstimateLaunchRequest(actor, caseId, expectedVersion, token, key, sessionId),
+                        new GlassRepairEstimateLaunchRequest(actor, caseId, expectedVersion, token, key, sessionId)
+                        {
+                            CallerRequestHash = requestHash,
+                        },
                         cancellationToken);
                 }
                 catch (GlassRepairEstimateSessionConflictException conflict)
@@ -1304,6 +1318,7 @@ internal sealed class GlassMcpTools(
                 return await sessions.GetAutomationForCaseAsync(caseId, StaffId(actor), cancellationToken);
             },
             cancellationToken);
+        return (opened, false);
     }
 
     /// <summary>
@@ -1312,17 +1327,25 @@ internal sealed class GlassMcpTools(
     /// provider work the call waits for. A held estimate is landed the same
     /// way. An estimate with no position is refused and nothing is saved.
     /// </summary>
-    private async Task<GlassRepairEstimateSession?> FinishAsync(
+    private async Task<(GlassRepairEstimateSession? Session, bool IsReplay)> FinishAsync(
         ActionActor actor, Guid caseId, long expectedVersion, long expectedSessionVersion, string key,
-        string? editLeaseToken, CancellationToken cancellationToken)
+        string requestHash, string? editLeaseToken, CancellationToken cancellationToken)
     {
+        // The same finish again, on whichever session it named; a held
+        // estimate is still to be landed, under the lease below.
+        if (await store.FindAutomationReplayAsync(caseId, StaffId(actor), key, requestHash, cancellationToken) is { } recorded
+            && recorded.State != GlassRepairEstimateSessionState.AwaitingImport)
+        {
+            return (recorded, GlassRepairEstimateSessionPolicy.AutomationActDone(recorded, key));
+        }
+
         var session = await sessions.GetAutomationForCaseAsync(caseId, StaffId(actor), cancellationToken);
         if (session is not null
             && string.Equals(session.Automation?.FinishOperationKey, key, StringComparison.Ordinal)
             && session.State != GlassRepairEstimateSessionState.AwaitingImport)
         {
             // The same finish again: the session as it stands.
-            return session;
+            return (session, false);
         }
         if (session is null || !GlassRepairEstimateSessionPolicy.OccupiesAccount(session.State))
         {
@@ -1331,7 +1354,7 @@ internal sealed class GlassMcpTools(
         }
         if (queue.IsInFlight(session.Id))
         {
-            return session;
+            return (session, false);
         }
 
         var id = session.Id;
@@ -1345,7 +1368,10 @@ internal sealed class GlassMcpTools(
             {
                 using var reservation = queue.Reserve(id);
                 var step = await gateway.PrepareAutomationFinishAsync(
-                    new GlassAutomationFinishRequest(actor, id, expectedSessionVersion, expectedVersion, token, key),
+                    new GlassAutomationFinishRequest(actor, id, expectedSessionVersion, expectedVersion, token, key)
+                    {
+                        CallerRequestHash = requestHash,
+                    },
                     cancellationToken);
                 if (step.Continuation == GlassRepairEstimateContinuation.None)
                 {
@@ -1373,7 +1399,7 @@ internal sealed class GlassMcpTools(
             throw new McpException(AutomationToolText.GlassEstimateEmpty);
         }
 
-        return finished;
+        return (finished, false);
     }
 
     /// <summary>

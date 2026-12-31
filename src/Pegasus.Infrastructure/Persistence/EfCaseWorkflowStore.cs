@@ -1,7 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Cases;
@@ -2124,10 +2123,25 @@ public sealed partial class EfCaseWorkflowStore(
                 "whatsapp-case-actions/v1");
         }
 
+        RecordCallerRequest(context, request.CaseId, request.OperationKey.Trim(), request.CallerRequestHash);
         CaseMutationGuard.EndWriteLease(workflow);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return Map(due);
+    }
+
+    /// <summary>Marks the event just added with the connector call it records; a staff write leaves it as it is.</summary>
+    private static void RecordCallerRequest(
+        PegasusDbContext context, Guid caseId, string operationKey, string? callerRequestHash)
+    {
+        if (callerRequestHash is null)
+        {
+            return;
+        }
+
+        var recorded = context.CaseWorkflowEvents.Local
+            .Single(item => item.CaseId == caseId && item.OperationKey == operationKey);
+        recorded.ResultJson = CaseOperationReplay.WithCallerRequestHash(recorded.ResultJson, callerRequestHash);
     }
 
     /// <summary>
@@ -2343,13 +2357,7 @@ public sealed partial class EfCaseWorkflowStore(
             now,
             beforeJson,
             recordedAfterJson);
-        if (request.CallerRequestHash is { } callerHash)
-        {
-            var replayEvidence = JsonNode.Parse(recordedAfterJson)!.AsObject();
-            replayEvidence["callerRequestHash"] = callerHash;
-            context.CaseWorkflowEvents.Local.Single(item => item.CaseId == request.CaseId && item.OperationKey == operationKey)
-                .ResultJson = replayEvidence.ToJsonString();
-        }
+        RecordCallerRequest(context, request.CaseId, operationKey, request.CallerRequestHash);
         if (afterEvent is not null)
         {
             await afterEvent(context, workflow, now);

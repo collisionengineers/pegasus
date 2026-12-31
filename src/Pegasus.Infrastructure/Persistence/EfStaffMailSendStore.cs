@@ -79,6 +79,17 @@ internal sealed class EfStaffMailSendStore(
             && value.MailboxId == command.ApprovedMailboxId
             && value.OperationKey == command.OperationKey,
             cancellationToken);
+        if (existing is null && command.CallerRequestHash is not null)
+        {
+            // A connector's report send is one send whichever mailbox it leaves
+            // from: a repeat after the default mailbox changed finds the first
+            // and is refused as different content, never prepared a second time.
+            existing = await rows.FirstOrDefaultAsync(value =>
+                value.ActorSubjectId == command.Actor.SubjectId
+                && value.OperationKey == command.OperationKey
+                && value.CallerRequestHash != null,
+                cancellationToken);
+        }
         if (existing is not null)
         {
             if (!string.Equals(existing.PayloadHash, payloadHash, StringComparison.Ordinal))
@@ -121,6 +132,7 @@ internal sealed class EfStaffMailSendStore(
             MailboxGeneration = command.ExpectedMailboxGeneration,
             OperationKey = command.OperationKey,
             PayloadHash = payloadHash,
+            CallerRequestHash = command.CallerRequestHash,
             Purpose = command.Purpose,
             ContextId = command.ContextId,
             ContextVersion = command.ExpectedContextVersion,

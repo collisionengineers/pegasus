@@ -664,6 +664,22 @@ internal sealed class UnidentifiedMcpTools(
                             readingId ?? throw new McpException("dismiss_reading needs readingId."),
                             "reading identifier");
                         itemContext.RequireReading(reading);
+                        var dismissReason = reason ?? throw new McpException("dismiss_reading needs reason.");
+                        var dismissHash = AutomationReplayHash.For("pegasus_unidentified_action", context.Actor,
+                            new { reference, action, readingId, reason });
+                        if (await dismissReading.FindReplayAsync(
+                                itemContext, reading, context.Actor, key, dismissHash, cancellationToken) is { } recorded)
+                        {
+                            return new UnidentifiedActionToolResult(
+                                await ReloadAsync(item, cancellationToken),
+                                "dismiss_reading",
+                                ImageIntakeId: null,
+                                ImageIntakeReference: null,
+                                RegistrationReadingToolItem.From(recorded),
+                                IsReplay: true,
+                                key);
+                        }
+
                         var current = itemContext.RegistrationReadings.First(candidate => candidate.Id == reading);
                         // A reading already decided is refused unless this key decided it.
                         var decided = current.Disposition != ImageVrmSuggestionDisposition.Pending;
@@ -673,11 +689,10 @@ internal sealed class UnidentifiedMcpTools(
                                 "dismiss_reading is not offered on this reading; pegasus_unidentified_get lists the readings that offer it.");
                         }
 
-                        var dismissReason = reason ?? throw new McpException("dismiss_reading needs reason.");
                         var dismissed = await leases.RunScopeAsync(
                             EditScopeKind.Unidentified, item.Id, item.Version, heldToken: null, context.Actor, key,
                             _ => dismissReading.ExecuteAsync(
-                                itemContext, reading, context.Actor, dismissReason, key, cancellationToken),
+                                itemContext, reading, context.Actor, dismissReason, key, cancellationToken, dismissHash),
                             cancellationToken);
                         return new UnidentifiedActionToolResult(
                             await ReloadAsync(item, cancellationToken),

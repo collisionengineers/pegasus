@@ -2,6 +2,7 @@ using System.ComponentModel;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Identity;
 using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Tasks;
 using Pegasus.Core.Vehicle;
@@ -66,6 +67,7 @@ internal sealed class CaseLifecycleMcpTools(
 {
     private static readonly Action<ILogger, Guid, Exception?> LogReplacementFailure = LoggerMessage.Define<Guid>(
         LogLevel.Error, new EventId(0, "AuditReplacementFailed"), "Audit replacement failed for Case {CaseId}");
+    private const string HistoryRecorded = "recorded";
     private static readonly string[] Actions =
     [
         "hold", "release_hold", "return_to_review", "assign_engineer", "return_to_engineer",
@@ -86,7 +88,7 @@ internal sealed class CaseLifecycleMcpTools(
     public async Task<CaseActionToolResult> ActAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
-        [Description("Caller idempotency key prefixed 'mcp:'. For create_audit and undo_audit, an explicit-lease retry reads the committed result; a tokenless retry follows the one-command lease's released-claim rule.")] string operationKey,
+        [Description("Caller idempotency key prefixed 'mcp:'. The same call again answers from the record with isReplay true, except a vehicle_history_check that answered not_found, which wrote nothing and runs again, and a create_audit or undo_audit whose replacement report is not recorded, which needs its lease.")] string operationKey,
         [Description("The act: hold, release_hold, return_to_review, assign_engineer, return_to_engineer, close, reopen, create_linked_replacement, create_audit, undo_audit, vehicle_lookup, vehicle_history_check, manual_chase, authorise_garage or undo_garage_authorisation.")] string action,
         [Description("Why (case history reason, at most 500 characters). Required for every act except assign_engineer, create_audit, vehicle_lookup, vehicle_history_check, manual_chase and authorise_garage, which take none.")] string? reason = null,
         [Description("assign_engineer: the staff identifier of the Engineer to assign, from pegasus_vocabulary_get staff; the account must exist and be enabled. Omitted, the Case is Unassigned.")] Guid? engineerId = null,
@@ -163,16 +165,16 @@ internal sealed class CaseLifecycleMcpTools(
                 }
 
                 var actor = context.Actor;
-                var canReplay = verb is "hold" or "release_hold" or "return_to_review" or "assign_engineer"
-                    or "return_to_engineer" or "authorise_garage" or "undo_garage_authorisation" or "close" or "reopen";
                 var callerRequestHash = AutomationReplayHash.For("pegasus_case_action", actor, new
                 {
                     expectedVersion, action, reason, engineerId, reviewOn, outcome, destination, replacementPrincipalCode,
-                    registration, chaseChannel, chaseRecipient, chaseOutcome, chaseNote, auditWorkId
+                    registration, chaseChannel, chaseRecipient, chaseOutcome, chaseNote, auditWorkId,
+                    // The grant the replacement report is rendered under.
+                    RendersReplacement = verb is "create_audit" or "undo_audit" && rendersReplacement
                 });
-                var replayed = canReplay && await findReplay.ExecuteAsync(caseId, key, actor, callerRequestHash,
-                    verb, verb == "reopen" ? reopenTo : null, cancellationToken);
-                var created = replayed ? Created.None : await leases.RunCaseAsync(
+                var replayed = await FindReplayAsync(caseId, key, actor, callerRequestHash, verb,
+                    verb == "reopen" ? reopenTo : null, cancellationToken);
+                var created = replayed ?? await leases.RunCaseAsync(
                     caseId,
                     expectedVersion,
                     editLeaseToken,
@@ -230,26 +232,22 @@ internal sealed class CaseLifecycleMcpTools(
                                 return Created.None;
                             case "create_linked_replacement":
                                 var replacement = await createLinkedReplacement.ExecuteAsync(
-                                    new(caseId, expectedVersion, actor, key, reasonText, token, principalCode),
+                                    new(caseId, expectedVersion, actor, key, reasonText, token, principalCode) { CallerRequestHash = callerRequestHash },
                                     cancellationToken);
-                                return Created.None with
-                                {
-                                    ReplacementCaseId = replacement.Identity.CaseId,
-                                    ReplacementReference = replacement.Identity.Reference,
-                                };
+                                return Created.Replacement(replacement);
                             case "undo_audit":
                                 var undone = await undoAudit.ExecuteAsync(
                                     new(caseId, expectedVersion, actor, key, reasonText, token, auditToUndo,
-                                        RendersReplacement: rendersReplacement),
+                                        RendersReplacement: rendersReplacement) { CallerRequestHash = callerRequestHash },
                                     cancellationToken);
-                                return WithPrimaryReport(Created.None, caseId, undone, undone.State);
+                                return Undone(caseId, undone);
                             case "create_audit":
                                 CreateAuditResult audit;
                                 try
                                 {
                                     audit = await createAudit.ExecuteAsync(
                                         new(caseId, expectedVersion, actor, key, token,
-                                            RendersReplacement: rendersReplacement),
+                                            RendersReplacement: rendersReplacement) { CallerRequestHash = callerRequestHash },
                                         cancellationToken);
                                 }
                                 catch (AuditCreationException refusal)
@@ -257,14 +255,10 @@ internal sealed class CaseLifecycleMcpTools(
                                     // Core's refusal names why, as the Case page shows it.
                                     throw new McpException(refusal.Message);
                                 }
-                                return WithPrimaryReport(
-                                    Created.None with { AuditWorkId = audit.AuditWorkId, AuditReference = audit.AuditReference },
-                                    caseId,
-                                    audit,
-                                    CaseLifecycleState.ReportPreparation);
+                                return Audited(caseId, audit);
                             case "vehicle_lookup":
                                 var lookup = await requestVehicleLookup.ExecuteAsync(
-                                    new(caseId, expectedVersion, lookupRegistration, actor, key, token),
+                                    new(caseId, expectedVersion, lookupRegistration, actor, key, token) { CallerRequestHash = callerRequestHash },
                                     cancellationToken);
                                 return Created.None with { VehicleLookupWorkItemId = lookup.WorkItemId };
                             case "vehicle_history_check":
@@ -272,7 +266,7 @@ internal sealed class CaseLifecycleMcpTools(
                                 try
                                 {
                                     checkOutcome = await runVehicleHistoryCheck.ExecuteAsync(
-                                        new(caseId, expectedVersion, actor, key, token, lookupRegistration),
+                                        new(caseId, expectedVersion, actor, key, token, lookupRegistration) { CallerRequestHash = callerRequestHash },
                                         cancellationToken);
                                 }
                                 catch (VehicleHistoryCheckUnavailableException)
@@ -283,7 +277,7 @@ internal sealed class CaseLifecycleMcpTools(
                                 {
                                     VehicleHistoryCheck = checkOutcome == VehicleHistoryCheckOutcome.NotFound
                                         ? "not_found"
-                                        : "recorded",
+                                        : HistoryRecorded,
                                 };
                             default:
                                 // The attempt time is the server's, as the staff
@@ -291,7 +285,7 @@ internal sealed class CaseLifecycleMcpTools(
                                 // it is asserted.
                                 await recordManualChase.ExecuteAsync(
                                     new(caseId, expectedVersion, token, actor, key, chaseChannel!, chaseRecipient!,
-                                        timeProvider.GetUtcNow(), chaseOutcome!, chaseNote),
+                                        timeProvider.GetUtcNow(), chaseOutcome!, chaseNote) { CallerRequestHash = callerRequestHash },
                                     cancellationToken);
                                 return Created.None;
                         }
@@ -315,10 +309,57 @@ internal sealed class CaseLifecycleMcpTools(
                     created.PrimaryReportResult,
                     created.PrimaryReportDocuments,
                     key,
-                    replayed);
+                    replayed is not null);
             },
             cancellationToken);
     }
+
+    /// <summary>
+    /// What an identical call already completed, read from the record its owner keeps, or null when
+    /// the act is still to run; a different request under the key is refused.
+    /// </summary>
+    private async Task<Created?> FindReplayAsync(
+        Guid caseId, string key, ActionActor actor, string callerRequestHash, string verb,
+        CaseReopenDestination? reopenTo, CancellationToken cancellationToken)
+    {
+        switch (verb)
+        {
+            case "create_linked_replacement":
+                return await createLinkedReplacement.FindReplayAsync(caseId, key, actor, callerRequestHash, cancellationToken)
+                    is { } replacement ? Created.Replacement(replacement) : null;
+            case "create_audit":
+                return await createAudit.FindReplayAsync(caseId, key, actor, callerRequestHash, cancellationToken)
+                    is { } audit ? Audited(caseId, audit) : null;
+            case "undo_audit":
+                return await undoAudit.FindReplayAsync(caseId, key, actor, callerRequestHash, cancellationToken)
+                    is { } undone ? Undone(caseId, undone) : null;
+            case "vehicle_lookup":
+                return await requestVehicleLookup.FindReplayAsync(caseId, key, actor, callerRequestHash, cancellationToken)
+                    is { } lookup ? Created.None with { VehicleLookupWorkItemId = lookup.WorkItemId } : null;
+            case "vehicle_history_check":
+                try
+                {
+                    return await runVehicleHistoryCheck.FindReplayAsync(caseId, key, actor, callerRequestHash, cancellationToken)
+                        ? Created.None with { VehicleHistoryCheck = HistoryRecorded } : null;
+                }
+                catch (VehicleHistoryCheckUnavailableException)
+                {
+                    throw new McpException(CaseWorkspaceLabels.Vehicle.ExperianCheckUnavailable);
+                }
+            default:
+                return await findReplay.ExecuteAsync(caseId, key, actor, callerRequestHash, verb, reopenTo, cancellationToken)
+                    ? Created.None : null;
+        }
+    }
+
+    private Created Audited(Guid caseId, CreateAuditResult audit) => WithPrimaryReport(
+        Created.None with { AuditWorkId = audit.AuditWorkId, AuditReference = audit.AuditReference },
+        caseId,
+        audit,
+        CaseLifecycleState.ReportPreparation);
+
+    private Created Undone(Guid caseId, UndoAuditResult undone) =>
+        WithPrimaryReport(Created.None, caseId, undone, undone.State);
 
     /// <summary>What Create audit or Undo audit did to the first report, with each fault logged.</summary>
     private Created WithPrimaryReport(
@@ -371,5 +412,11 @@ internal sealed class CaseLifecycleMcpTools(
         CaseLifecycleState? CommittedState = null)
     {
         public static readonly Created None = new(null, null, null, null, null, null, null, null, null);
+
+        public static Created Replacement(CaseAcceptanceOutcome replacement) => None with
+        {
+            ReplacementCaseId = replacement.Identity.CaseId,
+            ReplacementReference = replacement.Identity.Reference,
+        };
     }
 }

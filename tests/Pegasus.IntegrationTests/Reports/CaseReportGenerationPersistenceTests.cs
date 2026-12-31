@@ -969,6 +969,48 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
     }
 
     /// <summary>
+    /// A connector's generation is read back from its freeze by the call's
+    /// fingerprint and refused with another. It is finished only once every
+    /// document the press makes is recorded: one missing its fee note runs
+    /// again. A press with no fingerprint is read back by none.
+    /// </summary>
+    [Fact]
+    public async Task AConnectorsGenerationIsReadBackByItsFingerprintAndIsFinishedOnlyWithItsFeeNote()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var fingerprint = new string('a', 64);
+        var request = harness.Request() with { CallerRequestHash = fingerprint };
+        var keys = new CaseReportCompanionKeys(harness.Key("fee-note-replay"), null, null, null);
+        var acts = ActsFor(harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness)));
+        Task<CaseReportGenerationRecord?> FindAsync(string hash) => harness.Store.FindCallerReplayAsync(
+            harness.StaffActor, harness.CaseId, request.OperationKey, hash, CancellationToken.None);
+        Assert.Null(await FindAsync(fingerprint));
+
+        await harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness))
+            .ExecuteAsync(request, CancellationToken.None);
+        var reportAlone = await FindAsync(fingerprint);
+        Assert.False(await acts.IsCompleteAsync(request, keys, reportAlone!, CancellationToken.None));
+
+        await acts.GenerateReportAsync(request, keys, CancellationToken.None);
+        var finished = await FindAsync(fingerprint);
+        Assert.Equal(reportAlone!.Id, finished!.Id);
+        Assert.Equal(2, finished.Artifacts.Count);
+        Assert.True(await acts.IsCompleteAsync(request, keys, finished, CancellationToken.None));
+        await Assert.ThrowsAsync<CaseOperationConflictException>(() => FindAsync(new string('b', 64)));
+    }
+
+    [Fact]
+    public async Task AGenerationWithNoFingerprintIsReadBackByNoConnectorCall()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        await harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness))
+            .ExecuteAsync(harness.Request(), CancellationToken.None);
+
+        Assert.Null(await harness.Store.FindCallerReplayAsync(
+            harness.StaffActor, harness.CaseId, harness.OperationKey, new string('a', 64), CancellationToken.None));
+    }
+
+    /// <summary>
     /// A report and its fee note made by one press of Generate report, in one
     /// custody batch, as the Case page and the MCP tool make them (#1952),
     /// stay under their ceiling. The staff reads are kept, so the only

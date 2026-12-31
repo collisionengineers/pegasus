@@ -50,6 +50,9 @@ internal sealed class StaffMailSendOperationEntity : IApplicationManagedConcurre
     public long MailboxGeneration { get; set; }
     public required string OperationKey { get; set; }
     public required string PayloadHash { get; set; }
+
+    /// <summary>The connector call that asked for a report send, as it was sent; null on every other send.</summary>
+    public string? CallerRequestHash { get; set; }
     public Pegasus.Core.Operations.StaffMailPurpose Purpose { get; set; }
     public Guid ContextId { get; set; }
     public long ContextVersion { get; set; }

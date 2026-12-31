@@ -21,6 +21,30 @@ public sealed partial class EfCreateAuditStore
     public Task<UndoAuditResult> UndoAsync(UndoAuditRequest request, CancellationToken cancellationToken) =>
         StoreConcurrencyRetry.ExecuteAsync(token => UndoOnceAsync(request, token), cancellationToken);
 
+    async Task<UndoAuditResult?> IUndoAuditStore.FindCallerReplayAsync(
+        Guid caseId, string operationKey, string callerRequestHash, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await CaseOperationReplay.FindCallerReplayAsync(
+                context, caseId, operationKey, null, callerRequestHash, cancellationToken)
+            ? await ReadUndoneAsync(context, caseId, operationKey, cancellationToken)
+            : null;
+    }
+
+    /// <summary>What an Undo audit committed, with the replacement documents recorded since.</summary>
+    private static async Task<UndoAuditResult> ReadUndoneAsync(
+        PegasusDbContext context, Guid caseId, string operationKey, CancellationToken cancellationToken)
+    {
+        var json = await History(context, caseId, UndoEventKind, operationKey)
+            .Select(row => row.AfterJson).SingleAsync(cancellationToken);
+        var committed = JsonSerializer.Deserialize<UndoAuditResult>(json!)
+            ?? throw new InvalidDataException("Missing committed Undo audit result.");
+        var (observed, documents) = await ReadReplacementAsync(
+            context, caseId, committed.Intent,
+            kind => AuditReplacementKeys.ForUndo(committed.AuditWorkId, kind), cancellationToken);
+        return committed with { IsReplay = true, Observed = observed, ReplacementDocuments = documents };
+    }
+
     private async Task<UndoAuditResult> UndoOnceAsync(UndoAuditRequest request, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -43,19 +67,10 @@ public sealed partial class EfCreateAuditStore
                 throw new CaseOperationConflictException(caseId, request.OperationKey);
             }
 
-            var json = await History(context, caseId, UndoEventKind, request.OperationKey)
-                .Select(row => row.AfterJson).SingleAsync(cancellationToken);
-            var committed = JsonSerializer.Deserialize<UndoAuditResult>(json!)
-                ?? throw new InvalidDataException("Missing committed Undo audit result.");
-            var (observed, documents) = await ReadReplacementAsync(
-                context, caseId, committed.Intent,
-                kind => AuditReplacementKeys.ForUndo(committed.AuditWorkId, kind), cancellationToken);
+            var committed = await ReadUndoneAsync(context, caseId, request.OperationKey, cancellationToken);
             var retainedToken = await RetainedTokenAsync(context, request, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
-            return committed with
-            {
-                IsReplay = true, Observed = observed, ReplacementDocuments = documents, RetainedSessionToken = retainedToken
-            };
+            return committed with { RetainedSessionToken = retainedToken };
         }
 
         var now = timeProvider.GetUtcNow();
@@ -124,7 +139,7 @@ public sealed partial class EfCreateAuditStore
             context, workflow, request.Actor, request.OperationKey, request.Reason, UndoEventKind,
             fingerprint, beforeVersion, workflow.Version, beforeJson, JsonSerializer.Serialize(result),
             "undo-audit-v1", now, noteReason: AuditPolicy.UndoHistoryLine(reference, actor),
-            resultJson: primaryReport.ResultJson());
+            resultJson: primaryReport.ResultJson(request.CallerRequestHash));
 
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);

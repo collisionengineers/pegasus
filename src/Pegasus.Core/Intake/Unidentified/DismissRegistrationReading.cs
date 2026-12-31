@@ -21,7 +21,8 @@ public sealed class DismissRegistrationReading(IVrmSuggestionStore suggestions)
         ActionActor actor,
         string reason,
         string operationKey,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? callerRequestHash = null)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(actor);
@@ -34,7 +35,30 @@ public sealed class DismissRegistrationReading(IVrmSuggestionStore suggestions)
         }
 
         return suggestions.SetDispositionAsync(
-            new(readingId, ImageVrmSuggestionDisposition.Dismissed, actor, reason, operationKey),
+            new(readingId, ImageVrmSuggestionDisposition.Dismissed, actor, reason, operationKey)
+            {
+                CallerRequestHash = callerRequestHash
+            },
             cancellationToken);
+    }
+
+    /// <summary>
+    /// The reading an identical connector call already dismissed, or null when
+    /// none is recorded; the key with a different request is refused.
+    /// </summary>
+    public Task<ImageVrmSuggestion?> FindReplayAsync(
+        UnidentifiedItemContext context,
+        Guid readingId,
+        ActionActor actor,
+        string operationKey,
+        string callerRequestHash,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(actor);
+        StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
+        context.RequireReading(readingId);
+        return suggestions.FindDispositionReplayAsync(
+            readingId, operationKey, callerRequestHash, cancellationToken);
     }
 }

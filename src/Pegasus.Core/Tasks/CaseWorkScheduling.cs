@@ -50,7 +50,12 @@ public sealed record ManualChaseRecord(
     string Outcome,
     string? Note = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    Guid? WhatsAppMessageId = null);
+    Guid? WhatsAppMessageId = null)
+{
+    /// <summary>The fingerprint of a connector's original request, retained separately from the command's replay identity.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? CallerRequestHash { get; init; }
+}
 
 public interface ICaseDueWorkQueries
 {

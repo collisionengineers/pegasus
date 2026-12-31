@@ -30,7 +30,11 @@ public sealed record CreateAuditRequest(
     bool ContinuesSession = false,
     bool RendersReplacement = false,
     bool ConfirmsReplacement = false,
-    Guid? ConfirmedReplacement = null) : IAuditWorkRequest;
+    Guid? ConfirmedReplacement = null) : IAuditWorkRequest
+{
+    /// <summary>The fingerprint of a connector's original request, retained separately from the command's replay identity.</summary>
+    public string? CallerRequestHash { get; init; }
+}
 
 public sealed record CreateAuditResult(
     CaseIdentity Case,
@@ -367,11 +371,24 @@ public static class AuditPolicy
 public interface ICreateAuditStore
 {
     Task<CreateAuditOutcome> CreateAsync(CreateAuditRequest request, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// What the connector call with this fingerprint committed, with the replacement documents
+    /// recorded since, or null when none is recorded; a different request under the key is a conflict.
+    /// </summary>
+    Task<CreateAuditResult?> FindCallerReplayAsync(
+        Guid caseId, string operationKey, string callerRequestHash, CancellationToken cancellationToken) =>
+        Task.FromResult<CreateAuditResult?>(null);
 }
 
 public interface ICreateAudit
 {
     Task<CreateAuditResult> ExecuteAsync(CreateAuditRequest request, CancellationToken cancellationToken);
+
+    /// <summary>What an identical connector call already completed, or null when none did.</summary>
+    Task<CreateAuditResult?> FindReplayAsync(
+        Guid caseId, string operationKey, ActionActor actor, string callerRequestHash, CancellationToken cancellationToken) =>
+        Task.FromResult<CreateAuditResult?>(null);
 }
 
 public sealed class CreateAudit(
@@ -383,6 +400,14 @@ public sealed class CreateAudit(
     private readonly ICommittedExternalWorkPublisher _committedExternalWorkPublisher = committedExternalWorkPublisher
         ?? throw new ArgumentNullException(nameof(committedExternalWorkPublisher));
     private readonly CaseReportActs _reportActs = reportActs ?? throw new ArgumentNullException(nameof(reportActs));
+
+    public async Task<CreateAuditResult?> FindReplayAsync(
+        Guid caseId, string operationKey, ActionActor actor, string callerRequestHash, CancellationToken cancellationToken)
+    {
+        StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
+        var replayed = await _store.FindCallerReplayAsync(caseId, operationKey, callerRequestHash, cancellationToken);
+        return replayed?.IsComplete == true ? replayed : null;
+    }
 
     public async Task<CreateAuditResult> ExecuteAsync(
         CreateAuditRequest request,

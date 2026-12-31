@@ -355,11 +355,12 @@ and other Case work.
   returns the photograph as it stands now, and a repeated link, unlink or
   change of a message's linked Case, correction of its e-mail type, estimate
   save and acts, Case details, assessment, valuation save and completed fetch,
-  report wording and image preparation, the hold, release hold, return to review,
-  assign engineer, return to engineer, close, reopen and garage authorisation
-  Case acts, document acts, custody retry, Unidentified close, WhatsApp links,
-  or set Principal, registration correction or Close on a Vehicle images
-  record returns the record as it stands now with `isReplay` true. Read tools say what is offered (`canDismiss` on an
+  report wording and image preparation, any act of `pegasus_case_action` or
+  `pegasus_report_action`, report send, Glass's start and finish, document
+  acts, custody retry, Unidentified close, the dismissal of a registration
+  reading, WhatsApp links, or set Principal, registration correction or Close
+  on a Vehicle images record returns the record as it stands now with
+  `isReplay` true. Read tools say what is offered (`canDismiss` on an
   Unidentified reading, `canLeave` on an upload, a photo link's acts).
 - `pegasus_unidentified_action` `link_case` is **Link to Case** on an
   Unidentified item: it links the item's received file to a Case or Triage
@@ -515,30 +516,39 @@ cause.
 
 **Writes and leases.**
 
-- Every change takes an operation key. Document add, Case task acts, Mark
-  report sent, estimate import, save and acts, Link to Case on an Unidentified item, the link,
+- Every change takes an operation key. Document add, Case task acts, estimate
+  import, save and acts, every act on an Unidentified item, the link,
   unlink and change of a message's linked Case, the correction of its e-mail
   type, every act of `pegasus_image_intake_action`, assessment and Case detail
   saves, valuation saves and completed fetches, report wording and image preparation, WhatsApp links
-  with filing or chasing, the hold, release hold, return to review, assign
-  engineer, return to engineer, close, reopen and garage authorisation Case acts,
-  document acts, custody retry, Unidentified close and reopen, and Triage
+  with filing or chasing, every act of `pegasus_case_action` and
+  `pegasus_report_action`, report send, Glass's start and finish,
+  document acts, custody retry, and Triage
   assignment, Case link, note, finding,
   response-evidence and state changes check an identical repeat before the
   version is checked or a one-command lease is claimed; a changed request with
   the same key is refused. A Triage replay returns the current detail, not the
   first answer. A change of a message's linked Case is one write: the message
   is never left with no Case. A repeated original-report mark that changed
-  nothing runs the same check under a lease. The other one-command writes (the other Case
-  actions, Glass's, report generation and sending, and the other acts on an
-  Unidentified item) need their lease before their own replay check. A new
+  nothing runs the same check under a lease. The repeat of a finished call
+  renders, sends, files and asks a provider for nothing. A call that wrote
+  nothing has nothing to repeat and runs as a new one: a history check
+  Experian held no vehicle for asks Experian again. A new
   write with a stale version is refused and nothing is written. A record that
   holds no caller fingerprint is checked under the lease. A repeated Case close
   is refused once the Case was reopened to Report sent; a repeated reopen to
   Report sent is refused when the sent evidence or mark has gone; a repeated
   Unidentified reopen returns the state the reopen left.
-- A report generation or Glass's finish interrupted part way follows its
-  ordinary lease and recovery rules on another call.
+- A call interrupted part way is not finished by its repeat, which follows
+  the ordinary lease and recovery rules: a report generation until every
+  document it makes is stored or storing, a Create audit or Undo audit until
+  its replacement report is recorded, a Glass's start until its estimate is
+  open, a Glass's finish whose estimate is held, and a report send until the
+  provider was asked to send.
+- A connector's or the Automation Actor's report send is one send for its
+  operation key, whichever mailbox it leaves from. The key with anything
+  changed is refused; when no mailbox was named and the default changed before
+  the send reached the provider, that is a change too.
 - If a WhatsApp link was accepted but its filing or chase did not finish, a
   repeat completes the pending action under a Case lease at the current
   version; a live lease still refuses it until that lease ends.
@@ -750,7 +760,9 @@ Pegasus can schedule mail for the Worker to dispatch in their name.
   operation ([reports-and-sending](reports-and-sending.md)): the same
   approved mailboxes, From default, operation-key replay, Sent evidence and
   Submitted-is-not-Sent rule. An Unknown send is never resent; its key is
-  replayed. An ambiguous provider answer returns the Unknown operation.
+  replayed. A report send already with the provider, or ended, is answered from
+  its record with no Case lease. An ambiguous provider answer returns the
+  Unknown operation.
 - An Automation Actor send's operation, history and the Case's Notes line
   name the Automation Actor, never a member of staff; a send through a
   connector or from Pegasus Desktop names the person, and a connector's carries
@@ -909,7 +921,8 @@ reason.
   press of **Glass's** does, and opens the estimate in Glass's editor, which
   stays open between calls. It never reopens a spec already on the Case. While
   the connector's own session on the Case still holds the login, `start`
-  continues it. The same operation key names the same session.
+  continues it. The same operation key names the same session, and once that
+  start opened its estimate its repeat asks Glass's nothing.
 - A Glass's login holds one live session. While the person's login is held
   on another Case, `start` is refused before Glass's is asked, with "The
   Glass's account is in use by a member of staff on Case {reference}." or "The

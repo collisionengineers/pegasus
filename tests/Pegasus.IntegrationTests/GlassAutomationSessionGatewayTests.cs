@@ -373,6 +373,43 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Harness harness, GlassRepairEstimateSession session, string operationKey) =>
         new(harness.Connector, session.Id, session.Version, Harness.CaseVersion, Harness.LeaseToken, operationKey);
 
+    /// <summary>
+    /// A start's fingerprint is on the session from its claim, and the start
+    /// counts as done only once its estimate is open: one stopped on the way
+    /// is still to be answered as the call it is. A finish keeps its own.
+    /// </summary>
+    [Fact]
+    public async Task AStartsFingerprintIsKeptAndIsDoneOnlyOnceItsEstimateIsOpen()
+    {
+        var harness = Harness.Create();
+        var (firstHash, secondHash, finishHash) = (new string('a', 64), new string('b', 64), new string('c', 64));
+
+        var step = await harness.Gateway.PrepareAutomationLaunchAsync(
+            StartRequest(harness, "mcp:start-1") with { CallerRequestHash = firstHash }, CancellationToken.None);
+        Assert.Equal(new GlassAutomationStart("mcp:start-1", firstHash, Opened: false),
+            Assert.Single(step.Session.Automation!.Starts));
+        Assert.False(GlassRepairEstimateSessionPolicy.AutomationActDone(step.Session, "mcp:start-1"));
+
+        var opened = await harness.ContinueAsync(harness.Connector, step, CancellationToken.None);
+        Assert.True(Assert.Single(opened.Automation!.Starts).Opened);
+        Assert.True(GlassRepairEstimateSessionPolicy.AutomationActDone(opened, "mcp:start-1"));
+
+        var again = await harness.Gateway.PrepareAutomationLaunchAsync(
+            StartRequest(harness, "mcp:start-2") with { CallerRequestHash = secondHash }, CancellationToken.None);
+        Assert.False(GlassRepairEstimateSessionPolicy.AutomationActDone(again.Session, "mcp:start-2"));
+        var continued = await harness.ContinueAsync(harness.Connector, again, CancellationToken.None);
+        Assert.Equal(
+            [new("mcp:start-1", firstHash, Opened: true), new GlassAutomationStart("mcp:start-2", secondHash, Opened: true)],
+            continued.Automation!.Starts);
+
+        var finishing = await harness.Gateway.PrepareAutomationFinishAsync(
+            FinishRequest(harness, continued, "mcp:finish-1") with { CallerRequestHash = finishHash },
+            CancellationToken.None);
+        Assert.Equal(finishHash, finishing.Session.Automation!.RequestHashOf("mcp:finish-1"));
+        Assert.Equal(firstHash, finishing.Session.Automation.RequestHashOf("mcp:start-1"));
+        Assert.False(GlassRepairEstimateSessionPolicy.AutomationActDone(finishing.Session, "mcp:finish-1"));
+    }
+
     /// <summary>The id a start's new session takes, from its key, as the tool derives it.</summary>
     private static Guid AutomationSessionId(string operationKey) =>
         new(System.Security.Cryptography.SHA256.HashData(

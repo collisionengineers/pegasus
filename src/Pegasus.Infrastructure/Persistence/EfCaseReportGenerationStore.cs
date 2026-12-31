@@ -407,7 +407,7 @@ public sealed class EfCaseReportGenerationStore(
             now,
             snapshot.OperationKey,
             request.Reason,
-            afterJson: DocumentActionHistory.Serialize(new
+            afterJson: CaseOperationReplay.WithCallerRequestHash(DocumentActionHistory.Serialize(new
             {
                 GenerationId = generation.Id,
                 ArtifactId = artifact.Id,
@@ -417,7 +417,7 @@ public sealed class EfCaseReportGenerationStore(
                 snapshot.TemplateVersion,
                 snapshot.RendererVersion,
                 snapshot.ReportDate,
-            })));
+            }), request.CallerRequestHash)));
 
         if (newGeneration && feeNoteKey is not null && !feeNoteKeyExists)
         {
@@ -457,6 +457,30 @@ public sealed class EfCaseReportGenerationStore(
             return new(CaseReportFreezeOutcome.Frozen, frozen, artifact.Id, []);
         }
         catch { recordTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
+    }
+
+    public async Task<CaseReportGenerationRecord?> FindCallerReplayAsync(
+        ActionActor actor, Guid caseId, string operationKey, string callerRequestHash,
+        CancellationToken cancellationToken)
+    {
+        StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
+        var caseKey = caseId.ToString("D");
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var frozen = await context.ActionHistory.AsNoTracking()
+            .Where(item => item.AggregateType == "case" && item.CorrelationId == operationKey
+                && item.AggregateId == caseKey && item.EventKind == FrozenEventKind)
+            .Select(item => new { item.CorrelationId, item.AfterJson })
+            .SingleOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (frozen is null || !CaseOperationReplay.IsCallerReplay(
+                caseId, operationKey, frozen.CorrelationId, frozen.AfterJson, callerRequestHash))
+        {
+            return null;
+        }
+
+        using var recorded = JsonDocument.Parse(frozen.AfterJson!);
+        return await RequireRecordAsync(
+            context, caseId, recorded.RootElement.GetProperty("generationId").GetGuid(), cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<CaseReportFreezeResult> FreezeCompanionAsync(
@@ -540,7 +564,7 @@ public sealed class EfCaseReportGenerationStore(
             now,
             operationKey,
             request.Reason,
-            afterJson: DocumentActionHistory.Serialize(new
+            afterJson: CaseOperationReplay.WithCallerRequestHash(DocumentActionHistory.Serialize(new
             {
                 GenerationId = generation.Id,
                 ArtifactId = artifact.Id,
@@ -550,7 +574,7 @@ public sealed class EfCaseReportGenerationStore(
                 snapshot.TemplateVersion,
                 snapshot.RendererVersion,
                 snapshot.ReportDate,
-            })));
+            }), request.CallerRequestHash)));
 
         await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);

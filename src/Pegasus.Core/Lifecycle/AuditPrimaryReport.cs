@@ -63,6 +63,11 @@ public abstract record AuditPrimaryReportResult(bool IsReplay)
     [JsonIgnore]
     public Exception? PressFailure { get; init; }
     public IReadOnlyList<AuditReplacementDocument> ReplacementDocuments { get; init; } = [];
+
+    /// <summary>Whether the act has nothing left to do: a replacement it asked for is recorded.</summary>
+    [JsonIgnore]
+    public bool IsComplete =>
+        Intent != AuditPrimaryReportIntent.Replace || Observed == AuditPrimaryReportObservation.Made;
 }
 
 /// <summary>

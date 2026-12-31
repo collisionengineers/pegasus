@@ -72,8 +72,19 @@ public sealed class AutomationCaseLifecycleIngressTests
         {
             caseId, expectedVersion, operationKey = "mcp:court-grant", action = "create_audit"
         }));
-        Assert.Contains("Refused: no active edit authority is held for this case.",
-            await ReadErrorTextAsync(retry), StringComparison.Ordinal);
+        if (documents)
+        {
+            // Its replacement report is not recorded, so the act is not finished and needs its lease.
+            Assert.Contains("Refused: no active edit authority is held for this case.",
+                await ReadErrorTextAsync(retry), StringComparison.Ordinal);
+        }
+        else
+        {
+            var replay = await ReadStructuredContentAsync(retry);
+            Assert.True(replay.GetProperty("isReplay").GetBoolean());
+            Assert.Equal("stale", replay.GetProperty("primaryReport").GetString());
+            Assert.Equal(result.GetProperty("auditWorkId").GetGuid(), replay.GetProperty("auditWorkId").GetGuid());
+        }
         Assert.Equal(documents ? 1 : 0, generator.Calls);
         await using var readScope = host.Services.CreateAsyncScope();
         await using var read = await readScope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();

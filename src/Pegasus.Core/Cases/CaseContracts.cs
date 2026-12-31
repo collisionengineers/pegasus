@@ -316,9 +316,22 @@ public interface ICreateLinkedReplacement
     Task<CaseAcceptanceOutcome> ExecuteAsync(
         CreateLinkedReplacementRequest request,
         CancellationToken cancellationToken);
+
+    /// <summary>The replacement an identical connector call already created, or null when none is recorded.</summary>
+    Task<CaseAcceptanceOutcome?> FindReplayAsync(
+        Guid caseId, string operationKey, ActionActor actor, string callerRequestHash, CancellationToken cancellationToken) =>
+        Task.FromResult<CaseAcceptanceOutcome?>(null);
 }
 public interface ILinkedCaseReplacementStore
 {
+    /// <summary>
+    /// The replacement created by the connector call with this fingerprint, or null when none is
+    /// recorded; a different request under the key is a conflict.
+    /// </summary>
+    Task<CaseAcceptanceOutcome?> FindCallerReplayAsync(
+        Guid caseId, string operationKey, string callerRequestHash, CancellationToken cancellationToken) =>
+        Task.FromResult<CaseAcceptanceOutcome?>(null);
+
     /// <summary>
     /// The original's open tasks are cancelled with the correction's reason in the same commit
     /// that closes it as Created in error (operator, 16 October 2026).

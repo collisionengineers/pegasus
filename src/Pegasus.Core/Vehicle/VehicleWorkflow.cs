@@ -69,7 +69,11 @@ public sealed record RequestVehicleLookupCommand(
     string Registration,
     ActionActor Actor,
     string OperationKey,
-    string EditLeaseToken);
+    string EditLeaseToken)
+{
+    /// <summary>The fingerprint of a connector's original request, retained separately from the command's replay identity.</summary>
+    public string? CallerRequestHash { get; init; }
+}
 
 public sealed record RequestedVehicleLookup(
     Guid WorkItemId,
@@ -96,6 +100,11 @@ public interface IRequestVehicleLookup
     Task<RequestedVehicleLookup> ExecuteAsync(
         RequestVehicleLookupCommand command,
         CancellationToken cancellationToken);
+
+    /// <summary>The lookup an identical connector call already requested, or null when none is recorded.</summary>
+    Task<RequestedVehicleLookup?> FindReplayAsync(
+        Guid caseId, string operationKey, ActionActor actor, string callerRequestHash, CancellationToken cancellationToken) =>
+        Task.FromResult<RequestedVehicleLookup?>(null);
 }
 
 public interface IRequestVehicleLookupStore
@@ -103,6 +112,14 @@ public interface IRequestVehicleLookupStore
     Task<RequestedVehicleLookup> RequestAsync(
         RequestVehicleLookupCommand command,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The lookup requested by the connector call with this fingerprint, or null when none is
+    /// recorded; a different request under the key is a conflict.
+    /// </summary>
+    Task<RequestedVehicleLookup?> FindCallerReplayAsync(
+        Guid caseId, string operationKey, string callerRequestHash, CancellationToken cancellationToken) =>
+        Task.FromResult<RequestedVehicleLookup?>(null);
 }
 
 public interface IVehicleEvidenceQueries
@@ -147,6 +164,15 @@ public sealed class RequestVehicleLookup(
             cancellationToken);
         await committedExternalWorkPublisher.PublishAsync(outcome.WorkItemId, cancellationToken);
         return outcome;
+    }
+
+    public Task<RequestedVehicleLookup?> FindReplayAsync(
+        Guid caseId, string operationKey, ActionActor actor, string callerRequestHash, CancellationToken cancellationToken)
+    {
+        StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
+        return availability.RequestsEnabled
+            ? store.FindCallerReplayAsync(caseId, operationKey, callerRequestHash, cancellationToken)
+            : throw new VehicleLookupUnavailableException(availability.Mode);
     }
 
     internal static void ValidateCaseMutation(

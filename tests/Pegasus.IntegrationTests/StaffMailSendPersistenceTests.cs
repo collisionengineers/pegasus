@@ -1109,6 +1109,63 @@ public sealed class StaffMailSendPersistenceTests
     }
 
     /// <summary>
+    /// A connector's report send is one send for its key: read back from the
+    /// record of the call that made it, refused with anything changed, and
+    /// never prepared again from another mailbox. One with no fingerprint
+    /// keeps its key to its own mailbox and is read back by none.
+    /// </summary>
+    [Fact]
+    public async Task AConnectorsReportSendIsReadBackByItsFingerprintAndKeepsItsKeyAcrossMailboxes()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var fixture = await SeedReportSentCaseAsync(
+            database, Guid.NewGuid(), Guid.NewGuid(), isQueryReceipt: false, isAssociated: false);
+        var nowUtc = new DateTimeOffset(2026, 10, 7, 9, 0, 0, TimeSpan.Zero);
+        var seeded = await SeedReportGenerationAsync(database, fixture.CaseId, nowUtc);
+        await using var scope = database.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
+        var sends = scope.ServiceProvider.GetRequiredService<ICaseReportSendHistoryQueries>();
+        var fingerprint = new string('a', 64);
+        var command = new StaffMailSendCommand(
+            ActionActor.Automation("pegasus-automation"), Guid.NewGuid(), 1,
+            StaffMailPurpose.CaseReport, seeded.GenerationId, 1,
+            StaffMailComposeMode.New, null, [new("handler@insurer.example", null)], [],
+            "Subject", "Body", [seeded.Report], "mcp:report-fingerprint")
+        {
+            CallerRequestHash = fingerprint
+        };
+        // The fingerprint is no part of the send's content.
+        Assert.Equal(EnginePayloadHash(command with { CallerRequestHash = null }), EnginePayloadHash(command));
+        var submitted = await MoveToSubmittedAsync(store, command, nowUtc);
+
+        var replay = await sends.FindCallerReplayAsync(
+            command.Actor, fixture.CaseId, command.OperationKey, fingerprint, CancellationToken.None);
+
+        Assert.Equal(submitted.Id, replay!.Operation.Id);
+        Assert.Equal(StaffMailState.Submitted, replay.Operation.State);
+        Assert.Equal(Pegasus.Core.Cases.CaseWorkKind.Primary, replay.WorkKind);
+        Assert.Null(replay.OtherGenerationId);
+        Assert.Equal([seeded.Report.FileName], replay.Operation.AttachmentFileNames);
+        await Assert.ThrowsAsync<CaseOperationConflictException>(() => sends.FindCallerReplayAsync(
+            command.Actor, fixture.CaseId, command.OperationKey, new string('b', 64), CancellationToken.None));
+        await Assert.ThrowsAsync<CaseOperationConflictException>(() => sends.FindCallerReplayAsync(
+            command.Actor, Guid.NewGuid(), command.OperationKey, fingerprint, CancellationToken.None));
+
+        var elsewhere = command with { ApprovedMailboxId = Guid.NewGuid() };
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            store.PrepareAsync(elsewhere, EnginePayloadHash(elsewhere), nowUtc, CancellationToken.None));
+        Assert.Contains("already used for different content", refused.Message, StringComparison.Ordinal);
+
+        var plain = command with { CallerRequestHash = null, OperationKey = "report-without-fingerprint" };
+        var first = await store.PrepareAsync(plain, EnginePayloadHash(plain), nowUtc, CancellationToken.None);
+        var other = plain with { ApprovedMailboxId = Guid.NewGuid() };
+        var second = await store.PrepareAsync(other, EnginePayloadHash(other), nowUtc, CancellationToken.None);
+        Assert.NotEqual(first.Id, second.Id);
+        Assert.Null(await sends.FindCallerReplayAsync(
+            plain.Actor, fixture.CaseId, plain.OperationKey, fingerprint, CancellationToken.None));
+    }
+
+    /// <summary>
     /// The Delete case correspondence tick is stored on the send it
     /// was ticked on, its tidy not yet run; an unticked send stores none.
     /// </summary>

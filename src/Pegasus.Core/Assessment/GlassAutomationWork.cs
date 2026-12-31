@@ -16,6 +16,15 @@ public sealed record GlassAutomationWork
     /// </summary>
     public string? FinishOperationKey { get; init; }
 
+    /// <summary>The fingerprint of the connector call that finished the session.</summary>
+    public string? FinishRequestHash { get; init; }
+
+    /// <summary>
+    /// Each start that made or continued the session, in the order they were
+    /// asked for. A stored record written before starts were kept reads as none.
+    /// </summary>
+    public IReadOnlyList<GlassAutomationStart> Starts { get; init; } = [];
+
     /// <summary>The repair spec the finish landed as: a Draft, which only staff put in use.</summary>
     public Guid? DraftSpecificationId { get; init; }
 
@@ -25,7 +34,38 @@ public sealed record GlassAutomationWork
     /// existed reads as none.
     /// </summary>
     public IReadOnlyList<GlassAutomationAct> Acts { get; init; } = [];
+
+    /// <summary>The fingerprint a start or a finish under the key recorded, or null.</summary>
+    public string? RequestHashOf(string operationKey) =>
+        Starts.FirstOrDefault(start => string.Equals(start.OperationKey, operationKey, StringComparison.Ordinal))?.RequestHash
+        ?? (string.Equals(FinishOperationKey, operationKey, StringComparison.Ordinal) ? FinishRequestHash : null);
+
+    /// <summary>The work with a start claimed under the key; a call with no fingerprint records none.</summary>
+    public static GlassAutomationWork? Claim(GlassAutomationWork? work, string operationKey, string? requestHash) =>
+        requestHash is null
+            ? work
+            : (work ?? new GlassAutomationWork()) with
+            {
+                Starts =
+                [
+                    .. (work?.Starts ?? []).Where(start =>
+                        !string.Equals(start.OperationKey, operationKey, StringComparison.Ordinal)),
+                    new GlassAutomationStart(operationKey, requestHash, Opened: false),
+                ],
+            };
+
+    /// <summary>The work once its editor is open: the start claimed last did what it was asked.</summary>
+    public static GlassAutomationWork? Open(GlassAutomationWork? work) =>
+        work is { Starts.Count: > 0 }
+            ? work with { Starts = [.. work.Starts.SkipLast(1), work.Starts[^1] with { Opened = true }] }
+            : work;
 }
+
+/// <summary>
+/// One start of a connector's session: its operation key, the fingerprint of
+/// the call as it was sent, and whether it opened the estimate.
+/// </summary>
+public sealed record GlassAutomationStart(string OperationKey, string RequestHash, bool Opened);
 
 /// <summary>
 /// Whether a position act adds a position, removes one or changes one

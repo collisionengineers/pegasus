@@ -1016,6 +1016,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             entity.Property(item => item.DispositionActor).HasMaxLength(200);
             entity.Property(item => item.DispositionReason).HasMaxLength(500);
             entity.Property(item => item.DispositionOperationKey).HasMaxLength(100);
+            entity.Property(item => item.DispositionRequestHash).HasMaxLength(64).IsFixedLength();
             entity.HasIndex(item => item.OperationKey).IsUnique();
             entity.HasIndex(item => new { item.IntakeReceiptId, item.OccurredAtUtc });
             entity.HasOne(item => item.IntakeReceipt)
