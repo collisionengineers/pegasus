@@ -1747,7 +1747,7 @@ public sealed class CasesIndexWebTests
             "<section class=\"cases-outstanding\">.*?</section>",
             RegexOptions.Singleline).Value;
         Assert.Matches(
-            $"<strong>{Regex.Escape(imagesStep)}</strong>.*<strong>{Regex.Escape(Pegasus.Web.Presentation.OperatorLabels.OriginalReportMissing)}</strong>\\s*<small>Files</small>",
+            $"<strong>{Regex.Escape(imagesStep)}</strong>[\\s\\S]*<strong>{Regex.Escape(Pegasus.Web.Presentation.OperatorLabels.OriginalReportMissing)}</strong>\\s*<small>Files</small>",
             quickRequirements);
         // The Not ready queue reads what holds its Cases once for the page,
         // so neither selection adds a document read of its own.
