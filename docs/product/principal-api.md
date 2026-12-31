@@ -100,8 +100,8 @@ duration in milliseconds.
 - What was asked for is the path and query string of the request: the Case
   reference or submission id, and a list call's `since`, `limit` and
   `cursor`, on a refused or failed call as on an answered one. Only its
-  first 2,048 characters are kept. The credential is in the `Authorization`
-  header and is not in the record.
+  first 2,048 characters are kept. The credential is sent in the
+  `Authorization` header, which is not recorded.
 - A record that cannot be written is logged as an error and does not change
   the answer.
 - No page shows the record; it is read with a query.
