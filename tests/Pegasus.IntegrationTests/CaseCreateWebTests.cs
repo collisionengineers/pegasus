@@ -1241,6 +1241,33 @@ public sealed partial class CaseCreateWebTests
         Assert.Equal(0, await CountAsync(factory.Services, "Cases"));
     }
 
+    /// <summary>
+    /// A refused hand-keyed value states Core's own sentence without .NET's
+    /// "(Parameter '...')" trailer (#3121).
+    /// </summary>
+    [Fact]
+    public async Task ManualCreateWithARefusedRegistrationShowsItsSentenceWithoutTheParameterTail()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedPrincipalAsync(factory.Services, PrincipalCode);
+
+        var form = await OpenManualCaseScreenAsync(client);
+        var fields = KeyedFields();
+        fields["VehicleRegistration"] = "AB-12CDE";
+        fields["VehicleMileageUnit"] = "miles";
+        using var response = await PostCreateAsync(client, form, fields);
+        var html = await response.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains(
+            "The vehicle registration can contain only letters, digits and spaces.",
+            html,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("(Parameter", html, StringComparison.Ordinal);
+        Assert.Equal(0, await CountAsync(factory.Services, "Cases"));
+    }
+
     [Fact]
     public async Task ManualTriageCreateWithoutARegistrationIsRefusedWithoutCreatingACase()
     {

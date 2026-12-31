@@ -277,7 +277,7 @@ public sealed partial class IndexModel(
         }
         catch (ArgumentException exception)
         {
-            ModelState.AddModelError(string.Empty, exception.Message);
+            ModelState.AddModelError(string.Empty, RefusalText.WithoutParameterTail(exception));
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {

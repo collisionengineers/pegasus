@@ -2374,7 +2374,7 @@ public sealed partial class DetailsModel
         {
             HandleLeaseFailure(id, activeLeaseToken, exception);
             TempData["CaseError"] = exception is InvalidOperationException or KeyNotFoundException or ArgumentException
-                ? exception.Message
+                ? RefusalText.WithoutParameterTail(exception)
                 : "The Case cannot be edited right now.";
             return (null, null, RedirectToEstimate(id));
         }

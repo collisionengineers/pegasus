@@ -611,7 +611,7 @@ public sealed partial class DetailsModel
                     ?? ((await ports.GetTriage.ExecuteAsync(new(id, actionActor), cancellationToken))
                             is { } current && current.Record.Version != version
                         ? RecordEditSession.Changed(EditScopeKind.Triage)
-                        : exception.Message);
+                        : RefusalText.WithoutParameterTail(exception));
             }
 
             return (message, applied, false);
@@ -966,7 +966,7 @@ public sealed partial class DetailsModel
         }
         catch (ArgumentException exception)
         {
-            ModelState.AddModelError(string.Empty, exception.Message);
+            ModelState.AddModelError(string.Empty, RefusalText.WithoutParameterTail(exception));
             return await ReloadTriageCaseAsync(id, actionActor, ports, draft, cancellationToken);
         }
         catch (InvalidOperationException)

@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Workflow;
+using Pegasus.Web.Presentation;
 using EditorLabels = Pegasus.Web.Presentation.CaseWorkspaceLabels.Editors;
 
 namespace Pegasus.Web.Pages.Cases;
@@ -346,12 +347,8 @@ public abstract partial class CaseMutationPageModel(ILogger logger) : StaffPageM
     {
         ArgumentNullException.ThrowIfNull(exception);
         ArgumentNullException.ThrowIfNull(approved);
-        var message = exception.Message.Split(Environment.NewLine, StringSplitOptions.None)[0];
-        var parameterSuffix = message.IndexOf(" (Parameter '", StringComparison.Ordinal);
-        if (parameterSuffix >= 0)
-        {
-            message = message[..parameterSuffix];
-        }
+        var message = RefusalText.WithoutParameterTail(exception)
+            .Split(Environment.NewLine, StringSplitOptions.None)[0];
         return approved.Contains(message, StringComparer.Ordinal) ? message : CaseCommandRefused;
     }
 

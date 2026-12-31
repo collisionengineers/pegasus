@@ -1030,7 +1030,7 @@ public sealed class MessageModel(
         }
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
         {
-            ModelState.AddModelError(string.Empty, exception.Message);
+            ModelState.AddModelError(string.Empty, RefusalText.WithoutParameterTail(exception));
             return await ReloadAsync(actor, id, cancellationToken);
         }
     }
@@ -1435,7 +1435,7 @@ public sealed class MessageModel(
         }
         catch (ArgumentException exception)
         {
-            ModelState.AddModelError(string.Empty, exception.Message);
+            ModelState.AddModelError(string.Empty, RefusalText.WithoutParameterTail(exception));
             return await ReloadAsync(actor, id, cancellationToken);
         }
 
@@ -1486,7 +1486,7 @@ public sealed class MessageModel(
         }
         catch (Exception exception) when (exception is InvalidOperationException or ArgumentException)
         {
-            ModelState.AddModelError(string.Empty, exception.Message);
+            ModelState.AddModelError(string.Empty, RefusalText.WithoutParameterTail(exception));
             return await ReloadAsync(actor, id, cancellationToken);
         }
 
@@ -1634,7 +1634,7 @@ public sealed class MessageModel(
                 string.Empty,
                 exception switch
                 {
-                    ArgumentException argument => argument.Message,
+                    ArgumentException argument => RefusalText.WithoutParameterTail(argument),
                     EditScopeConflictException held => RecordEditSession.HeldBySomeone(held.ScopeKind),
                     _ => OperatorLabels.ActionNotApplied
                 });
@@ -1853,7 +1853,7 @@ public sealed class MessageModel(
         {
             // The send may have written its operation before it refused.
             retainedOperationRead = false;
-            ModelState.AddModelError(string.Empty, exception.Message);
+            ModelState.AddModelError(string.Empty, RefusalText.WithoutParameterTail(exception));
             return await ReloadAsync(actor, id, cancellationToken);
         }
         catch (StaffMailOutcomeUnknownException exception)
@@ -2250,7 +2250,7 @@ public sealed class MessageModel(
         }
         catch (ArgumentException exception)
         {
-            ModelState.AddModelError(string.Empty, exception.Message);
+            ModelState.AddModelError(string.Empty, RefusalText.WithoutParameterTail(exception));
         }
     }
 

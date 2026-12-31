@@ -279,8 +279,8 @@ Inspect at ([reports-and-sending](reports-and-sending.md)).
 **The move.** When every requirement is met, a Not ready Case with no
 Engineer moves to Review inside the write that completed it (a save, lookup,
 filing or release from hold), from stored facts only, recording the
-readiness policy and version. A Case held only by a requirement that a
-Workflow configuration save no longer asks for moves to Review on a later
+readiness policy and version. A Case held only by a requirement that
+Workflow configuration has switched off moves to Review on a later
 Worker run, with a history line by the system; one open for editing waits for
 the session to end, and one returned to Not ready after it had met its
 requirements is left there. A claim posted from a screen is never
@@ -741,7 +741,7 @@ naming an active, different Principal code.
 - In one transaction the original becomes Created in error, linked to a new
   replacement Case under the corrected Principal, same type, own number. The
   original's open tasks are cancelled with the correction's reason. Neither
-  identity changes; neither reference is reused. The replacement's Created date is when the replacement was created; its Instruction date is copied.
+  identity changes; neither reference is reused. The replacement's Created date is when the replacement was created. Its Instruction date is copied when the Case came from a received item or staff set the date; a Case entered by hand whose date was never changed takes the day of the correction.
 - The replacement copies the original's primary Case data with provenance,
   recording the corrected Principal as Confirmed by staff correction. It
   starts in the state the original was created in, with no Engineer, no

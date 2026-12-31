@@ -504,7 +504,7 @@ public sealed partial class CreateModel(
         }
         catch (PrincipalSubmissionNotSortableException exception)
         {
-            ModelState.AddModelError(string.Empty, exception.Message);
+            ModelState.AddModelError(string.Empty, RefusalText.WithoutParameterTail(exception));
         }
         catch (EditScopeConflictException held)
         {
@@ -654,11 +654,11 @@ public sealed partial class CreateModel(
         }
         catch (ArgumentException exception)
         {
-            ModelState.AddModelError(string.Empty, exception.Message);
+            ModelState.AddModelError(string.Empty, RefusalText.WithoutParameterTail(exception));
         }
         catch (InvalidOperationException exception)
         {
-            ModelState.AddModelError(string.Empty, exception.Message);
+            ModelState.AddModelError(string.Empty, RefusalText.WithoutParameterTail(exception));
         }
 
         // The chosen files pass the Upload sheet's own checks before the Case
@@ -719,7 +719,7 @@ public sealed partial class CreateModel(
         }
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
         {
-            ModelState.AddModelError(string.Empty, exception.Message);
+            ModelState.AddModelError(string.Empty, RefusalText.WithoutParameterTail(exception));
             return Page();
         }
 
