@@ -259,6 +259,13 @@ public static class InstructionEvidenceImages
         [.. Select(assets).Where(asset => asset.CustodyState == IncomingArtifactCustodyState.Confirmed)];
 
     /// <summary>
+    /// Whether an image embedded in a document is sized and shaped like a
+    /// photograph. The PDF reader asks it before it joins images into one.
+    /// </summary>
+    public static bool IsPhotographShaped(int widthPixels, int heightPixels) =>
+        IsPhotographShaped(IntakeAssetKind.EmbeddedImage, widthPixels, heightPixels);
+
+    /// <summary>
     /// Whether an image is sized and shaped like a photograph: its shortest
     /// side at least <see cref="MinimumPhotographSidePixels"/> and its sides
     /// in a ratio under <see cref="MaximumPhotographSideRatio"/>, or the

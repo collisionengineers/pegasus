@@ -866,15 +866,88 @@ public sealed class StructuredIntakeSourceReaderTests
     }
 
     /// <summary>
-    /// The bound on one picture is read on the joined size: two strips of
-    /// 50,010,000 pixels are one picture over 100 million, refused as such.
+    /// Whole photographs stacked with no gap fit together as strips do. They
+    /// stay apart when the joined picture would be no photograph: here three
+    /// of 210 by 297 would make one of 210 by 891.
+    /// </summary>
+    [Fact]
+    public async Task WholePhotographsStackedWithNoGapStayApart()
+    {
+        var result = await ReadAsync(new TestEmail(
+            "images.pdf",
+            "application/pdf",
+            BuildPdf(new PdfFixturePage(
+                null,
+                Strip(SKColors.Red, "100 0 0 141 60 594", height: PhotoHeight),
+                Strip(SKColors.Lime, "100 0 0 141 60 453", height: PhotoHeight),
+                Strip(SKColors.Blue, "100 0 0 141 60 312", height: PhotoHeight)))));
+
+        Assert.Equal(
+            ["page-1-image-1.png", "page-1-image-2.png", "page-1-image-3.png"],
+            result.AssetCandidates.Select(candidate => candidate.FileName));
+        Assert.All(result.AssetCandidates, candidate =>
+        {
+            Assert.Equal(PhotoHeight, candidate.HeightPixels);
+            Assert.True(InstructionEvidenceImages.IsRetentionCandidate(candidate));
+        });
+    }
+
+    /// <summary>
+    /// Two photographs that together pass the bound on one picture stay
+    /// apart too, so the bound stops nothing.
+    /// </summary>
+    [Fact]
+    public async Task StackedPhotographsOverOneHundredMillionPixelsTogetherStayApart()
+    {
+        PdfFixtureImage Photograph(int seed, string placement) => new(
+            10_000,
+            5_001,
+            "/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode",
+            Jpeg(PhotographPixels(seed)),
+            placement);
+        var result = await ReadAsync(new TestEmail(
+            "images.pdf",
+            "application/pdf",
+            BuildPdf(new PdfFixturePage(
+                "Two photographs of the vehicle",
+                Photograph(1, "100 0 0 50 60 550"),
+                Photograph(2, "100 0 0 50 60 500")))));
+
+        Assert.False(result.ImageBudgetStopped);
+        Assert.Equal(2, result.AssetCandidates.Count);
+    }
+
+    /// <summary>
+    /// A band of a mid-sized photograph can be photograph-shaped by itself.
+    /// The bands are still one picture, because that picture is one too.
+    /// </summary>
+    [Fact]
+    public async Task PhotographShapedBandsOfOnePhotographAreJoined()
+    {
+        var result = await ReadAsync(new TestEmail(
+            "images.pdf",
+            "application/pdf",
+            BuildPdf(new PdfFixturePage(
+                null,
+                Strip(SKColors.Red, "100 0 0 125 60 500", height: 250),
+                Strip(SKColors.Blue, "100 0 0 120 60 380", height: 240)))));
+
+        var picture = Assert.Single(result.AssetCandidates);
+        Assert.Equal(PhotoWidth, picture.WidthPixels);
+        Assert.Equal(490, picture.HeightPixels);
+        Assert.True(InstructionEvidenceImages.IsRetentionCandidate(picture));
+    }
+
+    /// <summary>
+    /// The bound on one picture is read on the joined size: four strips of
+    /// 25,010,000 pixels are one picture over 100 million, refused as such.
     /// </summary>
     [Fact]
     public async Task AJoinedPictureOverOneHundredMillionPixelsIsNotTakenOut()
     {
-        PdfFixtureImage HalfOfThePicture(string placement) => new(
+        PdfFixtureImage QuarterOfThePicture(string placement) => new(
             10_000,
-            5_001,
+            2_501,
             "/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode",
             Jpeg(PhotographPixels(1)),
             placement);
@@ -883,8 +956,10 @@ public sealed class StructuredIntakeSourceReaderTests
             "application/pdf",
             BuildPdf(new PdfFixturePage(
                 "One photograph of the vehicle",
-                HalfOfThePicture("100 0 0 50 60 550"),
-                HalfOfThePicture("100 0 0 50 60 500")))));
+                QuarterOfThePicture("100 0 0 25 60 575"),
+                QuarterOfThePicture("100 0 0 25 60 550"),
+                QuarterOfThePicture("100 0 0 25 60 525"),
+                QuarterOfThePicture("100 0 0 25 60 500")))));
 
         Assert.True(result.ImageBudgetStopped);
         var limit = Assert.Single(result.Issues, issue => issue.Code == "intake_limit_exceeded");
@@ -926,8 +1001,8 @@ public sealed class StructuredIntakeSourceReaderTests
 
     private const int StripHeight = PhotoHeight / 3;
 
-    /// <summary>A third of a photograph's rows in one colour, as raw samples or as a JPEG.</summary>
-    private static PdfFixtureImage Strip(SKColor colour, string placement, bool jpeg = false)
+    /// <summary>A band of a photograph's rows, a third of them unless told, in one colour, as raw samples or as a JPEG.</summary>
+    private static PdfFixtureImage Strip(SKColor colour, string placement, bool jpeg = false, int height = StripHeight)
     {
         const string samples = "/ColorSpace /DeviceRGB /BitsPerComponent 8";
         if (!jpeg)
@@ -935,16 +1010,16 @@ public sealed class StructuredIntakeSourceReaderTests
             byte[] pixel = [colour.Red, colour.Green, colour.Blue];
             return new(
                 PhotoWidth,
-                StripHeight,
+                height,
                 samples,
-                [.. Enumerable.Repeat(pixel, PhotoWidth * StripHeight).SelectMany(bytes => bytes)],
+                [.. Enumerable.Repeat(pixel, PhotoWidth * height).SelectMany(bytes => bytes)],
                 placement);
         }
 
-        using var bitmap = new SKBitmap(PhotoWidth, StripHeight, SKColorType.Rgba8888, SKAlphaType.Opaque);
+        using var bitmap = new SKBitmap(PhotoWidth, height, SKColorType.Rgba8888, SKAlphaType.Opaque);
         bitmap.Erase(colour);
         using var encoded = bitmap.Encode(SKEncodedImageFormat.Jpeg, 90);
-        return new(PhotoWidth, StripHeight, $"{samples} /Filter /DCTDecode", encoded.ToArray(), placement);
+        return new(PhotoWidth, height, $"{samples} /Filter /DCTDecode", encoded.ToArray(), placement);
     }
 
     /// <summary>

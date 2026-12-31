@@ -2528,6 +2528,8 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
 
         public int RemainingImageObjects => MaximumPdfImageObjects - imageObjects;
 
+        public long RemainingExtractedImageBytes => MaximumPdfExtractedImageBytes - extractedImageBytes;
+
         /// <summary>An image budget is spent: no further image is extracted from this intake.</summary>
         public bool ImagesStopped { get; private set; }
 

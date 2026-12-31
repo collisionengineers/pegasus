@@ -30,8 +30,8 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
     /// <summary>
     /// The page's images with each stack of strips replaced, where its first
     /// strip stood, by the one picture it makes. An image that is no strip
-    /// stands as it is, and so do all the strips of a stack that cannot be
-    /// read whole.
+    /// stands as it is, and so do all the images of a stack that cannot be
+    /// read whole, or that is photographs joining would lose.
     /// </summary>
     private static IPdfImage[] JoinStrips(
         IPdfImage[] images,
@@ -48,6 +48,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
         var continued = next.Values.ToHashSet();
         var joined = new Dictionary<int, IPdfImage>();
         var replaced = new HashSet<int>();
+        var bytesLeft = limits.RemainingExtractedImageBytes;
         foreach (var first in next.Keys.Where(index => !continued.Contains(index)))
         {
             var stack = new List<int> { first };
@@ -56,8 +57,9 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
                 stack.Add(below);
             }
 
-            if (JoinedPicture([.. stack.Select(index => images[index])], conversions, limits, cancellationToken) is { } picture)
+            if (JoinedPicture([.. stack.Select(index => images[index])], conversions, limits, bytesLeft, cancellationToken) is { } picture)
             {
+                bytesLeft -= picture.RawMemory.Length;
                 joined.Add(stack.Min(), picture);
                 replaced.UnionWith(stack);
             }
@@ -176,6 +178,9 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
     /// drawn by the reader is kept at, or null when a strip cannot be read at
     /// its declared size. A picture over the bound on one picture is never
     /// decoded: it is handed on without its bytes, for that bound to refuse.
+    /// Images that are each photograph-shaped are not joined into a picture
+    /// that is not, or that is over that bound or the image bytes left: they
+    /// are photographs stacked edge to edge, and joining would lose them.
     /// The strips read before one could not be are left in the shared
     /// conversions, because reading an image twice may convert PdfPig's own
     /// memory twice.
@@ -184,6 +189,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
         IPdfImage[] strips,
         Dictionary<string, PdfImageConversion> conversions,
         PdfLimitState limits,
+        long bytesLeft,
         CancellationToken cancellationToken)
     {
         var width = strips[0].WidthInSamples;
@@ -200,7 +206,15 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
         }
 
         var height = (int)rows;
-        if (width * rows > MaximumPdfImagePixelsPerPicture)
+        var overPictureBound = width * rows > MaximumPdfImagePixelsPerPicture;
+        var arePhotographs = strips.All(strip =>
+            InstructionEvidenceImages.IsPhotographShaped(strip.WidthInSamples, strip.HeightInSamples));
+        if (arePhotographs && (overPictureBound || !InstructionEvidenceImages.IsPhotographShaped(width, height)))
+        {
+            return null;
+        }
+
+        if (overPictureBound)
         {
             return new(strips[0], height, bounds, []);
         }
@@ -237,7 +251,9 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
 
             canvas.Flush();
             using var jpeg = picture.Encode(SKEncodedImageFormat.Jpeg, ReportPhotoPreparation.PhotoJpegQuality);
-            return jpeg is null ? Unjoined() : new JoinedPdfImage(strips[0], height, bounds, jpeg.ToArray());
+            return jpeg is null || (arePhotographs && jpeg.Size > bytesLeft)
+                ? Unjoined()
+                : new JoinedPdfImage(strips[0], height, bounds, jpeg.ToArray());
         }
         catch (Exception exception) when (
             exception is not PdfLimitExceededException && IntakeExceptionPolicy.IsRecoverable(exception))
