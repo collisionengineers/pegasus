@@ -188,7 +188,8 @@ internal sealed class ValuationMcpTools(
                 {
                     throw new McpException("Name at least one guide card or a calculation to record.");
                 }
-                var engineerValue = selection is null
+                // A repeat saves nothing, so it works out no Engineer's Value either.
+                var engineerValue = selection is null || replayed
                     ? null
                     : await AdoptedEngineerValueAsync(caseId, selector, context.Actor, selection, cards, cancellationToken);
                 var engineerValueField = engineerValue is { } figure
