@@ -488,7 +488,8 @@ public sealed class RecordEditSessionWebTests
         var refused = await decision.AttachAsync(
             receiptId, triageId, reference: null, confirmation, Viewer, CancellationToken.None);
         Assert.False(refused.Succeeded);
-        Assert.Equal(RecordEditSession.HeldBySomeone(EditScopeKind.Unidentified), refused.Message);
+        Assert.Equal(
+            $"{ColleagueName} is editing this {RecordEditSession.RecordName(EditScopeKind.Unidentified)}.", refused.Message);
         Assert.Null(await RecordEditTestDriver.HolderAsync(factory, EditScopeKind.Triage, triageId));
 
         await services.GetRequiredService<IEditScopeLeases>().ReleaseAsync(
@@ -497,6 +498,31 @@ public sealed class RecordEditSessionWebTests
             receiptId, triageId, reference: null, confirmation, Viewer, CancellationToken.None);
         Assert.True(linked.Succeeded, linked.Message);
         Assert.Null(await RecordEditTestDriver.HolderAsync(factory, EditScopeKind.Triage, triageId));
+    }
+
+    /// <summary>
+    /// A Triage Case open for editing in one tab takes its editor's own upload from another: the
+    /// link runs under the edit they hold and leaves it standing.
+    /// </summary>
+    [Fact]
+    public async Task AnUploadIsAddedToTheTriageCaseItsUploaderIsEditing()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var triageId = await SeedAsync(factory, EditScopeKind.Triage);
+        var (receiptId, _, _) = await UnidentifiedRecordWebTests.SeedOpenItemAsync(
+            factory, UnidentifiedReasonCode.UnreadableOrCorruptContent);
+        var address = RecordEditTestDriver.Address(EditScopeKind.Triage, triageId);
+        var edit = await RecordEditTestDriver.PressEditAsync(client, address);
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var receipt = await services.GetRequiredService<IIntakeReceiptQueries>().GetAsync(receiptId, CancellationToken.None);
+        var linked = await services.GetRequiredService<IUploadCaseDecision>().AttachAsync(
+            receiptId, triageId, reference: null, new(Guid.NewGuid(), receipt!.Version, 0), Viewer, CancellationToken.None);
+
+        Assert.True(linked.Succeeded, linked.Message);
+        Assert.Equal(edit.Token, RecordEditTestDriver.EditToken(await IntakeWebDriver.GetHtmlAsync(client, address)));
     }
 
     /// <summary>

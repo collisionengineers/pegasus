@@ -17,7 +17,7 @@ public sealed class OneCommandEditAuthorityTests
         var caseId = Guid.NewGuid();
         var leases = new RecordingLeases();
         var scopes = new RecordingScopes(new(EditScopeKind.Triage, caseId, "scope-token", "holder", 4, DateTimeOffset.MaxValue));
-        var authority = new OneCommandEditAuthority(new CaseEditLeases(leases, new RecordingCaseEditSignal()), scopes);
+        var authority = new OneCommandEditAuthority(new CaseEditLeases(leases, new RecordingCaseEditSignal()), scopes, scopes);
 
         var claim = await authority.ClaimAsync(caseId, isTriageCase: true, 4, Actor, "triage-write-claim:k", default);
         await authority.ReleaseAsync(claim, Actor, "triage-write-claim:k:release", default);
@@ -32,12 +32,46 @@ public sealed class OneCommandEditAuthorityTests
     }
 
     [Fact]
+    public async Task AMemberOfStaffAlreadyEditingTheTriageCaseRunsTheCommandUnderTheirOwnScope()
+    {
+        var caseId = Guid.NewGuid();
+        var scopes = new RecordingScopes(null, held: true)
+        {
+            Own = new(EditScopeKind.Triage, caseId, "page-token", Actor.SubjectId, 4, DateTimeOffset.MaxValue)
+        };
+        var authority = new OneCommandEditAuthority(
+            new CaseEditLeases(new RecordingLeases(), new RecordingCaseEditSignal()), scopes, scopes);
+
+        var claim = await authority.ClaimAsync(caseId, isTriageCase: true, 4, Actor, "k", default);
+        await authority.ReleaseAsync(claim, Actor, "k:release", default);
+
+        Assert.Equal(new OneCommandEditClaim(caseId, true, 4, "page-token", "k") { HeldBefore = true }, claim);
+        Assert.Empty(scopes.Releases);
+    }
+
+    [Fact]
+    public async Task ATriageCaseAnybodyElseIsEditingRefusesTheClaim()
+    {
+        var caseId = Guid.NewGuid();
+        var scopes = new RecordingScopes(null, held: true);
+        var authority = new OneCommandEditAuthority(
+            new CaseEditLeases(new RecordingLeases(), new RecordingCaseEditSignal()), scopes, scopes);
+
+        await Assert.ThrowsAsync<EditScopeConflictException>(() =>
+            authority.ClaimAsync(caseId, isTriageCase: true, 4, Actor, "k", default));
+        // Only a member of staff runs a command under a scope they already hold.
+        scopes.Own = new(EditScopeKind.Triage, caseId, "automation-token", "agent", 4, DateTimeOffset.MaxValue);
+        await Assert.ThrowsAsync<EditScopeConflictException>(() => authority.ClaimAsync(
+            caseId, isTriageCase: true, 4, ActionActor.Automation(Guid.NewGuid().ToString("N")), "k", default));
+    }
+
+    [Fact]
     public async Task AnyOtherCaseClaimsAndReleasesItsEditLeaseAtTheVersionTheClaimAnswers()
     {
         var caseId = Guid.NewGuid();
         var leases = new RecordingLeases(new CaseEditLease(caseId, "lease-token", "holder", 9, DateTimeOffset.MaxValue));
         var scopes = new RecordingScopes(null);
-        var authority = new OneCommandEditAuthority(new CaseEditLeases(leases, new RecordingCaseEditSignal()), scopes);
+        var authority = new OneCommandEditAuthority(new CaseEditLeases(leases, new RecordingCaseEditSignal()), scopes, scopes);
 
         var claim = await authority.ClaimAsync(caseId, isTriageCase: false, 7, Actor, "claim-key", default);
         await authority.ReleaseAsync(claim, Actor, "release-key", default);
@@ -144,8 +178,24 @@ public sealed class OneCommandEditAuthorityTests
         }
     }
 
-    private sealed class RecordingScopes(EditScopeLease? claimResult) : IEditScopeLeases
+    private sealed class RecordingScopes(EditScopeLease? claimResult, bool held = false)
+        : IEditScopeLeases, IEditScopeRequests
     {
+        /// <summary>The live scope the reader holds; null when a colleague holds it.</summary>
+        public EditScopeLease? Own { get; set; }
+
+        public Task<EditScopeRequestView> ReadRequestAsync(
+            EditScopeKind scopeKind, Guid recordId, ActionActor actor, CancellationToken cancellationToken) =>
+            Task.FromResult(new EditScopeRequestView(
+                "stamp", 4, ActorKind.Staff, Own?.Holder ?? "colleague", true, DateTimeOffset.MaxValue, null, false, Own));
+
+        public Task<EditScopeRequestRaised> RaiseRequestAsync(
+            RaiseEditScopeRequestRequest request, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task AnswerRequestAsync(AnswerEditScopeRequestRequest request, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public List<ClaimEditScopeRequest> Claims { get; } = [];
         public List<ReleaseEditScopeRequest> Releases { get; } = [];
 
@@ -156,6 +206,10 @@ public sealed class OneCommandEditAuthorityTests
         public Task<EditScopeLease> ClaimAsync(ClaimEditScopeRequest request, CancellationToken cancellationToken)
         {
             Claims.Add(request);
+            if (held)
+            {
+                throw new EditScopeConflictException(request.ScopeKind, request.RecordId);
+            }
             return Task.FromResult(claimResult ?? throw new InvalidOperationException("No claim expected."));
         }
 

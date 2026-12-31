@@ -920,7 +920,10 @@ scope, and the page then offers the record's changes.
   the item, so it runs whoever is editing.
 - A one-off change from elsewhere (a link from the Inbox or an upload, Create
   case, a connector write) claims the scope for that command and releases it,
-  also when the change is refused, so it is refused while somebody holds it.
+  also when the change is refused, so it is refused while a colleague holds it.
+  A member of staff who is already editing the Triage Case links to it from the
+  Inbox or an upload under the scope they hold, which stands afterwards. A
+  refused link names who is editing.
   The one exception is an Inbox link whose failure leaves the outcome unknown:
   it keeps its claim, so the same confirmation can be retried, and the claim
   lapses within five minutes.

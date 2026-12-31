@@ -7,7 +7,8 @@ namespace Pegasus.Web.Presentation;
 /// <summary>
 /// The one Web helper for a command that holds a Case's edit authority for itself: it claims
 /// the authority Core names for the record (<see cref="OneCommandEditAuthority"/>), runs the
-/// command under its token and always gives it back afterwards, whatever the command answered.
+/// command under its token and always gives it back afterwards, whatever the command answered,
+/// unless the actor was already editing under it (<see cref="OneCommandEditClaim.HeldBefore"/>).
 /// A failed release never changes the command's outcome: it is logged as a Warning with its
 /// type and message and no exception object, and an unreleased authority lapses by itself.
 /// A write that ends the authority it was made under (a staff write on a Case, one that closes
