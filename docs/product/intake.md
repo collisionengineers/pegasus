@@ -333,7 +333,11 @@ follows the existing gates; an e-mail left without a Case waits in No Case Found
   nothing for it, makes no further attempt on it and records neither
   `replay_failed` nor `replay_exhausted`. The receipt's filing completes on
   the files that are left, and only their photographs count towards the
-  Case's images.
+  Case's images. Removing the last file Box still owes completes it with the
+  removal, however long ago the association was made, while the association
+  still files on the Case. For a Failed e-mail linked by a member of staff,
+  the completion is left to the replay, which checks in Box the files that
+  are left.
 - A pipeline association is replayed only within two hours of being made; a
   staff one, or one under that exception, has no window. An e-mail whose Case
   becomes eligible later stays No Case Found for a person.

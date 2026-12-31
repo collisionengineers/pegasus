@@ -752,7 +752,7 @@ Box; nothing in Box is touched, and the removed
 image's bytes still count for duplicate suppression
 ([Images already on the Case](#images-already-on-the-case)). Removing the last
 image of a Case in Review with no Engineer marks its images incomplete
-([cases](cases.md#readiness-not-ready-to-review)). Removing the last picture
+([cases](cases.md#readiness-not-ready-to-review)). Removing the last file
 Box still owed can complete the Case's images
 ([cases](cases.md#when-images-become-complete)); any other removal leaves the
 images-complete state unchanged. A removed document

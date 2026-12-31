@@ -902,21 +902,22 @@ internal sealed partial class EfDocumentCustodyStore(
         await EfCaseReportGenerationStore.SourceDocumentChangedAsync(
             context, command.CaseId, occurrence.OperationKey, timeProvider.GetUtcNow(), cancellationToken);
         await context.SaveChangesAsync(cancellationToken);
-        // Removing the last reopened picture Box still owed can leave every
-        // other one confirmed. No later confirmation or replay looks at that
-        // set again, so its completion is asked for here, after the save that
-        // records the removal (operator, 31 December 2026).
-        if (occurrence.SemanticRole == DocumentSemanticRole.Image
-            && version.CustodyStatus == DocumentCustodyStatus.Pending
-            && !workflow.Case.ImagesComplete
+        // Removing the last file Box still owed can leave every other file of
+        // its receipt's filing confirmed. The replay may no longer look at
+        // that filing, so its completion is asked for here, after the save
+        // that records the removal (operator, 31 December 2026). A linked
+        // failed mail's files need the Box proofs only its replay supplies,
+        // so the owner completes one here only when nothing is left of it.
+        if (version.CustodyStatus == DocumentCustodyStatus.Pending
             && await ReconcilePendingArtifactCustody.AutomaticPromotionTargetAsync(
                 context, command.CaseId, occurrence.OperationKey, cancellationToken)
-                is { IsCurrent: true, ReopenedImage: true } promotion)
+                is { IsCurrent: true } promotion)
         {
             await EfCaseArtifactCustody.CompleteAutomaticPromotionIfReadyAsync(
                 context, command.CaseId, promotion.ReceiptId, promotion.ExpectedCaseVersion,
                 timeProvider.GetUtcNow(), cancellationToken, promotion.PlanAssociationVersion,
-                reopenedImageKey: occurrence.OperationKey);
+                reopenedImageKey: promotion.ReopenedImage && occurrence.SemanticRole == DocumentSemanticRole.Image
+                    ? occurrence.OperationKey : null);
         }
         await transaction.CommitAsync(cancellationToken);
     }
