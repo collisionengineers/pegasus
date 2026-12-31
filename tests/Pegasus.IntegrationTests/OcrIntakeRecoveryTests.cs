@@ -804,6 +804,29 @@ public sealed class OcrIntakeRecoveryTests
     }
 
     /// <summary>
+    /// An evaluation queued by a completed scan starts with the full retry
+    /// budget, so a transient fault on its first attempt is rescheduled rather
+    /// than failing the e-mail as though its attempts were spent on earlier
+    /// evaluations.
+    /// </summary>
+    [Fact]
+    public async Task AnEvaluationQueuedByCompletedOcrStartsWithAFreshRetryBudget()
+    {
+        await using var scan = await ScannedMail.CreateAsync();
+        await scan.SetWorkItemAttemptsAsync(ProcessQueuedIntake.RetryDelays.Length);
+        await scan.CompleteOcrAsync(ScannedMail.Letter);
+        await scan.UndoFirstPassAfterItsReceiptAsync();
+        await scan.MatchToAnotherCaseAsync();
+        await scan.ApplyAsync(StaffChange.Dismissed);
+
+        var afterFailure = await scan.RunQueuedEvaluationWithFailedHandOverAsync();
+
+        Assert.Equal(IntakeWorkState.RetryScheduled, afterFailure.State);
+        Assert.NotEqual(IntakeWorkState.Failed, afterFailure.State);
+        Assert.Equal(1, afterFailure.AttemptCount);
+    }
+
+    /// <summary>
     /// A category staff corrected while the evaluation was queued does not hold
     /// it back: the scan is read, its Case is made and the category stays theirs.
     /// </summary>
@@ -1116,6 +1139,38 @@ public sealed class OcrIntakeRecoveryTests
                 PolicyVersion = PrincipalCaseMatchPolicy.Version
             });
             await context.SaveChangesAsync();
+        }
+
+        /// <summary>Puts the e-mail's work item at the given attempt count.</summary>
+        public async Task SetWorkItemAttemptsAsync(int attempts)
+        {
+            await using var scope = this.factory.Services.CreateAsyncScope();
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+            var work = await context.IntakeWorkItems.SingleAsync(item => item.ProcessedReceiptId == this.receiptId);
+            work.AttemptCount = attempts;
+            await context.SaveChangesAsync(CancellationToken.None);
+        }
+
+        /// <summary>Runs the queued evaluation once with its first hand-over to holding failing; returns its work item.</summary>
+        public async Task<IntakeWorkItem> RunQueuedEvaluationWithFailedHandOverAsync()
+        {
+            await using var scope = this.factory.Services.CreateAsyncScope();
+            var services = scope.ServiceProvider;
+            var workStore = services.GetRequiredService<IIntakeWorkStore>();
+            var stagedReceiptId = await StagedReceiptIdAsync(services);
+            var custody = new FirstHandOverFails(services.GetRequiredService<ICaseArtifactCustody>());
+            var retention = new RetainIncomingArtifact(
+                custody, services.GetRequiredService<IIncomingArtifactRetentionStore>());
+            var processor = ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(
+                services, ActivatorUtilities.CreateInstance<ProcessIntake>(services, retention));
+            var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+
+            var dispatch = Assert.IsType<IntakeWorkItem>(await workStore.ClaimDispatchAsync(
+                stagedReceiptId, now, TimeSpan.FromMinutes(1), CancellationToken.None));
+            await workStore.MarkDispatchedAsync(dispatch.Id, dispatch.LeaseToken!, now, CancellationToken.None);
+            Assert.Equal(QueuedIntakeProcessingOutcome.RetryScheduled, await processor.ExecuteAsync(stagedReceiptId));
+            return Assert.IsType<IntakeWorkItem>(await IntakeWorkItemReads.FindAsync(services, stagedReceiptId));
         }
 
         /// <summary>Runs the queued evaluation with its first hand-over to holding failing, then its retry.</summary>

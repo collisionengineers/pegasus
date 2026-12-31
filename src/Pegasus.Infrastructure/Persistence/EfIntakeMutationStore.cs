@@ -714,6 +714,7 @@ internal sealed class EfIntakeMutationStore(
                 workItem.State = "pending";
                 workItem.ProcessedReceiptId = receipt.Id;
                 workItem.DueAtUtc = occurredAtUtc;
+                workItem.AttemptCount = 0;
                 workItem.LeaseToken = null;
                 workItem.LeaseExpiresAtUtc = null;
                 workItem.FailureCode = null;
