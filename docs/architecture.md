@@ -444,10 +444,11 @@ Where a change belongs:
   a render that finds it busy keeps nothing), and an unused picture goes
   14 days after its last use, as the cached original does. The Worker's minute
   sweep also prepares print pictures for in-report images filed in the last
-  30 days: each minute for the images filed or edited in the last 20 minutes,
-  and for all of them when the Worker starts, each minute while one is still
-  to prepare, and otherwise every 15 minutes; a report prepares any picture it
-  misses. **Why.** The cache
+  30 days: each minute for the images filed, rotated, cropped or marked
+  Overview in the last 20 minutes and for an image put in the report while it
+  has no picture, and for all of them when the Worker starts, each minute
+  while one is still to prepare, and otherwise every 15 minutes; a report
+  prepares any picture it misses. **Why.** The cache
   never fails or stalls a filing, a slice cannot be checked against the whole
   file's hash, a repeat render need not decode the same photograph again, a
   release that leaves the preparation alone keeps the pictures, and a look at

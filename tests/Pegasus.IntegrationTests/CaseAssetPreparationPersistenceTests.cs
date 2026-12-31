@@ -61,6 +61,50 @@ public sealed class CaseAssetPreparationPersistenceTests
         Assert.Equal(1, await harness.CaseHistoryCountAsync("case_workspace_saved"));
     }
 
+    /// <summary>
+    /// The save moves who prepared an image, and when, only when it rotates
+    /// or crops it: the Worker's sweep makes a print picture anew from that
+    /// moment and counts a kept one only from it. A save that gives the image
+    /// a page of its own moves its preparation version and leaves the stamp as
+    /// it was.
+    /// </summary>
+    [Fact]
+    public async Task ASaveMovesThePreparedStampOnlyWhenItRotatesOrCropsTheImage()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var image = await harness.SeedImageAsync(new string('r', 64));
+        var crop = new CaseAssetCrop(0.1m, 0.2m, 0.7m, 0.6m);
+        var croppedAt = harness.Now;
+        await harness.SavePreparationAsync(
+            await harness.AcquireLeaseAsync(),
+            "save-stamp-crop",
+            [new(image.OccurrenceId, 0, null, CaseAssetRotation.None, crop)]);
+        var cropped = Assert.Single(await harness.Store.ListForCaseAsync(harness.CaseId, CancellationToken.None));
+        Assert.Equal(croppedAt, cropped.PreparedAtUtc);
+        Assert.Equal($"Staff:{harness.StaffActor.SubjectId}", cropped.PreparedBy);
+
+        harness.Advance(TimeSpan.FromMinutes(5));
+        await harness.SavePreparationAsync(
+            await harness.AcquireLeaseAsync(await harness.CurrentCaseVersionAsync()),
+            "save-stamp-own-page",
+            [new(image.OccurrenceId, 1, null, CaseAssetRotation.None, crop, FullPage: true)]);
+        var paged = Assert.Single(await harness.Store.ListForCaseAsync(harness.CaseId, CancellationToken.None));
+        Assert.True(paged.FullPage);
+        Assert.Equal(2, paged.PreparationVersion);
+        Assert.Equal(cropped.PreparedAtUtc, paged.PreparedAtUtc);
+        Assert.Equal(cropped.PreparedBy, paged.PreparedBy);
+
+        harness.Advance(TimeSpan.FromMinutes(5));
+        var rotatedAt = harness.Now;
+        await harness.SavePreparationAsync(
+            await harness.AcquireLeaseAsync(await harness.CurrentCaseVersionAsync()),
+            "save-stamp-rotate",
+            [new(image.OccurrenceId, 2, null, CaseAssetRotation.Clockwise90, crop, FullPage: true)]);
+        var rotated = Assert.Single(await harness.Store.ListForCaseAsync(harness.CaseId, CancellationToken.None));
+        Assert.Equal(rotatedAt, rotated.PreparedAtUtc);
+        Assert.Equal(3, rotated.PreparationVersion);
+    }
+
     [Fact]
     public async Task GettingOnePreparationUsesTheCaseAndOccurrenceAndReturnsOneCurrentSnapshot()
     {
@@ -458,6 +502,8 @@ public sealed class CaseAssetPreparationPersistenceTests
         public ActionActor StaffActor => caseData.StaffActor;
         public EfCaseAssetPreparationStore Store { get; }
         public EfCaseWorkspaceStore WorkspaceStore => caseData.WorkspaceStore;
+        public DateTimeOffset Now => caseData.TimeProvider.GetUtcNow();
+        public void Advance(TimeSpan interval) => caseData.TimeProvider.Advance(interval);
 
         public static async Task<Harness> CreateAsync()
         {
