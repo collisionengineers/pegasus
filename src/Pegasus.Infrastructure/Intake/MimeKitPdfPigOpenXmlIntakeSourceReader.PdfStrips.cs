@@ -31,12 +31,15 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
     /// The page's images with each stack of strips replaced, where its first
     /// strip stood, by the one picture it makes. An image that is no strip
     /// stands as it is, and so do all the images of a stack that cannot be
-    /// read whole, or that is photographs joining would lose.
+    /// read whole, or that is photographs joining would lose. When the time
+    /// for joining runs out, the stacks not yet joined stand as strips.
     /// </summary>
     private static IPdfImage[] JoinStrips(
         IPdfImage[] images,
         Dictionary<string, PdfImageConversion> conversions,
         PdfLimitState limits,
+        string sourceLabel,
+        ReadAccumulator result,
         CancellationToken cancellationToken)
     {
         var next = StripBelowEach(images);
@@ -57,11 +60,22 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
                 stack.Add(below);
             }
 
-            if (JoinedPicture([.. stack.Select(index => images[index])], conversions, limits, bytesLeft, cancellationToken) is { } picture)
+            var picture = JoinedPicture(
+                [.. stack.Select(index => images[index])],
+                conversions,
+                bytesLeft,
+                () => limits.TryTakeTimeToJoin(sourceLabel, result),
+                cancellationToken);
+            if (picture is not null)
             {
                 bytesLeft -= picture.RawMemory.Length;
                 joined.Add(stack.Min(), picture);
                 replaced.UnionWith(stack);
+            }
+
+            if (limits.ImagesStopped)
+            {
+                break;
             }
         }
 
@@ -191,6 +205,8 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
     /// Images that are each photograph-shaped are not joined into a picture
     /// that is not, or that is over that bound or the image bytes left: they
     /// are photographs stacked edge to edge, and joining would lose them.
+    /// Nothing is joined either once <paramref name="hasTime"/> says no; it is
+    /// asked before each strip and before the picture is encoded.
     /// The strips read before one could not be are left in the shared
     /// conversions, because reading an image twice may convert PdfPig's own
     /// memory twice.
@@ -198,8 +214,8 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
     private static JoinedPdfImage? JoinedPicture(
         IPdfImage[] strips,
         Dictionary<string, PdfImageConversion> conversions,
-        PdfLimitState limits,
         long bytesLeft,
+        Func<bool> hasTime,
         CancellationToken cancellationToken)
     {
         var width = strips[0].WidthInSamples;
@@ -236,9 +252,8 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
             using var canvas = new SKCanvas(picture);
             foreach (var (strip, firstRow) in strips.Zip(firstRows))
             {
-                limits.ThrowIfProcessingDeadlineExceeded();
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!TryReadPdfImageOnce(strip, ImageObjectKey(strip), reads, out var bytes, out _, out _))
+                if (!hasTime() || !TryReadPdfImageOnce(strip, ImageObjectKey(strip), reads, out var bytes, out _, out _))
                 {
                     return Unjoined();
                 }
@@ -259,14 +274,18 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
                 canvas.DrawBitmap(decoded, 0, firstRow);
             }
 
+            if (!hasTime())
+            {
+                return Unjoined();
+            }
+
             canvas.Flush();
             using var jpeg = picture.Encode(SKEncodedImageFormat.Jpeg, ReportPhotoPreparation.PhotoJpegQuality);
             return jpeg is null || (arePhotographs && jpeg.Size > bytesLeft)
                 ? Unjoined()
                 : new JoinedPdfImage(strips[0], height, bounds, jpeg.ToArray());
         }
-        catch (Exception exception) when (
-            exception is not PdfLimitExceededException && IntakeExceptionPolicy.IsRecoverable(exception))
+        catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
         {
             return Unjoined();
         }

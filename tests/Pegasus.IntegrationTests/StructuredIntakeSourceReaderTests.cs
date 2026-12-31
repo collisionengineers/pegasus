@@ -998,6 +998,49 @@ public sealed class StructuredIntakeSourceReaderTests
     }
 
     /// <summary>
+    /// Joining stops before the PDF's 30 seconds are up, so it never costs the
+    /// text. The clock stands still for the page's four checks, the three
+    /// strips and the encoding of the first photograph and the first strip of
+    /// the second, then has 21 seconds gone.
+    /// </summary>
+    [Fact]
+    public async Task JoiningThatRunsShortOfTimeKeepsTheTextAndThePicturesAlreadyJoined()
+    {
+        var result = await ReadAsync(
+            new TestEmail(
+                "images.pdf",
+                "application/pdf",
+                BuildPdf(
+                    new PdfFixturePage(
+                        "First page of the report",
+                        Strip(SKColors.Red, "100 0 0 47 60 594"),
+                        Strip(SKColors.Lime, "100 0 0 47 60 547"),
+                        Strip(SKColors.Blue, "100 0 0 47 60 500"),
+                        Strip(SKColors.Red, "100 0 0 47 260 594"),
+                        Strip(SKColors.Lime, "100 0 0 47 260 547"),
+                        Strip(SKColors.Blue, "100 0 0 47 260 500")),
+                    new PdfFixturePage(
+                        "Second page of the report",
+                        Strip(SKColors.Red, "100 0 0 141 60 500", height: PhotoHeight)))),
+            new ClockThatJumps(readingsBefore: 9, TimeSpan.FromSeconds(21)));
+
+        Assert.False(result.IsIncomplete);
+        Assert.True(result.ImageBudgetStopped);
+        var limit = Assert.Single(result.Issues, issue => issue.Code == "intake_limit_exceeded");
+        Assert.Equal("uploaded images.pdf exceeds the safe PDF processing time limit.", limit.Reason);
+        Assert.Contains(result.Content, fragment =>
+            fragment.SourceLabel == "uploaded images.pdf, page 1"
+            && fragment.Text.Contains("First page of the report", StringComparison.Ordinal));
+        Assert.Contains(result.Content, fragment =>
+            fragment.SourceLabel == "uploaded images.pdf, page 2"
+            && fragment.Text.Contains("Second page of the report", StringComparison.Ordinal));
+        Assert.All(result.AssetCandidates, candidate => Assert.Equal(1, candidate.PageNumber));
+        Assert.Equal(
+            [PhotoHeight, StripHeight, StripHeight, StripHeight],
+            result.AssetCandidates.Select(candidate => candidate.HeightPixels!.Value));
+    }
+
+    /// <summary>
     /// Strips that fill the page together are the page's one raster: paper
     /// white is a scanned page that goes to OCR and keeps no image, and a
     /// photograph is kept.
@@ -2596,8 +2639,18 @@ public sealed class StructuredIntakeSourceReaderTests
         return output.ToArray();
     }
 
-    private static Task<IntakeSourceReadResult> ReadAsync(TestEmail source) =>
-        new MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider.System).ReadAsync(
+    /// <summary>A clock that stands still for a number of readings and shows one later time from then on.</summary>
+    private sealed class ClockThatJumps(int readingsBefore, TimeSpan jump) : TimeProvider
+    {
+        private int readings;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => ++readings <= readingsBefore ? 0 : jump.Ticks;
+    }
+
+    private static Task<IntakeSourceReadResult> ReadAsync(TestEmail source, TimeProvider? clock = null) =>
+        new MimeKitPdfPigOpenXmlIntakeSourceReader(clock ?? TimeProvider.System).ReadAsync(
             new(
                 source.FileName,
                 source.MediaType,
