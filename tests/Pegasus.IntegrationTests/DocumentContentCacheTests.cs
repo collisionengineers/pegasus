@@ -2913,6 +2913,116 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// The first look reads every in-report image of the 30 days, in one read
+    /// however many of the listed images turn out to have their pictures.
+    /// When it finds nothing to prepare, the looks of the next 15 minutes read
+    /// only what was filed, edited or marked Overview in the last 20 minutes:
+    /// an older image that has lost its picture waits for the next whole look,
+    /// a newly filed one does not, and a whole look that finds work is
+    /// followed by another.
+    /// </summary>
+    [Fact]
+    public async Task PrintPictureCandidatesLookAtEveryImageWhenDueAndAtRecentOnesEachTime()
+    {
+        var image = TransparentPng(width: 960, height: 480);
+        var estate = await Estate.CreateDocumentAsync(image, "image/png");
+        await using (estate)
+        {
+            var now = estate.Clock.GetUtcNow();
+            var kept = ReportPhotoPreparation.KeptVariant(
+                estate.Request.ExpectedSha256, CaseAssetRotation.None, CaseAssetCrop.Full, null);
+            // Forty images filed two hours ago and put in the report an hour
+            // ago, after their pictures were kept: the count lists each one,
+            // and each one has its picture.
+            List<Guid> older = [];
+            for (var ordinal = 10; ordinal < 50; ordinal++)
+            {
+                var versionId = await AddImageVersionAsync(estate, ordinal, now.AddHours(-2), withPlainThumbnail: false);
+                older.Add(versionId);
+                await AddInReportImageAsync(estate, versionId, $"older-{ordinal}", now.AddHours(-1));
+                await using var db = await estate.Database.CreateContextAsync();
+                db.Add(new DocumentContentCacheEntryEntity
+                {
+                    Id = Guid.NewGuid(), DocumentVersionId = versionId, Variant = kept,
+                    BlobIdentity = $"older-picture-{ordinal}", VerifiedSha256 = estate.Request.ExpectedSha256,
+                    VerifiedSize = 64, ExpiresAtUtc = now.AddHours(-1).AddDays(14).AddMinutes(-1),
+                    ConcurrencyToken = Guid.NewGuid()
+                });
+                await db.SaveChangesAsync();
+            }
+            var commands = new SqlStatementCounter();
+            var candidates = new EfReportPrintPictureCandidates(
+                new PooledDbContextFactory<PegasusDbContext>(
+                    new DbContextOptionsBuilder<PegasusDbContext>()
+                        .UseSqlServer(estate.Database.ConnectionString)
+                        .AddInterceptors(commands)
+                        .Options),
+                estate.Clock);
+
+            // The whole look: one read of the images and one of their pictures.
+            Assert.Empty(await candidates.ListAsync(5, CancellationToken.None));
+            Assert.Equal(1, commands.CountMentioning("[DocumentVersions]"));
+            Assert.Equal(2, commands.Count);
+
+            // An older image loses its picture. The looks until the next whole
+            // look read no older image.
+            var lost = older[7];
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                await db.Set<DocumentContentCacheEntryEntity>()
+                    .Where(entry => entry.DocumentVersionId == lost)
+                    .ExecuteDeleteAsync();
+            }
+            commands.Reset();
+            Assert.Empty(await candidates.ListAsync(5, CancellationToken.None));
+            Assert.True(commands.Count <= 3, commands.Describe());
+            Assert.All(commands.Reads, read => Assert.Equal(0, read.Rows));
+
+            // A newly filed image is listed by the next look.
+            var filed = await AddImageVersionAsync(estate, 60, now, withPlainThumbnail: false);
+            await AddInReportImageAsync(estate, filed, "filed-now", preparedAtUtc: null);
+            Assert.Equal(filed, Assert.Single(await candidates.ListAsync(5, CancellationToken.None)).VersionId);
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                db.Add(new DocumentContentCacheEntryEntity
+                {
+                    Id = Guid.NewGuid(), DocumentVersionId = filed, Variant = kept,
+                    BlobIdentity = "filed-now-picture", VerifiedSha256 = estate.Request.ExpectedSha256,
+                    VerifiedSize = 64, ExpiresAtUtc = now.AddDays(14), ConcurrencyToken = Guid.NewGuid()
+                });
+                await db.SaveChangesAsync();
+            }
+            Assert.Empty(await candidates.ListAsync(5, CancellationToken.None));
+
+            // The next whole look lists the older image, and so does the look
+            // after it, because a whole look that found work is not left to stand.
+            estate.Clock.Advance(EfReportPrintPictureCandidates.WholeLookInterval);
+            Assert.Equal(lost, Assert.Single(await candidates.ListAsync(5, CancellationToken.None)).VersionId);
+            Assert.Equal(lost, Assert.Single(await candidates.ListAsync(5, CancellationToken.None)).VersionId);
+        }
+    }
+
+    /// <summary>Puts the version in the report as an image of the estate's Case.</summary>
+    private static async Task AddInReportImageAsync(
+        Estate estate, Guid versionId, string operationKey, DateTimeOffset? preparedAtUtc)
+    {
+        await using var db = await estate.Database.CreateContextAsync();
+        db.Add(new DocumentOccurrenceEntity
+        {
+            Id = Guid.NewGuid(), CaseId = estate.Request.CaseId!.Value,
+            DocumentId = await db.Set<DocumentVersionEntity>()
+                .Where(version => version.Id == versionId)
+                .Select(version => version.DocumentId)
+                .SingleAsync(),
+            VersionId = versionId, Ordinal = 1,
+            SourceOccurrenceIdentity = operationKey, OperationKey = operationKey,
+            SemanticRole = DocumentSemanticRole.Image, Source = DocumentSource.StaffUpload,
+            RecordedAtUtc = preparedAtUtc ?? estate.Clock.GetUtcNow(), PreparedAtUtc = preparedAtUtc
+        });
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>
     /// Adds more document versions to the estate's Case, each in a document of
     /// its own, and returns every version the Case now holds, the estate's own
     /// first, with the bytes each holds.
