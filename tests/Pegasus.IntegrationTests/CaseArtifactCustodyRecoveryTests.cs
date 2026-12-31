@@ -5365,7 +5365,12 @@ public sealed class CaseArtifactCustodyRecoveryTests
         await using var scope = database.CreateAsyncScope();
         var lease = await scope.ServiceProvider.GetRequiredService<ILeaseCaseForEdit>()
             .ClaimAsync(new(caseId, version, staff, $"remove-image-lease:{Guid.NewGuid():N}"), default);
-        await scope.ServiceProvider.GetRequiredService<ILogicallyRemoveDocument>().ExecuteAsync(
+        // Built here because the composition registers the removal only with
+        // document storage, which these tests bring themselves.
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        ILogicallyRemoveDocument documents = new EfDocumentCustodyStore(
+            InterceptedFactory(database), new IdentifiedContentStore(), TimeProvider.System, cache);
+        await documents.ExecuteAsync(
             new(caseId, occurrenceId, staff, "Not a vehicle image", $"remove-image:{Guid.NewGuid():N}",
                 lease.Version, lease.Token), default);
     }
