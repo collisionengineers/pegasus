@@ -312,6 +312,10 @@ does not count as a newly filed photograph or complete images on its own.
   `pegasus_document_add` or retype) once confirmed in Box custody. A
   retype's line reads "{file name} changed to Image completed the Case's
   images."
+- A picture added with [Override on Upload](intake.md#duplicate-pictures-on-upload):
+  once confirmed in Box custody. Its line reads "Confirmed image addition
+  completed the Case's images.", recorded for the member of staff who
+  pressed Override, or for the system when a later sweep confirms the file.
 
 ## Assign Engineer
 
