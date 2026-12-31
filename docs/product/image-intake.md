@@ -50,6 +50,12 @@ file (whether named `.odt` or `.doc`). Pictures inside an old-format Word
   PDF of two or more pages, and a picture placed in a `.docx` or OpenDocument
   document's header or footer. A picture in the body of a `.docx` or
   OpenDocument document is judged by its size.
+- The every-page test does not apply inside a photo sheet
+  ([documents](documents.md)), which Pegasus knows by the photograph file
+  names it lists and by no report signature claiming it. A sender's file can
+  hold each photograph twice, and the sheet then prints the same photographs
+  on every page. Its pictures are judged by size, shape and the known
+  graphics, and a repeated one is shown once.
 - Graphics that recur across many senders' documents but pass the size rule
   (logos, a seal, report charts, signatures, a rates guide pasted into an
   e-mail's body) are named in a fixed list of known graphics and matched by
