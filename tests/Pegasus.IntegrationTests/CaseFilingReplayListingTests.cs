@@ -371,6 +371,117 @@ public sealed class CaseFilingReplayListingTests
     }
 
     /// <summary>
+    /// With the Worker's memory, the looks of the 15 minutes after a look at
+    /// every link list what that look listed, a link made since, and a
+    /// pipeline link inside its two hours whose Case it may file on again. An
+    /// older staff link that becomes due without a new link waits for the
+    /// next whole look.
+    /// </summary>
+    [Fact]
+    public async Task BetweenTwoWholeLooksOnlyAnOlderLinkThatBecomesDueWaits()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var now = DateTimeOffset.UtcNow;
+        var late = await harness.AddReceiptAsync(
+            await harness.AddCaseAsync(CaseLifecycleState.Review), ActorKind.Staff, now.AddHours(-4));
+        await harness.SetWorkStateAsync(late.StagedReceiptId, "processing");
+        var waiting = await harness.AddReceiptAsync(
+            await harness.AddCaseAsync(CaseLifecycleState.Review), ActorKind.Staff, now.AddHours(-3));
+        var pipeline = await harness.AddReceiptAsync(
+            await harness.AddCaseAsync(CaseLifecycleState.PrincipalCancelled), ActorKind.SystemWorker, now.AddMinutes(-90));
+        var store = new EfCaseFilingReplayStore(
+            harness.Factory, new UnavailableCaseCustody(), look: new CaseFilingReplayLook());
+
+        Assert.Equal([waiting.ReceiptId], await ListAsync(now));
+
+        await harness.SetWorkStateAsync(late.StagedReceiptId, "completed");
+        await harness.SetCaseStateAsync(pipeline.CaseId, CaseLifecycleState.Review);
+        var linked = await harness.AddReceiptAsync(
+            await harness.AddCaseAsync(CaseLifecycleState.Review), ActorKind.Staff, now);
+        harness.Commands.Reset();
+        Assert.Equal(
+            [waiting.ReceiptId, pipeline.ReceiptId, linked.ReceiptId],
+            await ListAsync(now.AddMinutes(1)));
+        // The links to ask for, the held Cases and the page.
+        Assert.True(harness.Commands.Count <= 3, harness.Commands.Describe());
+
+        Assert.Equal(
+            [late.ReceiptId, waiting.ReceiptId, pipeline.ReceiptId, linked.ReceiptId],
+            await ListAsync(now + WholeLook.Interval));
+
+        async Task<Guid[]> ListAsync(DateTimeOffset at) =>
+            [.. (await store.ListDueAsync(null, IntakeEscapeWindow.LatestClosedStart(at), 50, default))
+                .Select(item => item.ReceiptId)];
+    }
+
+    /// <summary>
+    /// A filing first listed between two whole looks is remembered as one of
+    /// the whole look's is: it is listed again once its link is older than the
+    /// recent window, so its retry times hold.
+    /// </summary>
+    [Fact]
+    public async Task AFilingFirstListedBetweenTwoWholeLooksKeepsBeingListed()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var now = DateTimeOffset.UtcNow;
+        var receipt = await harness.AddReceiptAsync(
+            await harness.AddCaseAsync(CaseLifecycleState.Review), ActorKind.Staff,
+            now - WholeLook.RecentWindow + TimeSpan.FromMinutes(1));
+        await harness.SetWorkStateAsync(receipt.StagedReceiptId, "processing");
+        var store = new EfCaseFilingReplayStore(
+            harness.Factory, new UnavailableCaseCustody(), look: new CaseFilingReplayLook());
+
+        Assert.Empty(await ListAsync(now));
+
+        await harness.SetWorkStateAsync(receipt.StagedReceiptId, "completed");
+        Assert.Equal([receipt.ReceiptId], await ListAsync(now));
+        // The link is now older than the recent window.
+        Assert.Equal([receipt.ReceiptId], await ListAsync(now.AddMinutes(2)));
+
+        async Task<Guid[]> ListAsync(DateTimeOffset at) =>
+            [.. (await store.ListDueAsync(null, IntakeEscapeWindow.LatestClosedStart(at), 50, default))
+                .Select(item => item.ReceiptId)];
+    }
+
+    /// <summary>
+    /// A look at every link stands only once its last page has been read: one
+    /// that stopped at a full page is made again at the next run, and one read
+    /// to its end leaves every page's links to the looks after it.
+    /// </summary>
+    [Fact]
+    public async Task AWholeLookStandsOnceItsLastPageIsRead()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var now = DateTimeOffset.UtcNow;
+        var cutoff = IntakeEscapeWindow.LatestClosedStart(now);
+        var first = await harness.AddReceiptAsync(
+            await harness.AddCaseAsync(CaseLifecycleState.Review), ActorKind.Staff, now.AddHours(-4));
+        var second = await harness.AddReceiptAsync(
+            await harness.AddCaseAsync(CaseLifecycleState.Review), ActorKind.Staff, now.AddHours(-3));
+        var store = new EfCaseFilingReplayStore(
+            harness.Factory, new UnavailableCaseCustody(), look: new CaseFilingReplayLook());
+
+        Assert.Equal(first.ReceiptId, Assert.Single(await store.ListDueAsync(null, cutoff, 1, default)).ReceiptId);
+
+        harness.Commands.Reset();
+        CaseFilingReplayCursor? cursor = null;
+        foreach (var expected in new[] { first, second })
+        {
+            var listed = Assert.Single(await store.ListDueAsync(cursor, cutoff, 1, default));
+            Assert.Equal(expected.ReceiptId, listed.ReceiptId);
+            cursor = new(listed.LinkedAtUtc, listed.ReceiptId);
+        }
+        Assert.Empty(await store.ListDueAsync(cursor, cutoff, 1, default));
+        Assert.True(harness.Commands.CountMentioning("OPENJSON") == 0, harness.Commands.Describe());
+
+        harness.Commands.Reset();
+        Assert.Equal(
+            [first.ReceiptId, second.ReceiptId],
+            (await store.ListDueAsync(null, cutoff, 50, default)).Select(item => item.ReceiptId));
+        Assert.True(harness.Commands.CountMentioning("OPENJSON") == 1, harness.Commands.Describe());
+    }
+
+    /// <summary>
     /// The SQL predicate mirrors <see cref="CaseFilingTargetRule"/>: over every
     /// state, report sent or not, a live lease or not, for
     /// both kinds of association, and over Triage Cases and origin receipts, a
@@ -785,6 +896,20 @@ public sealed class CaseFilingReplayListingTests
             await using var context = await Database.CreateContextAsync();
             await context.IntakeManualAssociations.Where(item => item.IntakeReceiptId == receiptId)
                 .ExecuteUpdateAsync(update => update.SetProperty(item => item.ActorSubjectId, actorSubjectId));
+        }
+
+        public async Task SetWorkStateAsync(Guid stagedReceiptId, string state)
+        {
+            await using var context = await Database.CreateContextAsync();
+            await context.IntakeWorkItems.Where(item => item.StagedReceiptId == stagedReceiptId)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.State, state));
+        }
+
+        public async Task SetCaseStateAsync(Guid caseId, CaseLifecycleState state)
+        {
+            await using var context = await Database.CreateContextAsync();
+            await context.CaseWorkflows.Where(item => item.CaseId == caseId)
+                .ExecuteUpdateAsync(update => update.SetProperty(item => item.State, state.ToString()));
         }
 
         public async Task<Guid> AddTriageCaseAsync(bool hasTriage = true)

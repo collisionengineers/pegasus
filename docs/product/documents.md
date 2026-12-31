@@ -797,7 +797,9 @@ by its name where it arrived as `application/octet-stream`.
   rendering per run beside the photograph thumbnails, as the system worker
   through the viewer's own renderer: Box still making it is tried once more
   the next run and then left for a day, and a version it could not make one
-  for, or could not keep in the cache, is left to its first view. A rendering
+  for, or could not keep in the cache, is left to its first view. It looks
+  for a file with no rendering as it looks for an image with no thumbnail
+  ([Caches](#caches)). A rendering
   the sweep did not make in time is made at the first Preview, behind the busy
   state ("Loading…", then "Still loading…" after five seconds): a request
   waits up to 3 seconds for a rendering still being made, then answers that
@@ -841,7 +843,13 @@ whole and verified.
   these pictures unless it changes how a picture is prepared.
 - The Worker's minute sweep makes the plain thumbnail of each newly filed
   image, and of its saved rotation and crop, a few at a time. An image it
-  cannot render gets its thumbnail on first view.
+  cannot render gets its thumbnail on first view. Each minute it looks at the
+  images filed in the last 20 minutes. It looks at every image of the 30 days
+  when the Worker starts, each minute while it finds a thumbnail to make, and
+  otherwise every 15 minutes. That is how long an image filed more than 20
+  minutes ago can wait: one whose filing took that long to confirm, one that
+  lost its thumbnail, one given its first rotation or crop since, or one
+  added to the Case again with a rotation or crop.
 - The same sweep prepares up to 12 report print pictures for in-report images
   filed in the last 30 days, including the page-one picture for an Overview,
   after thumbnails and within their 20-second budget. Each minute it looks at
