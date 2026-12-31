@@ -415,6 +415,35 @@ public sealed class CaseFilingReplayListingTests
     }
 
     /// <summary>
+    /// A filing first listed between two whole looks is remembered as one of
+    /// the whole look's is: it is listed again once its link is older than the
+    /// recent window, so its retry times hold.
+    /// </summary>
+    [Fact]
+    public async Task AFilingFirstListedBetweenTwoWholeLooksKeepsBeingListed()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var now = DateTimeOffset.UtcNow;
+        var receipt = await harness.AddReceiptAsync(
+            await harness.AddCaseAsync(CaseLifecycleState.Review), ActorKind.Staff,
+            now - WholeLook.RecentWindow + TimeSpan.FromMinutes(1));
+        await harness.SetWorkStateAsync(receipt.StagedReceiptId, "processing");
+        var store = new EfCaseFilingReplayStore(
+            harness.Factory, new UnavailableCaseCustody(), look: new CaseFilingReplayLook());
+
+        Assert.Empty(await ListAsync(now));
+
+        await harness.SetWorkStateAsync(receipt.StagedReceiptId, "completed");
+        Assert.Equal([receipt.ReceiptId], await ListAsync(now));
+        // The link is now older than the recent window.
+        Assert.Equal([receipt.ReceiptId], await ListAsync(now.AddMinutes(2)));
+
+        async Task<Guid[]> ListAsync(DateTimeOffset at) =>
+            [.. (await store.ListDueAsync(null, IntakeEscapeWindow.LatestClosedStart(at), 50, default))
+                .Select(item => item.ReceiptId)];
+    }
+
+    /// <summary>
     /// A look at every link stands only once its last page has been read: one
     /// that stopped at a full page is made again at the next run, and one read
     /// to its end leaves every page's links to the looks after it.

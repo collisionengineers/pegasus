@@ -24,8 +24,8 @@ namespace Pegasus.Infrastructure.Persistence;
 /// costs more with every link ever made. With a <see cref="CaseFilingReplayLook"/>
 /// (the Worker's) that is done when a <see cref="WholeLook"/> is due. The
 /// looks between ask for the receipts of the links that can be due: those
-/// the whole look listed, those linked since, and every pipeline link inside
-/// its window. Without one every look is whole.
+/// already listed, those linked since, and every pipeline link inside its
+/// window. Without one every look is whole.
 /// </remarks>
 internal sealed class EfCaseFilingReplayStore(
     IDbContextFactory<PegasusDbContext> contextFactory, ICaseCustody custody,
@@ -107,14 +107,19 @@ internal sealed class EfCaseFilingReplayStore(
 
         var receiptIds = await RecentReceiptsAsync(
             look.Listed(), systemAssociationCutoff, now - WholeLook.RecentWindow, cancellationToken);
-        return receiptIds.Length == 0
-            ? []
-            : await ListAsync(after, systemAssociationCutoff, maximumItems, null, receiptIds, cancellationToken);
+        if (receiptIds.Length == 0)
+        {
+            return [];
+        }
+        var recent = await ListAsync(
+            after, systemAssociationCutoff, maximumItems, null, receiptIds, cancellationToken);
+        look.Remember(recent.Select(candidate => candidate.ReceiptId));
+        return recent;
     }
 
     /// <summary>
-    /// The receipts a look between two whole looks asks for: those the last
-    /// one listed, and those of the active links that are inside the
+    /// The receipts a look between two whole looks asks for: those listed
+    /// since the last one began, and those of the active links that are inside the
     /// pipeline's window or were made since <paramref name="linkedAfter"/>.
     /// It reads the association index alone, and keeps the listing's own
     /// statement to these receipts, which it reaches by their key.

@@ -5,9 +5,9 @@ namespace Pegasus.Infrastructure.Persistence;
 /// <summary>
 /// What the Worker's Case-filing replay remembers between its minute runs:
 /// when it next looks at every link (<see cref="WholeLook"/>), and the
-/// receipts the last such look listed, which every look until then asks for
-/// again, so a filing already known to be waiting keeps its retry times. One
-/// per process, and used by one run at a time.
+/// receipts that look and the looks since have listed, which every look until
+/// the next whole one asks for again, so a filing already known to be waiting
+/// keeps its retry times. One per process, and used by one run at a time.
 /// </summary>
 public sealed class CaseFilingReplayLook
 {
@@ -35,12 +35,24 @@ public sealed class CaseFilingReplayLook
         }
     }
 
-    /// <summary>The receipts the last whole look listed.</summary>
+    /// <summary>The receipts listed by the last whole look and by the looks since.</summary>
     internal Guid[] Listed()
     {
         lock (gate)
         {
             return [.. listed];
+        }
+    }
+
+    /// <summary>
+    /// A page of a look between two whole looks: its receipts are asked for
+    /// again until the next whole look, however old their links have become.
+    /// </summary>
+    internal void Remember(IEnumerable<Guid> receiptIds)
+    {
+        lock (gate)
+        {
+            listed.UnionWith(receiptIds);
         }
     }
 

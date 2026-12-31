@@ -336,8 +336,9 @@ follows the existing gates; an e-mail left without a Case waits in No Case Found
   inside their two hours, the associations made in the last 20 minutes and the
   filings it already knows are waiting. It reads every association when the
   Worker starts and every 15 minutes, so an older one with no window that
-  becomes fileable without a new link (its e-mail's processing completed late,
-  or its Case folder's hold ended) is filed within 15 minutes.
+  becomes fileable without a new link is tried within 15 minutes: its e-mail's
+  processing completed late or ended in failure, its Case folder's hold ended,
+  or the attempt made when its e-mail's processing failed did not file it.
 - One Core rule owns the two-hour window
   ([IntakeEscapeWindow](../../src/Pegasus.Core/Intake/IntakeEscapeWindow.cs))
   and measures it on the SQL server's clock, read through one port: the

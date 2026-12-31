@@ -840,8 +840,10 @@ whole and verified.
   cannot render gets its thumbnail on first view. Each minute it looks at the
   images filed in the last 20 minutes. It looks at every image of the 30 days
   when the Worker starts, each minute while it finds a thumbnail to make, and
-  otherwise every 15 minutes, which is how long an image whose filing took
-  longer than 20 minutes to confirm can wait.
+  otherwise every 15 minutes. That is how long an image filed more than 20
+  minutes ago can wait: one whose filing took that long to confirm, one that
+  lost its thumbnail, one given its first rotation or crop since, or one
+  added to the Case again with a rotation or crop.
 - The same sweep prepares up to 12 report print pictures for in-report images
   filed in the last 30 days, including the page-one picture for an Overview,
   after thumbnails and within their 20-second budget. Each minute it looks at

@@ -457,10 +457,12 @@ Where a change belongs:
 - **Decision.** The Worker's minute sweeps for thumbnails, Word renderings,
   report print pictures and Case filings each look at recent rows every
   minute and at every row they answer for when the Worker starts and every 15
-  minutes; one class owns the two times. The process remembers the last whole
-  look, and the filing replay also the filings it listed. **Why.** Nearly
-  every row needs nothing, and reading them all takes the production
-  database over a second, which a minute sweep cannot afford on every run
+  minutes, and all but the Case filings also each minute while such a look
+  finds work; one class owns the two times. The process remembers the last
+  whole look, and the filing replay also the filings listed since it began.
+  **Why.** Nearly every row needs nothing, and reading them all takes the
+  production database over a second, which a minute sweep cannot afford on
+  every run
   ([documents](product/documents.md#caches) and
   [intake](product/intake.md) own what each sweep looks at).
 - **Decision.** MimeKit, PdfPig, the Open XML SDK, an OpenDocument Text
