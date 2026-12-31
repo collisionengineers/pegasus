@@ -1101,13 +1101,15 @@ public sealed class StructuredIntakeSourceReaderTests
 
     /// <summary>
     /// Joining stops before the PDF's 30 seconds are up, so it never costs the
-    /// text. The clock stands still for the page's four checks, the three
-    /// strips and the encoding of the first photograph and the first strip of
-    /// the second, then has 21 seconds gone.
+    /// text. The clock shows 21 seconds gone from about the middle of six
+    /// photographs' joining on. Which of them it reaches is not the point, so a
+    /// check added to or taken from the reader does not fail this test: the
+    /// ones joined by then stay joined and the rest stand as strips.
     /// </summary>
     [Fact]
     public async Task JoiningThatRunsShortOfTimeKeepsTheTextAndThePicturesAlreadyJoined()
     {
+        const int photographs = 6;
         var result = await ReadAsync(
             new TestEmail(
                 "images.pdf",
@@ -1115,16 +1117,18 @@ public sealed class StructuredIntakeSourceReaderTests
                 BuildPdf(
                     new PdfFixturePage(
                         "First page of the report",
-                        Strip(SKColors.Red, "100 0 0 47 60 594"),
-                        Strip(SKColors.Lime, "100 0 0 47 60 547"),
-                        Strip(SKColors.Blue, "100 0 0 47 60 500"),
-                        Strip(SKColors.Red, "100 0 0 47 260 594"),
-                        Strip(SKColors.Lime, "100 0 0 47 260 547"),
-                        Strip(SKColors.Blue, "100 0 0 47 260 500")),
+                        [
+                            .. Enumerable.Range(0, photographs).SelectMany(index => new[]
+                            {
+                                Strip(SKColors.Red, $"80 0 0 40 {20 + (index * 95)} 594"),
+                                Strip(SKColors.Lime, $"80 0 0 40 {20 + (index * 95)} 554"),
+                                Strip(SKColors.Blue, $"80 0 0 40 {20 + (index * 95)} 514")
+                            })
+                        ]),
                     new PdfFixturePage(
                         "Second page of the report",
                         Strip(SKColors.Red, "100 0 0 141 60 500", height: PhotoHeight)))),
-            new ClockThatJumps(readingsBefore: 9, TimeSpan.FromSeconds(21)));
+            new ClockThatJumps(readingsBefore: 16, TimeSpan.FromSeconds(21)));
 
         Assert.False(result.IsIncomplete);
         Assert.True(result.ImageBudgetStopped);
@@ -1137,9 +1141,15 @@ public sealed class StructuredIntakeSourceReaderTests
             fragment.SourceLabel == "uploaded images.pdf, page 2"
             && fragment.Text.Contains("Second page of the report", StringComparison.Ordinal));
         Assert.All(result.AssetCandidates, candidate => Assert.Equal(1, candidate.PageNumber));
+        var heights = result.AssetCandidates.Select(candidate => candidate.HeightPixels!.Value).ToArray();
+        var joined = heights.Count(height => height == PhotoHeight);
+        Assert.InRange(joined, 1, photographs - 1);
         Assert.Equal(
-            [PhotoHeight, StripHeight, StripHeight, StripHeight],
-            result.AssetCandidates.Select(candidate => candidate.HeightPixels!.Value));
+            [
+                .. Enumerable.Repeat(PhotoHeight, joined),
+                .. Enumerable.Repeat(StripHeight, 3 * (photographs - joined))
+            ],
+            heights);
     }
 
     /// <summary>
