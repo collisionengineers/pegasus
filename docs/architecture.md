@@ -414,8 +414,8 @@ Where a change belongs:
   in Box's answer; chunked uploads send two parts at a time and abort on a
   failed part without resuming; a custody item uploads up to three files at
   once, in order. **Why.** Bounded memory, and no file in an unproved folder.
-- **Decision.** The reconciliation sweep deletes staged blobs; there is no
-  lifecycle rule. **Why.** Deletion follows Pegasus's own record of what is
+- **Decision.** The reconciliation sweep deletes staged blobs. **Why.**
+  Deletion follows Pegasus's own record of what is
   safely in Box ([documents](product/documents.md) owns the windows).
 - **Decision.** The read cache is a SQL row plus a blob; a filing writes it
   after Box confirms, never throws, gives up after five seconds and skips the

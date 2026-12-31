@@ -97,7 +97,7 @@ Terms are defined in the [glossary](../../CONTEXT.md).
   Recovery and replay never allocate a reference twice.
 - Mail processing runs all the time. Staff work mostly in business hours,
   and the only planned downtime is a release restart or an approved
-  destructive release window. There is no further uptime commitment.
+  destructive release window.
 - Azure runs on the lowest practical tiers in UK South, which is a default,
   not a residency rule. The monthly cost budget raises alerts; it is not a
   spending cap.
