@@ -206,6 +206,100 @@ public sealed partial class VehicleLookupGapFillTests
     }
 
     /// <summary>
+    /// A press whose check changes only the ledger: a figure an earlier
+    /// history ruled out is held under a staff figure, and the press's history
+    /// lets it pass. The new verdicts are kept, each naming the press's answer;
+    /// the kept figure, the version, the lease, the report and the history stay
+    /// as they were, and the session's next save is taken at the same version.
+    /// </summary>
+    [Fact]
+    public async Task APressThatChangesOnlyTheLedgerKeepsTheVerdictsAndTheCaseVersion()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var caseId = await SeedCaseAsync(database);
+        await KeepDocumentMileageAsync(database, caseId, 125_000);
+        MotTestObservation[] lower =
+        [
+            new(new(2024, 9, 25), "PASSED", null, 30_000, VehicleMileageUnit.Miles),
+            new(new(2025, 9, 25), "PASSED", null, 40_000, VehicleMileageUnit.Miles)
+        ];
+        await RecordLookupAsync(database, caseId, motHistory: lower);
+        Assert.Null(await AcceptedMileageAsync(database, caseId));
+        var typing = await ClaimPressLeaseAsync(database, caseId, "held-claim");
+        await using (var scope = database.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
+                new SaveCaseWorkspaceRequest(caseId, typing.Version, Staff, "held-typed", null, typing.Token)
+                {
+                    MileageTyped = true,
+                    Vehicle = new(
+                        FixtureRegistration, null, null, new CaseWorkspaceOdometer(60_000, CaseOdometerUnit.Miles, null), null)
+                }, CancellationToken.None);
+        }
+
+        Assert.Equal("60000", await AcceptedMileageAsync(database, caseId));
+        var (generationId, _) = await SeedGenerationsAsync(database, caseId);
+        WorkMileageDecisionEntity ruledOut;
+        await using (var context = await database.CreateContextAsync())
+        {
+            ruledOut = await LatestDecisionAsync(context, caseId);
+        }
+
+        Assert.Equal(nameof(MileageCheckOutcome.Failed), ruledOut.CheckOutcome);
+        var lease = await ClaimPressLeaseAsync(database, caseId, "held-press-claim");
+
+        var press = await RecordPressAsync(database, caseId, lease, "held-press");
+
+        Assert.Equal("60000", await AcceptedMileageAsync(database, caseId));
+        Assert.Equal(lease.Version, press.Version);
+        Assert.Equal(lease.Version, await CaseVersionAsync(database, caseId));
+        Assert.Equal(lease.Token, press.SessionLease?.Token);
+        Assert.Equal("Confirmed", await database.ScalarAsync<string>(
+            $"SELECT State FROM CaseReportGenerations WHERE Id = '{generationId:D}'"));
+        Assert.Equal(0, await StaleRowCountAsync(database, caseId));
+        await using (var context = await database.CreateContextAsync())
+        {
+            Assert.Empty(await PressEventsAsync(context, caseId));
+            // The held figure's verdict moved from Failed to Passed on the press's
+            // answer, and it stays held.
+            var verdict = await LatestDecisionAsync(context, caseId);
+            Assert.Equal("Held", verdict.Decision);
+            Assert.Equal(nameof(MileageCheckOutcome.Passed), verdict.CheckOutcome);
+            Assert.Equal(press.Observation.Id, verdict.ObservationId);
+            Assert.Equal(ruledOut.Sequence + 1, verdict.Sequence);
+            // The staff figure is checked like any other and keeps its place.
+            var staff = await context.WorkMileageCandidates.AsNoTracking()
+                .SingleAsync(item => item.WorkId == caseId && item.SourceKind == nameof(MileageCandidateSource.Staff));
+            var staffVerdict = await context.WorkMileageDecisions.AsNoTracking()
+                .Where(item => item.CandidateId == staff.Id)
+                .OrderByDescending(item => item.Sequence)
+                .FirstAsync();
+            Assert.Equal("Standing", staffVerdict.Decision);
+            Assert.Equal(press.Observation.Id, staffVerdict.ObservationId);
+        }
+
+        // The press is in the action history whatever the ledger did.
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM ActionHistory WHERE AggregateType = 'case' AND AggregateId = '{caseId:D}' AND EventKind = 'vehicle_lookup_current' AND CorrelationId = 'held-press'"));
+
+        // A page opened before the press saves at the version it read: the ledger
+        // rows moved nothing it shows.
+        await using (var scope = database.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<ICaseWorkspaceStore>().SaveAsync(
+                new SaveCaseWorkspaceRequest(caseId, lease.Version, Staff, "held-next-save", null, lease.Token)
+                {
+                    MileageUnchangedSinceOpen = true,
+                    Vehicle = new(FixtureRegistration, "AUSTIN", null, null, null)
+                }, CancellationToken.None);
+        }
+
+        Assert.Equal(lease.Version + 1, await CaseVersionAsync(database, caseId));
+        Assert.Equal("AUSTIN", await ConfirmedValueAsync(database, caseId, CaseDataFieldNames.VehicleMake));
+        Assert.Equal("60000", await AcceptedMileageAsync(database, caseId));
+    }
+
+    /// <summary>
     /// The edit session goes on after a press that emptied the box: the next
     /// save and Use selected are taken, and neither writes the old mileage
     /// back, even from a page still showing it.
