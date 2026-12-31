@@ -3199,6 +3199,29 @@ public sealed class WhatsAppPagesWebTests
     }
 
     [Fact]
+    public async Task TheLandingPageCountsUnreadChatsWithoutTheirPageAndRanksNoMessageForALastOne()
+    {
+        var counter = new SqlStatementCounter();
+        using var baseFactory = new IntakeWebApplicationFactory("Development", true, commandInterceptor: counter);
+        using var factory = ConfiguredPagesFactory(baseFactory);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await CreateLandingCaseAsync(factory.Services, "wa-statements-shape");
+        await SeedLandingChatsAsync(factory.Services, caseId, 3, "wa-unread-shape");
+
+        // Warm every read once, then read the statements of one request.
+        _ = await IntakeWebDriver.GetHtmlAsync(client, "/WhatsApp/Overview");
+        counter.Reset();
+        var html = await IntakeWebDriver.GetHtmlAsync(client, "/WhatsApp/Overview");
+        Assert.Equal(3, WaitingFigure(html, "unread"));
+
+        // The unread chats are counted in one statement, and no page of them is read.
+        Assert.Equal(1, counter.CountContaining("COUNT(*)", "[UnreadCount] <> 0"));
+        Assert.Equal(0, counter.CountContaining("[UnreadCount] <> 0", "OFFSET"));
+        // Each chat's last message is read by one seek: no statement ranks the retained messages.
+        Assert.True(counter.CountContaining("[WhatsAppChats]", "ROW_NUMBER()") == 0, counter.Describe());
+    }
+
+    [Fact]
     public async Task AFailedReadOfTheLandingPageSaysSoAndTheOtherHalfStillShows()
     {
         var reads = new FailingReads();

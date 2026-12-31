@@ -419,6 +419,58 @@ public sealed class WhatsAppReadsPersistenceTests
     }
 
     [Fact]
+    public async Task EachChatsLastMessageIsReadByOneSeekAndTheChatCountAnswersThePagesTotalWithoutAPage()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var caseId = await SeedCaseAsync(database, 53);
+        await ApplyAsync(
+            database,
+            Message("a1", ContactChat, At, "the plate is AB12 CDE"),
+            Message("a2", ContactChat, At.AddMinutes(1), "and its number") with { FromMe = true },
+            Message("b1", OtherChat, At.AddMinutes(2), "elsewhere"));
+        await LinkAsync(database, caseId, "a1", automatic: true);
+        await database.ExecuteAsync($"UPDATE WhatsAppChats SET UnreadCount = 2 WHERE ChatJid = N'{ContactChat}'");
+        var counter = new SqlStatementCounter();
+        var reads = new EfWhatsAppReads(new PooledDbContextFactory<PegasusDbContext>(
+            new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(database.ConnectionString)
+                .AddInterceptors(counter).Options));
+
+        var page = await reads.ListChatsAsync(new(WhatsAppChatScope.All, null, 0, 50), CancellationToken.None);
+        var chatPage = Assert.Single(counter.Statements, sql =>
+            sql.Contains("[WhatsAppChats]", StringComparison.Ordinal)
+            && sql.Contains("[RetainedWhatsAppMessages]", StringComparison.Ordinal)
+            && sql.Contains("COUNT(*)", StringComparison.Ordinal));
+        // Each listed chat's last message is a top-1 seek on the chat's messages: no statement ranks them.
+        Assert.DoesNotContain("ROW_NUMBER", chatPage, StringComparison.Ordinal);
+        var contact = page.Chats.Single(chat => chat.Name == "A garage");
+        Assert.Equal("and its number", contact.LastMessageText);
+        Assert.True(contact.LastMessageFromMe);
+        Assert.Equal(At.AddMinutes(1), contact.LastMessageAtUtc);
+        // A chat with no message reads no last message, not a false one.
+        var silent = page.Chats.Single(chat => chat.Name == "Oakwood group");
+        Assert.Null(silent.LastMessageText);
+        Assert.Null(silent.LastMessageFromMe);
+        Assert.Null(silent.LastMessageAtUtc);
+
+        // The count answers what the page's total answers, in one statement that reads no page.
+        foreach (var scope in new[] { WhatsAppChatScope.All, WhatsAppChatScope.Unread, WhatsAppChatScope.NeedsCase })
+        {
+            counter.Reset();
+            var count = await reads.CountChatsAsync(new(scope, null, 0, 1), CancellationToken.None);
+            var countStatement = Assert.Single(counter.Statements);
+            Assert.Contains("COUNT(*)", countStatement, StringComparison.Ordinal);
+            Assert.DoesNotContain("OFFSET", countStatement, StringComparison.Ordinal);
+            Assert.Equal((await reads.ListChatsAsync(new(scope, null, 0, 50), CancellationToken.None)).Total, count);
+        }
+
+        counter.Reset();
+        Assert.Equal(1, await reads.CountChatsAsync(new(WhatsAppChatScope.Unread, null, 0, 1), CancellationToken.None));
+        var unread = Assert.Single(counter.Statements);
+        Assert.Contains("[UnreadCount] <> 0", unread, StringComparison.Ordinal);
+        Assert.DoesNotContain("[RetainedWhatsAppMessages]", unread, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task TheOverviewCountsPicturesAndLinkedMessagesInOfficeDays()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
