@@ -366,10 +366,11 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
                         IntakeEvidenceSource.ImageContent));
                 }
 
-                if (!limits.TryAddImageObjects(images.Length, sourceLabel, result))
-                {
-                    images = [];
-                }
+                // The object bound counts what the PDF stores; everything after
+                // it judges a picture stored as strips as the one picture it is.
+                images = limits.TryAddImageObjects(images.Length, sourceLabel, result)
+                    ? JoinStrips(images, conversions, limits, cancellationToken)
+                    : [];
             }
 
             var hasDominantRaster = images.Any(image => Coverage(

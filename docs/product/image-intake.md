@@ -46,6 +46,15 @@ file (whether named `.odt` or `.doc`). Pictures inside an old-format Word
 - An image inline in an e-mail body must reach a shortest side of at least
   400 pixels and a ratio below 2.5, because signature art is sent inline.
 - File size plays no part. An image whose size cannot be read is kept.
+- A photograph that a PDF stores as a stack of strips, as "Microsoft: Print To
+  PDF" does, is put back together before any of these rules judges it, and is
+  one image. Images on one page are strips of one picture only when each one's
+  bottom edge lies on the next one's top edge from corner to corner, with no
+  gap, and they have the same width in pixels, colour space and bit depth. A
+  row of pixels two strips share is counted once. The joined picture is kept
+  as a JPEG at quality 85 and meets the scanned page rule and the reader's
+  limits as one image. Images that do not fit together, or a stack with a
+  strip that cannot be read, are each judged alone.
 - Letterhead art is never a photograph: an image placed on every page of a
   PDF of two or more pages, and a picture placed in a `.docx` or OpenDocument
   document's header or footer. A picture in the body of a `.docx` or
