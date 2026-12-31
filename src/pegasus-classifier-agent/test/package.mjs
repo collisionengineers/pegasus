@@ -1,12 +1,28 @@
 // Exercise the extracted Linux package in isolation from the source checkout.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import Module from "node:module";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+
+// The Functions worker supplies this module; standing in for it here shows what
+// the packaged entry point registers.
+const registered = [];
+const functionsCore = {
+  setProgrammingModel() {}, log() {}, registerHook() {},
+  registerFunction({ name, bindings }) {
+    registered.push([name, Object.values(bindings).find(({ direction }) => direction === "in")?.type]);
+  },
+};
+const loadModule = Module._load;
+Module._load = function (request, ...rest) {
+  return request === "@azure/functions-core" ? functionsCore : loadModule.call(this, request, ...rest);
+};
 
 const load = path => import(pathToFileURL(join(process.argv[2], path)));
 const manifest = JSON.parse(readFileSync(join(process.argv[2], "package.json"), "utf8"));
 const { runWhatsAppTick } = await load(manifest.main);
+assert.deepEqual(registered.sort(), [["classify", "timerTrigger"], ["classifyWhatsApp", "timerTrigger"], ["version", "httpTrigger"]]);
 assert.equal((await load("dist/runs.js")).agentVersion(), "1.0.0");
 assert.equal((await load("whatsapp/dist/runs.js")).agentVersion(), "1.0.0");
 

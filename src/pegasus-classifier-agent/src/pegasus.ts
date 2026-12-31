@@ -1,4 +1,4 @@
-import { cachedToken } from "@pegasus/classifier-common";
+import { cachedToken, RateLimitedRequestTimeoutMs, sendWaitingOutRateLimit } from "@pegasus/classifier-common";
 // The Pegasus Automation MCP server, reached as the pegasus-automation client
 // with the automation.mail scope, automation.cases for reading the Case an e-mail is linked to, and automation.intake for creating a Case from
 // a received instruction and opening a Triage from a Triage request. Tokens last ten minutes, so each request
@@ -305,25 +305,33 @@ export class PegasusMail {
   private token: { value: string; expiresAt: number } | undefined;
   private client: Client | undefined;
 
-  constructor(private readonly config: ClassifierConfig) {}
+  constructor(
+    private readonly config: ClassifierConfig,
+    private readonly wait?: (milliseconds: number) => Promise<void>,
+  ) {}
 
   async connect(): Promise<void> {
     const transport = new StreamableHTTPClientTransport(new URL(this.config.mcpUrl), {
-      fetch: async (url, init) => {
-        // The transport's only GET opens the server stream, which the
-        // stateless /mcp never offers; it answers 405, which the
-        // transport reads as "no stream". Answering here saves the request
-        // and token.
-        if (init?.method === "GET") {
-          return new Response(null, { status: 405 });
-        }
-        const headers = new Headers(init?.headers);
-        headers.set("Authorization", `Bearer ${await this.accessToken()}`);
-        return fetch(url, { ...init, headers });
-      },
+      fetch: (url, init) => this.send(url, init),
     });
     this.client = new Client({ name: "pegasus-classifier-agent", version: "1.0.0" });
-    await this.client.connect(transport);
+    await this.client.connect(transport, { timeout: RateLimitedRequestTimeoutMs });
+  }
+
+  /** One transport request, with a fresh token. The allowance of requests a minute is shared with the WhatsApp timer, so a rate refusal is waited out. */
+  private async send(url: string | URL, init?: RequestInit): Promise<Response> {
+    // The transport's only GET opens the server stream, which the
+    // stateless /mcp never offers; it answers 405, which the
+    // transport reads as "no stream". Answering here saves the request
+    // and token.
+    if (init?.method === "GET") {
+      return new Response(null, { status: 405 });
+    }
+    return await sendWaitingOutRateLimit(async () => {
+      const headers = new Headers(init?.headers);
+      headers.set("Authorization", `Bearer ${await this.accessToken()}`);
+      return await fetch(url, { ...init, headers });
+    }, init?.body, this.wait);
   }
 
   async close(): Promise<void> {
@@ -479,7 +487,7 @@ export class PegasusMail {
     if (!this.client) {
       throw new Error("Pegasus is not connected.");
     }
-    const result = await this.client.callTool({ name, arguments: args });
+    const result = await this.client.callTool({ name, arguments: args }, undefined, { timeout: RateLimitedRequestTimeoutMs });
     if (result.isError) {
       const content = Array.isArray(result.content) ? result.content : [];
       const text = content
@@ -496,16 +504,17 @@ export class PegasusMail {
     if (cached !== undefined) {
       return cached;
     }
-    const response = await fetch(this.config.tokenUrl, {
+    const form = new URLSearchParams({
+      grant_type: "client_credentials",
+      client_id: this.config.clientId,
+      client_secret: this.config.clientSecret,
+      scope: Scope,
+    });
+    const response = await sendWaitingOutRateLimit(() => fetch(this.config.tokenUrl, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "client_credentials",
-        client_id: this.config.clientId,
-        client_secret: this.config.clientSecret,
-        scope: Scope,
-      }),
-    });
+      body: form,
+    }), form, this.wait);
     if (response.status === 403 || response.status === 503) {
       throw new PegasusUnavailableError(response.status);
     }

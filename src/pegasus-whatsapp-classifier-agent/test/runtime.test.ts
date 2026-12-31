@@ -1146,3 +1146,114 @@ it("keeps WhatsApp reviewed-file format and its caller package version", async (
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+/** Rows of one chat each, a minute apart; row 1 is the newest, so it is listed first. */
+function clockRows(count: number): SyntheticStreamRow[] {
+  return Array.from({ length: count }, (_, index) => {
+    const pad = String(index + 1).padStart(2, "0");
+    return {
+      messageId: `40000000-0000-4000-8000-0000000009${pad}`,
+      chatId: `20000000-0000-4000-8000-0000000009${pad}`,
+      chatName: `Clock Chat ${pad}`,
+      timestampUtc: `2026-12-05T14:${String(59 - index).padStart(2, "0")}:00Z`,
+      body: "Hello",
+      version: 1,
+    };
+  });
+}
+
+/** A stream whose list and window reads each move the sweep's clock on by a set time while collecting. */
+class SlowStreamPegasus extends KeysetStreamPegasus {
+  elapsedMs = 0;
+  collecting = true;
+
+  constructor(rows: SyntheticStreamRow[], private readonly cost: { listMs?: number; windowMs?: number }, pageSize = 100) {
+    super(rows, pageSize);
+  }
+
+  readonly now = () => new Date(Date.UTC(2026, 11, 31, 9, 7) + this.elapsedMs);
+
+  override async listEligibleWindows(limit?: number, cursor?: { beforeUtc: string; beforeId: string } | null) {
+    this.elapsedMs += this.cost.listMs ?? 0;
+    return super.listEligibleWindows(limit, cursor);
+  }
+
+  override async getWindow(windowId: string) {
+    this.elapsedMs += this.collecting ? this.cost.windowMs ?? 0 : 0;
+    return super.getWindow(windowId);
+  }
+}
+
+it("takes no further window after six minutes, gives the model what is left and resumes at the first window not taken", async () => {
+  const rows = clockRows(8);
+  const reviewed = new MemoryReviewedStore();
+  const taken: string[][] = [];
+  const limits: (number | undefined)[] = [];
+  for (let sweep = 0; sweep < 2; sweep++) {
+    const pegasus = new SlowStreamPegasus(rows, { windowMs: 70_000 });
+    const summary = await runWhatsAppClassifier({
+      config: testConfig({ dryRun: false }),
+      pegasus,
+      reviewed,
+      now: pegasus.now,
+      runAgentFn: async ({ timeLimitMs }, context) => {
+        pegasus.collecting = false;
+        limits.push(timeLimitMs);
+        taken.push(context.windows.flatMap((window) => window.targetMessageIds));
+        for (const window of context.windows) {
+          const left = await context.callTool("leave_messages", {
+            windowId: window.windowId, messageIds: window.targetMessageIds, reason: "Left for staff.",
+          });
+          assert.equal(left.isError, false);
+        }
+        return { outcome: "success", completed: true, costUsd: 0.01, turns: 1, summary: "Done." };
+      },
+    });
+    assert.equal(summary.outcome, "success");
+  }
+  const ids = rows.map((row) => row.messageId);
+  // Six windows of 70 seconds pass the six minutes; the other two are the next sweep's.
+  assert.deepEqual(taken, [ids.slice(0, 6), ids.slice(6)]);
+  assert.deepEqual(limits, [720_000 - 6 * 70_000, 720_000 - 2 * 70_000]);
+});
+
+it("ends as failed without calling the model when under a minute is left, and keeps the cursor", async () => {
+  const pegasus = new SlowStreamPegasus(clockRows(2), { windowMs: 11.5 * 60_000 });
+  const reviewed = new MemoryReviewedStore();
+  const cursor = { beforeUtc: "2026-12-05T15:00:00Z", beforeId: "40000000-0000-4000-8000-000000000999" };
+  await reviewed.setCursor(cursor);
+  const summary = await runWhatsAppClassifier({
+    config: testConfig({ dryRun: false }),
+    pegasus,
+    reviewed,
+    now: pegasus.now,
+    runAgentFn: async () => {
+      throw new Error("the model was called");
+    },
+  });
+  assert.equal(summary.outcome, "failed: The sweep ran out of time before the model was called.");
+  assert.equal(exitCodeForOutcome(summary.outcome), 1);
+  assert.equal(pegasus.getWindowCalls, 1);
+  assert.deepEqual(await reviewed.getCursor(), cursor);
+  assert.deepEqual(pegasus.runRecords[1]?.result?.items.map((item) => item.action), ["not_reached"]);
+});
+
+it("ends as failed when the time runs out among reviewed messages, and keeps its progress through them", async () => {
+  const rows = clockRows(6);
+  const pegasus = new SlowStreamPegasus(rows, { listMs: 3.5 * 60_000 }, 3);
+  const reviewed = new MemoryReviewedStore();
+  const { items } = await new KeysetStreamPegasus(rows).listEligibleWindows();
+  for (const item of items) {
+    await reviewed.set(item.targetMessageIds[0]!, reviewedAt(item.anchorFingerprint!));
+  }
+  const summary = await runWhatsAppClassifier({
+    config: testConfig({ dryRun: false }),
+    pegasus,
+    reviewed,
+    now: pegasus.now,
+  });
+  assert.equal(summary.outcome, "failed: The sweep ran out of time before it reached an eligible window.");
+  assert.equal(pegasus.listCalls, 2);
+  assert.equal(pegasus.getWindowCalls, 0);
+  assert.deepEqual(await reviewed.getCursor(), { beforeUtc: rows[2]!.timestampUtc, beforeId: rows[2]!.messageId });
+});

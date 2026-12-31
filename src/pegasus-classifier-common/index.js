@@ -37,3 +37,37 @@ export async function replaceJson(path, value, options) {
 export function cachedToken(token, now) {
   return token && token.expiresAt > now + 60_000 ? token.value : undefined;
 }
+
+/** How many times one request waits out a rate refusal before the refusal is given back. */
+export const MaxRateLimitWaits = 3;
+const MaxRetryAfterSeconds = 60;
+
+/** One MCP request's time limit: the SDK's own minute, and room for every wait a rate refusal may ask for. */
+export const RateLimitedRequestTimeoutMs = 60_000 + MaxRateLimitWaits * MaxRetryAfterSeconds * 1000;
+
+/** The wait a 429 names in Retry-After, in milliseconds: a minute when it names none, and never more. */
+export function retryAfterMs(response) {
+  const seconds = Number(response.headers.get("Retry-After") ?? "");
+  const wait = Number.isFinite(seconds) && seconds >= 1 ? Math.min(seconds, MaxRetryAfterSeconds) : MaxRetryAfterSeconds;
+  return wait * 1000;
+}
+
+function canSendAgain(body) {
+  return body === undefined || body === null || typeof body === "string" || body instanceof URLSearchParams;
+}
+
+/**
+ * Sends a request and, while Pegasus refuses it for rate, sends it again after
+ * the wait the refusal names. Pegasus refuses with 429 before the request
+ * reaches a tool, so nothing ran and nothing is repeated.
+ */
+export async function sendWaitingOutRateLimit(send, body, wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))) {
+  for (let waits = 0; ; waits++) {
+    const response = await send();
+    if (response.status !== 429 || waits >= MaxRateLimitWaits || !canSendAgain(body)) {
+      return response;
+    }
+    await response.body?.cancel();
+    await wait(retryAfterMs(response));
+  }
+}

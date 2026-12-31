@@ -1321,7 +1321,11 @@ categories are [mailbox](mailbox.md)'s. Source:
   Automation caller. Of the Cases scope it uses one read, the Case an e-mail
   is linked to, and no Case write. It never makes a GET on `/mcp`.
 - A sweep takes at most 20 e-mails from 10 list pages, nine model turns per
-  e-mail plus five, $2 and 12 minutes.
+  e-mail plus five, $2 and 12 minutes from its start, reading included.
+- It shares the Automation's requests a minute with the WhatsApp classifier.
+  A request refused with 429 is sent again after the wait the refusal names,
+  at most three times and never more than a minute each, as
+  [WhatsApp](whatsapp.md#classifier)'s is.
 - A token request answered 403 (stopped Web) or 503 (restarting Web) skips
   the sweep with one log line and records nothing; any other failure throws
   and alerts.

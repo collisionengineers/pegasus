@@ -2,17 +2,18 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it } from "node:test";
+import { MaxRateLimitWaits, retryAfterMs } from "@pegasus/classifier-common";
 import { AuthorizedHostedTestOrigin } from "../src/config.js";
 import {
   EvidenceUnavailableError,
-  MaxRateLimitWaits,
   PegasusWhatsAppClient,
-  retryAfterMs,
   StreamableHttpMcpInvoker,
   type HttpFetch,
   type McpToolCallResponse,
   type McpToolInvoker,
 } from "../src/pegasus-mcp.js";
+import { MemoryReviewedStore } from "../src/reviewed.js";
+import { runWhatsAppClassifier } from "../src/run.js";
 
 const SharedWireFixtureDir = resolve(
   process.cwd(),
@@ -1056,6 +1057,20 @@ it("gives a rate refusal back after three waits of at most a minute each", async
   assert.equal(retryAfterMs(new Response(null, { status: 429, headers: { "Retry-After": "Fri, 11 Dec 2026 16:32:00 GMT" } })), 60_000);
 });
 
+it("waits out a rate refusal of the token request too", async () => {
+  const waited: number[] = [];
+  let calls = 0;
+  const invoker = new StreamableHttpMcpInvoker(RateLimitFixtureConfig, async () => ++calls === 1
+    ? new Response(null, { status: 429, headers: { "Retry-After": "60" } })
+    : new Response(JSON.stringify({ access_token: "token", expires_in: 600 }), { status: 200 }),
+  async (milliseconds) => {
+    waited.push(milliseconds);
+  });
+  assert.equal(await invoker.accessToken(), "token");
+  assert.equal(calls, 2);
+  assert.deepEqual(waited, [60_000]);
+});
+
 it("requests the WhatsApp scope, caches a fresh token and refreshes a short one", async () => {
   let calls = 0;
   const fetchImpl: HttpFetch = async (_url, init) => {
@@ -1076,4 +1091,103 @@ it("requests the WhatsApp scope, caches a fresh token and refreshes a short one"
   assert.equal(await invoker.accessToken(), "token-2");
   assert.equal(await invoker.accessToken(), "token-2");
   assert.equal(calls, 2);
+});
+
+it("tries a message again when its chat could not be read, and leaves it for staff only when the header is malformed", async () => {
+  const chatId = "20000000-0000-4000-8000-000000000040";
+  const messageId = "40000000-0000-4000-8000-000000000040";
+  const row = serverMessageRow({ messageId, chatId, body: "Thanks" });
+  let readChat: () => McpToolCallResponse = () => {
+    throw new TypeError("fetch failed");
+  };
+  const pegasus = new PegasusWhatsAppClient(new FakeMcpInvoker((name, args) => {
+    switch (name) {
+      case "pegasus_whatsapp_message_list":
+        return { structuredContent: { messages: [row], next: null } };
+      case "pegasus_whatsapp_message_window":
+        return {
+          structuredContent: {
+            chatId, chatName: "Shop", targetMessageId: messageId, messages: [{ message: row, receipts: [] }], plateReads: {},
+          },
+        };
+      case "pegasus_whatsapp_chat_get":
+        return readChat();
+      case "pegasus_classifier_run_record":
+        return {
+          structuredContent: {
+            runId: args.runId, stage: args.stage, isReplay: false, startedAtUtc: "2026-12-31T09:07:00Z", correlationId: "corr",
+          },
+        };
+      default:
+        throw new Error(`Unexpected ${name}`);
+    }
+  }));
+  const reviewed = new MemoryReviewedStore();
+  const sweep = () => runWhatsAppClassifier({
+    config: {
+      ...RateLimitFixtureConfig, anthropicApiKey: "test", model: "test", dryRun: false, batch: 10, scanPages: 1, maxBudgetUsd: 1,
+    },
+    pegasus,
+    reviewed,
+    runAgentFn: async () => {
+      throw new Error("the model was called");
+    },
+  });
+
+  const dropped = await sweep();
+  assert.equal(dropped.outcome, "failed: window evidence unavailable");
+  assert.equal(dropped.failed, 1);
+  assert.equal((await reviewed.get(messageId))?.outcome, "retrying");
+
+  // Pegasus answers its own fault, and a stopped client, as an error result.
+  readChat = () => ({ isError: true, content: [{ type: "text", text: "The automation action failed." }] });
+  assert.equal((await sweep()).failed, 1);
+  assert.deepEqual(
+    [(await reviewed.get(messageId))?.outcome, (await reviewed.get(messageId))?.attempts], ["retrying", 2]);
+
+  readChat = () => ({ structuredContent: { header: {} } });
+  const malformed = await sweep();
+  assert.equal(malformed.outcome, "success");
+  assert.equal(malformed.verdicts, 1);
+  assert.equal((await reviewed.get(messageId))?.outcome, "reviewed");
+});
+
+it("sets a message aside after its chat could not be read three times", async () => {
+  const chatId = "20000000-0000-4000-8000-000000000041";
+  const messageId = "40000000-0000-4000-8000-000000000041";
+  let chatReads = 0;
+  const pegasus = new PegasusWhatsAppClient(new FakeMcpInvoker((name) => {
+    const row = serverMessageRow({ messageId, chatId, body: "Thanks" });
+    if (name === "pegasus_whatsapp_message_list") {
+      return { structuredContent: { messages: [row], next: null } };
+    }
+    if (name === "pegasus_whatsapp_message_window") {
+      return {
+        structuredContent: {
+          chatId, chatName: "Shop", targetMessageId: messageId, messages: [{ message: row, receipts: [] }], plateReads: {},
+        },
+      };
+    }
+    if (name === "pegasus_whatsapp_chat_get") {
+      chatReads++;
+    }
+    throw new TypeError("fetch failed");
+  }));
+  const reviewed = new MemoryReviewedStore();
+  const outcomes: string[] = [];
+  for (let sweep = 0; sweep < 4; sweep++) {
+    const summary = await runWhatsAppClassifier({
+      config: {
+        ...RateLimitFixtureConfig, anthropicApiKey: "test", model: "test", dryRun: false, batch: 10, scanPages: 1, maxBudgetUsd: 1,
+      },
+      pegasus,
+      reviewed,
+    });
+    outcomes.push(summary.outcome);
+  }
+  const failed = "failed: window evidence unavailable";
+  assert.deepEqual(outcomes, [failed, failed, failed, "nothing eligible"]);
+  assert.equal((await reviewed.get(messageId))?.outcome, "failed");
+  // Each sweep reads the chat for the list; the first three read it once more for the window.
+  assert.equal(chatReads, 7);
 });
