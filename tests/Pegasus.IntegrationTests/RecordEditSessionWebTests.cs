@@ -464,6 +464,153 @@ public sealed class RecordEditSessionWebTests
     }
 
     /// <summary>
+    /// A lapsed edit lets a link through. Once the link stands it is about to close the record, so
+    /// the page that slept through its heartbeats does not pick the edit up again.
+    /// </summary>
+    [Theory]
+    [InlineData(EditScopeKind.Unidentified)]
+    [InlineData(EditScopeKind.ImageIntake)]
+    public async Task ALapsedEditIsNotPickedUpAgainOnceALinkStands(EditScopeKind kind)
+    {
+        var clock = Clock();
+        using var factory = LinkFactory(clock);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (recordId, link) = await SeedLinkAsync(factory, client, kind);
+        var colleague = await ColleagueAsync(factory);
+        var edit = await RecordEditTestDriver.ClaimAsAsync(factory, kind, recordId, colleague);
+        clock.Advance(EditScopeAuthority.Duration + TimeSpan.FromSeconds(1));
+        await using var scope = factory.Services.CreateAsyncScope();
+        await CommitLinkAsync(scope.ServiceProvider, link);
+
+        var refused = await Assert.ThrowsAsync<EditScopeExpiredException>(() =>
+            scope.ServiceProvider.GetRequiredService<IEditScopeLeases>().HeartbeatAsync(
+                new(kind, recordId, colleague, edit.Token), CancellationToken.None));
+
+        Assert.Equal((kind, recordId), (refused.ScopeKind, refused.RecordId));
+        Assert.Null(await RecordEditTestDriver.HolderAsync(factory, kind, recordId));
+    }
+
+    /// <summary>Nor is a lapsed edit handed to the person who asked for it, once a link stands.</summary>
+    [Theory]
+    [InlineData(EditScopeKind.Unidentified)]
+    [InlineData(EditScopeKind.ImageIntake)]
+    public async Task ALapsedEditIsNotHandedOverOnceALinkStands(EditScopeKind kind)
+    {
+        var clock = Clock();
+        using var factory = LinkFactory(clock);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (recordId, link) = await SeedLinkAsync(factory, client, kind);
+        var colleague = await ColleagueAsync(factory);
+        var edit = await RecordEditTestDriver.ClaimAsAsync(factory, kind, recordId, colleague);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var requests = scope.ServiceProvider.GetRequiredService<IEditScopeRequests>();
+        var raised = await requests.RaiseRequestAsync(
+            new(kind, recordId, 0, Viewer, "ask-before-link"), CancellationToken.None);
+        var asked = Assert.IsType<CaseEditRequestSnapshot>(raised.Request);
+        clock.Advance(EditScopeAuthority.Duration + TimeSpan.FromSeconds(1));
+        await CommitLinkAsync(scope.ServiceProvider, link);
+
+        var refused = await Assert.ThrowsAsync<EditScopeExpiredException>(() => requests.AnswerRequestAsync(
+            new(kind, recordId, colleague, asked.Id, CaseEditRequestAnswer.Accepted, edit.Token),
+            CancellationToken.None));
+
+        Assert.Equal((kind, recordId), (refused.ScopeKind, refused.RecordId));
+        Assert.Null(await RecordEditTestDriver.HolderAsync(factory, kind, recordId));
+    }
+
+    /// <summary>
+    /// A save under a lapsed edit is made, and carries the edit on, unless a link stands: the record
+    /// is about to close, so the edit stays ended.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASaveUnderALapsedEditCarriesItOnOnlyWhileNoLinkStands(bool linked)
+    {
+        const EditScopeKind kind = EditScopeKind.ImageIntake;
+        var clock = Clock();
+        using var factory = LinkFactory(clock);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var principalId = await ImageIntakeTestData.SeedPrincipalAsync(factory.Services, "BETA");
+        var (recordId, link) = await SeedLinkAsync(factory, client, kind);
+        var colleague = await ColleagueAsync(factory);
+        var edit = await RecordEditTestDriver.ClaimAsAsync(factory, kind, recordId, colleague);
+        clock.Advance(EditScopeAuthority.Duration + TimeSpan.FromSeconds(1));
+        await using var scope = factory.Services.CreateAsyncScope();
+        if (linked)
+        {
+            await CommitLinkAsync(scope.ServiceProvider, link);
+        }
+
+        var saved = await scope.ServiceProvider.GetRequiredService<IImageIntakeStore>().SetPrincipalAsync(
+            new(recordId, principalId, colleague, edit.RecordVersion) { EditLeaseToken = edit.Token },
+            CancellationToken.None);
+
+        Assert.Equal(principalId, saved.PrincipalId);
+        Assert.Equal(
+            linked ? null : colleague.SubjectId,
+            await RecordEditTestDriver.HolderAsync(factory, kind, recordId));
+    }
+
+    /// <summary>
+    /// Whatever kept a link from closing its record, the record is held for it no longer than an edit
+    /// lasts, and then takes an edit.
+    /// </summary>
+    [Theory]
+    [InlineData(EditScopeKind.Unidentified)]
+    [InlineData(EditScopeKind.ImageIntake)]
+    public async Task ARecordItsLinkHasNotClosedTakesAnEditOnceAnEditWouldHaveLapsed(EditScopeKind kind)
+    {
+        var clock = Clock();
+        using var factory = LinkFactory(clock);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (recordId, link) = await SeedLinkAsync(factory, client, kind);
+        var colleague = await ColleagueAsync(factory);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await CommitLinkAsync(scope.ServiceProvider, link);
+        }
+
+        clock.Advance(EditScopeAuthority.Duration - TimeSpan.FromSeconds(1));
+        await Assert.ThrowsAsync<EditScopeVersionConflictException>(() =>
+            RecordEditTestDriver.ClaimAsAsync(factory, kind, recordId, colleague));
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await RecordEditTestDriver.ClaimAsAsync(factory, kind, recordId, colleague);
+        Assert.Equal(colleague.SubjectId, await RecordEditTestDriver.HolderAsync(factory, kind, recordId));
+    }
+
+    /// <summary>An item staff reopened keeps its link and takes an edit: the link has closed it once already.</summary>
+    [Fact]
+    public async Task AnItemReopenedAfterItsLinkTakesAnEdit()
+    {
+        const EditScopeKind kind = EditScopeKind.Unidentified;
+        using var factory = LinkFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (itemId, link) = await SeedLinkAsync(factory, client, kind);
+        var colleague = await ColleagueAsync(factory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        await services.GetRequiredService<ILinkIntake>().ExecuteAsync(link, CancellationToken.None);
+        var store = services.GetRequiredService<IUnidentifiedStore>();
+        var resolved = await store.GetAsync(itemId, CancellationToken.None);
+        Assert.Equal(UnidentifiedState.Resolved, resolved!.State);
+        await RecordEditTestDriver.EditOnceAsync(services, kind, itemId, Viewer, token => store.ReopenAsync(
+            new(itemId, resolved.Version, Viewer, "reopen-linked", "Closed by mistake.",
+                services.GetRequiredService<TimeProvider>().GetUtcNow())
+            {
+                EditLeaseToken = token
+            },
+            CancellationToken.None));
+
+        await RecordEditTestDriver.ClaimAsAsync(factory, kind, itemId, colleague);
+
+        Assert.Equal(colleague.SubjectId, await RecordEditTestDriver.HolderAsync(factory, kind, itemId));
+        Assert.Equal(link.CaseId, (await services.GetRequiredService<IIntakeReceiptQueries>()
+            .GetAsync(link.ReceiptId, CancellationToken.None))!.CurrentCaseId);
+    }
+
+    /// <summary>
     /// An upload's Add to an existing case holds the Triage Case for that one command: a link that
     /// is refused gives it back, so the uploader is not left editing it, and the same confirmation
     /// goes through once the refusal's cause is gone.
@@ -624,8 +771,16 @@ public sealed class RecordEditSessionWebTests
 
     private static Guid RecordId(string address) => Guid.Parse(address[(address.LastIndexOf('/') + 1)..]);
 
-    private static IntakeWebApplicationFactory LinkFactory() =>
-        new("Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+    private static IntakeWebApplicationFactory LinkFactory(TimeProvider? clock = null) =>
+        new("Development", true, clock, recognitionEngine: new FakeVrmRecognitionEngine());
+
+    /// <summary>The link as it stands committed, before the item is resolved or the pictures are merged for it.</summary>
+    private static Task CommitLinkAsync(IServiceProvider services, LinkIntakeRequest link)
+    {
+        var clock = services.GetRequiredService<TimeProvider>();
+        return new EfIntakeMutationStore(services.GetRequiredService<IDbContextFactory<PegasusDbContext>>(), clock)
+            .LinkAsync(link, clock.GetUtcNow(), CancellationToken.None);
+    }
 
     /// <summary>An open record, and the link of its material to a Case that the viewer is about to make.</summary>
     private static async Task<(Guid RecordId, LinkIntakeRequest Link)> SeedLinkAsync(

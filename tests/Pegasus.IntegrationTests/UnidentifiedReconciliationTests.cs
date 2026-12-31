@@ -414,12 +414,64 @@ public sealed class UnidentifiedReconciliationTests
     }
 
     /// <summary>
+    /// Edit on an upload's item is refused for its links only while they are
+    /// about to resolve it: with every file on one Case and its work complete.
+    /// A file whose work failed is never processed again, so the item stays
+    /// open however its files are linked, and takes an edit.
+    /// </summary>
+    [Fact]
+    public async Task ALinkedUploadWithAFailedMemberStillTakesAnEdit()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine());
+        // The last link stands committed, before the item is resolved for it.
+        var (groupId, receiptIds, _) = await UploadAGroupLinkedToOneCaseAsync(factory, linkLast: async (receiptId, caseId) =>
+        {
+            await using var linkScope = factory.Services.CreateAsyncScope();
+            var services = linkScope.ServiceProvider;
+            var clock = services.GetRequiredService<TimeProvider>();
+            var receipt = await services.GetRequiredService<IIntakeReceiptQueries>()
+                .GetAsync(receiptId, CancellationToken.None);
+            var (caseVersion, lease) = await ClaimLeaseAsync(services, caseId, StaffActor(), "group-last-link-lease");
+            await new EfIntakeMutationStore(services.GetRequiredService<IDbContextFactory<PegasusDbContext>>(), clock)
+                .LinkAsync(
+                    new(receiptId, caseId, receipt!.Version, caseVersion, lease.Token, StaffActor(),
+                        "group-last-link", "Staff linked the retained material to the case."),
+                    clock.GetUtcNow(),
+                    CancellationToken.None);
+        });
+        await using var scope = factory.Services.CreateAsyncScope();
+        var item = await scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>()
+            .GetByOriginAsync(UnidentifiedOrigin.SubmissionGroup(groupId));
+        Assert.Equal(UnidentifiedState.Open, item!.State);
+        await Assert.ThrowsAsync<EditScopeVersionConflictException>(() =>
+            RecordEditTestDriver.ClaimAsAsync(factory, EditScopeKind.Unidentified, item.Id, StaffActor()));
+
+        var failedReceiptId = receiptIds[0];
+        await using (var context = await (await factory.DatabaseAsync).CreateContextAsync())
+        {
+            Assert.Equal(1, await context.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE IntakeWorkItems SET State = {"failed"}, FailureCode = {"processing_failed"} WHERE ProcessedReceiptId = {failedReceiptId}"));
+        }
+
+        Assert.False(await scope.ServiceProvider.GetRequiredService<ReconcileUnidentifiedDestinations>()
+            .SynchronizeForSubmissionGroupAsync(groupId, CancellationToken.None));
+        await RecordEditTestDriver.ClaimAsAsync(factory, EditScopeKind.Unidentified, item.Id, StaffActor());
+        Assert.Equal(
+            StaffActor().SubjectId,
+            await RecordEditTestDriver.HolderAsync(factory, EditScopeKind.Unidentified, item.Id));
+    }
+
+    /// <summary>
     /// A two-image grouped upload with no readable plate, so the group owns
     /// one Unidentified item, then every member linked to one seeded Case; the
-    /// last link resolves the item.
+    /// last link resolves the item. <paramref name="linkLast"/> makes that link
+    /// itself, given the receipt and the Case.
     /// </summary>
     private static async Task<(Guid GroupId, Guid[] ReceiptIds, Guid CaseId)> UploadAGroupLinkedToOneCaseAsync(
-        IntakeWebApplicationFactory factory, bool addNote = false)
+        IntakeWebApplicationFactory factory, bool addNote = false, Func<Guid, Guid, Task>? linkLast = null)
     {
         using var client = IntakeWebDriver.CreateClient(factory);
         var form = await IntakeWebDriver.GetUploadFormTokensAsync(client);
@@ -468,6 +520,11 @@ public sealed class UnidentifiedReconciliationTests
         var caseId = await SeedCaseAsync(factory.Services, receiptIds[0], "RECON26020");
         foreach (var receiptId in receiptIds)
         {
+            if (linkLast is not null && receiptId == receiptIds[^1])
+            {
+                await linkLast(receiptId, caseId);
+                continue;
+            }
             await LinkAsync(factory.Services, receiptId, caseId, StaffActor(), $"group-link:{receiptId:N}");
         }
 

@@ -98,7 +98,7 @@ public sealed class EfEditScopeStore(
         // The scope's lock waited for any link in flight. One that committed is about to close the
         // record, so no edit begins on it; an edit already open refused the link instead.
         if (claim != EditScopeClaim.Resume
-            && await AwaitsClosureByLinkAsync(context, request.ScopeKind, request.RecordId, cancellationToken))
+            && await AwaitsClosureByLinkAsync(context, request.ScopeKind, request.RecordId, now, cancellationToken))
         {
             throw new EditScopeVersionConflictException(
                 request.ScopeKind, request.RecordId, request.ExpectedVersion, currentVersion.Value);
@@ -318,6 +318,7 @@ public sealed class EfEditScopeStore(
             return;
         }
 
+        await RequireNotLapsedOntoLinkAsync(context, scope, request.ScopeKind, now, cancellationToken);
         var requesterKind = retained.RequesterKind
             ?? throw new InvalidDataException("The retained edit request has no requester kind.");
         var requester = await ResolveHolderAsync(context, requesterKind, retained.Requester, cancellationToken);
@@ -437,7 +438,7 @@ public sealed class EfEditScopeStore(
 
     /// <summary>
     /// Extends the holder's scope, and picks up a holder's lapsed scope nobody claimed since,
-    /// as a Case heartbeat does.
+    /// as a Case heartbeat does, unless a link made meanwhile is about to close the record.
     /// </summary>
     public async Task<EditScopeLease> HeartbeatAsync(
         HeartbeatEditScopeRequest request,
@@ -449,6 +450,7 @@ public sealed class EfEditScopeStore(
         var now = timeProvider.GetUtcNow();
         var scope = await FindForUpdateAsync(context, request.ScopeKind, request.RecordId, cancellationToken, renewing: true);
         Require(scope, request.ScopeKind, request.RecordId, request.Actor, request.LeaseToken, now);
+        await RequireNotLapsedOntoLinkAsync(context, scope!, request.ScopeKind, now, cancellationToken);
         scope!.ExpiresAtUtc = now.Add(EditScopeAuthority.Duration);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -601,44 +603,42 @@ public sealed class EfEditScopeStore(
         select member.GroupId;
 
     /// <summary>
-    /// Whether a committed link is about to close the record: the item's material is linked to a Case,
-    /// or staff linked the record's pictures to one and the merge is owed. The link commits before the
-    /// item is resolved and the pictures are merged, so an edit begun in between would be closed under
-    /// its holder. A manual upload staff have linked in part is not: it waits for their remaining links
-    /// (<see cref="ImageIntakeCasePairing.AwaitsStaffCompletion"/>), and is edited as before.
+    /// Refuses to bring a lapsed scope back to life once a link is about to close the record. A live
+    /// scope refuses the link itself; a lapsed one lets it through, so its holder's edit has ended.
+    /// </summary>
+    private static async Task RequireNotLapsedOntoLinkAsync(
+        PegasusDbContext context,
+        EditScopeEntity scope,
+        EditScopeKind scopeKind,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
+        if (!EditScopeAuthority.IsHeld(scope.ExpiresAtUtc, now)
+            && await AwaitsClosureByLinkAsync(context, scopeKind, scope.RecordId, now, cancellationToken))
+        {
+            throw new EditScopeExpiredException(scopeKind, scope.RecordId);
+        }
+    }
+
+    /// <summary>
+    /// Whether a committed link is about to close the record: the item's material is linked to a Case
+    /// (<see cref="ItemAwaitsResolutionByLinkAsync"/>), or staff linked the record's pictures to one and
+    /// the merge is owed. The link commits before the item is resolved and the pictures are merged, so
+    /// an edit begun in between would be closed under its holder. A manual upload staff have linked in
+    /// part is not: it waits for their remaining links
+    /// (<see cref="ImageIntakeCasePairing.AwaitsStaffCompletion"/>), and is edited as before. Nor is a
+    /// record whose latest link is older than an edit lasts (<see cref="IsAboutToClose"/>).
     /// </summary>
     private static async Task<bool> AwaitsClosureByLinkAsync(
-        PegasusDbContext context, EditScopeKind scopeKind, Guid recordId, CancellationToken cancellationToken)
+        PegasusDbContext context,
+        EditScopeKind scopeKind,
+        Guid recordId,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
     {
         if (scopeKind == EditScopeKind.Unidentified)
         {
-            var open = nameof(UnidentifiedState.Open);
-            var item = await context.UnidentifiedItems.AsNoTracking()
-                .Where(row => row.Id == recordId && row.State == open)
-                .Select(row => new { row.OriginKind, row.OriginId })
-                .SingleOrDefaultAsync(cancellationToken);
-            if (item is null)
-            {
-                return false;
-            }
-            if (item.OriginKind != nameof(UnidentifiedOriginKind.SubmissionGroup))
-            {
-                return await context.IntakeManualAssociations.AsNoTracking().AnyAsync(
-                    link => link.IntakeReceiptId == item.OriginId && link.IsActive, cancellationToken);
-            }
-
-            var expected = await context.IntakeSubmissionGroups.AsNoTracking()
-                .Where(group => group.Id == item.OriginId).Select(group => group.ExpectedMemberCount)
-                .SingleOrDefaultAsync(cancellationToken);
-            var members = (await EfImageIntakeStore.ResolveGroupMemberReceiptsAsync(
-                    context, item.OriginId, cancellationToken))
-                .Select(member => member.ProcessedReceiptId).ToArray();
-            var cases = await context.IntakeManualAssociations.AsNoTracking()
-                .Where(link => members.Contains(link.IntakeReceiptId) && link.IsActive)
-                .Select(link => link.CaseId)
-                .ToListAsync(cancellationToken);
-            return members.Length > 0 && members.Length == expected
-                && cases.Count == members.Length && cases.Distinct().Count() == 1;
+            return await ItemAwaitsResolutionByLinkAsync(context, recordId, now, cancellationToken);
         }
         if (scopeKind != EditScopeKind.ImageIntake)
         {
@@ -662,13 +662,93 @@ public sealed class EfEditScopeStore(
             context, linked.OriginReceiptId, linked.SubmissionGroupId, cancellationToken);
         var links = await context.IntakeManualAssociations.AsNoTracking()
             .Where(link => pictures.Contains(link.IntakeReceiptId))
-            .Select(link => new { link.CaseId, link.IsActive })
+            .Select(link => new { link.CaseId, link.IsActive, link.LinkedAtUtc })
             .ToListAsync(cancellationToken);
         return links.All(link => link.IsActive && link.CaseId == linked.CaseId)
+            && links.Any(link => IsAboutToClose(link.LinkedAtUtc, now))
             && !ImageIntakeCasePairing.AwaitsStaffCompletion(
                 EfIntakeReceiptStore.ParseSourceChannel(linked.SourceChannel),
                 staffStarted: true,
                 everyMemberLinked: links.Count == pictures.Count);
+    }
+
+    /// <summary>
+    /// A link closes its record within moments, or something stopped it: the request ended before the
+    /// item was resolved, or the merge waits for its Case's editor. The record is held for the closure
+    /// no longer than an edit lasts, so nothing that stops one keeps staff out of the record.
+    /// </summary>
+    private static bool IsAboutToClose(DateTimeOffset linkedAtUtc, DateTimeOffset now) =>
+        linkedAtUtc.Add(EditScopeAuthority.Duration) > now;
+
+    /// <summary>
+    /// Whether <see cref="ReconcileUnidentifiedDestinations"/> is about to resolve the open item for a
+    /// link of its material, by that owner's own tests: an upload's item waits for every member's work
+    /// to complete, so one whose member failed is not resolved for its links and stays open to an edit.
+    /// An item reopened after the link was made is edited too, because somebody chose to open it again;
+    /// the sweep resolves it once more when it reaches it, and that ends the edit.
+    /// </summary>
+    private static async Task<bool> ItemAwaitsResolutionByLinkAsync(
+        PegasusDbContext context, Guid itemId, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var open = nameof(UnidentifiedState.Open);
+        var item = await context.UnidentifiedItems.AsNoTracking()
+            .Where(row => row.Id == itemId && row.State == open)
+            .Select(row => new { row.OriginKind, row.OriginId })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (item is null)
+        {
+            return false;
+        }
+
+        Guid[] receiptIds = [item.OriginId];
+        if (item.OriginKind == nameof(UnidentifiedOriginKind.SubmissionGroup))
+        {
+            var expected = await context.IntakeSubmissionGroups.AsNoTracking()
+                .Where(group => group.Id == item.OriginId).Select(group => group.ExpectedMemberCount)
+                .SingleOrDefaultAsync(cancellationToken);
+            var works = await (
+                from member in context.IntakeSubmissionGroupMembers.AsNoTracking()
+                join work in context.IntakeWorkItems.AsNoTracking()
+                    on member.StagedReceiptId equals work.StagedReceiptId
+                where member.GroupId == item.OriginId
+                select new { work.State, work.ProcessedReceiptId })
+                .ToListAsync(cancellationToken);
+            var members = works.Select(work => new SubmissionGroupMemberWork(
+                QueuedIntakeStatusKinds.FromWorkState(EfIntakeWorkStore.ParseState(work.State)),
+                work.ProcessedReceiptId)).ToArray();
+            if (!ReconcileUnidentifiedDestinations.EveryMemberProcessed(expected, members))
+            {
+                return false;
+            }
+            receiptIds = [.. members.Select(member => member.ProcessedReceiptId!.Value)];
+        }
+
+        var current = (await CurrentIntakeAssociations.ReadAsync(context, receiptIds, cancellationToken)).Current;
+        if (ReconcileUnidentifiedDestinations.CommonCase(
+                [.. receiptIds.Select(id => current.GetValueOrDefault(id)?.CaseId)]) is null)
+        {
+            return false;
+        }
+
+        var linkedAtUtc = await context.IntakeManualAssociations.AsNoTracking()
+            .Where(link => receiptIds.Contains(link.IntakeReceiptId) && link.IsActive)
+            .MaxAsync(link => (DateTimeOffset?)link.LinkedAtUtc, cancellationToken);
+        if (linkedAtUtc is not { } latestLinkAtUtc || !IsAboutToClose(latestLinkAtUtc, now))
+        {
+            return false;
+        }
+
+        // The resolver reopens an item itself, to move it to its next destination; that is no
+        // decision to keep it open.
+        var reopened = await context.Set<UnidentifiedHistoryEntity>().AsNoTracking().AnyAsync(
+            entry => entry.UnidentifiedItemId == itemId
+                && entry.PreviousState == nameof(UnidentifiedState.Resolved)
+                && entry.NewState == open
+                && entry.OccurredAtUtc >= latestLinkAtUtc
+                && !(entry.ActorKind == nameof(ActorKind.Automation)
+                    && entry.ActorSubjectId == ReconcileUnidentifiedDestinations.AutomationActorId),
+            cancellationToken);
+        return !reopened;
     }
 
     /// <summary>
@@ -709,6 +789,8 @@ public sealed class EfEditScopeStore(
     /// refuses nothing: system work moves the record's version and leaves the scope standing, as
     /// it does a Case lease, and the caller has already refused any version but the record's own.
     /// The write renews a member of staff's scope as a heartbeat does, so the edit carries on past it.
+    /// A lapsed scope whose record a link is about to close is not renewed: the write is made, and the
+    /// edit stays ended.
     /// </summary>
     internal static async Task RequireAsync(
         PegasusDbContext context,
@@ -727,7 +809,9 @@ public sealed class EfEditScopeStore(
         var scope = await FindForUpdateAsync(context, scopeKind, recordId, cancellationToken);
         Require(scope, scopeKind, recordId, actor, leaseToken, now);
         scope!.ProvenThroughAssistant = actor.ThroughAssistant;
-        if (actor.Kind == ActorKind.Staff)
+        if (actor.Kind == ActorKind.Staff
+            && (EditScopeAuthority.IsHeld(scope.ExpiresAtUtc, now)
+                || !await AwaitsClosureByLinkAsync(context, scopeKind, recordId, now, cancellationToken)))
         {
             scope.ExpiresAtUtc = now.Add(EditScopeAuthority.Duration);
         }
