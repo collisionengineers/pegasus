@@ -7444,6 +7444,10 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                     b.Property<Guid>("PrincipalId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("RequestTarget")
+                        .HasMaxLength(2048)
+                        .HasColumnType("nvarchar(2048)");
+
                     b.Property<string>("Route")
                         .IsRequired()
                         .HasMaxLength(200)

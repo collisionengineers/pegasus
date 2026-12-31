@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.Http.Extensions;
 using Pegasus.Core.PrincipalApi;
 
 namespace Pegasus.Web.PrincipalApi;
@@ -28,18 +29,22 @@ internal static partial class PrincipalApiCallRecord
                 var timeProvider = context.RequestServices.GetRequiredService<TimeProvider>();
                 var calledAtUtc = timeProvider.GetUtcNow();
                 var started = timeProvider.GetTimestamp();
+                // Read before anything handles the request: what was asked
+                // for, a wrong reference included.
+                var requestTarget = context.Request.GetEncodedPathAndQuery();
                 try
                 {
                     await next(context);
                 }
                 finally
                 {
-                    await RecordAsync(context, calledAtUtc, timeProvider.GetElapsedTime(started));
+                    await RecordAsync(context, calledAtUtc, requestTarget, timeProvider.GetElapsedTime(started));
                 }
             }));
     }
 
-    private static async Task RecordAsync(HttpContext context, DateTimeOffset calledAtUtc, TimeSpan duration)
+    private static async Task RecordAsync(
+        HttpContext context, DateTimeOffset calledAtUtc, string requestTarget, TimeSpan duration)
     {
         // Present only on a ticket the Principal API's own handler built.
         if (context.User.FindFirstValue(PrincipalApi.KeyIdClaim) is null)
@@ -56,6 +61,7 @@ internal static partial class PrincipalApiCallRecord
                     credential.KeyId,
                     calledAtUtc,
                     $"{context.Request.Method} {RoutePattern(context)}",
+                    requestTarget,
                     context.Response.StatusCode,
                     duration),
                 CancellationToken.None);
@@ -71,8 +77,8 @@ internal static partial class PrincipalApiCallRecord
     }
 
     /// <summary>
-    /// The route's pattern, not the path, so a caller's own text is never
-    /// stored. The exception handler clears the endpoint of a request that
+    /// The route's pattern, which names the kind of call whatever was asked
+    /// for. The exception handler clears the endpoint of a request that
     /// faulted and keeps it on its feature.
     /// </summary>
     private static string? RoutePattern(HttpContext context) =>

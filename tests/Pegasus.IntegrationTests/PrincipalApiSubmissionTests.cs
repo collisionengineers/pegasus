@@ -151,7 +151,9 @@ public sealed class PrincipalApiSubmissionTests
         using var client = IntakeWebDriver.CreateClient(faulting);
         var secret = await IssueQdosCredentialAsync(faulting);
 
-        using (var read = await SendAsync(client, HttpMethod.Get, $"{Submissions}/{Guid.NewGuid():D}", secret))
+        var faulted = $"{Submissions}/{Guid.NewGuid():D}";
+        var timedOut = $"{Submissions}/{Guid.NewGuid():D}";
+        using (var read = await SendAsync(client, HttpMethod.Get, faulted, secret))
         {
             await AssertProblemAsync(read, HttpStatusCode.InternalServerError);
             Assert.DoesNotContain(fault, await read.Content.ReadAsStringAsync(), StringComparison.Ordinal);
@@ -162,7 +164,7 @@ public sealed class PrincipalApiSubmissionTests
             await AssertProblemAsync(submit, HttpStatusCode.InternalServerError);
             Assert.DoesNotContain(fault, await submit.Content.ReadAsStringAsync(), StringComparison.Ordinal);
         }
-        using (var request = new HttpRequestMessage(HttpMethod.Get, $"{Submissions}/{Guid.NewGuid():D}"))
+        using (var request = new HttpRequestMessage(HttpMethod.Get, timedOut))
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", secret);
             request.Headers.Add(unreadable, "true");
@@ -171,14 +173,15 @@ public sealed class PrincipalApiSubmissionTests
             Assert.DoesNotContain(fault, await refused.Content.ReadAsStringAsync(), StringComparison.Ordinal);
         }
         Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>("SELECT COUNT(*) FROM PrincipalSubmissions"));
-        // Each is recorded with the status its caller was given.
+        // Each is recorded with the status its caller was given and the
+        // submission it asked for.
         Assert.Equal(
             [
-                ("GET /api/principal/v1/submissions/{id:guid}", 408),
-                ("GET /api/principal/v1/submissions/{id:guid}", 500),
-                ("POST /api/principal/v1/submissions", 500)
+                ("GET /api/principal/v1/submissions/{id:guid}", timedOut, 408),
+                ("GET /api/principal/v1/submissions/{id:guid}", faulted, 500),
+                ("POST /api/principal/v1/submissions", Submissions, 500)
             ],
-            (await ReadCallsAsync(faulting)).Select(call => (call.Route, call.StatusCode)));
+            (await ReadCallsAsync(faulting)).Select(call => (call.Route, call.RequestTarget, call.StatusCode)));
 
         static Exception Fault(IServiceProvider provider) =>
             provider.GetRequiredService<IHttpContextAccessor>().HttpContext?.Request.Headers.ContainsKey(unreadable) == true
@@ -266,8 +269,9 @@ public sealed class PrincipalApiSubmissionTests
 
     /// <summary>
     /// Every route's call is recorded with the Principal and key that made it,
-    /// the route's pattern, the status and the time, a refused one included.
-    /// The key is the one presented, so a reset leaves the earlier calls'.
+    /// the route's pattern, the path and query string asked for, the status
+    /// and the time, a refused one included. The key is the one presented, so
+    /// a reset leaves the earlier calls'.
     /// </summary>
     [Fact]
     public async Task EveryCallWithAnAcceptedKeyIsRecorded()
@@ -276,13 +280,14 @@ public sealed class PrincipalApiSubmissionTests
         using var api = WithPrincipalApi(factory);
         using var client = IntakeWebDriver.CreateClient(api);
         var secret = await IssueQdosCredentialAsync(api);
+        var unknownSubmission = $"{Submissions}/{Guid.NewGuid():D}";
 
         foreach (var (method, path, status) in new[]
                  {
-                     (HttpMethod.Get, "/api/principal/v1/cases?limit=10", HttpStatusCode.OK),
+                     (HttpMethod.Get, "/api/principal/v1/cases?since=2026-12-01&limit=10", HttpStatusCode.OK),
                      (HttpMethod.Get, "/api/principal/v1/cases?limit=0", HttpStatusCode.BadRequest),
                      (HttpMethod.Get, "/api/principal/v1/cases/QDOS26999-p", HttpStatusCode.NotFound),
-                     (HttpMethod.Get, $"{Submissions}/{Guid.NewGuid():D}", HttpStatusCode.NotFound),
+                     (HttpMethod.Get, unknownSubmission, HttpStatusCode.NotFound),
                      (HttpMethod.Delete, "/api/principal/v1/cases", HttpStatusCode.MethodNotAllowed)
                  })
         {
@@ -305,15 +310,15 @@ public sealed class PrincipalApiSubmissionTests
         var calls = await ReadCallsAsync(api);
         Assert.Equal(
             [
-                ("DELETE /api/principal/v1/cases", 405),
-                ("GET /api/principal/v1/cases", 200),
-                ("GET /api/principal/v1/cases", 400),
-                ("GET /api/principal/v1/cases/{reference}", 404),
-                ("GET /api/principal/v1/submissions/{id:guid}", 404),
-                ("POST /api/principal/v1/submissions", 201),
-                ("POST /api/principal/v1/submissions", 403)
+                ("DELETE /api/principal/v1/cases", "/api/principal/v1/cases", 405),
+                ("GET /api/principal/v1/cases", "/api/principal/v1/cases?since=2026-12-01&limit=10", 200),
+                ("GET /api/principal/v1/cases", "/api/principal/v1/cases?limit=0", 400),
+                ("GET /api/principal/v1/cases/{reference}", "/api/principal/v1/cases/QDOS26999-p", 404),
+                ("GET /api/principal/v1/submissions/{id:guid}", unknownSubmission, 404),
+                ("POST /api/principal/v1/submissions", Submissions, 201),
+                ("POST /api/principal/v1/submissions", Submissions, 403)
             ],
-            calls.Select(call => (call.Route, call.StatusCode)));
+            calls.Select(call => (call.Route, call.RequestTarget, call.StatusCode)));
         var principalId = await (await factory.DatabaseAsync).ScalarAsync<Guid>(
             "SELECT PrincipalId FROM PrincipalApiCredentials");
         Assert.All(calls, call =>
@@ -323,6 +328,28 @@ public sealed class PrincipalApiSubmissionTests
             Assert.Equal(IntakeWebApplicationFactory.FixedUtcNow, call.CalledAtUtc);
             Assert.True(call.DurationMilliseconds >= 0);
         });
+    }
+
+    /// <summary>
+    /// The caller chooses the address, so a record keeps only its first
+    /// <see cref="PrincipalApiCall.RequestTargetMaxLength"/> characters, and
+    /// the call is answered and recorded all the same.
+    /// </summary>
+    [Fact]
+    public async Task ACallWithAnAddressLongerThanTheRecordKeepsIsRecordedCutShort()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var api = WithPrincipalApi(factory);
+        using var client = IntakeWebDriver.CreateClient(api);
+        var secret = await IssueQdosCredentialAsync(api);
+        var asked = $"/api/principal/v1/cases?limit=10&padding={new string('a', PrincipalApiCall.RequestTargetMaxLength)}";
+
+        using var response = await SendAsync(client, HttpMethod.Get, asked, secret);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var call = Assert.Single(await ReadCallsAsync(api));
+        Assert.Equal("GET /api/principal/v1/cases", call.Route);
+        Assert.Equal(asked[..PrincipalApiCall.RequestTargetMaxLength], call.RequestTarget);
     }
 
     /// <summary>
