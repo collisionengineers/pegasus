@@ -820,6 +820,55 @@ public sealed class MailWorkspaceWebTests
     }
 
     /// <summary>
+    /// A Triage Case open for editing in one tab takes its editor's own link from the message page,
+    /// and the edit stands. While a colleague edits it the link is refused by the colleague's name.
+    /// </summary>
+    [Fact]
+    public async Task AMessageIsLinkedToTheTriageCaseItsLinkerIsEditing()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var messageId = Assert.Single(await SeedAsync(factory, FirstMailboxId, FirstMailboxAddress, count: 1));
+        await StoreClassificationAsync(factory, FirstMailboxId, FirstMailboxId + "-0");
+        var receiptId = await ReceiptIdAsync(factory, FirstMailboxId, FirstMailboxId + "-0");
+        var triageCaseId = await MailboxIntakeTestData.SeedTriageCaseAsync(factory.Services, originReceiptId: null, "t.QDOS31011");
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await IntakeWebDriver.SeedUserAccountsAsync(factory, 1);
+        var colleague = ActionActor.Staff(await IntakeWebDriver.StaffIdAsync(factory, "bulk-000"), [StaffRole.User]);
+        var held = await RecordEditTestDriver.ClaimAsAsync(factory, EditScopeKind.Triage, triageCaseId, colleague);
+
+        using (var refused = await LinkAsync())
+        {
+            Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
+            Assert.Contains(
+                "bulk-000 is editing this Triage record.",
+                await refused.Content.ReadAsStringAsync(),
+                StringComparison.Ordinal);
+        }
+        await AssertAssociationStateAsync(factory, receiptId, expectedCaseId: null, expectedHistoryCount: 0);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<IEditScopeLeases>().ReleaseAsync(
+                new(EditScopeKind.Triage, triageCaseId, colleague, "colleague-done", held.Token), CancellationToken.None);
+        }
+
+        var address = RecordEditTestDriver.Address(EditScopeKind.Triage, triageCaseId);
+        var edit = await RecordEditTestDriver.PressEditAsync(client, address);
+        using (var linked = await LinkAsync())
+        {
+            Assert.Equal(HttpStatusCode.Redirect, linked.StatusCode);
+        }
+        await AssertAssociationStateAsync(factory, receiptId, triageCaseId, expectedHistoryCount: 1);
+        Assert.Equal(edit.Token, RecordEditTestDriver.EditToken(await GetHtmlAsync(client, address)));
+
+        async Task<HttpResponseMessage> LinkAsync()
+        {
+            var link = DialogSubmission(
+                await GetHtmlAsync(client, $"/Inbox/{messageId:D}"), "LinkCase", "The message names this Triage.", "t.QDOS31011");
+            return await client.PostAsync(link.Action, new FormUrlEncodedContent(link.Fields));
+        }
+    }
+
+    /// <summary>
     /// A Change whose link is refused leaves the message where it was: still on
     /// the Case its own acceptance created, which is not cancelled, with no
     /// unlink entry, and with both edit authorities given back.

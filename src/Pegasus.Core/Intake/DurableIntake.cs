@@ -2245,8 +2245,7 @@ public sealed class LinkIntake(
     ICaseStaffNotifier? caseNotifier = null,
     IIntakeWorkStore? workStore = null,
     IIntakeWorkEnqueuer? workEnqueuer = null,
-    ReconcileUnidentifiedDestinations? unidentifiedDestinations = null,
-    IEditScopeLeases? editScopes = null) : ILinkIntake
+    ReconcileUnidentifiedDestinations? unidentifiedDestinations = null) : ILinkIntake
 {
     public async Task ExecuteAsync(
         LinkIntakeRequest request,
@@ -2265,7 +2264,6 @@ public sealed class LinkIntake(
             request.EditLeaseToken);
         await IntakeCommandValidation.RequireSortableAsync(
             receiptQueries, request.ReceiptId, request.Actor, cancellationToken);
-        await RequireMaterialFreeAsync([request.ReceiptId], request.Actor, cancellationToken);
         await store.LinkAsync(request, timeProvider.GetUtcNow(), cancellationToken);
         await NotifyAndPairAsync(request.CaseId, request.ReceiptId, request.Actor, cancellationToken);
         await ResolveUnidentifiedAsync(request.ReceiptId, cancellationToken);
@@ -2301,7 +2299,6 @@ public sealed class LinkIntake(
             request.LinkedCaseEditLeaseToken);
         await IntakeCommandValidation.RequireSortableAsync(
             receiptQueries, request.ReceiptId, request.Actor, cancellationToken);
-        await RequireMaterialFreeAsync([request.ReceiptId], request.Actor, cancellationToken);
         await store.ChangeLinkAsync(request, timeProvider.GetUtcNow(), cancellationToken);
         await NotifyAndPairAsync(request.CaseId, request.ReceiptId, request.Actor, cancellationToken);
         await ResolveUnidentifiedAsync(request.ReceiptId, cancellationToken);
@@ -2343,8 +2340,6 @@ public sealed class LinkIntake(
                 member.ReceiptId, member.ExpectedIntakeVersion, request.Actor, member.OperationKey, reason: null);
         }
 
-        await RequireMaterialFreeAsync(
-            [.. request.Members.Select(member => member.ReceiptId)], request.Actor, cancellationToken);
         // The group owns one Unidentified item. The store resolves it with
         // the links. Pairing and Worker replay can now see the whole decision.
         await store.LinkGroupAsync(request, timeProvider.GetUtcNow(), cancellationToken);
@@ -2354,11 +2349,6 @@ public sealed class LinkIntake(
             await HandFilingToWorkerAsync(member.ReceiptId, cancellationToken);
         }
     }
-
-    /// <summary>A link closes the open record the material stands on, so it is refused while a colleague edits that record.</summary>
-    private Task RequireMaterialFreeAsync(
-        IReadOnlyCollection<Guid> receiptIds, ActionActor actor, CancellationToken cancellationToken) =>
-        editScopes?.RequireMaterialFreeAsync(receiptIds, actor, cancellationToken) ?? Task.CompletedTask;
 
     private async Task NotifyAndPairAsync(Guid caseId, Guid receiptId, ActionActor actor, CancellationToken cancellationToken)
     {

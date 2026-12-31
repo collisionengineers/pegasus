@@ -254,6 +254,14 @@ Where a change belongs:
   is the case in point. **Why.** Two system writers
   reach a new Case within the same second, and the loser has lost nothing a
   second read does not recover.
+- **Decision.** A save that loses a deadlock while a Vehicle images folder is
+  stored, folded into a Case, or a Triage Case's files are copied is a
+  transient failure: the work item waits for its next attempt on
+  `ImageCustodyRetryPolicy`'s schedule
+  ([retries](product/documents.md#retries)). A first custody or an Audit
+  folder that loses one fails and waits for `retry_custody`. **Why.** SQL
+  Server rolled the save back whole, and the next attempt finds the files
+  that already reached Box.
 - **Decision.** A writer locking both WhatsApp messages and a Case takes
   the retained messages first, the workflow or Triage second and the
   standing links last. Batches pass distinct message IDs in sorted order.

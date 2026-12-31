@@ -95,6 +95,15 @@ public sealed class EfEditScopeStore(
             now,
             scope is null ? null : RetainedRequest(scope),
             request.ResumeOwn);
+        // The scope's lock waited for any link in flight. One that committed is about to close the
+        // record, so no edit begins on it; an edit already open refused the link instead.
+        if (claim != EditScopeClaim.Resume
+            && await AwaitsClosureByLinkAsync(context, request.ScopeKind, request.RecordId, cancellationToken))
+        {
+            throw new EditScopeVersionConflictException(
+                request.ScopeKind, request.RecordId, request.ExpectedVersion, currentVersion.Value);
+        }
+
         // Only a scope taken from a colleague is history; the holder resuming their own is not.
         if (claim == EditScopeClaim.TakeOver)
         {
@@ -479,7 +488,80 @@ public sealed class EfEditScopeStore(
         ArgumentNullException.ThrowIfNull(receiptIds);
         ArgumentNullException.ThrowIfNull(actor);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var now = timeProvider.GetUtcNow();
+        await RequireNoColleagueEditAsync(
+            context, receiptIds, actor, timeProvider.GetUtcNow(), cancellationToken);
+    }
+
+    /// <summary>
+    /// The open or closed records received material stands on: an Unidentified item by its receipt or
+    /// its upload group, a Vehicle images record by its origin receipt or its group. A link reads them
+    /// first, to lock their scopes in one order.
+    /// </summary>
+    internal static async Task<IReadOnlyList<(EditScopeKind ScopeKind, Guid RecordId)>> MaterialRecordsAsync(
+        PegasusDbContext context, IReadOnlyCollection<Guid> receiptIds, CancellationToken cancellationToken)
+    {
+        var receiptOrigin = nameof(UnidentifiedOriginKind.Receipt);
+        var groupOrigin = nameof(UnidentifiedOriginKind.SubmissionGroup);
+        var groups = MaterialGroups(context, receiptIds);
+        var items = await context.UnidentifiedItems.AsNoTracking()
+            .Where(item => (item.OriginKind == receiptOrigin && receiptIds.Contains(item.OriginId))
+                || (item.OriginKind == groupOrigin && groups.Contains(item.OriginId)))
+            .Select(item => item.Id)
+            .ToListAsync(cancellationToken);
+        var images = await context.ImageIntakes.AsNoTracking()
+            .Where(record => receiptIds.Contains(record.OriginReceiptId)
+                || (record.SubmissionGroupId != null && groups.Contains(record.SubmissionGroupId.Value)))
+            .Select(record => record.Id)
+            .ToListAsync(cancellationToken);
+        return
+        [
+            .. images.Order().Select(id => (EditScopeKind.ImageIntake, id)),
+            .. items.Order().Select(id => (EditScopeKind.Unidentified, id))
+        ];
+    }
+
+    /// <summary>
+    /// <see cref="IEditScopeLeases.RequireMaterialFreeAsync"/> inside a link's own transaction, before
+    /// it writes. Each record's scope is read as a claim reads it and stays locked until the link ends,
+    /// so an Edit pressed meanwhile waits for the link and then meets it
+    /// (<see cref="AwaitsClosureByLinkAsync"/>). An item is locked before its scope, the order its
+    /// own transitions take the two in.
+    /// </summary>
+    internal static async Task RequireMaterialFreeAsync(
+        PegasusDbContext context,
+        IReadOnlyList<(EditScopeKind ScopeKind, Guid RecordId)> records,
+        IReadOnlyCollection<Guid> receiptIds,
+        ActionActor actor,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
+        var colleagueHolds = false;
+        foreach (var (scopeKind, recordId) in records)
+        {
+            if (scopeKind == EditScopeKind.Unidentified)
+            {
+                _ = await EfUnidentifiedStore.LockItemAsync(context, recordId, cancellationToken);
+            }
+            var scope = await FindForUpdateAsync(context, scopeKind, recordId, cancellationToken);
+            colleagueHolds |= scope is not null
+                && EditScopeAuthority.IsHeld(scope.ExpiresAtUtc, nowUtc)
+                && !EditScopeAuthority.IsHolder(ParseHolderKind(scope.HolderKind), scope.Holder, actor);
+        }
+
+        if (colleagueHolds)
+        {
+            // A scope can outlive its record's closing, which refuses nothing.
+            await RequireNoColleagueEditAsync(context, receiptIds, actor, nowUtc, cancellationToken);
+        }
+    }
+
+    private static async Task RequireNoColleagueEditAsync(
+        PegasusDbContext context,
+        IReadOnlyCollection<Guid> receiptIds,
+        ActionActor actor,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken)
+    {
         var itemKind = ToCode(EditScopeKind.Unidentified);
         var imagesKind = ToCode(EditScopeKind.ImageIntake);
         var awaiting = EfImageIntakeStore.ToCode(ImageInitiatedCaseState.AwaitingInstruction);
@@ -487,13 +569,9 @@ public sealed class EfEditScopeStore(
         var receiptOrigin = nameof(UnidentifiedOriginKind.Receipt);
         var groupOrigin = nameof(UnidentifiedOriginKind.SubmissionGroup);
         var actorKind = actor.Kind.ToString();
-        var groups =
-            from work in context.IntakeWorkItems
-            join member in context.IntakeSubmissionGroupMembers on work.StagedReceiptId equals member.StagedReceiptId
-            where work.ProcessedReceiptId != null && receiptIds.Contains(work.ProcessedReceiptId.Value)
-            select member.GroupId;
+        var groups = MaterialGroups(context, receiptIds);
         var held = await context.Set<EditScopeEntity>().AsNoTracking()
-            .Where(scope => scope.ExpiresAtUtc > now
+            .Where(scope => scope.ExpiresAtUtc > nowUtc
                 && (scope.HolderKind != actorKind || scope.Holder != actor.SubjectId)
                 && ((scope.ScopeKind == itemKind
                         && context.UnidentifiedItems.Any(item => item.Id == scope.RecordId
@@ -513,6 +591,84 @@ public sealed class EfEditScopeStore(
             throw new EditScopeConflictException(
                 held.ScopeKind == itemKind ? EditScopeKind.Unidentified : EditScopeKind.ImageIntake, held.RecordId);
         }
+    }
+
+    // The upload groups the receipts were submitted in.
+    private static IQueryable<Guid> MaterialGroups(PegasusDbContext context, IReadOnlyCollection<Guid> receiptIds) =>
+        from work in context.IntakeWorkItems
+        join member in context.IntakeSubmissionGroupMembers on work.StagedReceiptId equals member.StagedReceiptId
+        where work.ProcessedReceiptId != null && receiptIds.Contains(work.ProcessedReceiptId.Value)
+        select member.GroupId;
+
+    /// <summary>
+    /// Whether a committed link is about to close the record: the item's material is linked to a Case,
+    /// or staff linked the record's pictures to one and the merge is owed. The link commits before the
+    /// item is resolved and the pictures are merged, so an edit begun in between would be closed under
+    /// its holder. A manual upload staff have linked in part is not: it waits for their remaining links
+    /// (<see cref="ImageIntakeCasePairing.AwaitsStaffCompletion"/>), and is edited as before.
+    /// </summary>
+    private static async Task<bool> AwaitsClosureByLinkAsync(
+        PegasusDbContext context, EditScopeKind scopeKind, Guid recordId, CancellationToken cancellationToken)
+    {
+        if (scopeKind == EditScopeKind.Unidentified)
+        {
+            var open = nameof(UnidentifiedState.Open);
+            var item = await context.UnidentifiedItems.AsNoTracking()
+                .Where(row => row.Id == recordId && row.State == open)
+                .Select(row => new { row.OriginKind, row.OriginId })
+                .SingleOrDefaultAsync(cancellationToken);
+            if (item is null)
+            {
+                return false;
+            }
+            if (item.OriginKind != nameof(UnidentifiedOriginKind.SubmissionGroup))
+            {
+                return await context.IntakeManualAssociations.AsNoTracking().AnyAsync(
+                    link => link.IntakeReceiptId == item.OriginId && link.IsActive, cancellationToken);
+            }
+
+            var expected = await context.IntakeSubmissionGroups.AsNoTracking()
+                .Where(group => group.Id == item.OriginId).Select(group => group.ExpectedMemberCount)
+                .SingleOrDefaultAsync(cancellationToken);
+            var members = (await EfImageIntakeStore.ResolveGroupMemberReceiptsAsync(
+                    context, item.OriginId, cancellationToken))
+                .Select(member => member.ProcessedReceiptId).ToArray();
+            var cases = await context.IntakeManualAssociations.AsNoTracking()
+                .Where(link => members.Contains(link.IntakeReceiptId) && link.IsActive)
+                .Select(link => link.CaseId)
+                .ToListAsync(cancellationToken);
+            return members.Length > 0 && members.Length == expected
+                && cases.Count == members.Length && cases.Distinct().Count() == 1;
+        }
+        if (scopeKind != EditScopeKind.ImageIntake)
+        {
+            return false;
+        }
+
+        var staff = nameof(ActorKind.Staff);
+        var linked = await (
+            from images in context.ImageIntakes.AsNoTracking()
+            join link in context.IntakeManualAssociations.AsNoTracking()
+                on images.OriginReceiptId equals link.IntakeReceiptId
+            where images.Id == recordId && link.IsActive && link.ActorKind == staff
+            select new { images.OriginReceiptId, images.SubmissionGroupId, images.SourceChannel, link.CaseId })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (linked is null)
+        {
+            return false;
+        }
+
+        var pictures = await EfImageIntakeStore.ResolveOrderedImageReceiptIdsAsync(
+            context, linked.OriginReceiptId, linked.SubmissionGroupId, cancellationToken);
+        var links = await context.IntakeManualAssociations.AsNoTracking()
+            .Where(link => pictures.Contains(link.IntakeReceiptId))
+            .Select(link => new { link.CaseId, link.IsActive })
+            .ToListAsync(cancellationToken);
+        return links.All(link => link.IsActive && link.CaseId == linked.CaseId)
+            && !ImageIntakeCasePairing.AwaitsStaffCompletion(
+                EfIntakeReceiptStore.ParseSourceChannel(linked.SourceChannel),
+                staffStarted: true,
+                everyMemberLinked: links.Count == pictures.Count);
     }
 
     /// <summary>

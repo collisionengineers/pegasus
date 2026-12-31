@@ -11,7 +11,10 @@ namespace Pegasus.Core.Workflow;
 /// a Case needs one; its page holds that same scope across its saves (<see cref="EditScopeAuthority"/>).
 /// This is the one owner of that choice; Web runs a command under it and releases it afterwards.
 /// </summary>
-public sealed class OneCommandEditAuthority(CaseEditLeases caseLeases, IEditScopeLeases editScopes)
+public sealed class OneCommandEditAuthority(
+    CaseEditLeases caseLeases,
+    IEditScopeLeases editScopes,
+    IEditScopeRequests editScopeRequests)
 {
     /// <summary>The longest operation key Core accepts on a lease or scope request.</summary>
     public const int MaximumOperationKeyLength = 100;
@@ -22,10 +25,15 @@ public sealed class OneCommandEditAuthority(CaseEditLeases caseLeases, IEditScop
     private readonly IEditScopeLeases _editScopes =
         editScopes ?? throw new ArgumentNullException(nameof(editScopes));
 
+    private readonly IEditScopeRequests _editScopeRequests =
+        editScopeRequests ?? throw new ArgumentNullException(nameof(editScopeRequests));
+
     /// <summary>
     /// Claims the Case's authority for one command: its Triage edit scope when
     /// <paramref name="isTriageCase"/>, otherwise its edit lease. A refused claim throws the
-    /// refusal of the authority it asked for, and nothing is written.
+    /// refusal of the authority it asked for, and nothing is written. A member of staff already
+    /// editing the Triage Case runs the command under the scope they hold, which stands afterwards
+    /// (<see cref="OneCommandEditClaim.HeldBefore"/>).
     /// </summary>
     public async Task<OneCommandEditClaim> ClaimAsync(
         Guid caseId,
@@ -37,10 +45,24 @@ public sealed class OneCommandEditAuthority(CaseEditLeases caseLeases, IEditScop
     {
         if (isTriageCase)
         {
-            var scope = await _editScopes.ClaimAsync(
-                new ClaimEditScopeRequest(EditScopeKind.Triage, caseId, expectedVersion, actor, operationKey),
-                cancellationToken);
-            return new(caseId, true, scope.RecordVersion, scope.Token, operationKey);
+            try
+            {
+                var scope = await _editScopes.ClaimAsync(
+                    new ClaimEditScopeRequest(EditScopeKind.Triage, caseId, expectedVersion, actor, operationKey),
+                    cancellationToken);
+                return new(caseId, true, scope.RecordVersion, scope.Token, operationKey);
+            }
+            catch (EditScopeConflictException) when (actor.Kind == ActorKind.Staff)
+            {
+                // The version was checked before the holder, so the command runs at the one expected.
+                var view = await _editScopeRequests.ReadRequestAsync(
+                    EditScopeKind.Triage, caseId, actor, cancellationToken);
+                if (view.OwnLease is { } own)
+                {
+                    return new(caseId, true, expectedVersion, own.Token, operationKey) { HeldBefore = true };
+                }
+                throw;
+            }
         }
 
         var lease = await _caseLeases.ClaimAsync(
@@ -49,7 +71,10 @@ public sealed class OneCommandEditAuthority(CaseEditLeases caseLeases, IEditScop
         return new(caseId, false, lease.Version, lease.Token, operationKey);
     }
 
-    /// <summary>Gives a claimed authority back through the port that issued it.</summary>
+    /// <summary>
+    /// Gives a claimed authority back through the port that issued it. A scope its holder was
+    /// already editing under is not the command's to give back.
+    /// </summary>
     public Task ReleaseAsync(
         OneCommandEditClaim claim,
         ActionActor actor,
@@ -57,6 +82,11 @@ public sealed class OneCommandEditAuthority(CaseEditLeases caseLeases, IEditScop
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(claim);
+        if (claim.HeldBefore)
+        {
+            return Task.CompletedTask;
+        }
+
         return claim.IsTriageCase
             ? _editScopes.ReleaseAsync(
                 new ReleaseEditScopeRequest(EditScopeKind.Triage, claim.CaseId, actor, operationKey, claim.Token),
@@ -128,4 +158,8 @@ public sealed record OneCommandEditClaim(
     bool IsTriageCase,
     long Version,
     string Token,
-    string OperationKey);
+    string OperationKey)
+{
+    /// <summary>The command runs under the scope its actor was already editing with, which its release leaves standing.</summary>
+    public bool HeldBefore { get; init; }
+}

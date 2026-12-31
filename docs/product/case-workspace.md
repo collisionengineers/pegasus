@@ -920,19 +920,26 @@ scope, and the page then offers the record's changes.
   the item, so it runs whoever is editing.
 - A one-off change from elsewhere (a link from the Inbox or an upload, Create
   case, a connector write) claims the scope for that command and releases it,
-  also when the change is refused, so it is refused while somebody holds it.
+  also when the change is refused, so it is refused while a colleague holds it.
+  A member of staff who is already editing the Triage Case links to it from the
+  Inbox or an upload under the scope they hold, which stands afterwards. A
+  refused link names who is editing.
   The one exception is an Inbox link whose failure leaves the outcome unknown:
   it keeps its claim, so the same confirmation can be retried, and the claim
   lapses within five minutes.
   A change to any of the received material behind an Unidentified item or a Vehicle
   images record (linking it, registering it, creating a Case or a Triage from
-  it) is refused while somebody else edits that record. A connector or Desktop
+  it) is refused while somebody else edits that record. A link and an Edit
+  pressed at the same moment never both go through: either the link meets the
+  edit and is refused, or Edit is refused as changed once the link stands,
+  because the link is about to close the record. A connector or Desktop
   write by the person holding the scope runs under it.
 - System work never yields to a scope: merging, pairing, filing, a recorded
   reply and automatic resolution go on, and where they move the record's
-  version the edit stands. The automatic link that closes a Triage Case ends
-  the edit left on it. An edit left on a Vehicle images record or an
-  Unidentified item the system closed is no longer renewed, and lapses.
+  version the edit stands. The automatic link that closes a Triage Case and the
+  automatic resolution that closes an Unidentified item end the edit left on
+  the record. An edit left on a Vehicle images record the system closed is no
+  longer renewed, and lapses.
 - A scope covers its record only; a command touching a Triage Case and an
   instruction Case checks both. The page's Link case and Unlink case claim the
   instruction Case's lease for that one command.

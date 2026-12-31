@@ -39,6 +39,18 @@ internal static class StoreConcurrencyRetry
         _ => false
     };
 
+    /// <summary>
+    /// A deadlock only, every layer unwrapped: SQL Server rolled the whole
+    /// transaction back, so nothing of it was saved and the same work can run
+    /// again.
+    /// </summary>
+    public static bool IsDeadlock(Exception exception) => exception switch
+    {
+        SqlException { Number: 1205 } => true,
+        _ when exception.InnerException is not null => IsDeadlock(exception.InnerException),
+        _ => false
+    };
+
     public static async Task<T> ExecuteAsync<T>(
         Func<CancellationToken, Task<T>> attempt,
         CancellationToken cancellationToken,

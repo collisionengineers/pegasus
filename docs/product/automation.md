@@ -531,10 +531,11 @@ cause.
   the call), or else claims the record's lease through the same Core port as
   staff, runs its one command and releases it. `pegasus_case_note_add` and
   `pegasus_case_query` take no lease and no version (`pegasus_triage_note_add`
-  takes the Triage version and no scope). Report generation needs a lease but
-  does not consume a token it is given. A one-command write is refused while
-  another editor holds the record, and when the expected version is not the
-  record's own, older or newer: nothing is written and the claim is released.
+  takes the Triage version, which it does not check, and no scope). Report
+  generation needs a lease but does not consume a token it is given. A
+  one-command write is refused while another editor holds the record, and when
+  the expected version is not the record's own, older or newer: nothing is
+  written and the claim is released.
   A Case lease the person the call acts as already holds is resumed before
   that version check, and a write that presents a token from
   `pegasus_edit_begin` runs under it: neither is refused because system work

@@ -31,13 +31,19 @@ internal sealed class DeadlockOnceCommandInterceptor(string fragment) : DbComman
     {
         if (!Armed || !command.CommandText.Contains(fragment, StringComparison.Ordinal)
             || Interlocked.CompareExchange(ref thrown, 1, 0) != 0) return;
+        throw Deadlock();
+    }
+
+    /// <summary>The error SQL Server gives the command it ends to break a deadlock.</summary>
+    internal static SqlException Deadlock()
+    {
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
         Type[] parameters = [typeof(int), typeof(byte), typeof(byte), typeof(string), typeof(string), typeof(string), typeof(int), typeof(Exception)];
         var error = typeof(SqlError).GetConstructor(flags, binder: null, parameters, modifiers: null)!
             .Invoke([1205, (byte)0, (byte)0, "server", "deadlock", string.Empty, 1, null]);
         var errors = typeof(SqlErrorCollection).GetConstructor(flags, binder: null, Type.EmptyTypes, modifiers: null)!.Invoke([]);
         typeof(SqlErrorCollection).GetMethod("Add", flags, [typeof(SqlError)])!.Invoke(errors, [error]);
-        throw (SqlException)typeof(SqlException)
+        return (SqlException)typeof(SqlException)
             .GetMethod("CreateException", flags, [typeof(SqlErrorCollection), typeof(string), typeof(Guid), typeof(Exception)])!
             .Invoke(null, [errors, "16.0.0", Guid.NewGuid(), null])!;
     }

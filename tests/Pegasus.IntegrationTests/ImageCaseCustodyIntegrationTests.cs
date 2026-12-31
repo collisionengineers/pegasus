@@ -1979,6 +1979,54 @@ public sealed class ImageCaseCustodyIntegrationTests
         }
     }
 
+    /// <summary>
+    /// The images are in their folder when the save that records them loses a
+    /// deadlock. The work waits for its next attempt, and that attempt records
+    /// the same files without storing them twice.
+    /// </summary>
+    [Fact]
+    public async Task ADeadlockDuringImageCustodyIsRetried()
+    {
+        var deadlock = new DeadlockOnceCommandInterceptor("UPDATE [ImageIntakes]");
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine(), commandInterceptor: deadlock);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var contexts = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var processor = services.GetRequiredService<IProcessQueuedCustody>();
+        var (record, _) = await RegisterTwoPhotographsAsync(factory, client, services);
+        var workId = await WorkIdAsync(services, record.Id, ExternalWorkKinds.CreateImageCaseCustody);
+
+        deadlock.Armed = true;
+        await Assert.ThrowsAsync<DbUpdateException>(() => processor.ExecuteAsync(workId, CancellationToken.None));
+
+        Assert.Equal(1, deadlock.Thrown);
+        await using (var context = await contexts.CreateDbContextAsync())
+        {
+            var work = await context.ExternalWorkItems.AsNoTracking().SingleAsync(item => item.Id == workId);
+            Assert.Equal("pending", work.State);
+            Assert.Equal("custody_cancelled", work.FailureCode);
+            Assert.Equal(
+                services.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(1),
+                work.DueAtUtc);
+            Assert.Equal("pending", await ReadImageCustodyStateAsync(context, record.Id));
+        }
+
+        await processor.ExecuteAsync(workId, CancellationToken.None);
+
+        await using (var context = await contexts.CreateDbContextAsync())
+        {
+            var work = await context.ExternalWorkItems.AsNoTracking().SingleAsync(item => item.Id == workId);
+            Assert.Equal("completed", work.State);
+            Assert.Equal(2, work.AttemptCount);
+            Assert.Equal("confirmed", await ReadImageCustodyStateAsync(context, record.Id));
+        }
+        var images = Path.Combine(
+            factory.ArtifactDirectory, "custody", "cases", record.Id.ToString("N"), "images");
+        Assert.Equal(2, Directory.GetFiles(images, "content", SearchOption.AllDirectories).Length);
+    }
+
     [Fact]
     public async Task StorageFailuresRearmOrRecordHonestlyAndNeverTouchTheRetainedImages()
     {
@@ -2711,6 +2759,17 @@ public sealed class ImageCaseCustodyIntegrationTests
         var mutations = services.GetRequiredService<IIntakeMutationStore>();
         var receipts = services.GetRequiredService<IIntakeReceiptQueries>();
         var workflows = services.GetRequiredService<ICaseWorkflowQueries>();
+        // The record is held before the first link: staff's links owe its merge, and a record whose
+        // merge is owed takes no new edit.
+        var opened = await store.GetAsync(record.Id, CancellationToken.None);
+        var imageIntakeLease = await services.GetRequiredService<IEditScopeLeases>().ClaimAsync(
+            new(
+                EditScopeKind.ImageIntake,
+                record.Id,
+                opened!.LifecycleVersion,
+                StaffActor(),
+                $"image-intake-merge-lease:{record.Origin.ReceiptId:N}"),
+            CancellationToken.None);
         foreach (var receiptId in memberReceiptIds)
         {
             var workflow = await workflows.GetAsync(caseId, CancellationToken.None);
@@ -2724,14 +2783,6 @@ public sealed class ImageCaseCustodyIntegrationTests
                 DateTimeOffset.UtcNow, CancellationToken.None);
         }
         var detail = await store.GetAsync(record.Id, CancellationToken.None);
-        var imageIntakeLease = await services.GetRequiredService<IEditScopeLeases>().ClaimAsync(
-            new(
-                EditScopeKind.ImageIntake,
-                record.Id,
-                detail!.LifecycleVersion,
-                StaffActor(),
-                $"image-intake-merge-lease:{record.Origin.ReceiptId:N}"),
-            CancellationToken.None);
         var merged = await store.MergeAsync(
             new(
                 record.Id,
