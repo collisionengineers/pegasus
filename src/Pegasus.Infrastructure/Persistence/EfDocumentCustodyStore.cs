@@ -2042,7 +2042,7 @@ internal sealed partial class EfDocumentCustodyStore(
             // The tag took the image out, so the Case history says so, as
             // it does when staff take one out. The line has a key of its
             // own: the tag's replay finds its one line by the command's key.
-            SetInReport(occurrence, inReport: false, command.Actor, now);
+            SetInReport(occurrence, inReport: false);
             context.ActionHistory.Add(DocumentActionHistory.Succeeded(
                 "case_document",
                 command.CaseId.ToString("D"),
@@ -2183,7 +2183,7 @@ internal sealed partial class EfDocumentCustodyStore(
             now);
         var reportImagesBefore = await EfCaseAssetPreparationStore.LoadCurrentAsync(
             context, command.CaseId, cancellationToken);
-        SetInReport(occurrence, command.InReport, command.Actor, now);
+        SetInReport(occurrence, command.InReport);
         context.ActionHistory.Add(DocumentActionHistory.Succeeded(
             "case_document",
             command.CaseId.ToString("D"),
@@ -2201,13 +2201,11 @@ internal sealed partial class EfDocumentCustodyStore(
     /// <summary>
     /// Writes whether the report uses an image. Out of the report it keeps no
     /// order and no page of its own; its preparation version moves, so a
-    /// Case save staged against the old state is refused.
+    /// Case save staged against the old state is refused. When it was prepared
+    /// is left alone: the print picture is the same one, and the Worker's
+    /// sweep stops counting a picture kept before that moment.
     /// </summary>
-    private static void SetInReport(
-        DocumentOccurrenceEntity occurrence,
-        bool inReport,
-        ActionActor actor,
-        DateTimeOffset now)
+    private static void SetInReport(DocumentOccurrenceEntity occurrence, bool inReport)
     {
         occurrence.InReport = inReport;
         occurrence.SupportingOrder = null;
@@ -2216,8 +2214,6 @@ internal sealed partial class EfDocumentCustodyStore(
             occurrence.PreparationFullPage = false;
         }
         occurrence.PreparationVersion = checked(occurrence.PreparationVersion + 1);
-        occurrence.PreparedBy = $"{actor.Kind}:{actor.SubjectId}";
-        occurrence.PreparedAtUtc = now;
     }
 
     /// <summary>

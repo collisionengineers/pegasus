@@ -99,7 +99,7 @@ internal sealed class EfReportPrintPictureCandidates(
             }
             else if (look == Look.Edited)
             {
-                // A rotation, a crop and a change to In report all stamp it.
+                // Only a rotation or a crop stamps it.
                 occurrences = occurrences.Where(occurrence => occurrence.PreparedAtUtc > recentAfter);
             }
             else if (look == Look.MarkedOverview)
