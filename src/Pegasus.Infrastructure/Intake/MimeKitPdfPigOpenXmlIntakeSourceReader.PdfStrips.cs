@@ -31,7 +31,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
     /// The page's images with each stack of strips replaced, where its first
     /// strip stood, by the one picture it makes. An image that is no strip
     /// stands as it is, and so do all the images of a stack that cannot be
-    /// read whole, or that is photographs joining would lose. When the time
+    /// read whole, or that holds a photograph joining would lose. When the time
     /// for joining runs out, the stacks not yet joined stand as strips.
     /// </summary>
     private static IPdfImage[] JoinStrips(
@@ -202,9 +202,9 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
     /// drawn by the reader is kept at, or null when a strip cannot be read at
     /// its declared size. A picture over the bound on one picture is never
     /// decoded: it is handed on without its bytes, for that bound to refuse.
-    /// Images that are each photograph-shaped are not joined into a picture
-    /// that is not, or that is over that bound or the image bytes left: they
-    /// are photographs stacked edge to edge, and joining would lose them.
+    /// A stack in which any image is photograph-shaped is not joined into a
+    /// picture that is not, or that is over that bound or the image bytes
+    /// left: joining would lose a photograph the page holds whole.
     /// Nothing is joined either once <paramref name="hasTime"/> says no; it is
     /// asked before each strip and before the picture is encoded.
     /// The strips read before one could not be are left in the shared
@@ -233,9 +233,9 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
 
         var height = (int)rows;
         var overPictureBound = width * rows > MaximumPdfImagePixelsPerPicture;
-        var arePhotographs = strips.All(strip =>
+        var holdsPhotograph = strips.Any(strip =>
             InstructionEvidenceImages.IsPhotographShaped(strip.WidthInSamples, strip.HeightInSamples));
-        if (arePhotographs && (overPictureBound || !InstructionEvidenceImages.IsPhotographShaped(width, height)))
+        if (holdsPhotograph && (overPictureBound || !InstructionEvidenceImages.IsPhotographShaped(width, height)))
         {
             return null;
         }
@@ -281,7 +281,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
 
             canvas.Flush();
             using var jpeg = picture.Encode(SKEncodedImageFormat.Jpeg, ReportPhotoPreparation.PhotoJpegQuality);
-            return jpeg is null || (arePhotographs && jpeg.Size > bytesLeft)
+            return jpeg is null || (holdsPhotograph && jpeg.Size > bytesLeft)
                 ? Unjoined()
                 : new JoinedPdfImage(strips[0], height, bounds, jpeg.ToArray());
         }

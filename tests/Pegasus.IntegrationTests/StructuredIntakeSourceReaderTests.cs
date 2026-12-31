@@ -923,6 +923,64 @@ public sealed class StructuredIntakeSourceReaderTests
     }
 
     /// <summary>
+    /// One photograph in the stack is enough to keep it apart: a thin image
+    /// of the same width under three whole ones does not cost them, and is no
+    /// Image itself.
+    /// </summary>
+    [Fact]
+    public async Task WholePhotographsWithAThinImageUnderThemStayApart()
+    {
+        var result = await ReadAsync(new TestEmail(
+            "images.pdf",
+            "application/pdf",
+            BuildPdf(new PdfFixturePage(
+                null,
+                Strip(SKColors.Red, "100 0 0 141 60 594", height: PhotoHeight),
+                Strip(SKColors.Lime, "100 0 0 141 60 453", height: PhotoHeight),
+                Strip(SKColors.Blue, "100 0 0 141 60 312", height: PhotoHeight),
+                Strip(SKColors.Black, "100 0 0 10 60 302", height: 20)))));
+
+        Assert.Equal(
+            [PhotoHeight, PhotoHeight, PhotoHeight, 20],
+            result.AssetCandidates.Select(candidate => candidate.HeightPixels!.Value));
+        Assert.Equal(
+            [true, true, true, false],
+            result.AssetCandidates.Select(InstructionEvidenceImages.IsRetentionCandidate));
+    }
+
+    /// <summary>
+    /// Two photographs whose own bytes just fit what is left of the 25 MB stay
+    /// apart, because joined and encoded again they would not fit.
+    /// </summary>
+    [Fact]
+    public async Task StackedPhotographsThatWouldNotFitTheImageBytesOnceJoinedStayApart()
+    {
+        PdfFixtureImage Photograph(byte[] jpeg, string placement) => new(
+            PhotoWidth,
+            PhotoHeight,
+            "/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode",
+            jpeg,
+            placement);
+        var first = Jpeg(PhotographPixels(1), quality: 10);
+        var second = Jpeg(PhotographPixels(2), quality: 10);
+        var earlier = Jpeg(PhotographPixels(3));
+        Array.Resize(ref earlier, (25 * 1024 * 1024) - first.Length - second.Length);
+        var result = await ReadAsync(new TestEmail(
+            "images.pdf",
+            "application/pdf",
+            BuildPdf(
+                new PdfFixturePage(null, Photograph(earlier, "100 0 0 141 60 500")),
+                new PdfFixturePage(
+                    null,
+                    Photograph(first, "100 0 0 141 60 594"),
+                    Photograph(second, "100 0 0 141 60 453")))));
+
+        Assert.False(result.ImageBudgetStopped);
+        Assert.Equal([1, 2, 2], result.AssetCandidates.Select(candidate => candidate.PageNumber!.Value));
+        Assert.All(result.AssetCandidates, candidate => Assert.Equal(PhotoHeight, candidate.HeightPixels));
+    }
+
+    /// <summary>
     /// Two photographs that together pass the bound on one picture stay
     /// apart too, so the bound stops nothing.
     /// </summary>
@@ -2767,7 +2825,7 @@ public sealed class StructuredIntakeSourceReaderTests
 
     private static byte[] PaperWhitePixels() => Enumerable.Repeat((byte)0xff, PhotoWidth * PhotoHeight * 3).ToArray();
 
-    private static byte[] Jpeg(byte[] rgb)
+    private static byte[] Jpeg(byte[] rgb, int quality = 90)
     {
         using var bitmap = new SKBitmap(PhotoWidth, PhotoHeight, SKColorType.Rgba8888, SKAlphaType.Opaque);
         for (var pixel = 0; pixel < PhotoWidth * PhotoHeight; pixel++)
@@ -2778,7 +2836,7 @@ public sealed class StructuredIntakeSourceReaderTests
                 new SKColor(rgb[pixel * 3], rgb[(pixel * 3) + 1], rgb[(pixel * 3) + 2]));
         }
 
-        using var jpeg = bitmap.Encode(SKEncodedImageFormat.Jpeg, 90);
+        using var jpeg = bitmap.Encode(SKEncodedImageFormat.Jpeg, quality);
         return jpeg.ToArray();
     }
 
