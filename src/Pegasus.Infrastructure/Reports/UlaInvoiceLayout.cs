@@ -350,7 +350,7 @@ internal static class UlaInvoiceLayout
                     columns.RelativeColumn();
                 });
                 SumRow(table, UlaInvoiceWording.SubTotalLabel, AssessmentReportWording.Money(figures.SubTotal));
-                SumRow(table, snapshot.Costs.VatLabel!, AssessmentReportWording.Money(figures.Vat));
+                SumRow(table, snapshot.Costs.VatLabel, AssessmentReportWording.Money(figures.Vat));
                 table.Cell().ColumnSpan(2).Height(BeforeTotal, Unit.Millimetre);
                 TotalCell(table.Cell()).Text(UlaInvoiceWording.TotalLabel);
                 TotalCell(table.Cell()).AlignRight().Text(AssessmentReportWording.Money(figures.Total));

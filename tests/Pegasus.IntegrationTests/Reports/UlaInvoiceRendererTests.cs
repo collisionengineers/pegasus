@@ -57,7 +57,7 @@ public sealed class UlaInvoiceRendererTests
             UlaInvoiceCalculation.PaintMaterials,
             UlaInvoiceCalculation.AdditionalOperations,
             UlaInvoiceWording.SubTotalLabel,
-            snapshot.Costs.VatLabel!,
+            snapshot.Costs.VatLabel,
             UlaInvoiceWording.TotalLabel,
             "£225.00",
             "£45.00",

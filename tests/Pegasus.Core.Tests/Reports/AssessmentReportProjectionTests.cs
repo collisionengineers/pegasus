@@ -897,16 +897,19 @@ public sealed class AssessmentReportProjectionTests
     }
 
     /// <summary>
-    /// Recording the status does not by itself word a hand-picked set of
-    /// costs: the template words VAT on everything and VAT on parts and paint
-    /// only, so any other set blocks the report too.
+    /// A hand-picked set of costs is ready as the template's two sets are and
+    /// words its own row; VAT on no cost prints "VAT (0%)" and charges none
+    /// (operator, 31 December 2026).
     /// </summary>
     [Theory]
-    [InlineData(RepairerVatStatus.Registered, EstimateVatCategories.Labour | EstimateVatCategories.Parts)]
-    [InlineData(RepairerVatStatus.NotRegistered, EstimateVatCategories.Parts)]
-    [InlineData(RepairerVatStatus.NotRegistered, EstimateVatCategories.None)]
-    public void AHandPickedSetOfVatCostsTheTemplateCannotWordIsNotReady(
-        RepairerVatStatus status, EstimateVatCategories categories)
+    [InlineData(
+        RepairerVatStatus.Registered,
+        EstimateVatCategories.Labour | EstimateVatCategories.Parts,
+        "VAT (20% — labour & parts only)")]
+    [InlineData(RepairerVatStatus.NotRegistered, EstimateVatCategories.Parts, "VAT (20% — parts only)")]
+    [InlineData(RepairerVatStatus.NotRegistered, EstimateVatCategories.None, "VAT (0%)")]
+    public void AHandPickedSetOfVatCostsIsReadyAndWordsItsRow(
+        RepairerVatStatus status, EstimateVatCategories categories, string row)
     {
         var estimate = CurrentEstimate(
             new("Repairer", 45m, 15m, 20m, Vat: new EstimateVatPolicy(status, categories, CategoriesOverridden: true)),
@@ -914,9 +917,15 @@ public sealed class AssessmentReportProjectionTests
 
         var result = AssessmentReportProjection.Project(ReadyInput() with { CurrentEstimate = estimate });
 
-        var reason = AssertNotReady(result, CaseReportReadiness.RepairerVatRequirement);
-        Assert.Equal(CaseReportReadiness.RepairerVatHandPicked, reason);
-        Assert.Contains("on the Repair Spec section", reason.HowToResolve, StringComparison.Ordinal);
+        Assert.True(result.IsReady, string.Join("; ", result.Reasons.Select(reason => reason.Requirement)));
+        var costs = result.Snapshot!.Costs;
+        Assert.Equal(row, costs.VatLabel);
+        if (categories == EstimateVatCategories.None)
+        {
+            Assert.Equal(0m, costs.Printed.Vat);
+            Assert.Equal(costs.Printed.Net, costs.Total);
+        }
+        result.Snapshot.Validate();
     }
 
     [Theory]

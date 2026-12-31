@@ -219,26 +219,47 @@ public sealed class AssessmentReportRenderingTests
     }
 
     /// <summary>
-    /// A hand-picked set of costs the template has no words for has no VAT
-    /// row: the report is refused rather than printed with a row nobody
-    /// accepted.
+    /// Every set of costs has a VAT row (operator, 31 December 2026). A part
+    /// set takes the form of the template's own part row, naming its costs in
+    /// the cost table's order with materials as "paint". No cost at all reads
+    /// "VAT (0%)", whatever the estimate's percentage, since nothing is
+    /// charged.
     /// </summary>
-    [Fact]
-    public void AVatTreatmentTheTemplateCannotWordHasNoRowAndFailsClosed()
+    [Theory]
+    [InlineData(EstimateVatCategories.None, "VAT (0%)")]
+    [InlineData(EstimateVatCategories.Labour, "VAT (20% — labour only)")]
+    [InlineData(EstimateVatCategories.Parts, "VAT (20% — parts only)")]
+    [InlineData(EstimateVatCategories.Materials, "VAT (20% — paint only)")]
+    [InlineData(EstimateVatCategories.Specialist, "VAT (20% — specialist only)")]
+    [InlineData(EstimateVatCategories.Labour | EstimateVatCategories.Parts, "VAT (20% — labour & parts only)")]
+    [InlineData(EstimateVatCategories.Labour | EstimateVatCategories.Materials, "VAT (20% — labour & paint only)")]
+    [InlineData(EstimateVatCategories.Labour | EstimateVatCategories.Specialist, "VAT (20% — labour & specialist only)")]
+    [InlineData(EstimateVatCategories.Parts | EstimateVatCategories.Materials, "VAT (20% — parts & paint only)")]
+    [InlineData(EstimateVatCategories.Parts | EstimateVatCategories.Specialist, "VAT (20% — parts & specialist only)")]
+    [InlineData(EstimateVatCategories.Materials | EstimateVatCategories.Specialist, "VAT (20% — paint & specialist only)")]
+    [InlineData(
+        EstimateVatCategories.Labour | EstimateVatCategories.Parts | EstimateVatCategories.Materials,
+        "VAT (20% — labour, parts & paint only)")]
+    [InlineData(
+        EstimateVatCategories.Labour | EstimateVatCategories.Parts | EstimateVatCategories.Specialist,
+        "VAT (20% — labour, parts & specialist only)")]
+    [InlineData(
+        EstimateVatCategories.Labour | EstimateVatCategories.Materials | EstimateVatCategories.Specialist,
+        "VAT (20% — labour, paint & specialist only)")]
+    [InlineData(
+        EstimateVatCategories.Parts | EstimateVatCategories.Materials | EstimateVatCategories.Specialist,
+        "VAT (20% — parts, paint & specialist only)")]
+    [InlineData(EstimateVatCategories.All, "VAT (20%)")]
+    public void EverySetOfCostsHasAVatRow(EstimateVatCategories categories, string row)
     {
-        var labourOnly = new EstimateVatPolicy(
-            RepairerVatStatus.Registered, EstimateVatCategories.Labour, CategoriesOverridden: true);
-        Assert.Null(ReportRepairCosts.VatLabelOf(labourOnly, 20m));
+        var policy = new EstimateVatPolicy(
+            RepairerVatStatus.Registered, categories, categories != EstimateVatCategories.All);
+        Assert.Equal(row, ReportRepairCosts.VatLabelOf(policy, 20m));
 
         var registered = Costs(20m);
-        var handPicked = registered with
-        {
-            Totals = registered.Totals with { VatPolicy = labourOnly },
-        };
-
-        Assert.Null(handPicked.VatLabel);
-        var refusal = Assert.Throws<ReportRenderRejectedException>(handPicked.Validate);
-        Assert.Contains("the Repair Spec section", refusal.Message, StringComparison.Ordinal);
+        var costs = registered with { Totals = registered.Totals with { VatPolicy = policy } };
+        Assert.Equal(row, costs.VatLabel);
+        costs.Validate();
     }
 
     [Fact]

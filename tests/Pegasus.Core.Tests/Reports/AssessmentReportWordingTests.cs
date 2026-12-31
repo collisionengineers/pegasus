@@ -493,14 +493,18 @@ public sealed class AssessmentReportWordingTests
     }
 
     /// <summary>
-    /// The template words no other VAT row, so a repair spec whose VAT it
-    /// cannot word prints no table at all. Readiness names the gap first.
+    /// VAT charged on no cost prints the 0% row and no VAT, so the total is
+    /// the sub total (operator, 31 December 2026).
     /// </summary>
     [Fact]
-    public void TheRepairCostTableRefusesAVatTreatmentTheTemplateCannotWord()
+    public void VatOnNoCostPrintsTheNoughtPercentRowAndNoVat()
     {
-        Assert.Throws<ReportRenderRejectedException>(
-            () => AssessmentReportWording.RepairCosts(SampleCosts(RepairerVatStatus.Unknown)));
+        var rows = AssessmentReportWording.RepairCosts(SampleCosts(RepairerVatStatus.Unknown));
+
+        Assert.Equal(new ReportCostRow("VAT (0%)", "£0.00", ReportCostRowKind.Subtotal), rows[7]);
+        Assert.Equal(
+            new ReportCostRow("Total Estimated Repair Cost", rows[6].Value, ReportCostRowKind.Total),
+            rows[8]);
     }
 
     /// <summary>Template: Sample - Total Loss Report.pdf, pages 4 and 5.</summary>

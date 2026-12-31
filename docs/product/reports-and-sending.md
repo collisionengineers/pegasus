@@ -464,10 +464,13 @@ switches' commentary and unrelated damage.
 ## VAT on the report
 
 VAT status and categories belong to the estimate ([estimates](estimates.md)).
-The report words the VAT row with the estimate's own percentage: VAT on
-Labour, Parts, Materials and Specialist prints `VAT (20%)`; on Parts and
-Materials only, `VAT (20% — parts & paint only)`. Any other set blocks the
-report as Repairer VAT status, cleared by Reset to repairer status. Each
+The report words the VAT row with the estimate's own percentage, for every
+set of costs: VAT on Labour, Parts, Materials and Specialist prints
+`VAT (20%)`; on Parts and Materials only, `VAT (20% — parts & paint only)`.
+Any other set takes that row's form, naming its costs in the cost table's
+order as labour, parts, paint and specialist: `VAT (20% — labour & parts only)`,
+`VAT (20% — labour, parts & paint only)`. VAT on no cost prints `VAT (0%)`
+and £0.00, whatever the percentage. Each
 printed figure is computed alone: Parts are prices × quantity; Labour is
 panel, paint and Specialist hours × the selected rate (fixed-price Specialist
 hours shown, not priced); VAT is the selected discounted categories × VAT %;

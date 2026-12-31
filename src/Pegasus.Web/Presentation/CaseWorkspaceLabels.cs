@@ -464,7 +464,6 @@ public static class CaseWorkspaceLabels
             {
                 Requirement: CaseReportReadiness.CurrentEstimateRequirement
                     or CaseReportReadiness.LabourRateRequirement
-                    or CaseReportReadiness.RepairerVatRequirement
             } => "estimate",
             {
                 Requirement: CaseReportReadiness.OverviewImageRequirement
@@ -499,14 +498,6 @@ public static class CaseWorkspaceLabels
         /// </summary>
         public static string? BlockerField(AssessmentReadinessItem item) =>
             item.Field ?? (item == CaseReportReadiness.SignOffEngineerNotChosen ? "signOffEngineerId" : null);
-
-        /// <summary>
-        /// The control on the Repair Spec section that clears the repairer VAT
-        /// blocker, as a selector: Reset to repairer status for a hand-picked
-        /// set of costs. Null for every other blocker (issue 898).
-        /// </summary>
-        public static string? BlockerFocus(AssessmentReadinessItem item) =>
-            item == CaseReportReadiness.RepairerVatHandPicked ? "[data-vat-reset]" : null;
 
         /// <summary>
         /// The report blockers in the order the Case page shows what clears

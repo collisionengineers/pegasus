@@ -430,12 +430,14 @@ public sealed partial class AssessmentReportDraftWebTests
     }
 
     /// <summary>
-    /// Issue 898: the repairer VAT blocker opens the Repair Spec for editing
-    /// on the Current spec, with the control that clears it named for focus,
-    /// from the readiness list and from the Next action alike.
+    /// Issue 3138: VAT charged on no cost, or on a hand-picked set of costs,
+    /// has its own row on the report, so the Case page names no Repair Spec
+    /// blocker for it, in the readiness list or as the Next action.
     /// </summary>
-    [Fact]
-    public async Task ARepairerVatBlockerOpensTheRepairSpecOnTheControlThatClearsIt()
+    [Theory]
+    [InlineData(EstimateVatCategories.None)]
+    [InlineData(EstimateVatCategories.Parts)]
+    public async Task AHandPickedSetOfVatCostsIsNoReportBlocker(EstimateVatCategories categories)
     {
         using var baseFactory = IntakeWebApplicationFactory.WithoutDatabase();
         var caseId = Guid.NewGuid();
@@ -444,13 +446,12 @@ public sealed partial class AssessmentReportDraftWebTests
         {
             Details = ready.Details with
             {
-                Vat = new EstimateVatPolicy(RepairerVatStatus.Registered, EstimateVatCategories.Parts, true),
+                Vat = new EstimateVatPolicy(RepairerVatStatus.Registered, categories, true),
             },
         };
         var source = new FakeProjectionSource(ReadyInput(caseId));
         source.Readiness = source.Readiness with { CurrentEstimate = estimate };
-        var blocker = Assert.Single(CaseReportReadiness.Evaluate(source.Readiness).Reasons);
-        Assert.Equal(CaseReportReadiness.RepairerVatHandPicked, blocker);
+        Assert.Empty(CaseReportReadiness.Evaluate(source.Readiness).Reasons);
         using var factory = Compose(
             baseFactory, new FakeGetCase(caseId), FullAssessmentProjection(caseId), source, new FakeRenderer([1]),
             currentSpecification: estimate);
@@ -462,16 +463,7 @@ public sealed partial class AssessmentReportDraftWebTests
 
         var html = WebUtility.HtmlDecode(await GetHtmlAsync(client, $"/Cases/{caseId:D}?section=report"));
 
-        var row = BlockerRow(BlockerList(html), CaseReportReadiness.RepairerVatRequirement);
-        var panel = CaseWebTestSupport.NextActionRegex().Match(html).Value;
-        foreach (var place in new[] { row, panel })
-        {
-            Assert.Contains($"action=\"/Cases/{caseId:D}?handler=ClaimLease\"", place, StringComparison.Ordinal);
-            Assert.Contains("name=\"section\" value=\"estimate\"", place, StringComparison.Ordinal);
-            Assert.Contains($"name=\"estimate\" value=\"{estimate.SpecificationId:D}\"", place, StringComparison.Ordinal);
-            Assert.Contains("data-edit-focus=\"[data-vat-reset]\"", place, StringComparison.Ordinal);
-            Assert.DoesNotContain("data-section-jump", place, StringComparison.Ordinal);
-        }
+        Assert.DoesNotContain("data-report-blocker=\"estimate\"", html, StringComparison.Ordinal);
     }
 
     /// <summary>
