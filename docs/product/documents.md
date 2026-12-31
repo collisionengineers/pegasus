@@ -840,11 +840,13 @@ whole and verified.
   filed in the last 30 days, including the page-one picture for an Overview,
   after thumbnails and within their 20-second budget. Each minute it looks at
   the images filed, rotated, cropped or marked Overview in the last 20
-  minutes. It looks at every image of the 30 days when the Worker starts,
-  each minute while it finds a picture to prepare, and otherwise every 15
-  minutes. A rotation or a crop gets a new picture; any other change to an
-  image, In report included, keeps the picture it has. Generate report
-  prepares any picture the sweep missed.
+  minutes, and at an image put in the report in the last 20 minutes while it
+  has no picture, so such an image is looked at on the next minute. It looks
+  at every image of the 30 days when the Worker starts, each minute while it
+  finds a picture to prepare, and otherwise every 15 minutes. A rotation or a
+  crop gets a new picture; any other change to an image keeps the picture it
+  has, so an image put in the report that already has its picture is not
+  listed again. Generate report prepares any picture the sweep missed.
 - Cache entries are addressed by content hash, so they are immutable and safe
   to share. A small thumbnail serves galleries and tiles; the full image
   serves the viewer and Crop.

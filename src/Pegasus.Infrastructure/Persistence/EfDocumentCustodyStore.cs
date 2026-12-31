@@ -15,6 +15,7 @@ using Pegasus.Core.Vehicle;
 using Pegasus.Core.Workflow;
 using Pegasus.Core.WhatsApp;
 using Pegasus.Infrastructure.Custody;
+using Pegasus.Infrastructure.Reports;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -2042,7 +2043,7 @@ internal sealed partial class EfDocumentCustodyStore(
             // The tag took the image out, so the Case history says so, as
             // it does when staff take one out. The line has a key of its
             // own: the tag's replay finds its one line by the command's key.
-            SetInReport(occurrence, inReport: false);
+            await SetInReportAsync(context, occurrence, inReport: false, command.Actor, now, cancellationToken);
             context.ActionHistory.Add(DocumentActionHistory.Succeeded(
                 "case_document",
                 command.CaseId.ToString("D"),
@@ -2183,7 +2184,7 @@ internal sealed partial class EfDocumentCustodyStore(
             now);
         var reportImagesBefore = await EfCaseAssetPreparationStore.LoadCurrentAsync(
             context, command.CaseId, cancellationToken);
-        SetInReport(occurrence, command.InReport);
+        await SetInReportAsync(context, occurrence, command.InReport, command.Actor, now, cancellationToken);
         context.ActionHistory.Add(DocumentActionHistory.Succeeded(
             "case_document",
             command.CaseId.ToString("D"),
@@ -2201,11 +2202,19 @@ internal sealed partial class EfDocumentCustodyStore(
     /// <summary>
     /// Writes whether the report uses an image. Out of the report it keeps no
     /// order and no page of its own; its preparation version moves, so a
-    /// Case save staged against the old state is refused. When it was prepared
-    /// is left alone: the print picture is the same one, and the Worker's
-    /// sweep stops counting a picture kept before that moment.
+    /// Case save staged against the old state is refused. The print picture is
+    /// the same one, so an image put in the report is marked as prepared only
+    /// while no picture of its version is kept: the Worker's sweep reads a
+    /// prepared image on the next minute, and stops counting a picture kept
+    /// before that moment.
     /// </summary>
-    private static void SetInReport(DocumentOccurrenceEntity occurrence, bool inReport)
+    private static async Task SetInReportAsync(
+        PegasusDbContext context,
+        DocumentOccurrenceEntity occurrence,
+        bool inReport,
+        ActionActor actor,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
     {
         occurrence.InReport = inReport;
         occurrence.SupportingOrder = null;
@@ -2214,6 +2223,15 @@ internal sealed partial class EfDocumentCustodyStore(
             occurrence.PreparationFullPage = false;
         }
         occurrence.PreparationVersion = checked(occurrence.PreparationVersion + 1);
+        var pictureKept = !inReport || await context.Set<DocumentContentCacheEntryEntity>()
+            .AnyAsync(entry => entry.DocumentVersionId == occurrence.VersionId
+                && entry.Variant.StartsWith(ReportPhotoPreparation.KeptPrefix)
+                && entry.ExpiresAtUtc > now, cancellationToken);
+        if (!pictureKept)
+        {
+            occurrence.PreparedBy = $"{actor.Kind}:{actor.SubjectId}";
+            occurrence.PreparedAtUtc = now;
+        }
     }
 
     /// <summary>

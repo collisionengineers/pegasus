@@ -3006,8 +3006,10 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
     /// A change that leaves an image's picture as it is does not list the
     /// image while its picture is kept: staff putting it in the report, and a
     /// save that gives it a page of its own, leave when it was prepared alone,
-    /// so a look reads no image. A rotation by the same save moves it, so the
-    /// picture kept before is not counted and the image is listed.
+    /// so a look reads no image. An image put in the report that has no
+    /// picture is stamped, so the next minute's look lists it, and it is not
+    /// listed again once its picture is kept. A rotation moves the stamp too,
+    /// so the picture kept before is not counted and the image is listed.
     /// </summary>
     [Fact]
     public async Task PrintPictureCandidatesDoNotListAnImagePutInTheReportAfterItsPictureWasKept()
@@ -3016,8 +3018,8 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
         var estate = await Estate.CreateDocumentAsync(image, "image/png");
         await using (estate)
         {
-            // The commands stamp the clock the application runs on, so the
-            // picture and the sweep stand on it too.
+            // The commands read the system clock, so the picture's time and
+            // the sweep's clock are the system's too.
             var now = DateTimeOffset.UtcNow;
             var caseId = estate.Request.CaseId!.Value;
             var versionId = estate.Request.VersionId!.Value;
@@ -3057,9 +3059,9 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
                     .AddInterceptors(commands)
                     .Options);
 
-            // A whole look of its own, so that the image is reached whatever
+            // A whole look of its own, so that an image is reached whatever
             // was filed or edited: its one statement reads no image.
-            async Task AssertLooksAtNoImage()
+            async Task AssertWholeLookReadsNoImage()
             {
                 commands.Reset();
                 Assert.Empty(await new EfReportPrintPictureCandidates(factory, TimeProvider.System)
@@ -3082,15 +3084,30 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
                 return Assert.Single(saved);
             }
 
-            await using (var scope = estate.Database.CreateAsyncScope())
+            // This database composes no document surface, so the store is
+            // built as its own registration builds it.
+            await using var scope = estate.Database.CreateAsyncScope();
+            using var cache = TimeProviderMemoryCache.Create(TimeProvider.System);
+            ISetCaseImageInReport setInReport = new EfDocumentCustodyStore(
+                scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
+                contentStore: null!,
+                TimeProvider.System,
+                cache);
+            var leases = scope.ServiceProvider.GetRequiredService<ILeaseCaseForEdit>();
+            var actor = estate.Request.Actor;
+
+            async Task PutInReportAsync(Guid imageOccurrenceId)
             {
-                var actor = estate.Request.Actor;
-                var lease = await scope.ServiceProvider.GetRequiredService<ILeaseCaseForEdit>()
-                    .ClaimAsync(new(caseId, 0, actor, $"in-report-lease:{Guid.NewGuid():N}"), CancellationToken.None);
-                await scope.ServiceProvider.GetRequiredService<ISetCaseImageInReport>().ExecuteAsync(
-                    new(caseId, occurrenceId, true, actor, $"in-report:{Guid.NewGuid():N}", lease.Version, lease.Token),
+                // A lease is issued at the Case's current version; only a
+                // version from the future is refused.
+                var lease = await leases.ClaimAsync(
+                    new(caseId, 0, actor, $"in-report-lease:{Guid.NewGuid():N}"), CancellationToken.None);
+                await setInReport.ExecuteAsync(
+                    new(caseId, imageOccurrenceId, true, actor, $"in-report:{Guid.NewGuid():N}", lease.Version, lease.Token),
                     CancellationToken.None);
             }
+
+            await PutInReportAsync(occurrenceId);
             await using (var db = await estate.Database.CreateContextAsync())
             {
                 var occurrence = await db.Set<DocumentOccurrenceEntity>().AsNoTracking().SingleAsync();
@@ -3098,18 +3115,57 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
                 Assert.Equal(1, occurrence.PreparationVersion);
                 Assert.Null(occurrence.PreparedAtUtc);
             }
-            await AssertLooksAtNoImage();
+            await AssertWholeLookReadsNoImage();
 
             Assert.Null((await SaveAsync(1, CaseAssetRotation.None, DateTimeOffset.UtcNow)).PreparedAtUtc);
-            await AssertLooksAtNoImage();
+            await AssertWholeLookReadsNoImage();
+
+            // A whole look that found nothing stands for 15 minutes: the
+            // looks until then are the recent ones, three statements.
+            var recent = new EfReportPrintPictureCandidates(factory, TimeProvider.System);
+            commands.Reset();
+            Assert.Empty(await recent.ListAsync(5, CancellationToken.None));
+            Assert.Equal(1, commands.CountMentioning("[DocumentVersions]"));
+
+            // An image filed two hours ago and never in the report has no
+            // picture.
+            var withoutPicture = await AddImageVersionAsync(estate, 60, now.AddHours(-2), withPlainThumbnail: false);
+            await AddInReportImageAsync(estate, withoutPicture, "never-in-report", preparedAtUtc: null);
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                (await db.Set<DocumentOccurrenceEntity>().SingleAsync(item => item.VersionId == withoutPicture)).InReport = false;
+                await db.SaveChangesAsync();
+            }
+            await PutInReportAsync(withoutPicture);
+            commands.Reset();
+            var listed = Assert.Single(await recent.ListAsync(5, CancellationToken.None));
+            Assert.Equal(withoutPicture, listed.VersionId);
+            Assert.Equal(3, commands.CountMentioning("[DocumentVersions]"));
+
+            // The picture the sweep then keeps is written after the stamp,
+            // so the image is not listed again.
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                db.Add(new DocumentContentCacheEntryEntity
+                {
+                    Id = Guid.NewGuid(), DocumentVersionId = withoutPicture, Variant = kept,
+                    BlobIdentity = "kept-after-in-report", VerifiedSha256 = estate.Request.ExpectedSha256,
+                    VerifiedSize = 64, ExpiresAtUtc = DateTimeOffset.UtcNow.AddDays(14).AddMinutes(1),
+                    ConcurrencyToken = Guid.NewGuid()
+                });
+                await db.SaveChangesAsync();
+            }
+            commands.Reset();
+            Assert.Empty(await recent.ListAsync(5, CancellationToken.None));
+            Assert.Equal(3, commands.CountMentioning("[DocumentVersions]"));
 
             var rotatedAt = DateTimeOffset.UtcNow;
             Assert.Equal(rotatedAt, (await SaveAsync(2, CaseAssetRotation.Clockwise90, rotatedAt)).PreparedAtUtc);
             commands.Reset();
-            var listed = Assert.Single(await new EfReportPrintPictureCandidates(factory, TimeProvider.System)
+            var rotated = Assert.Single(await new EfReportPrintPictureCandidates(factory, TimeProvider.System)
                 .ListAsync(5, CancellationToken.None));
-            Assert.Equal(versionId, listed.VersionId);
-            Assert.Equal(CaseAssetRotation.Clockwise90, listed.Rotation);
+            Assert.Equal(versionId, rotated.VersionId);
+            Assert.Equal(CaseAssetRotation.Clockwise90, rotated.Rotation);
         }
     }
 
