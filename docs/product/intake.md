@@ -329,6 +329,11 @@ follows the existing gates; an e-mail left without a Case waits in No Case Found
   hours; a non-transient fault stops at once. Then `replay_exhausted` is
   recorded and the work item stays completed, or Failed when its intake work
   failed, so a later replay, a staff link's included, still runs.
+- A file removed from the Case is nothing left to file. The replay files
+  nothing for it, makes no further attempt on it and records neither
+  `replay_failed` nor `replay_exhausted`. The receipt's filing completes on
+  the files that are left, and only their photographs count towards the
+  Case's images.
 - A pipeline association is replayed only within two hours of being made; a
   staff one, or one under that exception, has no window. An e-mail whose Case
   becomes eligible later stays No Case Found for a person.

@@ -1194,7 +1194,7 @@ public sealed class CaseArtifactCustodyRecoveryTests
                 await Assert.ThrowsAsync<FileNotFoundException>(() => custody.GetAsync(
                     actor, caseId, confirmed.DocumentId, confirmed.Id, pendingOccurrenceId, default));
             }
-            await Assert.ThrowsAsync<FileNotFoundException>(() => custody.RetainAsync(
+            await Assert.ThrowsAsync<CaseArtifactRemovedException>(() => custody.RetainAsync(
                 request with { Content = new MemoryStream(content, writable: false) }, default));
         }
         finally

@@ -838,6 +838,15 @@ public sealed record CaseArtifactCustodyResult(
     bool FilingIncomplete = false);
 
 /// <summary>
+/// The file a filing names was recorded on the Case and has since been
+/// removed from it, so nothing is left to file. It is a
+/// <see cref="FileNotFoundException"/>, so a caller that treats every missing
+/// file alike still does.
+/// </summary>
+public sealed class CaseArtifactRemovedException()
+    : FileNotFoundException("The Case artifact version was removed.");
+
+/// <summary>
 /// Content filed as the next version of a Case image that is already filed:
 /// (see docs/product/photo-capture.md): the occurrence the image stands as keeps its
 /// identity, tags, report place and preparation and names the new version,

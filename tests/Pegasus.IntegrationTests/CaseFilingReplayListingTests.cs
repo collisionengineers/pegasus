@@ -603,6 +603,46 @@ public sealed class CaseFilingReplayListingTests
         Assert.Equal(replayed ? 1 : 0, promotion.Calls);
     }
 
+    /// <summary>
+    /// A planned file removed from the Case is recorded: nothing is left to
+    /// file for it (operator, 31 December 2026, #3145). While Box still owes
+    /// its copy the set is custody reconciliation's; once Box holds it, the
+    /// filer's plan step settles the set.
+    /// </summary>
+    [Theory]
+    [InlineData("waiting-for-box", DocumentCustodyStatus.Pending, 1, false)]
+    [InlineData("in-box", DocumentCustodyStatus.Confirmed, 0, true)]
+    public async Task APlannedFileRemovedFromTheCaseCountsAsRecorded(
+        string row, DocumentCustodyStatus custody, int pending, bool replayed)
+    {
+        Assert.NotEmpty(row);
+        await using var harness = await Harness.CreateAsync();
+        var seeded = await harness.AddReceiptAsync(
+            await harness.AddCaseAsync(CaseLifecycleState.NotReady),
+            ActorKind.Staff,
+            new DateTimeOffset(2026, 5, 3, 9, 0, 0, TimeSpan.Zero),
+            custody);
+        await using (var context = await harness.Database.CreateContextAsync())
+        {
+            await context.Set<DocumentVersionEntity>()
+                .Where(version => context.Set<CaseDocumentEntity>().Any(document =>
+                    document.Id == version.DocumentId && document.CaseId == seeded.CaseId))
+                .ExecuteUpdateAsync(update => update
+                    .SetProperty(version => version.IsLogicallyRemoved, true)
+                    .SetProperty(version => version.IsCurrent, false));
+        }
+        var promotion = new ScriptedPromotionStore(null);
+
+        var listed = Assert.Single(await harness.ListAsync());
+        await harness.Sweep(promotion).ExecuteAsync(20);
+
+        Assert.Equal(seeded.ReceiptId, listed.ReceiptId);
+        Assert.Equal(1, listed.PlannedOccurrences);
+        Assert.Equal(1, listed.RecordedOccurrences);
+        Assert.Equal(pending, listed.PendingOccurrences);
+        Assert.Equal(replayed ? 1 : 0, promotion.Calls);
+    }
+
     // An all-waiting plan opens an empty batch. Neither waiting nor
     // already-held pictures may reach the remote writer.
     private sealed class NoWritesExpected : ICaseArtifactCustody

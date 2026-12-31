@@ -131,6 +131,17 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
                     : AutomaticCaseEvidencePromotionOutcome.AlreadyHeld;
             }
         }
+        // A file removed from the Case is not filed again: nothing is left
+        // to file for it (operator, 31 December 2026).
+        if (preparation.RemovedAssetIds is { Count: > 0 } removed)
+        {
+            assets = [.. assets.Where(asset => !removed.Contains(asset.Id))];
+            if (assets.Length == 0)
+            {
+                return pending ? AutomaticCaseEvidencePromotionOutcome.Pending
+                    : AutomaticCaseEvidencePromotionOutcome.NotApplicable;
+            }
+        }
         var failed = false;
         var incomplete = false;
         var failures = new List<CaseEvidenceFileFailure>();
@@ -252,6 +263,12 @@ public sealed class PromoteAssociatedIntakeCaseEvidence(
                     ImageReservationId: preparation.Reservations is { } reservations
                         && reservations.TryGetValue(asset.Id, out var id) ? id : null), cancellationToken);
         }
+        catch (CaseArtifactRemovedException)
+        {
+            // Removed from the Case since the plan was read: nothing is left
+            // to file for it, and the next plan names it as removed.
+            return null;
+        }
         catch (Exception exception) when (associationVersion is not null
             && exception is (IntakeArtifactIntegrityException or InvalidDataException or FileNotFoundException
                 or IntakeDependencyUnavailableException))
@@ -324,13 +341,18 @@ public enum AutomaticCaseEvidencePromotionPreparationDisposition
     Ready
 }
 
+/// <param name="RemovedAssetIds">
+/// The planned files that were recorded on the Case and have since been
+/// removed from it. Nothing is left to file for one.
+/// </param>
 public sealed record AutomaticCaseEvidencePromotionPreparation(
     AutomaticCaseEvidencePromotionPreparationDisposition Disposition,
     Guid CaseId = default,
     long ExpectedCaseVersion = 0,
     IReadOnlyDictionary<Guid, Guid>? Reservations = null,
     IReadOnlyCollection<Guid>? SkippedAssetIds = null,
-    IReadOnlyCollection<Guid>? WaitingAssetIds = null);
+    IReadOnlyCollection<Guid>? WaitingAssetIds = null,
+    IReadOnlyCollection<Guid>? RemovedAssetIds = null);
 
 /// <param name="DefersCaseImageCompletion">
 /// A photo link's photos complete the Case's images when the capture settles,

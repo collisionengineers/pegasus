@@ -16,7 +16,7 @@ public sealed record ReplayCaseFilingsResult(
 /// <param name="FailedAttempts">The <c>replay_failed</c> rows recorded for this receipt and Case since <paramref name="LinkedAtUtc"/>.</param>
 /// <param name="LastFailedAtUtc">When the latest of those was recorded.</param>
 /// <param name="PlannedOccurrences">How many files this receipt's filing plan for this Case names; zero without one.</param>
-/// <param name="RecordedOccurrences">How many of those are already recorded on the Case.</param>
+/// <param name="RecordedOccurrences">How many of those are already recorded on the Case. One since removed from the Case still counts: nothing is left to file for it.</param>
 /// <param name="PendingOccurrences">How many of those still wait for custody.</param>
 public sealed record CaseFilingReplayCandidate(
     Guid ReceiptId,
