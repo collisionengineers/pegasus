@@ -168,7 +168,7 @@ public sealed class CaseTaskPersistenceTests
 
         Assert.Equal(outcome.ToString(), closed.State.ToString());
         Assert.Equal(outcome, closed.ClosureOutcome);
-        Assert.Equal(1L, closed.Version);
+        Assert.Equal(1, closed.Version);
         Assert.Equal(1L, await harness.CountStateAsync(CaseTaskState.Open));
     }
 

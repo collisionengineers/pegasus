@@ -925,7 +925,7 @@ public sealed class StaffCorrespondenceWebTests
         var history = historyPage[historyStart..historyEnd];
         Assert.Contains("data-history-event=\"case_closed_CollisionEngineersRejected\"", history, StringComparison.Ordinal);
         Assert.Contains(RejectionReason, history, StringComparison.Ordinal);
-        Assert.Equal(1, Regex.Matches(history, Regex.Escape(CaseRejectionEmailPolicy.NotSentHistory)).Count);
+        Assert.Equal(1, Regex.Count(history, Regex.Escape(CaseRejectionEmailPolicy.NotSentHistory)));
     }
 
     /// <summary>
@@ -1094,6 +1094,33 @@ public sealed class StaffCorrespondenceWebTests
                 await db.CaseWorkflowEvents.AsNoTracking().CountAsync(row =>
                     row.CaseId == caseId && row.EventType == CaseRejectionEmailPolicy.NotSentEventType));
         }
+    }
+
+    /// <summary>
+    /// The rejection-e-mail post for a Case that does not exist answers 404
+    /// and writes nothing.
+    /// </summary>
+    [Fact]
+    public async Task RejectionEmailNotSentPostForAnUnknownCaseAnswersNotFound()
+    {
+        using var factory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var unknownCaseId = Guid.NewGuid();
+        var token = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+
+        using var posted = await client.PostAsync(
+            $"/Cases/{unknownCaseId:D}/Closure?handler=RejectionEmailNotSent",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = token
+            }));
+
+        Assert.Equal(HttpStatusCode.NotFound, posted.StatusCode);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await using var db = await dbFactory.CreateDbContextAsync();
+        Assert.False(await db.CaseWorkflowEvents.AsNoTracking()
+            .AnyAsync(row => row.CaseId == unknownCaseId));
     }
 
     /// <summary>

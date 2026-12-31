@@ -2312,9 +2312,9 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
     [InlineData(StaffMailState.Submitted, 0L)]
     [InlineData(StaffMailState.Sent, 0L)]
     [InlineData(StaffMailState.Unknown, 0L)]
-    [InlineData(StaffMailState.Cancelled, 0L)]
+    [InlineData(StaffMailState.Cancelled, 1L)]
     [InlineData(StaffMailState.Failed, 1L)]
-    public async Task ACorrespondenceSendSinceTheCloseSuppressesTheNotSentLineUnlessItFailed(
+    public async Task ACorrespondenceSendSinceTheCloseSuppressesTheNotSentLineUnlessItFailedOrWasCancelled(
         StaffMailState sendState,
         long expected)
     {
@@ -2338,6 +2338,73 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
 
         Assert.Equal(
             expected,
+            await harness.WorkflowEventTypeCountAsync(harness.CaseId, CaseRejectionEmailPolicy.NotSentEventType));
+    }
+
+    /// <summary>
+    /// A correspondence send made before the close does not suppress the
+    /// rejection e-mail's not-sent line.
+    /// </summary>
+    [Fact]
+    public async Task ACorrespondenceSendBeforeTheCloseDoesNotSuppressTheNotSentLine()
+    {
+        await using var harness = await WorkflowHarness.CreateAsync(database);
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        await SeedGeneralCorrespondenceSendAsync(
+            harness, harness.CaseId, harness.TimeProvider.GetUtcNow().AddMinutes(-1), StaffMailState.Sent);
+        var lease = await harness.Store.ClaimAsync(
+            new(harness.CaseId, 0, actor, "claim-close-after-send"), default);
+        await new CloseCase(harness.Store).ExecuteAsync(
+            new(
+                harness.CaseId,
+                0,
+                actor,
+                "close-after-send",
+                "Outside the area we cover.",
+                lease.Token,
+                CaseClosureOutcome.CollisionEngineersRejected),
+            default);
+        await new RecordRejectionEmailNotSent(harness.Store).ExecuteAsync(harness.CaseId, actor, default);
+
+        Assert.Equal(
+            1L,
+            await harness.WorkflowEventTypeCountAsync(harness.CaseId, CaseRejectionEmailPolicy.NotSentEventType));
+    }
+
+    /// <summary>
+    /// A Reply all or Forward correspondence send since the close is not the
+    /// rejection reply and does not suppress the not-sent line.
+    /// </summary>
+    [Theory]
+    [InlineData(StaffMailComposeMode.ReplyAll)]
+    [InlineData(StaffMailComposeMode.Forward)]
+    public async Task AReplyAllOrForwardSendSinceTheCloseDoesNotSuppressTheNotSentLine(
+        StaffMailComposeMode composeMode)
+    {
+        await using var harness = await WorkflowHarness.CreateAsync(database);
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        var lease = await harness.Store.ClaimAsync(
+            new(harness.CaseId, 0, actor, $"claim-close-{composeMode}"), default);
+        await new CloseCase(harness.Store).ExecuteAsync(
+            new(
+                harness.CaseId,
+                0,
+                actor,
+                $"close-{composeMode}",
+                "Outside the area we cover.",
+                lease.Token,
+                CaseClosureOutcome.CollisionEngineersRejected),
+            default);
+        await SeedGeneralCorrespondenceSendAsync(
+            harness,
+            harness.CaseId,
+            harness.TimeProvider.GetUtcNow(),
+            StaffMailState.Sent,
+            composeMode);
+        await new RecordRejectionEmailNotSent(harness.Store).ExecuteAsync(harness.CaseId, actor, default);
+
+        Assert.Equal(
+            1L,
             await harness.WorkflowEventTypeCountAsync(harness.CaseId, CaseRejectionEmailPolicy.NotSentEventType));
     }
 
@@ -7489,7 +7556,8 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         WorkflowHarness harness,
         Guid caseId,
         DateTimeOffset createdAtUtc,
-        StaffMailState state)
+        StaffMailState state,
+        StaffMailComposeMode composeMode = StaffMailComposeMode.New)
     {
         await using var context = await harness.Factory.CreateDbContextAsync();
         var id = Guid.NewGuid();
@@ -7505,7 +7573,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             Purpose = StaffMailPurpose.GeneralCorrespondence,
             ContextId = caseId,
             ContextVersion = 1,
-            ComposeMode = StaffMailComposeMode.New,
+            ComposeMode = composeMode,
             RecipientsJson = "[]",
             Subject = "Rejection",
             Body = "Body",

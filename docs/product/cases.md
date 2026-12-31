@@ -729,10 +729,10 @@ rejected". Closing deletes no evidence and stops the chase schedule.
   and send immediately; rejection e-mails cannot be scheduled
   ([reports-and-sending](reports-and-sending.md)). Closing that dialogue
   without sending — including leaving the page while it is open, or closing
-  it after a failed send — records **Rejection e-mail not sent** in the Case
-  history. A rejected close through the Automation MCP, or while staff mail
-  is unavailable, leaves the history without that line, as does the
-  full-page composer left unsent. A rejection reply to the instruction offers
+  it after a failed or cancelled send — records **Rejection e-mail not sent**
+  in the Case history. A rejected close through the Automation MCP, or while
+  staff mail is unavailable, leaves the history without that line, as does
+  the full-page composer left unsent. A rejection reply to the instruction offers
   **Delete case correspondence**, starting ticked; staff can untick it. A new
   rejection message without an instruction has no tick. Closing never waits
   for or sends the e-mail; a refused close, Principal cancelled or no tick
