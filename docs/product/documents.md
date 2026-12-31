@@ -589,8 +589,10 @@ its asset.
   photographs the Case already holds stay in the record's folder with its
   Box binding. The other files move into the Case folder. Only an emptied
   folder is removed. A name the Case folder already holds takes the
-  record's reference in front. Removal is non-recursive, so unexpected
-  content makes the fold fail closed.
+  record's reference in front, whether the folder's listing shows it or Box
+  refuses the move for it. A move Box asks for again later fails the fold as
+  a dependency failure does, and it is retried on its schedule. Removal is
+  non-recursive, so unexpected content makes the fold fail closed.
 - Moved files keep their Box file and version ids. The fold records each
   photograph as a Case image and each other file the record came from (such
   as the source PDF) as a Case document. Nothing is uploaded again and a

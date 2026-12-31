@@ -2248,6 +2248,99 @@ public sealed class ProductionBoxCustodyTests
         Assert.False(box.PathExists("AB12CDE-02"));
     }
 
+    /// <summary>
+    /// A name the Case folder already holds takes the record's reference in
+    /// front (docs/product/documents.md). The listing before the moves did
+    /// not show this one: Box's own refusal of the move names it, and the file
+    /// is moved again under the record's reference and the fold completes.
+    /// </summary>
+    [Fact]
+    public async Task ANameBoxRefusesTheMoveForTakesTheRecordReferenceInFront()
+    {
+        var box = new StatefulBox { AllowDeletes = true };
+        var custody = FoldCustody(box);
+        var (imageRoot, caseRoot) = await FoldRootsAsync(custody);
+        box.OccupyNameBeforeMove = (caseRoot.RemoteId, "001 photo one.jpg");
+
+        await custody.MergeImageCaseContentsAsync(imageRoot, caseRoot, "fold", default);
+
+        Assert.Equal("another writer's bytes", Encoding.UTF8.GetString(box.ContentAt("QDOS31001/001 photo one.jpg")));
+        Assert.Equal("retained image bytes"u8.ToArray(), box.ContentAt("QDOS31001/AB12CDE-01 001 photo one.jpg"));
+        Assert.Equal(1, box.MoveCount);
+        Assert.False(box.PathExists("AB12CDE-01"));
+    }
+
+    /// <summary>
+    /// A file whose record-referenced name the Case folder holds as well is
+    /// not moved: the fold fails closed, as on any name it cannot give, and
+    /// the file stays in the record's folder.
+    /// </summary>
+    [Fact]
+    public async Task ANameTheRecordReferenceCannotFreeStopsTheFold()
+    {
+        var box = new StatefulBox { AllowDeletes = true };
+        var custody = FoldCustody(box);
+        var (imageRoot, caseRoot) = await FoldRootsAsync(custody);
+        box.SeedFileAt(caseRoot.RemoteId, "001 photo one.jpg", "instruction photograph"u8.ToArray());
+        box.OccupyNameBeforeMove = (caseRoot.RemoteId, "AB12CDE-01 001 photo one.jpg");
+
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            custody.MergeImageCaseContentsAsync(imageRoot, caseRoot, "fold", default));
+
+        Assert.Equal(0, box.MoveCount);
+        Assert.True(box.PathExists("AB12CDE-01/001 photo one.jpg"));
+        Assert.True(box.PathExists("QDOS31001/001 photo one.jpg"));
+        Assert.True(box.PathExists("QDOS31001/AB12CDE-01 001 photo one.jpg"));
+    }
+
+    /// <summary>
+    /// A 409 on a move that is not a name in use is Box asking for the move
+    /// again later, and it is the failure the queue retries, as an upload's
+    /// is: the fold raises it and nothing moved.
+    /// </summary>
+    [Theory]
+    [InlineData("name_temporarily_reserved", "temporarily reserved")]
+    [InlineData("operation_blocked_temporary", "blocked the move")]
+    [InlineData("conflict", "rejected")]
+    public async Task AMoveConflictThatIsNotANameInUseIsTheFailureTheQueueRetries(string code, string message)
+    {
+        var box = new StatefulBox { AllowDeletes = true, NextMoveConflictCode = code };
+        var custody = FoldCustody(box);
+        var (imageRoot, caseRoot) = await FoldRootsAsync(custody);
+
+        var failure = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            custody.MergeImageCaseContentsAsync(imageRoot, caseRoot, "fold", default));
+
+        Assert.Equal(HttpStatusCode.Conflict, failure.StatusCode);
+        Assert.Contains(message, failure.Message, StringComparison.Ordinal);
+        Assert.Equal(0, box.MoveCount);
+        Assert.True(box.PathExists("AB12CDE-01/001 photo one.jpg"));
+        Assert.False(box.PathExists("QDOS31001/001 photo one.jpg"));
+    }
+
+    /// <summary>A Vehicle images folder of one photograph, and the Case folder it folds into.</summary>
+    private static async Task<(CaseCustodyRoot ImageRoot, CaseCustodyRoot CaseRoot)> FoldRootsAsync(BoxCaseCustody custody)
+    {
+        var imageBytes = Encoding.UTF8.GetBytes("retained image bytes");
+        var source = new IntakeSourceCustodyReference(
+            Guid.NewGuid(),
+            "photo one.jpg",
+            "image/jpeg",
+            Sha256(imageBytes),
+            "source",
+            imageBytes.Length,
+            IntakeAssetId: Guid.NewGuid());
+        var imageRoot = await custody.CreateCaseRootAsync(
+            Guid.NewGuid(), "AB12CDE-01", "0123456789ABCDEFGHJKMNPQRS", "image-root", default);
+        await custody.RetainImageCaseAssetAsync(imageRoot, source, 1, "image-retain", default);
+        var caseRoot = await custody.CreateCaseRootAsync(
+            Guid.NewGuid(), "QDOS31001", "23456789ABCDEFGHJKMNPQRS01", "case-root", default);
+        return (imageRoot, caseRoot);
+    }
+
+    private static BoxCaseCustody FoldCustody(StatefulBox box) =>
+        new(new MemoryArtifactStore("retained image bytes"u8.ToArray()), CreateClient(box));
+
     /// <summary>A standalone Audit's folder is named by its own a. Case/PO, like every Case root.</summary>
     [Fact]
     public async Task MergeFoldsImageFilesIntoAStandaloneAuditRoot()
@@ -2732,6 +2825,16 @@ public sealed class ProductionBoxCustodyTests
         /// <summary>When set, the next upload is refused with a 409 carrying this Box error code.</summary>
         public string? NextUploadConflictCode { get; set; }
 
+        /// <summary>When set, the next file move is refused with a 409 carrying this Box error code.</summary>
+        public string? NextMoveConflictCode { get; set; }
+
+        /// <summary>
+        /// When set, the next file move into this parent finds this name already
+        /// held there, though no listing showed it: another writer's file that
+        /// landed between the listing and the move.
+        /// </summary>
+        public (string Parent, string Name)? OccupyNameBeforeMove { get; set; }
+
         /// <summary>When set, the next <c>Count</c> direct uploads are answered with <c>Status</c>, and Box request id <c>upload-not-taken</c>, and nothing is taken.</summary>
         public (int Count, HttpStatusCode Status)? FailUploads { get; set; }
 
@@ -2791,6 +2894,9 @@ public sealed class ProductionBoxCustodyTests
         public void SeedFileAtRoot(string name, byte[] bytes) => Add("file", Root, name, bytes, countMutation: false);
         public void SeedBinding(string folderId) =>
             Add("file", folderId, "pegasus-case-binding.json", "{}"u8.ToArray(), countMutation: false);
+
+        public void SeedFileAt(string folderId, string name, byte[] bytes) =>
+            Add("file", folderId, name, bytes, countMutation: false);
 
         public void SeedBoundCase(string name, byte[] binding)
         {
@@ -3008,10 +3114,22 @@ public sealed class ProductionBoxCustodyTests
                 using var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
                 var name = body.RootElement.GetProperty("name").GetString()!;
                 var parent = body.RootElement.GetProperty("parent").GetProperty("id").GetString()!;
+                if (OccupyNameBeforeMove is { } occupied
+                    && string.Equals(occupied.Parent, parent, StringComparison.Ordinal))
+                {
+                    OccupyNameBeforeMove = null;
+                    Add("file", parent, occupied.Name, "another writer's bytes"u8.ToArray(), countMutation: false);
+                }
+                if (NextMoveConflictCode is { } moveConflictCode)
+                {
+                    NextMoveConflictCode = null;
+                    return Conflict(moveConflictCode);
+                }
                 var conflict = Find(parent, name);
                 if (conflict is not null && !string.Equals(conflict.Id, id, StringComparison.Ordinal))
                 {
-                    return new(HttpStatusCode.Conflict) { Content = new StringContent("conflict") };
+                    // Box refuses a second item of one name in a folder.
+                    return Conflict("item_name_in_use");
                 }
                 nodes[id].Name = name;
                 nodes[id].ParentId = parent;
