@@ -142,19 +142,7 @@ public sealed class AutomationCallReplayIngressTests
         using var client = host.CreateClient();
         var token = await RequestTokenAsync(client, AllScopes);
         var caseId = await SeedAcceptedCaseAsync(host);
-        var engineerId = await AutomationCaseLifecycleIngressTests.SeedEngineerAsync(host, "report-replay");
-        var generationId = await AutomationCaseLifecycleIngressTests.SeedConfirmedAssessmentReportAsync(host, caseId);
-        Guid artifactId;
-        await using (var scope = host.Services.CreateAsyncScope())
-        await using (var db = await ContextAsync(scope))
-        {
-            var workflow = await db.CaseWorkflows.SingleAsync(item => item.CaseId == caseId);
-            workflow.State = nameof(CaseLifecycleState.ReportPreparation);
-            workflow.AssignedEngineerId = engineerId;
-            await db.SaveChangesAsync();
-            artifactId = await db.Set<GeneratedCaseArtifactEntity>()
-                .Where(item => item.GenerationId == generationId).Select(item => item.Id).SingleAsync();
-        }
+        var (generationId, artifactId) = await SeedReportWithEngineerAsync(host, caseId);
         var generator = (RecordingImagePacks)host.Services.GetRequiredService<IGenerateCaseReport>();
 
         var made = await RepeatsAsync(host, client, token, caseId, 1, "Generated", new()
@@ -168,6 +156,68 @@ public sealed class AutomationCallReplayIngressTests
         });
         Assert.Equal(generationId, made.GetProperty("generationId").GetGuid());
         Assert.Equal(generationId, approved.GetProperty("generationId").GetGuid());
+        Assert.Equal(1, generator.Calls);
+    }
+
+    /// <summary>
+    /// A report act sent again while the first call is still drawing waits for it: the identical
+    /// call is answered from what the first made and a changed one is refused, so the document is
+    /// drawn once.
+    /// </summary>
+    [Fact]
+    public async Task AReportActSentAgainWhileTheFirstIsDrawingWaitsForItAndDrawsNothing()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var automation = WithAutomationMcp(factory);
+        using var host = automation.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.RemoveAll<IGenerateCaseReport>();
+            services.AddSingleton<IGenerateCaseReport, RecordingImagePacks>();
+        }));
+        using var client = host.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var caseId = await SeedAcceptedCaseAsync(host);
+        await SeedReportWithEngineerAsync(host, caseId);
+        var generator = (RecordingImagePacks)host.Services.GetRequiredService<IGenerateCaseReport>();
+        var drawing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        generator.Drawing = () =>
+        {
+            drawing.TrySetResult();
+            return finish.Task;
+        };
+        var arguments = new Dictionary<string, object?>
+        {
+            ["caseId"] = caseId, ["expectedVersion"] = await GetWorkflowVersionAsync(host, caseId),
+            ["action"] = "generate_image_pack", ["operationKey"] = "mcp:pack-in-flight",
+        };
+        var changed = new Dictionary<string, object?>(arguments) { ["reason"] = "Another reason." };
+
+        var first = PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_report_action", arguments));
+        Task<HttpResponseMessage> again;
+        Task<HttpResponseMessage> other;
+        try
+        {
+            await drawing.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            again = PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_report_action", arguments));
+            other = PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_report_action", changed));
+            await WaitForHeldCallsAsync(host, 2);
+        }
+        finally
+        {
+            finish.TrySetResult();
+        }
+
+        using var firstResponse = await first;
+        using var againResponse = await again;
+        using var otherResponse = await other;
+        var made = await ReadStructuredContentAsync(firstResponse);
+        var repeat = await ReadStructuredContentAsync(againResponse);
+        Assert.Equal("Generated", made.GetProperty("outcome").GetString());
+        Assert.False(made.GetProperty("isReplay").GetBoolean());
+        Assert.Equal("Generated", repeat.GetProperty("outcome").GetString());
+        Assert.True(repeat.GetProperty("isReplay").GetBoolean());
+        Assert.Contains(DifferentInputs, await ReadErrorTextAsync(otherResponse), StringComparison.Ordinal);
         Assert.Equal(1, generator.Calls);
     }
 
@@ -247,6 +297,39 @@ public sealed class AutomationCallReplayIngressTests
         }
         Assert.Equal(claims, await LeaseClaimsAsync(host, caseId));
         return repeat;
+    }
+
+    /// <summary>Returns once this many calls wait for the one that holds their operation key.</summary>
+    private static async Task WaitForHeldCallsAsync(WebApplicationFactory<Program> host, int calls)
+    {
+        await using var scope = host.Services.CreateAsyncScope();
+        await using var db = await ContextAsync(scope);
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(30);
+        while (await db.Database.SqlQuery<int>($"""
+            SELECT COUNT(*) AS [Value] FROM sys.dm_tran_locks
+            WHERE resource_type = 'APPLICATION' AND request_status = 'WAIT'
+                AND resource_database_id = DB_ID()
+            """).SingleAsync() < calls)
+        {
+            Assert.True(DateTimeOffset.UtcNow < deadline, "The calls did not wait for the first one.");
+            await Task.Delay(25);
+        }
+    }
+
+    /// <summary>The Case With Engineer and its confirmed report: the generation and the report's artifact.</summary>
+    private static async Task<(Guid GenerationId, Guid ArtifactId)> SeedReportWithEngineerAsync(
+        WebApplicationFactory<Program> host, Guid caseId)
+    {
+        var engineerId = await AutomationCaseLifecycleIngressTests.SeedEngineerAsync(host, "report-replay");
+        var generationId = await AutomationCaseLifecycleIngressTests.SeedConfirmedAssessmentReportAsync(host, caseId);
+        await using var scope = host.Services.CreateAsyncScope();
+        await using var db = await ContextAsync(scope);
+        var workflow = await db.CaseWorkflows.SingleAsync(item => item.CaseId == caseId);
+        workflow.State = nameof(CaseLifecycleState.ReportPreparation);
+        workflow.AssignedEngineerId = engineerId;
+        await db.SaveChangesAsync();
+        return (generationId, await db.Set<GeneratedCaseArtifactEntity>()
+            .Where(item => item.GenerationId == generationId).Select(item => item.Id).SingleAsync());
     }
 
     /// <summary>
@@ -400,14 +483,23 @@ public sealed class AutomationCallReplayIngressTests
     /// </summary>
     private sealed class RecordingImagePacks(IDbContextFactory<PegasusDbContext> factory) : IGenerateCaseReport
     {
-        public int Calls { get; private set; }
+        private int calls;
+
+        public int Calls => Volatile.Read(ref calls);
+
+        /// <summary>Runs where the document would be drawn, before anything is recorded.</summary>
+        public Func<Task>? Drawing { get; set; }
 
         public async Task<CaseReportGenerationResult> ExecuteAsync(
             GenerateCaseReportRequest request, CancellationToken cancellationToken)
         {
-            Calls++;
+            Interlocked.Increment(ref calls);
             Assert.Equal(CaseReportArtifactKind.ImagePack, request.Kind);
             Assert.NotNull(request.CallerRequestHash);
+            if (Drawing is not null)
+            {
+                await Drawing();
+            }
             var generationId = request.TargetGenerationId!.Value;
             await using var db = await factory.CreateDbContextAsync(cancellationToken);
             var report = await db.Set<GeneratedCaseArtifactEntity>().AsNoTracking()

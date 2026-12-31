@@ -1011,6 +1011,46 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
     }
 
     /// <summary>
+    /// A freeze found under the key by a connector call that read the record
+    /// before it was there: the same call is given it, one that asks for
+    /// anything else is refused, and a freeze that names no call is given to
+    /// any, as a staff press that carries no fingerprint is given either.
+    /// </summary>
+    [Fact]
+    public async Task AFreezeAlreadyMadeIsGivenToTheCallThatMadeItAndRefusedToAnother()
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var feeNoteKey = harness.Key("fee-note-unnamed");
+        var report = new FreezeCaseReportGenerationRequest(
+            harness.StaffActor, harness.CaseId, 1, harness.Lease.Token, harness.OperationKey,
+            CaseReportArtifactKind.AssessmentReport, "Generate the report",
+            AssessmentReportContract.TemplateVersion, "fake",
+            FeeNoteOperationKey: feeNoteKey, FeeNoteReason: CaseReportActs.ReasonFor(CaseReportArtifactKind.FeeNote))
+        {
+            CallerRequestHash = new string('a', 64)
+        };
+        var frozen = await harness.Store.FreezeAsync(report, default);
+
+        Assert.Equal(frozen.ArtifactId, (await harness.Store.FreezeAsync(report, default)).ArtifactId);
+        Assert.Equal(frozen.ArtifactId, (await harness.Store.FreezeAsync(
+            report with { CallerRequestHash = null }, default)).ArtifactId);
+        await Assert.ThrowsAsync<CaseOperationConflictException>(() => harness.Store.FreezeAsync(
+            report with { CallerRequestHash = new string('b', 64) }, default));
+
+        // The fee note's row was made with the report and names no call.
+        var feeNote = await harness.Store.FreezeAsync(
+            new(harness.StaffActor, harness.CaseId, 1, harness.Lease.Token, feeNoteKey,
+                CaseReportArtifactKind.FeeNote, "Generate the fee note",
+                AssessmentReportContract.TemplateVersion, "fake", TargetGenerationId: frozen.Generation!.Id)
+            {
+                CallerRequestHash = new string('b', 64)
+            },
+            default);
+        Assert.Equal(CaseReportFreezeOutcome.Frozen, feeNote.Outcome);
+        Assert.Equal(2, Assert.Single(await harness.GenerationRowsAsync()).Artifacts.Count);
+    }
+
+    /// <summary>
     /// A report and its fee note made by one press of Generate report, in one
     /// custody batch, as the Case page and the MCP tool make them (#1952),
     /// stay under their ceiling. The staff reads are kept, so the only

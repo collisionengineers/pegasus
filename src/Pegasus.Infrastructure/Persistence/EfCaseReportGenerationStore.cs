@@ -464,23 +464,45 @@ public sealed class EfCaseReportGenerationStore(
         CancellationToken cancellationToken)
     {
         StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
-        var caseKey = caseId.ToString("D");
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        if (await FindCallerFreezeAsync(context, caseId, operationKey, callerRequestHash, cancellationToken)
+                .ConfigureAwait(false) is not { } frozenJson)
+        {
+            return null;
+        }
+
+        using var recorded = JsonDocument.Parse(frozenJson);
+        return await RequireRecordAsync(
+            context, caseId, recorded.RootElement.GetProperty("generationId").GetGuid(), cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<IAsyncDisposable?> HoldCallAsync(
+        Guid caseId, string operationKey, CancellationToken cancellationToken) =>
+        await SqlSessionAppLock.AcquireAsync(
+            contextFactory,
+            $"pegasus:report-generation:{caseId:D}:{operationKey}",
+            "report generation lock",
+            cancellationToken).ConfigureAwait(false);
+
+    /// <summary>
+    /// What the freeze under this key recorded when the connector call with this fingerprint made
+    /// it; null when no freeze is recorded or it names no call, and a conflict when it names another.
+    /// </summary>
+    private static async Task<string?> FindCallerFreezeAsync(
+        PegasusDbContext context, Guid caseId, string operationKey, string callerRequestHash,
+        CancellationToken cancellationToken)
+    {
+        var caseKey = caseId.ToString("D");
         var frozen = await context.ActionHistory.AsNoTracking()
             .Where(item => item.AggregateType == "case" && item.CorrelationId == operationKey
                 && item.AggregateId == caseKey && item.EventKind == FrozenEventKind)
             .Select(item => new { item.CorrelationId, item.AfterJson })
             .SingleOrDefaultAsync(cancellationToken)
             .ConfigureAwait(false);
-        if (frozen is null || !CaseOperationReplay.IsCallerReplay(
-                caseId, operationKey, frozen.CorrelationId, frozen.AfterJson, callerRequestHash))
-        {
-            return null;
-        }
-
-        using var recorded = JsonDocument.Parse(frozen.AfterJson!);
-        return await RequireRecordAsync(
-            context, caseId, recorded.RootElement.GetProperty("generationId").GetGuid(), cancellationToken).ConfigureAwait(false);
+        return frozen is not null && CaseOperationReplay.IsCallerReplay(
+                caseId, operationKey, frozen.CorrelationId, frozen.AfterJson, callerRequestHash)
+            ? frozen.AfterJson
+            : null;
     }
 
     private static async Task<CaseReportFreezeResult> FreezeCompanionAsync(
@@ -630,6 +652,14 @@ public sealed class EfCaseReportGenerationStore(
             || !settingsMatch)
         {
             throw new CaseOperationConflictException(request.CaseId, replay.OperationKey);
+        }
+        // A connector call that read the record before this freeze was in it is
+        // refused here when it asks for anything else under the key.
+        if (request.CallerRequestHash is { } callerRequestHash)
+        {
+            await FindCallerFreezeAsync(
+                context, request.CaseId, request.OperationKey.Trim(), callerRequestHash, cancellationToken)
+                .ConfigureAwait(false);
         }
 
         return await LoadRecordAsync(context, generation, cancellationToken, snapshot).ConfigureAwait(false);

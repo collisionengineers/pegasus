@@ -374,6 +374,9 @@ internal sealed class ReportMcpTools(
                 OneCommandEditAuthority.DeriveOperationKey(key, ":principal-invoice"),
                 OneCommandEditAuthority.DeriveOperationKey(key, ":image-pack"),
                 OneCommandEditAuthority.DeriveOperationKey(key, ":repair-spec"));
+        // The same call sent again while the first is still drawing waits for it
+        // here, then reads the record, so each document is drawn once.
+        await using var held = await reportGenerations.HoldCallAsync(caseId, key, cancellationToken);
         if (await reportGenerations.FindCallerReplayAsync(actor, caseId, key, callerRequestHash, cancellationToken) is { } made
             && await reportActs.IsCompleteAsync(
                 CaseReportActs.RequestFor(actor, caseId, expectedVersion, string.Empty, key, kind, targetGenerationId, selector),
