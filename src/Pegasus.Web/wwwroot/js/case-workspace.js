@@ -448,33 +448,6 @@
         heading.setAttribute('tabindex', '-1');
         try { heading.focus({ preventScroll: true }); } catch (_) { heading.focus(); }
     }
-    // A report blocker's Edit (issue 898) lands on the control that clears
-    // it, once edit mode has drawn that control.
-    function focusControl(key, selector) {
-        var navigation;
-        function land(host) {
-            if (navigation !== navigationVersion) {
-                return;
-            }
-            var control = host.querySelector(selector);
-            if (!control) {
-                return;
-            }
-            control.scrollIntoView({ block: 'center' });
-            try { control.focus({ preventScroll: true }); } catch (_) { control.focus(); }
-        }
-        // As jumpTo: a later navigation wins over a section still mounting.
-        navigation = ++navigationVersion;
-        var target = sectionFor(key);
-        if (!target) {
-            return;
-        }
-        if (target.hasAttribute('data-lazy')) {
-            mount(target, land);
-            return;
-        }
-        land(target);
-    }
     // A jump to a report blocker outlines the cell recording its field
     // (data-field, a space-separated list), unfolding any panel folded over
     // it, and focuses its control while the record edits. The outline lasts
@@ -2751,7 +2724,6 @@
     function submitInPlace(form, submitter) {
         // A section-head Edit keeps its own section where it is on screen.
         var editKey = submitter ? submitter.getAttribute('data-section-edit') : null;
-        var editFocus = submitter ? submitter.getAttribute('data-edit-focus') : null;
         var editHost = editKey ? sectionFor(editKey) : null;
         var preferred = editHost ? { key: editKey, top: editHost.getBoundingClientRect().top } : null;
         var body = new FormData(form, submitter && submitter.name ? submitter : undefined);
@@ -2918,7 +2890,6 @@
             unresolvedHeld = null;
             done = true;
             if (pin) { pinLanded(pin); }
-            if (editKey && editFocus) { focusControl(editKey, editFocus); }
             if (form.hasAttribute('data-glass-close-form')) { return refreshGlassControls(); }
         }).catch(function (error) {
             done = false;

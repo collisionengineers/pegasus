@@ -341,10 +341,6 @@ public static class AssessmentReportWording
     public static IReadOnlyList<ReportCostRow> RepairCosts(ReportRepairCosts costs)
     {
         ArgumentNullException.ThrowIfNull(costs);
-        var vat = costs.VatLabel
-            ?? throw new ReportRenderRejectedException(
-                "The report cannot print the VAT on this repair spec. "
-                + "Record the repairer's VAT status on the Repair Spec section.");
         return
         [
             new("Labour Hours", Hours(costs.TotalLabourHours), ReportCostRowKind.Figure),
@@ -354,7 +350,7 @@ public static class AssessmentReportWording
             new("Paint / Materials", Money(costs.Printed.Materials), ReportCostRowKind.Figure),
             new("Specialist / Other", Money(costs.Printed.Specialist), ReportCostRowKind.Figure),
             new("Sub Total", Money(costs.Printed.Net), ReportCostRowKind.Subtotal),
-            new(vat, Money(costs.Printed.Vat), ReportCostRowKind.Subtotal),
+            new(costs.VatLabel, Money(costs.Printed.Vat), ReportCostRowKind.Subtotal),
             new("Total Estimated Repair Cost", Money(costs.Total), ReportCostRowKind.Total),
         ];
     }

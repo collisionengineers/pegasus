@@ -102,7 +102,7 @@ close.
 ### VAT status
 
 The repairer's VAT status is recorded on each spec and nowhere else on the
-Case; report readiness reads it from the Current spec. The default is
+Case; the report reads it from the Current spec. The default is
 Registered and does not block **Use repair spec**; Not registered is a choice.
 Core refuses Unknown for every caller. An MCP save that omits the status over
 a stored Unknown records Registered, and a version frozen as Unknown restores

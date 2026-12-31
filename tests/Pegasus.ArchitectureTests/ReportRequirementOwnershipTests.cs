@@ -150,13 +150,6 @@ public sealed class ReportRequirementOwnershipTests
         var reasons = ReportBlockerTriggers()
             .SelectMany(input => CaseReportReadiness.Evaluate(input).Reasons)
             .ToArray();
-        // The repairer VAT blocker is among them: a hand-picked set of costs
-        // the template has no words for.
-        Assert.Equal(
-            CaseReportReadiness.RepairerVatHandPicked,
-            Assert.Single(reasons
-                .Where(item => item.Requirement == CaseReportReadiness.RepairerVatRequirement)
-                .Distinct()));
         Assert.All(
             reasons.Where(item => item.Requirement is not (CaseReportReadiness.SignatoryRequirement
                 or CaseReportReadiness.EngineerRequirement)),
@@ -245,7 +238,6 @@ public sealed class ReportRequirementOwnershipTests
     [InlineData(null, CaseReportReadiness.SignatoryRequirement, null)]
     [InlineData(null, CaseReportReadiness.CurrentEstimateRequirement, "estimate")]
     [InlineData(null, CaseReportReadiness.LabourRateRequirement, "estimate")]
-    [InlineData(null, CaseReportReadiness.RepairerVatRequirement, "estimate")]
     [InlineData(null, CaseReportReadiness.OverviewImageRequirement, "files")]
     [InlineData(null, CaseReportReadiness.ImageSourceRequirement, "files")]
     public void BlockerSectionMapsEachBlockerToTheSectionThatClearsIt(
@@ -429,24 +421,6 @@ public sealed class ReportRequirementOwnershipTests
                 CreatedAtUtc: RecordedAtUtc,
                 Details: new EstimateDetails(
                     "Repair spec", LabourRate: null, OtherCosts: null, VatPercent: 20m),
-                IsCurrent: true)
-        };
-        // VAT charged by hand on labour alone: the template has no row for it.
-        yield return NothingElseRecorded(complete) with
-        {
-            CurrentEstimate = new RepairSpecificationVersion(
-                SpecificationId: Guid.NewGuid(),
-                CaseId: complete.CaseId,
-                Version: 1,
-                State: RepairSpecificationState.Draft,
-                Source: new RepairSpecificationSource(RepairSpecificationSourceRoute.Manual, null, null, null),
-                Lines: [],
-                CreatedBy: "engineer-1",
-                CreatedAtUtc: RecordedAtUtc,
-                Details: new EstimateDetails(
-                    "Repair spec", LabourRate: 40m, OtherCosts: null, VatPercent: 20m,
-                    Vat: new EstimateVatPolicy(
-                        RepairerVatStatus.Registered, EstimateVatCategories.Labour, CategoriesOverridden: true)),
                 IsCurrent: true)
         };
     }

@@ -412,42 +412,60 @@ public sealed record ReportRepairCosts(
     public decimal TotalLabour => Totals.Printed.Labour;
 
     /// <summary>
-    /// The printed VAT row's label, or null when the template has no wording
-    /// for what this estimate charges VAT on. A report is never generated
-    /// without one: <see cref="CaseReportReadiness.RepairerVatBlocker"/> names
-    /// the gap first.
+    /// The printed VAT row's label: the estimate's percentage and the costs
+    /// it is charged on.
     /// </summary>
     [JsonIgnore]
-    public string? VatLabel => VatLabelOf(Totals.VatPolicy, VatPercent);
+    public string VatLabel => VatLabelOf(Totals.VatPolicy, VatPercent);
 
     /// <summary>
-    /// The template's two VAT rows (DESIGN_SPEC.md § values and repair cost
-    /// calculation): a registered repairer charges VAT on the whole sub total
-    /// and the row reads "VAT (20%)"; a repairer who is not registered charges
-    /// it on parts and paint only and the row says so. The percentage is the
-    /// estimate's own. Any other hand-picked set of costs has no accepted
-    /// wording.
+    /// The VAT row for every set of costs. The template has two
+    /// (DESIGN_SPEC.md § values and repair cost calculation): a registered
+    /// repairer charges VAT on the whole sub total and the row reads
+    /// "VAT (20%)"; a repairer who is not registered charges it on parts and
+    /// paint only and the row says so. Any other set takes that second row's
+    /// form, naming its costs in the cost table's order, and no cost at all
+    /// reads "VAT (0%)" whatever the estimate's percentage, since nothing is
+    /// charged (operator, 31 December 2026). The percentage is the estimate's
+    /// own.
     /// </summary>
-    public static string? VatLabelOf(EstimateVatPolicy policy, decimal vatPercent)
+    public static string VatLabelOf(EstimateVatPolicy policy, decimal vatPercent)
     {
         ArgumentNullException.ThrowIfNull(policy);
+        var categories = policy.Categories & EstimateVatCategories.All;
+        if (categories == EstimateVatCategories.None)
+        {
+            return "VAT (0%)";
+        }
         var percent = vatPercent.ToString("0.##", CultureInfo.InvariantCulture);
-        if (policy.Categories == EstimateVatCategories.All)
+        if (categories == EstimateVatCategories.All)
         {
             return $"VAT ({percent}%)";
         }
-        return policy.Categories == PartsAndPaint
-            ? $"VAT ({percent}% — parts & paint only)"
-            : null;
+        string[] charged = [.. VatCostNames
+            .Where(cost => (categories & cost.Category) == cost.Category)
+            .Select(cost => cost.Name)];
+        var named = charged.Length == 1
+            ? charged[0]
+            : $"{string.Join(", ", charged[..^1])} & {charged[^1]}";
+        return $"VAT ({percent}% — {named} only)";
     }
 
-    private const EstimateVatCategories PartsAndPaint =
-        EstimateVatCategories.Parts | EstimateVatCategories.Materials;
+    /// <summary>
+    /// Each cost as the VAT row names it, in the cost table's order. Materials
+    /// are "paint", as the template's own row has them.
+    /// </summary>
+    private static readonly (EstimateVatCategories Category, string Name)[] VatCostNames =
+    [
+        (EstimateVatCategories.Labour, "labour"),
+        (EstimateVatCategories.Parts, "parts"),
+        (EstimateVatCategories.Materials, "paint"),
+        (EstimateVatCategories.Specialist, "specialist"),
+    ];
 
     /// <summary>
     /// Fails closed when the printed components do not reconcile to the
-    /// printed total, the report has no hourly rate to print, or the VAT row
-    /// has no wording.
+    /// printed total or the report has no hourly rate to print.
     /// </summary>
     public void Validate()
     {
@@ -461,12 +479,6 @@ public sealed record ReportRepairCosts(
         {
             throw new ReportRenderRejectedException(
                 "The printed repair-cost components do not reconcile to the printed total.");
-        }
-        if (VatLabel is null)
-        {
-            throw new ReportRenderRejectedException(
-                "The report cannot print the VAT on this repair spec. "
-                + "Record the repairer's VAT status on the Repair Spec section.");
         }
     }
 }
