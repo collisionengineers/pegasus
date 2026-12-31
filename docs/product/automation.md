@@ -557,6 +557,10 @@ cause.
   operation key, whichever mailbox it leaves from. The key with anything
   changed is refused; when no mailbox was named and the default changed before
   the send reached the provider, that is a change too.
+- Once an `eligibleOnly` WhatsApp batch links any message, repeating it
+  only reads the result. It reports standing and ended links as they are
+  now. A message skipped and still without a link keeps the reason the
+  original call gave, even if the message is eligible now.
 - A WhatsApp link with filing or chasing checks the Case version and edit
   authority before accepting the link, including when the caller supplies a
   token. A refusal leaves no new link or receipt. If an accepted link's

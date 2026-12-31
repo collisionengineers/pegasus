@@ -256,7 +256,11 @@ public sealed record WhatsAppManualCaseLink(
     public (long ExpectedVersion, string Token)? FollowOnLease { get; init; }
 }
 
-public sealed record WhatsAppCaseLinkCompletion(bool ImageAlreadyHeld);
+public sealed record WhatsAppCaseLinkCompletion(bool ImageAlreadyHeld)
+{
+    /// <summary>The reasons an eligible-only batch left messages without a link.</summary>
+    public IReadOnlyDictionary<Guid, WhatsAppLinkMessageOutcome>? Skipped { get; init; }
+}
 public sealed record WhatsAppCaseLinkReplay(WhatsAppCaseLinkCompletion? Completion)
 {
     public bool Complete => Completion is not null;
@@ -316,7 +320,10 @@ public sealed record WhatsAppLinkMessageResult(Guid MessageId, WhatsAppLinkMessa
 public sealed record WhatsAppLinkMessagesResult(
     int Linked,
     int AlreadyLinked,
-    IReadOnlyList<WhatsAppLinkMessageResult> Messages);
+    IReadOnlyList<WhatsAppLinkMessageResult> Messages)
+{
+    public bool IsReplay { get; init; }
+}
 
 /// <summary>Staff ending one message's link to a Case.</summary>
 public sealed record WhatsAppManualCaseUnlink(

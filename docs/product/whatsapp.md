@@ -330,7 +330,10 @@ past retention with it and the system never links it again.
   and reported:
   `decided`, `stands_linked`, `was_unlinked`, `revoked`, `changed`,
   `hidden_chat`, `rule_points_elsewhere`, `burst_pending` or
-  `ineligible_type`. Such a link asks for no follow-on. Ordinary automatic
+  `ineligible_type`. Such a link asks for no follow-on. Once the batch
+  links a message, an identical retry makes no further links. It reports
+  standing and ended links as they stand now and the original reason for
+  skipping a message that still has no link. Ordinary automatic
   matching checks for a mark again under the message lock. Only a completed
   Vehicle images merge supplies an automatic link regardless of the mark.
 

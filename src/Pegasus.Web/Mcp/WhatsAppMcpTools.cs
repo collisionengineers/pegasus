@@ -620,9 +620,10 @@ internal sealed class WhatsAppMcpTools(
                         messageIds, reason, fileAs, recordChase, chaseRecipient, chaseOutcome, chaseNote,
                         openQuery, queryDetails, queryCategoryType, queryCategory, expectedVersion, eligibleOnly, expectedVersions
                     });
-                var replay = await linkMessages.FindReplayAsync(
+                // Eligible-only batches resolve their receipt under the same locks as the link.
+                var replay = eligibleOnly ? null : await linkMessages.FindReplayAsync(
                     caseId, key, context.Actor, requestHash, cancellationToken);
-                if (followOns == 0 && !eligibleOnly && replay is not null)
+                if (followOns == 0 && replay is not null)
                 {
                     var standing = await caseActionLinks.ReadLinkStandingAsync(caseId, ids, cancellationToken);
                     var messages = ids.Select(id => new WhatsAppLinkedMessageToolItem(id,
@@ -778,8 +779,8 @@ internal sealed class WhatsAppMcpTools(
                     Left: made.Messages.Count(item => item.Outcome is not (WhatsAppLinkMessageOutcome.Linked or WhatsAppLinkMessageOutcome.AlreadyLinked)),
                     Messages: [.. made.Messages.Select(item => new WhatsAppLinkedMessageToolItem(item.MessageId, LinkOutcomeText(item.Outcome)))],
                     ImageAlreadyHeld: followOn == "file_image" && occurrence is null && alreadyDone == true,
-                    IsReplay: replay is not null && !completedPendingLink && made.Linked == 0
-                        && (followOns == 0 || (openQuery && queryPreviouslyRecorded) || alreadyDone == true));
+                    IsReplay: made.IsReplay || (replay is not null && !completedPendingLink && made.Linked == 0
+                        && ((openQuery && queryPreviouslyRecorded) || alreadyDone == true)));
             },
             cancellationToken);
     }
