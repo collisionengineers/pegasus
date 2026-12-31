@@ -297,7 +297,10 @@ and the connector use the same names.
 ### When images become complete
 
 Each completion is recorded once in the history, with its actor, and never
-clears another requirement, assigns an Engineer or skips Review.
+clears another requirement, assigns an Engineer or skips Review. A photograph
+that arrives for a Case whose images are already complete completes nothing
+again: it adds no history line for the images and no new Case version, and
+readiness is not worked out at that moment.
 A [picture left out as a duplicate](documents.md#images-already-on-the-case)
 does not count as a newly filed photograph or complete images on its own.
 

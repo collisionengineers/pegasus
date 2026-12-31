@@ -1696,12 +1696,15 @@ internal sealed partial class EfCaseArtifactCustody(
             }
         }
         // A Triage Case has no workflow and records no image completeness;
-        // its filing completes like a receipt with no photographs.
+        // its filing completes like a receipt with no photographs. So does
+        // one on a Case whose images are already complete: they are completed
+        // once, with one history line, and readiness is not worked out again
+        // (operator, 31 December 2026).
         var workflow = await db.CaseWorkflows
             .Include(item => item.Case)
             .SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken);
         if (!promotionPlan.HasSelectedPhotographs || workflow is null || promotionPlan.DefersCaseImageCompletion
-            || (associationVersion is not null && workflow.Case.ImagesComplete))
+            || workflow.Case.ImagesComplete)
         {
             // Nothing on the Case changes here, so the row records the version
             // the caller filed against (the plan's, inline), not a fresh read
@@ -1721,7 +1724,7 @@ internal sealed partial class EfCaseArtifactCustody(
                         : CaseImageFiling.DuplicateEvent
                     : workflow is null
                     ? "All planned retained receipt evidence has confirmed Case custody; a Triage Case records no image completeness."
-                    : associationVersion is not null && workflow.Case.ImagesComplete
+                    : workflow.Case.ImagesComplete
                         ? "All planned retained receipt evidence has confirmed Case custody."
                     : promotionPlan.DefersCaseImageCompletion
                         ? "All planned retained receipt evidence has confirmed Case custody; a photo link's photos complete the images when the capture settles."

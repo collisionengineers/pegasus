@@ -266,6 +266,51 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         Assert.Equal(historyCount, await db.Set<CaseHistoryEntity>().CountAsync(value => value.CaseId == caseId));
     }
 
+    /// <summary>
+    /// A Case's images are completed once (operator, 31 December 2026,
+    /// #3163). A second follow-up's new photographs are filed and its receipt
+    /// settles, but the Case gains no second images line and no new version,
+    /// and readiness is not worked out: a Case returned to Not ready stays
+    /// there, though nothing it needs is missing.
+    /// </summary>
+    [Fact]
+    public async Task ASecondFollowUpsPhotographsCompleteNothingAgainOnceTheImagesAreComplete()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var caseId = await SeedCaseAsync(factory, registered: true);
+        await MailboxIntakeTestData.SubmitAndProcessAsync(factory.Services, FollowUp());
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var (receipt, _) = await LinkWithoutFilingAsync(services, caseId, firstPhoto: 5);
+        await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
+        Assert.True(await db.Cases.Where(value => value.Id == caseId).Select(value => value.ImagesComplete).SingleAsync());
+        Assert.Equal(1, await db.CaseWorkflows
+            .Where(value => value.CaseId == caseId && value.State == nameof(CaseLifecycleState.Review))
+            .ExecuteUpdateAsync(update => update
+                .SetProperty(value => value.State, nameof(CaseLifecycleState.NotReady))));
+        var caseVersion = await CaseVersionAsync(services, caseId);
+
+        var replay = ActivatorUtilities.CreateInstance<ReplayCaseFilings>(services);
+        Assert.Equal(new ReplayCaseFilingsResult(1, 1, 0, 0), await replay.ExecuteAsync(50));
+
+        Assert.Equal(8, await (
+            from occurrence in db.Set<DocumentOccurrenceEntity>()
+            join version in db.Set<DocumentVersionEntity>() on occurrence.VersionId equals version.Id
+            where occurrence.CaseId == caseId && occurrence.SemanticRole == DocumentSemanticRole.Image
+                && version.CustodyStatus == DocumentCustodyStatus.Confirmed
+            select occurrence.Id).CountAsync());
+        Assert.Equal(1, await db.CaseWorkflowEvents.CountAsync(value => value.CaseId == caseId
+            && value.EventType == "case_images_completed_from_automatic_intake_evidence"));
+        Assert.Equal(caseVersion, await CaseVersionAsync(services, caseId));
+        Assert.Equal(nameof(CaseLifecycleState.NotReady), await db.CaseWorkflows
+            .Where(value => value.CaseId == caseId).Select(value => value.State).SingleAsync());
+        var completion = await db.IntakeMutationHistory.AsNoTracking().SingleAsync(value =>
+            value.IntakeReceiptId == receipt.Id && value.EventType == "intake_case_evidence_promotion_completed");
+        Assert.Equal("All planned retained receipt evidence has confirmed Case custody.", completion.Reason);
+        Assert.Equal(caseVersion, completion.BeforeCaseVersion);
+        Assert.Equal(caseVersion, completion.AfterCaseVersion);
+    }
+
     [Fact]
     public async Task PendingCaseCustodyResumesWithoutDuplicatesAndOnlyThenClearsImages()
     {
@@ -3911,11 +3956,11 @@ public sealed class AssociatedMailEvidenceIntegrationTests
     /// file there, modelled through the existing promotion port.
     /// </summary>
     private static async Task<(IntakeReceipt Receipt, Guid StagedReceiptId)> LinkWithoutFilingAsync(
-        IServiceProvider services, Guid caseId)
+        IServiceProvider services, Guid caseId, int firstPhoto = 1)
     {
         await using var scope = services.CreateAsyncScope();
         var scoped = scope.ServiceProvider;
-        var email = FollowUp();
+        var email = FollowUp(firstPhoto: firstPhoto);
         var now = scoped.GetRequiredService<TimeProvider>().GetUtcNow();
         var received = await scoped.GetRequiredService<ReceiveIntake>().ExecuteAsync(
             new(email.FileName, email.MediaType, email.Content, now,
@@ -4103,7 +4148,7 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         return id;
     }
 
-    private static TestEmail FollowUp(bool includePhotos = true)
+    private static TestEmail FollowUp(bool includePhotos = true, int firstPhoto = 1)
     {
         var builder = new PdfDocumentBuilder();
         var page = builder.AddPage(PageSize.A4);
@@ -4114,7 +4159,7 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         {
             for (var index = 0; index < 4; index++)
             {
-                var jpeg = ImageBytes(584, 650, index + 1, SKEncodedImageFormat.Jpeg);
+                var jpeg = ImageBytes(584, 650, firstPhoto + index, SKEncodedImageFormat.Jpeg);
                 var left = 36 + index % 2 * 260;
                 var bottom = 390 - index / 2 * 300;
                 page.AddJpeg(jpeg, new PdfRectangle(left, bottom, left + 240, bottom + 270));
