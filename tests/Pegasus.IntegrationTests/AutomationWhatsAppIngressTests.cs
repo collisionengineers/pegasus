@@ -652,6 +652,18 @@ public sealed class AutomationWhatsAppIngressTests
                 item => Assert.Equal("hidden_chat", item.GetProperty("outcome").GetString()));
         }
 
+        // The receipt keeps the reasons as the words the tool answers.
+        using (var receipt = JsonDocument.Parse(await database.ScalarAsync<string>(
+            "SELECT ResultJson FROM WhatsAppCaseLinkReplays WHERE OperationKey = N'mcp:wa-link-e4'")))
+        {
+            var skipped = receipt.RootElement.GetProperty("Skipped");
+            Assert.Equal(4, skipped.EnumerateObject().Count());
+            Assert.Equal("changed", skipped.GetProperty(second.ToString("D")).GetString());
+            Assert.Equal("decided", skipped.GetProperty(third.ToString("D")).GetString());
+            Assert.Equal("not_found", skipped.GetProperty(missing.ToString("D")).GetString());
+            Assert.Equal("hidden_chat", skipped.GetProperty(other.ToString("D")).GetString());
+        }
+
         await database.ExecuteAsync($"UPDATE WhatsAppChats SET AuditSeedCategory = NULL WHERE ChatJid = N'{OtherChat}'");
         async Task AssertReplayAsync(int rpcId, string firstOutcome, int alreadyLinked)
         {

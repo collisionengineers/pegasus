@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
@@ -22,6 +23,12 @@ internal sealed class EfWhatsAppCaseAssociationStore(
     private const string DefaultManualReason = "staff";
     private const string PolicyVersion = "whatsapp-case-association/v5";
     private static readonly ActionActor SystemActor = ActionActor.SystemWorker(SystemActorId);
+
+    // A receipt keeps each skipped message's outcome as the word the tool answers.
+    private static readonly JsonSerializerOptions ReceiptJson = new()
+    {
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower, allowIntegerValues: false) }
+    };
 
     // A mark still excludes ordinary association. It cannot exclude a message
     // from a completed merge's correspondence, so both passes see it first.
@@ -535,7 +542,7 @@ internal sealed class EfWhatsAppCaseAssociationStore(
             .SingleOrDefaultAsync(item => item.CaseId == caseId && item.OperationKey == operationKey, cancellationToken);
         if (receipt is null) return null;
         RequireLinkReplay(receipt, operationKey, requestHash);
-        return new(receipt.ResultJson is null ? null : JsonSerializer.Deserialize<WhatsAppCaseLinkCompletion>(receipt.ResultJson));
+        return new(receipt.ResultJson is null ? null : JsonSerializer.Deserialize<WhatsAppCaseLinkCompletion>(receipt.ResultJson, ReceiptJson));
     }
 
     public async Task CompleteLinkReplayAsync(
@@ -545,7 +552,7 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         var receipt = await context.Set<WhatsAppCaseLinkReplayEntity>()
             .SingleAsync(item => item.CaseId == caseId && item.OperationKey == operationKey, cancellationToken);
         RequireLinkReplay(receipt, operationKey, requestHash);
-        receipt.ResultJson ??= JsonSerializer.Serialize(completion);
+        receipt.ResultJson ??= JsonSerializer.Serialize(completion, ReceiptJson);
         await context.SaveChangesAsync(cancellationToken);
     }
 
@@ -564,7 +571,7 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         PegasusDbContext context, Guid caseId, Guid[] messageIds, WhatsAppCaseLinkReplayEntity receipt,
         CancellationToken cancellationToken)
     {
-        var skipped = JsonSerializer.Deserialize<WhatsAppCaseLinkCompletion>(receipt.ResultJson ?? throw new JsonException())
+        var skipped = JsonSerializer.Deserialize<WhatsAppCaseLinkCompletion>(receipt.ResultJson ?? throw new JsonException(), ReceiptJson)
             ?.Skipped ?? throw new JsonException();
         var links = await context.Set<WhatsAppMessageCaseLinkEntity>().AsNoTracking()
             .Where(link => messageIds.Contains(link.MessageId))
@@ -793,7 +800,7 @@ internal sealed class EfWhatsAppCaseAssociationStore(
                 {
                     Skipped = outcomes.Where(item => item.Outcome is not (WhatsAppLinkMessageOutcome.Linked or WhatsAppLinkMessageOutcome.AlreadyLinked))
                         .ToDictionary(item => item.MessageId, item => item.Outcome)
-                }) : null
+                }, ReceiptJson) : null
             });
         }
 
