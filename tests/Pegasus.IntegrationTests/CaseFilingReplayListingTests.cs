@@ -716,17 +716,15 @@ public sealed class CaseFilingReplayListingTests
 
     /// <summary>
     /// A planned file removed from the Case is recorded: nothing is left to
-    /// file for it (operator, 31 December 2026, #3145). While Box still owes
-    /// its copy the set is custody reconciliation's; once Box holds it, the
-    /// filer's plan step settles the set.
+    /// file for it (operator, 31 December 2026, #3145). Whether or not Box
+    /// has its copy, it waits for nothing and the filer's plan step settles
+    /// the set.
     /// </summary>
     [Theory]
-    [InlineData("waiting-for-box", DocumentCustodyStatus.Pending, 1, false)]
-    [InlineData("in-box", DocumentCustodyStatus.Confirmed, 0, true)]
-    public async Task APlannedFileRemovedFromTheCaseCountsAsRecorded(
-        string row, DocumentCustodyStatus custody, int pending, bool replayed)
+    [InlineData(DocumentCustodyStatus.Pending)]
+    [InlineData(DocumentCustodyStatus.Confirmed)]
+    public async Task APlannedFileRemovedFromTheCaseCountsAsRecorded(DocumentCustodyStatus custody)
     {
-        Assert.NotEmpty(row);
         await using var harness = await Harness.CreateAsync();
         var seeded = await harness.AddReceiptAsync(
             await harness.AddCaseAsync(CaseLifecycleState.NotReady),
@@ -750,8 +748,8 @@ public sealed class CaseFilingReplayListingTests
         Assert.Equal(seeded.ReceiptId, listed.ReceiptId);
         Assert.Equal(1, listed.PlannedOccurrences);
         Assert.Equal(1, listed.RecordedOccurrences);
-        Assert.Equal(pending, listed.PendingOccurrences);
-        Assert.Equal(replayed ? 1 : 0, promotion.Calls);
+        Assert.Equal(0, listed.PendingOccurrences);
+        Assert.Equal(1, promotion.Calls);
     }
 
     // An all-waiting plan opens an empty batch. Neither waiting nor

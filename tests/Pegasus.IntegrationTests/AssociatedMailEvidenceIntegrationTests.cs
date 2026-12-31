@@ -339,8 +339,8 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         }
         await using var scope = factory.Services.CreateAsyncScope();
         var replay = ActivatorUtilities.CreateInstance<ReplayCaseFilings>(scope.ServiceProvider);
-        // Every planned file is recorded and Box still owes each its copy:
-        // the set is custody reconciliation's, the removed file included.
+        // Every planned file is recorded and Box still owes the ones that are
+        // left their copies: the set is custody reconciliation's.
         Assert.Equal(new ReplayCaseFilingsResult(0, 0, 0, 0), await replay.ExecuteAsync(50));
         var reconciliation = await scope.ServiceProvider.GetRequiredService<ReconcilePendingArtifactCustody>()
             .ExecuteAsync(20, default);
@@ -352,6 +352,65 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         Assert.Equal("intake_case_evidence_promotion_completed",
             Assert.Single(await FilingOutcomeRowsAsync(verify, receiptId)));
         Assert.True(await verify.Cases.Where(value => value.Id == caseId).Select(value => value.ImagesComplete).SingleAsync());
+    }
+
+    /// <summary>
+    /// A file that Box never took and that is then removed from the Case does
+    /// not keep its receipt open (operator, 31 December 2026, #3145): the
+    /// replay completes the filing on the files that are left. Box taking the
+    /// removed file later changes nothing and records no second completion.
+    /// </summary>
+    [Fact]
+    public async Task AFileRemovedAfterItsUploadFailedDoesNotKeepTheReceiptOpen()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var caseId = await SeedCaseAsync(factory, hasCustodyRoot: false);
+        var receiptId = await MailboxIntakeTestData.SubmitAndProcessAsync(factory.Services, FollowUp());
+        await AssertFiledAsync(factory, caseId, DocumentCustodyStatus.Pending);
+        await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
+        var photograph = await (
+            from occurrence in db.Set<DocumentOccurrenceEntity>()
+            join version in db.Set<DocumentVersionEntity>() on occurrence.VersionId equals version.Id
+            where occurrence.CaseId == caseId && occurrence.SemanticRole == DocumentSemanticRole.Image
+            orderby occurrence.Ordinal
+            select new { version.Id, version.PendingContentStorageKey }).FirstAsync();
+        await db.Cases.Where(value => value.Id == caseId).ExecuteUpdateAsync(update => update
+            .SetProperty(value => value.CustodyRootRemoteId, "case-root"));
+        await AgePastInlineFilingGraceAsync(db);
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        var artifacts = new FailOneReadArtifactStore(
+            services.GetRequiredService<IIntakeArtifactStore>(), photograph.PendingContentStorageKey!);
+        ReconcilePendingArtifactCustody Reconciliation(DateTimeOffset at) => new(
+            services.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
+            services.GetRequiredService<IDocumentContentStore>(), artifacts, new FixedTestClock(at));
+        var replay = ActivatorUtilities.CreateInstance<ReplayCaseFilings>(services);
+        var first = await Reconciliation(now).ExecuteAsync(20, default);
+        Assert.Equal((5, 1), (first.Confirmed, first.Failures));
+        // Still on the Case, the photograph is custody reconciliation's.
+        Assert.Equal(new ReplayCaseFilingsResult(0, 0, 0, 0), await replay.ExecuteAsync(50));
+        Assert.Empty(await FilingOutcomeRowsAsync(db, receiptId));
+
+        await db.Set<DocumentVersionEntity>().Where(value => value.Id == photograph.Id)
+            .ExecuteUpdateAsync(update => update
+                .SetProperty(value => value.IsLogicallyRemoved, true)
+                .SetProperty(value => value.IsCurrent, false));
+        Assert.Equal(new ReplayCaseFilingsResult(1, 1, 0, 0), await replay.ExecuteAsync(50));
+        Assert.Equal("intake_case_evidence_promotion_completed",
+            Assert.Single(await FilingOutcomeRowsAsync(db, receiptId)));
+        Assert.True(await db.Cases.Where(value => value.Id == caseId).Select(value => value.ImagesComplete).SingleAsync());
+        var caseVersion = await db.CaseWorkflows.Where(value => value.CaseId == caseId)
+            .Select(value => value.Version).SingleAsync();
+
+        // Box takes the removed file on a later sweep.
+        var later = await Reconciliation(now.AddHours(1)).ExecuteAsync(20, default);
+        Assert.Equal((1, 0), (later.Confirmed, later.Failures));
+        Assert.Equal(new ReplayCaseFilingsResult(0, 0, 0, 0), await replay.ExecuteAsync(50));
+        Assert.Single(await FilingOutcomeRowsAsync(db, receiptId));
+        Assert.Equal(caseVersion, await db.CaseWorkflows.Where(value => value.CaseId == caseId)
+            .Select(value => value.Version).SingleAsync());
     }
 
     /// <summary>

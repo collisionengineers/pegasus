@@ -1610,22 +1610,19 @@ internal sealed partial class EfCaseArtifactCustody(
         // A file removed from the Case is nothing left to file (operator,
         // 31 December 2026). An open plan neither files it again nor waits
         // for it: it completes on the files that are left, and its
-        // photographs count only while one of them is.
-        Guid[] removed = [];
-        if (!completed)
+        // photographs count only while one of them is. A picture reopened
+        // under a completed plan and then removed holds back no other.
+        var removed = await RemovedPlannedAssetsAsync(db, caseId, receiptId, assetIds, cancellationToken);
+        if (removed.Length != 0)
         {
-            removed = await RemovedPlannedAssetsAsync(db, caseId, receiptId, assetIds, cancellationToken);
-            if (removed.Length != 0)
+            assetIds = [.. assetIds.Except(removed)];
+            var kept = await db.IntakeAssets.Where(asset => assetIds.Contains(asset.Id))
+                .Select(asset => asset.MediaType).ToArrayAsync(cancellationToken);
+            promotionPlan = promotionPlan with
             {
-                assetIds = [.. assetIds.Except(removed)];
-                var kept = await db.IntakeAssets.Where(asset => assetIds.Contains(asset.Id))
-                    .Select(asset => asset.MediaType).ToArrayAsync(cancellationToken);
-                promotionPlan = promotionPlan with
-                {
-                    HasSelectedPhotographs = promotionPlan.HasSelectedPhotographs
-                        && kept.Any(InstructionEvidenceImages.IsImage)
-                };
-            }
+                HasSelectedPhotographs = promotionPlan.HasSelectedPhotographs
+                    && kept.Any(InstructionEvidenceImages.IsImage)
+            };
         }
         var keys = assetIds.Select(assetId =>
             AutomaticCaseEvidencePromotionOperationKey.For(caseId, receiptId, assetId)).ToArray();

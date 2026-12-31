@@ -333,8 +333,9 @@ internal sealed class EfCaseFilingReplayStore(
 
         // Each pair's planned files, and one grouped read of which of them the
         // Case already records and which still wait for custody. A file
-        // removed from the Case is recorded: nothing is left to file for it
-        // (operator, 31 December 2026).
+        // removed from the Case is recorded and waits for nothing: nothing is
+        // left to file for it (operator, 31 December 2026), whether or not Box
+        // ever takes its copy.
         var planned = page.ToDictionary(
             row => row.IntakeReceiptId,
             row => PlannedKeys(row.CaseId, row.IntakeReceiptId, row.PlanJson));
@@ -351,12 +352,13 @@ internal sealed class EfCaseFilingReplayStore(
                         on occurrence.VersionId equals version.Id
                     where caseIds.Contains(occurrence.CaseId)
                         && keys.Contains(occurrence.OperationKey)
-                    select new { occurrence.OperationKey, version.CustodyStatus })
+                    select new { occurrence.OperationKey, version.CustodyStatus, version.IsLogicallyRemoved })
                     .ToArrayAsync(cancellationToken))
                 .GroupBy(item => item.OperationKey, StringComparer.Ordinal)
                 .ToDictionary(
                     group => group.Key,
-                    group => group.Any(item => item.CustodyStatus == DocumentCustodyStatus.Pending),
+                    group => group.Any(item => item.CustodyStatus == DocumentCustodyStatus.Pending
+                        && !item.IsLogicallyRemoved),
                     StringComparer.Ordinal);
 
         return page.Select(row =>
