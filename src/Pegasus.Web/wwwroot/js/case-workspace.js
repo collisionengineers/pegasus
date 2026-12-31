@@ -3641,7 +3641,7 @@
     document.addEventListener('click', function (event) {
         var link = event.target.closest('a[href]');
         if (!link || event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey
-            || link.hasAttribute('target') || link.hasAttribute('download') || link.hasAttribute('data-section-link')
+            || event.altKey || link.hasAttribute('target') || link.hasAttribute('download') || link.hasAttribute('data-section-link')
             || link.getAttribute('data-section-jump') || link.hasAttribute('data-evidence-item')
             || link.getAttribute('href').startsWith('#')) { return; }
         if (saveState.phase === 'stopped') { return; }
