@@ -367,10 +367,11 @@ when Pegasus is unavailable ([runbook](../runbook.md#release-deployment-inputs))
   wait the refusal names, at most three times and never more than a minute
   each; the refusal came before any tool ran, so no link or mark is repeated.
   The mail classifier shares that allowance and does the same.
-- **A chat that could not be read.** When the read of a message's chat fails,
-  the message is tried again on a later sweep; after three failed attempts it
-  is set aside until it changes. A chat's details or a PDF that arrive
-  unreadable leave the message for staff.
+- **A chat or PDF that could not be read.** When the read of a message's chat,
+  or of a PDF in its window, fails, the message is tried again on a later
+  sweep; after three failed attempts it is set aside until it changes. A chat's
+  details that arrive unreadable, or a PDF Pegasus answers it cannot read for
+  text, leave the message for staff.
 - **Conflicting Case evidence in a PDF file name.** When a PDF attachment's
   file name names one Case's reference and a vehicle registration that belongs
   to a different Case, the two signals disagree and the classifier leaves the

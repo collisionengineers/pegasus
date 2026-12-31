@@ -917,12 +917,16 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
    * - content[0]: metadata header summary block
    * - content[1..N]: "Page i of N:\n<text>" blocks
    * - optional trailing block equal to structuredContent.notice if truncated
-   * Fails closed on tool error, invalid metadata, contentIncluded=false, or missing page text.
+   * A PDF Pegasus could not read for text is a normal answer with
+   * contentIncluded=false: unreadable evidence, as are invalid metadata and
+   * missing page text. An error answer is Pegasus's own fault, a stopped
+   * Automation client or a file it does not hold: a plain error, as a request
+   * that threw is, so the message is tried again.
    */
   private async downloadPdfText(messageId: string): Promise<string> {
     const res = await this.invoker.callTool("pegasus_whatsapp_media_download", { messageId });
     if (res.isError) {
-      throw new EvidenceUnavailableError(
+      throw new Error(
         `PDF download failed for message ${messageId}: ${errorTextOf(res, "pegasus_whatsapp_media_download")}`,
       );
     }
