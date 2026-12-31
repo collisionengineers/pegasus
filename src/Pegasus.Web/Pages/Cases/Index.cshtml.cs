@@ -928,12 +928,13 @@ public sealed class IndexModel(
         // aside states (issue 896), read from the same facts. In Held it is
         // the reason the hold was placed with, which no outstanding
         // requirement replaces. In Not ready it is the first outstanding
-        // requirement in the aside's order: Original report missing on an
-        // Audit without its report, then the completeness facts the
-        // configuration requires, behind a failed document storage. Other
-        // queues read the selected Case's blockers in the same way.
+        // requirement in the aside's order: a failed document storage, then
+        // the completeness facts the configuration requires, then Original
+        // report missing on an Audit without its report. Other queues read
+        // the selected Case's blockers in the same way.
         IReadOnlyList<string> missingRequirements = [];
         string? firstRequirement = null;
+        var originalReportMissing = false;
         if (CaseNextAction.ReadsTheRequirements(workflow))
         {
             var listed = _notReadyBlockers.GetValueOrDefault(caseId);
@@ -943,15 +944,15 @@ public sealed class IndexModel(
                 new(summary.InstructionComplete ?? false, summary.ImagesComplete ?? false),
                 listed?.VehicleGate ?? CaseVehicleGate.Open,
                 listed?.MissingInstructionItems);
-            var originalReportMissing = listed?.OriginalReportMissing == true;
+            originalReportMissing = listed?.OriginalReportMissing == true;
             firstRequirement = frame.CustodyState == CaseCustodyState.Failed
                 ? OperatorLabels.DocumentStorageFailed
-                : originalReportMissing
-                    ? OperatorLabels.OriginalReportMissing
-                    : missingRequirements is [var firstMissing, ..] ? OperatorLabels.RequirementMissing(firstMissing) : null;
+                : missingRequirements is [var firstMissing, ..]
+                    ? OperatorLabels.RequirementMissing(firstMissing)
+                    : originalReportMissing ? OperatorLabels.OriginalReportMissing : null;
         }
         var outstanding = workflow.State == CaseLifecycleState.NotReady
-            ? OperatorLabels.CaseRequirements(missingRequirements)
+            ? OperatorLabels.CaseRequirements(missingRequirements, originalReportMissing)
             : [];
 
         // Once the report is the Case's concern: its readiness while the
@@ -1137,8 +1138,8 @@ public sealed class IndexModel(
     public const string ReviewPending = "Review pending";
 
     /// <summary>
-    /// What holds a Not ready Case, in the words the Case page uses: a failed document storage, then an
-    /// Audit's missing original report, then each requirement in asking order.
+    /// What holds a Not ready Case, in the words the Case page uses: a failed document storage, then each
+    /// requirement in asking order, then an Audit's missing original report.
     /// <see cref="ReviewPending"/> is left for a Case that lacks none of them.
     /// </summary>
     public static string MissingText(
@@ -1152,20 +1153,23 @@ public sealed class IndexModel(
         {
             return OperatorLabels.DocumentStorageFailed;
         }
-        if (blockers is { OriginalReportMissing: true })
-        {
-            return OperatorLabels.OriginalReportMissing;
-        }
 
         var missing = configuration.MissingRequirements(
             new(item.InstructionComplete ?? false, item.ImagesComplete ?? false),
             blockers?.VehicleGate ?? CaseVehicleGate.Open, blockers?.MissingInstructionItems);
-        return missing.Count switch
+        var reportMissing = blockers is { OriginalReportMissing: true };
+        if (missing.Count == 0)
         {
-            0 => ReviewPending,
-            1 => missing[0],
-            _ => $"{missing[0]} and {string.Join(" and ", missing.Skip(1)).ToLowerInvariant()}"
-        };
+            return reportMissing ? OperatorLabels.OriginalReportMissing : ReviewPending;
+        }
+        var items = missing.ToList();
+        if (reportMissing)
+        {
+            items.Add(OperatorLabels.OriginalReportMissing);
+        }
+        return items.Count == 1
+            ? items[0]
+            : $"{items[0]} and {string.Join(" and ", items.Skip(1)).ToLowerInvariant()}";
     }
 
     private QueueRow CaseRow(CaseSearchItem item, IReadOnlyDictionary<Guid, string> engineers)

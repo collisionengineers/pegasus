@@ -654,9 +654,11 @@ public sealed partial class IndexModel(
         {
             // A Triage Case has no completeness requirements.
             var outstanding = configuration is not null && blockers.TryGetValue(item.CaseId, out var missing)
-                ? OperatorLabels.CaseRequirements(configuration.MissingRequirements(
-                    new(item.InstructionComplete ?? false, item.ImagesComplete ?? false),
-                    missing.VehicleGate, missing.MissingInstructionItems))
+                ? OperatorLabels.CaseRequirements(
+                    configuration.MissingRequirements(
+                        new(item.InstructionComplete ?? false, item.ImagesComplete ?? false),
+                        missing.VehicleGate, missing.MissingInstructionItems),
+                    missing.OriginalReportMissing)
                 : [];
             var isRead = item.CaseId == circumstancesCaseId;
             return new ResultRow(

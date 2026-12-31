@@ -490,11 +490,13 @@ the sort. Find and Engineer stay with their queue. Sorting, filtering and
 paging close the open row.
 
 - **Not ready** holds formal instructed Cases only. Its **Missing** column
-  uses the Case page's words. It shows "Document storage failed" first,
-  then "Original report missing" on an Audit without its report.
+  uses the Case page's words. It shows "Document storage failed" first.
   Otherwise it names each
   [missing item](cases.md#readiness-not-ready-to-review) in asking order,
-  joined as in "Vehicle model and images".
+  joined as in "Vehicle model and images", and on an Audit without its
+  report puts "original report missing" last, as in "Vehicle mileage and
+  original report missing"; an Audit lacking nothing else reads "Original
+  report missing".
   "Review pending" is left for a Case lacking none of them, one staff
   reopened to Not ready.
 - **Unassigned Images** has three toggle buttons. **Identified** (the default)
@@ -552,9 +554,9 @@ full Case**.
   remains. In Held it is the reason the hold was placed with, whatever
   requirement is outstanding, and "Held" where no reason is stored. In Not
   ready it is the first outstanding requirement in the aside's order: a
-  failed document storage first, then a missing original report (the quick
-  detail reads an Audit's documents so it matches the aside), then the
-  configured requirements. An open task that takes over Next action is the
+  failed document storage first, then the configured requirements, then a
+  missing original report (the quick detail reads an Audit's documents so it
+  matches the aside). An open task that takes over Next action is the
   step instead, and Current work is its description; never in Held.
 - From any queue, Current work names the first missing item on a Not ready
   Case as "{name} missing", including Images and External estimate. A garage

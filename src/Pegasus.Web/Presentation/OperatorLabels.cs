@@ -402,15 +402,27 @@ public static partial class OperatorLabels
                 : "overview";
 
     /// <summary>
-    /// Maps the workflow policy's outstanding items to the actions on the Cases list and Search.
+    /// Maps the workflow policy's outstanding items to the actions on the Cases list and Search,
+    /// followed by an Audit's missing original report when <paramref name="originalReportMissing"/>.
     /// The evaluation already accounts for the persisted workflow configuration.
     /// </summary>
-    public static IReadOnlyList<CaseRequirement> CaseRequirements(IReadOnlyList<string> missingRequirements) =>
-        missingRequirements.Select(requirement => new CaseRequirement(
+    public static IReadOnlyList<CaseRequirement> CaseRequirements(
+        IReadOnlyList<string> missingRequirements,
+        bool originalReportMissing = false)
+    {
+        var requirements = missingRequirements.Select(requirement => new CaseRequirement(
             RequirementMissing(requirement),
             requirement == "Images" ? "Receive the vehicle images"
                 : CaseWorkspace.Sections.First(section => section.Key == RequirementSection(requirement)).Label))
-            .ToArray();
+            .ToList();
+        if (originalReportMissing)
+        {
+            requirements.Add(new CaseRequirement(
+                OriginalReportMissing,
+                CaseWorkspace.Sections.First(section => section.Key == "files").Label));
+        }
+        return requirements;
+    }
 
     public static string ProblemReportStatus(Pegasus.Core.Support.ProblemReportStatus status) => status switch
     {
