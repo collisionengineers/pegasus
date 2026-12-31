@@ -67,8 +67,10 @@ MP4 and MOV video without reading it.
   source that breaks a bound is [intake](intake.md)'s. An attachment the
   reader does not keep is named (below); it never stops the rest of the
   message being read. An image budget (image objects or extracted image bytes),
-  or a single picture over 100 million pixels, stops only the extraction of
-  further images: the embedded text is read in full, the receipt records the
+  a single picture over 100 million pixels, or strips still to be
+  [joined](image-intake.md#what-counts-as-a-photograph) after 20 of the 30
+  seconds a read has for its PDFs, stops only the extraction of further
+  images: the embedded text is read in full, the receipt records the
   limit's sentence as its failure, and the source is routed, its sender
   identified, classified and its instruction extracted, but held for sorting,
   allocating nothing and outside image automation.
@@ -79,7 +81,9 @@ MP4 and MOV video without reading it.
   material are told apart from scans.
 - Each attachment, file inside an attached archive, inline image, DOCX image,
   OpenDocument image and PDF image object is its own asset occurrence with its
-  hash and provenance. A collage is never split.
+  hash and provenance, except that strips of one photograph in a PDF are
+  [joined](image-intake.md#what-counts-as-a-photograph) into one. A collage is
+  never split.
 - The Word compound-file reader reports an unexpected header minor version
   instead of refusing the file, and does not read mini-stream allocation
   entries that point past the end of the mini stream.

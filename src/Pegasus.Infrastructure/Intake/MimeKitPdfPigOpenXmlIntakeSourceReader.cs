@@ -38,6 +38,16 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
     private const long MaximumPdfImagePixelsPerPicture = 100_000_000;
     private const long MaximumPdfExtractedImageBytes = 25L * 1024 * 1024;
     private static readonly TimeSpan MaximumPdfProcessingDuration = TimeSpan.FromSeconds(30);
+
+    /// <summary>
+    /// The part of <see cref="MaximumPdfProcessingDuration"/> joining strips
+    /// leaves alone. Running out of the whole discards a PDF's text, so this
+    /// must hold the strip or picture in hand and the text still to be read.
+    /// The largest file measured took half a second a photograph on a
+    /// workstation, so about two on a host four times slower.
+    /// </summary>
+    private static readonly TimeSpan PdfTimeKeptFromJoiningStrips = TimeSpan.FromSeconds(10);
+    private const string PdfTimeLimitMessage = "exceeds the safe PDF processing time limit.";
     private const int MaximumNestedEmailDepth = 8;
     private const int MaximumMimeEntities = 128;
     private const long MaximumDecodedMimeBytes = 25L * 1024 * 1024;
@@ -369,7 +379,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
                 // The object bound counts what the PDF stores; everything after
                 // it judges a picture stored as strips as the one picture it is.
                 images = limits.TryAddImageObjects(images.Length, sourceLabel, result)
-                    ? JoinStrips(images, conversions, limits, cancellationToken)
+                    ? JoinStrips(images, conversions, limits, sourceLabel, result, cancellationToken)
                     : [];
             }
 
@@ -2528,7 +2538,9 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
 
         public int RemainingImageObjects => MaximumPdfImageObjects - imageObjects;
 
-        /// <summary>An image budget is spent: no further image is extracted from this intake.</summary>
+        public long RemainingExtractedImageBytes => MaximumPdfExtractedImageBytes - extractedImageBytes;
+
+        /// <summary>An image budget, or the time for joining strips, is spent: no further image is extracted from this intake.</summary>
         public bool ImagesStopped { get; private set; }
 
         public void ThrowIfProcessingDeadlineExceeded()
@@ -2542,9 +2554,24 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider 
 
             if (timeProvider.GetElapsedTime(processingStartedTimestamp.Value, now) > MaximumPdfProcessingDuration)
             {
-                throw new PdfLimitExceededException(
-                    "exceeds the safe PDF processing time limit.");
+                throw new PdfLimitExceededException(PdfTimeLimitMessage);
             }
+        }
+
+        /// <summary>
+        /// Whether there is time to go on joining strips. When there is not,
+        /// image extraction stops while the text can still be read.
+        /// </summary>
+        public bool TryTakeTimeToJoin(string sourceLabel, ReadAccumulator result)
+        {
+            if (processingStartedTimestamp is not { } started
+                || timeProvider.GetElapsedTime(started) <= MaximumPdfProcessingDuration - PdfTimeKeptFromJoiningStrips)
+            {
+                return true;
+            }
+
+            StopImages(result, sourceLabel, PdfTimeLimitMessage);
+            return false;
         }
 
         public void AddTextCharacters(int count)

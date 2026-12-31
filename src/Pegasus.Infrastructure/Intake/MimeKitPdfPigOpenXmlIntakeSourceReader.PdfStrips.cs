@@ -30,13 +30,16 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
     /// <summary>
     /// The page's images with each stack of strips replaced, where its first
     /// strip stood, by the one picture it makes. An image that is no strip
-    /// stands as it is, and so do all the strips of a stack that cannot be
-    /// read whole.
+    /// stands as it is, and so do all the images of a stack that cannot be
+    /// read whole, or that holds a photograph joining would lose. When the time
+    /// for joining runs out, the stacks not yet joined stand as strips.
     /// </summary>
     private static IPdfImage[] JoinStrips(
         IPdfImage[] images,
         Dictionary<string, PdfImageConversion> conversions,
         PdfLimitState limits,
+        string sourceLabel,
+        ReadAccumulator result,
         CancellationToken cancellationToken)
     {
         var next = StripBelowEach(images);
@@ -48,6 +51,7 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
         var continued = next.Values.ToHashSet();
         var joined = new Dictionary<int, IPdfImage>();
         var replaced = new HashSet<int>();
+        var bytesLeft = limits.RemainingExtractedImageBytes;
         foreach (var first in next.Keys.Where(index => !continued.Contains(index)))
         {
             var stack = new List<int> { first };
@@ -56,10 +60,22 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
                 stack.Add(below);
             }
 
-            if (JoinedPicture([.. stack.Select(index => images[index])], conversions, limits, cancellationToken) is { } picture)
+            var picture = JoinedPicture(
+                [.. stack.Select(index => images[index])],
+                conversions,
+                bytesLeft,
+                () => limits.TryTakeTimeToJoin(sourceLabel, result),
+                cancellationToken);
+            if (picture is not null)
             {
+                bytesLeft -= picture.RawMemory.Length;
                 joined.Add(stack.Min(), picture);
                 replaced.UnionWith(stack);
+            }
+
+            if (limits.ImagesStopped)
+            {
+                break;
             }
         }
 
@@ -153,19 +169,29 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
     }
 
     /// <summary>
-    /// The row of the joined picture each strip starts at. Rows the page lays
-    /// over the strip above are the same rows written twice, and count once.
+    /// The row of the joined picture each strip starts at. A row the page lays
+    /// over the strip above is the same row written twice, and counts once.
+    /// The printer repeats a row at every joint or at none, so the whole stack
+    /// answers together: the rounding of one joint can be half a row, and
+    /// would give the same photograph another height at another place.
     /// </summary>
     private static long[] FirstRows(IPdfImage[] strips)
     {
-        var firstRows = new long[strips.Length];
+        var over = 0d;
+        var rowHeights = 0d;
         for (var index = 1; index < strips.Length; index++)
         {
             var above = strips[index - 1];
             var upper = above.BoundingBox;
-            var over = -Offset(upper, upper.BottomLeft, strips[index].BoundingBox.TopLeft).Down;
-            var repeated = Math.Clamp((int)Math.Round(over / RowHeight(above)), 0, above.HeightInSamples);
-            firstRows[index] = firstRows[index - 1] + above.HeightInSamples - repeated;
+            over -= Offset(upper, upper.BottomLeft, strips[index].BoundingBox.TopLeft).Down;
+            rowHeights += RowHeight(above);
+        }
+
+        var repeated = over > rowHeights / 2 ? 1 : 0;
+        var firstRows = new long[strips.Length];
+        for (var index = 1; index < strips.Length; index++)
+        {
+            firstRows[index] = firstRows[index - 1] + strips[index - 1].HeightInSamples - repeated;
         }
 
         return firstRows;
@@ -176,6 +202,11 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
     /// drawn by the reader is kept at, or null when a strip cannot be read at
     /// its declared size. A picture over the bound on one picture is never
     /// decoded: it is handed on without its bytes, for that bound to refuse.
+    /// A stack in which any image is photograph-shaped is not joined into a
+    /// picture that is not, or that is over that bound or the image bytes
+    /// left: joining would lose a photograph the page holds whole.
+    /// Nothing is joined either once <paramref name="hasTime"/> says no; it is
+    /// asked before each strip and before the picture is encoded.
     /// The strips read before one could not be are left in the shared
     /// conversions, because reading an image twice may convert PdfPig's own
     /// memory twice.
@@ -183,7 +214,8 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
     private static JoinedPdfImage? JoinedPicture(
         IPdfImage[] strips,
         Dictionary<string, PdfImageConversion> conversions,
-        PdfLimitState limits,
+        long bytesLeft,
+        Func<bool> hasTime,
         CancellationToken cancellationToken)
     {
         var width = strips[0].WidthInSamples;
@@ -200,7 +232,15 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
         }
 
         var height = (int)rows;
-        if (width * rows > MaximumPdfImagePixelsPerPicture)
+        var overPictureBound = width * rows > MaximumPdfImagePixelsPerPicture;
+        var holdsPhotograph = strips.Any(strip =>
+            InstructionEvidenceImages.IsPhotographShaped(strip.WidthInSamples, strip.HeightInSamples));
+        if (holdsPhotograph && (overPictureBound || !InstructionEvidenceImages.IsPhotographShaped(width, height)))
+        {
+            return null;
+        }
+
+        if (overPictureBound)
         {
             return new(strips[0], height, bounds, []);
         }
@@ -212,9 +252,8 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
             using var canvas = new SKCanvas(picture);
             foreach (var (strip, firstRow) in strips.Zip(firstRows))
             {
-                limits.ThrowIfProcessingDeadlineExceeded();
                 cancellationToken.ThrowIfCancellationRequested();
-                if (!TryReadPdfImageOnce(strip, ImageObjectKey(strip), reads, out var bytes, out _, out _))
+                if (!hasTime() || !TryReadPdfImageOnce(strip, ImageObjectKey(strip), reads, out var bytes, out _, out _))
                 {
                     return Unjoined();
                 }
@@ -235,12 +274,18 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
                 canvas.DrawBitmap(decoded, 0, firstRow);
             }
 
+            if (!hasTime())
+            {
+                return Unjoined();
+            }
+
             canvas.Flush();
             using var jpeg = picture.Encode(SKEncodedImageFormat.Jpeg, ReportPhotoPreparation.PhotoJpegQuality);
-            return jpeg is null ? Unjoined() : new JoinedPdfImage(strips[0], height, bounds, jpeg.ToArray());
+            return jpeg is null || (holdsPhotograph && jpeg.Size > bytesLeft)
+                ? Unjoined()
+                : new JoinedPdfImage(strips[0], height, bounds, jpeg.ToArray());
         }
-        catch (Exception exception) when (
-            exception is not PdfLimitExceededException && IntakeExceptionPolicy.IsRecoverable(exception))
+        catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
         {
             return Unjoined();
         }
