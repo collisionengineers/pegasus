@@ -71,11 +71,10 @@ internal sealed class EfReportPrintPictureCandidates(
         {
             IQueryable<DocumentVersionEntity> versions = db.Set<DocumentVersionEntity>().AsNoTracking();
             IQueryable<DocumentOccurrenceEntity> occurrences = db.Set<DocumentOccurrenceEntity>().AsNoTracking();
-            if (look == Look.Filed)
-            {
-                versions = versions.Where(version => version.CreatedAtUtc > recentAfter);
-            }
-            else if (look == Look.Edited)
+            // One lower bound on the filing time: given two, SQL Server seeks
+            // on the earlier and reads every row between them.
+            var after = look == Look.Filed ? recentAfter : filedAfter;
+            if (look == Look.Edited)
             {
                 // A rotation, a crop, and an image put in the report that has
                 // no picture, stamp it.
@@ -93,7 +92,7 @@ internal sealed class EfReportPrintPictureCandidates(
                 where occurrence.SemanticRole == DocumentSemanticRole.Image && occurrence.InReport
                     && c.Principal.ReportImages
                     && version.CustodyStatus == DocumentCustodyStatus.Confirmed && version.IsCurrent && !version.IsLogicallyRemoved
-                    && version.CreatedAtUtc > filedAfter && !EF.Parameter(skippedIds).Contains(version.Id)
+                    && version.CreatedAtUtc > after && !EF.Parameter(skippedIds).Contains(version.Id)
                     && (version.MediaType == ReportImageEvidence.JpegContentType || version.MediaType == ReportImageEvidence.PngContentType
                         || version.MediaType == ReportImageEvidence.WebpContentType)
                 let overview = db.Set<DocumentOccurrenceTagEntity>().Any(tag => tag.OccurrenceId == occurrence.Id && tag.TagId == ImageTagVocabulary.OverviewId)
