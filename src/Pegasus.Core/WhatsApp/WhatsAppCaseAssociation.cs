@@ -251,6 +251,9 @@ public sealed record WhatsAppManualCaseLink(
 {
     /// <summary>The connector request, including its follow-on, before the link is made.</summary>
     public string? CallerRequestHash { get; init; }
+
+    /// <summary>Filing and chasing require the Case's edit authority at the point the link is accepted.</summary>
+    public (long ExpectedVersion, string Token)? FollowOnLease { get; init; }
 }
 
 public sealed record WhatsAppCaseLinkCompletion(bool ImageAlreadyHeld);

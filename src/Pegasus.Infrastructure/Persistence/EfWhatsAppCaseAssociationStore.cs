@@ -571,9 +571,19 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         // own link do, so the writers of one message stand in order.
         var messages = await WhatsAppMessageEligibility.LockAsync(context, messageIds, track: false, cancellationToken);
 
-        if (request.CallerRequestHash is not null)
+        if (request.CallerRequestHash is not null || request.FollowOnLease is not null)
         {
             await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, request.CaseId, cancellationToken);
+        }
+
+        // A supplied token has not been proved by a fresh claim. Only an accepted link
+        // can leave a receipt that lets a later call recover the filing or chase.
+        if (request.FollowOnLease is { } lease)
+        {
+            var workflow = await context.CaseWorkflows.AsNoTracking()
+                .SingleOrDefaultAsync(item => item.CaseId == request.CaseId, cancellationToken)
+                ?? throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.CaseNotFound);
+            CaseMutationGuard.Require(workflow, request.Actor, lease.ExpectedVersion, lease.Token, nowUtc);
         }
 
         if (request.EligibleOnly)

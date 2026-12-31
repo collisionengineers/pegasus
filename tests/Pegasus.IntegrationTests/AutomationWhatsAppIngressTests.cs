@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.WhatsApp;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Tasks;
+using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web.Authentication;
 using Pegasus.Web.Mcp;
@@ -1038,6 +1039,26 @@ public sealed class AutomationWhatsAppIngressTests
         Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppMessageCaseLinks"));
         Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
             $"SELECT COUNT(*) FROM CaseWorkflows WHERE CaseId = '{caseId:D}' AND EditLeaseHolderKind IS NULL"));
+
+        // A token from an earlier edit cannot accept a link while somebody else holds the Case.
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        {
+            var leases = scope.ServiceProvider.GetRequiredService<CaseEditLeases>();
+            var automation = ActionActor.Automation(ClientId);
+            var ended = await leases.ClaimAsync(new(caseId, read + 1, automation, "mcp:wa-before"), CancellationToken.None);
+            await leases.ReleaseAsync(new(caseId, automation, "mcp:wa-end", ended.Token), CancellationToken.None);
+            var colleague = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+            var held = await leases.ClaimAsync(new(caseId, read + 1, colleague, "wa-colleague"), CancellationToken.None);
+            using var refused = await PostMcpAsync(client, token, ToolCallPayload(10, "pegasus_whatsapp_link_case", new
+            {
+                caseId, messageIds = new[] { message }, operationKey = "mcp:wa-file-ended", fileAs = "document",
+                expectedVersion = read + 1, editLeaseToken = ended.Token
+            }));
+            Assert.NotEmpty(await RefusalAsync(refused));
+            Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppMessageCaseLinks"));
+            Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>("SELECT COUNT(*) FROM WhatsAppCaseLinkReplays"));
+            await leases.ReleaseAsync(new(caseId, colleague, "wa-colleague-end", held.Token), CancellationToken.None);
+        }
 
         using (var filed = await PostMcpAsync(client, token, File(3, caseId, read + 1, "mcp:wa-file-current")))
         {

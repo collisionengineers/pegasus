@@ -658,11 +658,13 @@ internal sealed class WhatsAppMcpTools(
                         throw new McpException("The message is not linked to this case.");
                 }
 
-                Task<WhatsAppLinkMessagesResult> LinkAsync() => Translate(() => linkMessages.ExecuteAsync(
-                    new(context.Actor, caseId, ids, reason, key, eligibleOnly, versions)
-                    {
-                        CallerRequestHash = requestHash
-                    }, cancellationToken));
+                Task<WhatsAppLinkMessagesResult> LinkAsync((long ExpectedVersion, string Token)? followOnLease = null) =>
+                    Translate(() => linkMessages.ExecuteAsync(
+                        new(context.Actor, caseId, ids, reason, key, eligibleOnly, versions)
+                        {
+                            CallerRequestHash = requestHash,
+                            FollowOnLease = followOnLease
+                        }, cancellationToken));
 
                 // Filing and chasing hold the Case before the link is made: a Case that moved past
                 // expectedVersion refuses the call with nothing linked, and system work that
@@ -684,7 +686,7 @@ internal sealed class WhatsAppMcpTools(
                             replay is null ? key : Guid.NewGuid().ToString("N"),
                             async token =>
                             {
-                                heldLink = replay is null ? await LinkAsync() :
+                                heldLink = replay is null ? await LinkAsync((version, token)) :
                                     new WhatsAppLinkMessagesResult(0, 1, [new(ids[0], WhatsAppLinkMessageOutcome.AlreadyLinked)]);
                                 return await Translate(() => followOnAct(token));
                             },

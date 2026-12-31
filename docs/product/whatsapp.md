@@ -616,7 +616,10 @@ setting, **Automatic image intake**, under Administration › Configuration
 ## Work from a message
 
 Staff work from a message that stands linked to a Case, and its link keeps
-what they made.
+what they made. When Automation links a message to file it or record a
+chase, Pegasus checks the Case version and edit lease before recording the
+link. If the filing or chase fails after that, the same request can complete
+it under a lease at the current Case version.
 
 - **File to Case**: the file Pegasus holds for the message (not revoked) is
   added to the Case as an image or as a document, through the Case's own way
