@@ -151,8 +151,9 @@ names: the run is green, and no second run is asked for.
 ## 2. The one approval
 
 One message from the operator names the release SHA, the manifest SHA-256,
-the version, the route, the targets, whether provision runs and, for a
-destructive route, the old Web source SHA and the window. That message grants the Azure writes for exactly those values
+the version, the route, the targets, whether provision runs (a destructive
+route always provisions) and, for a destructive route, the old Web source SHA
+and the window. That message grants the Azure writes for exactly those values
 and the promotion and tag of `main` that follow the smoke;
 nothing else is a grant. The script refuses if `origin/dev` moved
 after the message, and a moved head needs a fresh message; a resumed run

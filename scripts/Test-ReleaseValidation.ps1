@@ -2019,6 +2019,19 @@ try {
     Assert-True ($result.Output.Contains('GitHub__ProblemReports__Token') -and $result.Output.Contains('SecretNotFound')) $case 'did not refuse the unresolved reference.' $result.Diagnostic
     Assert-True (-not $result.Output.Contains('replaced by the candidate')) $case 'treated the reference as replaced without provisioning.' $result.Diagnostic
 
+    # #3128: the destructive route provisions whatever the preflight's "needed"
+    # test finds, and the approval request says so.
+    $proposalWorktree = Join-Path (Split-Path -Parent $fixture.Work) "pegasus-worktrees/release-$($proposalSha.Substring(0, 8))"
+    & git -C $fixture.Work worktree add --quiet --detach $proposalWorktree $proposalSha
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to add the fixture worktree for the approval request.' }
+    Copy-Item -Recurse -LiteralPath (Join-Path $fixture.Work '.azure') -Destination (Join-Path $proposalWorktree '.azure')
+    New-FixtureArtifacts -Worktree $proposalWorktree -Sha $proposalSha | Out-Null
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments @('-Version', $releaseVersion) -Estate (New-Estate -NewSha $proposalSha) -MigrationHead $identity
+    $case = 'Approval request when no provision is needed'
+    Assert-True ($result.ExitCode -eq 0) $case 'should pass.' $result.Diagnostic
+    Assert-True ($result.Output.Contains('Provision no on the normal route; yes on the destructive route, which always provisions')) $case 'did not say that the destructive route provisions.' $result.Diagnostic
+    Assert-NoCall -Result $result -Case $case -Patterns $writes
+
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments @('-PreflightOnly') `
         -Estate (New-Estate -NewSha $proposalSha -MissingSecretGrants @('pegasus-prod-web-id-252ow37gij/problem-report-token')) -MigrationHead $identity
     $case = 'Preflight with a missing secret-scope Key Vault Secrets User grant'

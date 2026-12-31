@@ -1687,7 +1687,7 @@ function Write-ApprovalRequest {
     $Build.Artifacts | ForEach-Object { Write-Host "  Artifact           $_" }
     Write-Host "  Migration          head $($Preflight.Head) -> $($Build.MigrationIdentity)"
     Write-Host "  Route              $($Preflight.Route)"
-    Write-Host "  Provision          $(if ($Preflight.ProvisionNeeded) { 'yes' } else { 'no' })"
+    Write-Host "  Provision          $(if ($Preflight.ProvisionNeeded) { 'yes' } else { 'no on the normal route; yes on the destructive route, which always provisions' })"
     if ($Preflight.ProvisionNeeded) {
         Write-Host '  Web App stopped    on the normal route, for the package deploy and provision'
         if (@($Preflight.LostStartupSettings).Count -gt 0) {
