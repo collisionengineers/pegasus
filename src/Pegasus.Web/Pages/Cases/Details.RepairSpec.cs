@@ -2406,34 +2406,46 @@ public sealed partial class DetailsModel
         long? commandExpectedVersion = null,
         long? commandResultingVersion = null)
     {
+        EstimateImportResult result;
         try
         {
-            var result = await importRawEstimate.ExecuteAsync(request, cancellationToken);
-            // A source-hash replay consumes no edit authority, so the posted
-            // token is still live and is kept; a real import consumed it, and
-            // the session carries on with a fresh lease (v25 decision F).
-            var after = await getCaseHeader.ExecuteAsync(new(request.CaseId, request.Actor), cancellationToken);
-            if (after?.ActiveEditLease is null)
-            {
-                ClearLeaseState();
-                await ReclaimLeaseAsync(request.CaseId, cancellationToken);
-            }
-            else
-            {
-                StoreLeaseAuthority(request.CaseId, request.EditLeaseToken);
-            }
-            if (commandExpectedVersion is { } originalVersion && commandResultingVersion is { } finalVersion)
-            {
-                RecordEditorCommit("case-estimate-import-form", request.OperationKey, originalVersion, finalVersion);
-            }
-            TempData["CaseStatus"] = await ImportedMessageAsync(request.CaseId, result.EstimateId, cancellationToken);
-            return RedirectToEstimate(request.CaseId, result.EstimateId.ToString("D"));
+            result = await importRawEstimate.ExecuteAsync(request, cancellationToken);
         }
         catch (EstimateParseRejectedException exception)
         {
             TempData["CaseError"] = exception.Message;
+            return RedirectToEstimate(request.CaseId);
         }
-        return RedirectToEstimate(request.CaseId);
+        catch (ArgumentException exception)
+        {
+            // Core read the estimate and refused what it holds. The same file
+            // is refused the same way again, so the page shows Core's sentence
+            // instead of asking for a retry (operator, 31 December 2026).
+            var reason = RefusalText.WithoutParameterTail(exception);
+            LogEstimateImportRefused(logger, request.CaseId, reason);
+            TempData["CaseError"] = reason;
+            return RedirectToEstimate(request.CaseId);
+        }
+
+        // A source-hash replay consumes no edit authority, so the posted
+        // token is still live and is kept; a real import consumed it, and
+        // the session carries on with a fresh lease (v25 decision F).
+        var after = await getCaseHeader.ExecuteAsync(new(request.CaseId, request.Actor), cancellationToken);
+        if (after?.ActiveEditLease is null)
+        {
+            ClearLeaseState();
+            await ReclaimLeaseAsync(request.CaseId, cancellationToken);
+        }
+        else
+        {
+            StoreLeaseAuthority(request.CaseId, request.EditLeaseToken);
+        }
+        if (commandExpectedVersion is { } originalVersion && commandResultingVersion is { } finalVersion)
+        {
+            RecordEditorCommit("case-estimate-import-form", request.OperationKey, originalVersion, finalVersion);
+        }
+        TempData["CaseStatus"] = await ImportedMessageAsync(request.CaseId, result.EstimateId, cancellationToken);
+        return RedirectToEstimate(request.CaseId, result.EstimateId.ToString("D"));
     }
 
     /// <summary>
@@ -2457,6 +2469,11 @@ public sealed partial class DetailsModel
         RedirectToPage(
             "/Cases/Details",
             new { id, section = "estimate", estimate, dialog, view = ReturnView });
+
+    [LoggerMessage(
+        Level = LogLevel.Warning,
+        Message = "The estimate import on case {CaseId} was refused after its source was read: {Reason}")]
+    private static partial void LogEstimateImportRefused(ILogger logger, Guid caseId, string reason);
 
     [LoggerMessage(
         Level = LogLevel.Warning,

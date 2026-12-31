@@ -38,7 +38,10 @@ internal static class AudatexEstimateFixture
     /// heading, and the Grand Total, VAT and Grand Total Incl VAT rows. The
     /// block prints the real reports' geometry: an indented row's amount on
     /// its own baseline 1.2 points below its label, a margin row's on its
-    /// label's baseline.
+    /// label's baseline. <paramref name="labourIncludes"/> prints further
+    /// continuation rows under REPAIR WING, as an operation's "INCLUDES:"
+    /// list does on a real report; up to seven fit above the section total,
+    /// at a closer pitch than a real report prints.
     /// </summary>
     internal static byte[] Build(
         string partsSubTotal = "£620.20",
@@ -63,7 +66,8 @@ internal static class AudatexEstimateFixture
         bool paintColumnHeading = true,
         (string Label, string Amount, bool FixedRow)? calculationPaintMaterials = null,
         AudatexCalculationRows? calculation = null,
-        double? splitSpecialistDigitOffset = null)
+        double? splitSpecialistDigitOffset = null,
+        IReadOnlyList<string>? labourIncludes = null)
     {
         var builder = new PdfDocumentBuilder();
         var font = builder.AddStandard14Font(Standard14Font.Helvetica);
@@ -127,6 +131,10 @@ internal static class AudatexEstimateFixture
             Text(522, 621.5, "3.0");
         }
         Text(159, 612, "(TRIM REMOVED)");
+        for (var index = 0; index < (labourIncludes?.Count ?? 0); index++)
+        {
+            Text(159, 610.5 - (index * 1.5), labourIncludes![index]);
+        }
         if (specialistLabour)
         {
             Text(20, 606, "1000");

@@ -144,7 +144,7 @@ public sealed class JsonEstimateParser : IEstimateDocumentParser
             throw Reject(position, "is not an object");
         }
         var type = LineType(line, position);
-        var description = OptionalText(line, "description", 300)
+        var description = OptionalText(line, "description", AssessmentPolicy.MaximumEstimateLineDescriptionLength)
             ?? throw Reject(position, "has no description");
         var price = OptionalDecimal(line, "price", MoneyDecimals, position);
         return new EstimateLineInput(

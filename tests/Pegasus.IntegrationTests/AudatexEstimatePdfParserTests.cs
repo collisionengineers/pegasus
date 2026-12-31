@@ -104,6 +104,43 @@ public sealed class AudatexEstimatePdfParserTests
         Assert.Equal(result.Lines.Count, normalized.Count);
     }
 
+    /// <summary>
+    /// An operation's "INCLUDES:" list prints as continuation rows under its
+    /// line and can run past what a Repair Spec line holds. The reader cuts
+    /// the description at the line's own limit, so the lines it returns are
+    /// lines the import can save; the money and the section total are those
+    /// of the uncut report (#3143).
+    /// </summary>
+    [Fact]
+    public void ADescriptionLongerThanALineHoldsIsCutAtTheLinesLimit()
+    {
+        string[] includes =
+        [
+            "INCLUDES: REMOVE BUMPER, TAILLAMP, REAR SCREEN,",
+            "SIDE WINDOW, BOOTLID HINGE, BOOTLID SEAL,",
+            "WHEELHOUSE LINER, PILLAR TRIM, BOOT TRIM,",
+            "BOOT COVER, REAR SEAT CUSHION, REAR BACKREST,",
+            "ROOF MOULDING, BOOTLID, SILL TRIM, DOOR SEAL,",
+            "SEAT BELT, AERIAL AND NAVIGATION UNIT,",
+            "DETACH FLOOR CARPET AND WIRING HARNESS",
+        ];
+        var whole = $"REPAIR WING (TRIM REMOVED) {string.Join(' ', includes)}";
+        Assert.True(whole.Length > AssessmentPolicy.MaximumEstimateLineDescriptionLength);
+
+        var result = Parse(AudatexEstimateFixture.Build(labourIncludes: includes));
+
+        Assert.Equal(6, result.Lines.Count);
+        var cut = result.Lines[1];
+        Assert.Equal(whole[..AssessmentPolicy.MaximumEstimateLineDescriptionLength], cut.Description);
+        Assert.Equal("repair", cut.Type);
+        Assert.Equal(1.2m, cut.WorkUnits);
+        Assert.Equal(2.1m, result.SourceTotals!.PanelWorkUnits);
+        Assert.Equal("R + R FRONT BUMPER", result.Lines[0].Description);
+
+        var normalized = AssessmentPolicy.NormalizeRepairSpecificationLines(result.Lines);
+        Assert.Equal(cut.Description, normalized[1].Description);
+    }
+
     [Fact]
     public void TheDocumentNamesItsProviderItsPrintedTotalsAndEachRowsIdentity()
     {

@@ -34,6 +34,12 @@ namespace Pegasus.Infrastructure.Assessment;
 /// A LABOUR line whose description starts "Specialist" is Specialist by
 /// hours.
 ///
+/// A description gathers the continuation rows printed under its line, so an
+/// operation's "INCLUDES:" list can run past what a line holds. It is cut at
+/// <see cref="AssessmentPolicy.MaximumEstimateLineDescriptionLength"/>, as a
+/// Glass's note is cut at its own length; the kept PDF prints it whole
+/// (operator, 31 December 2026).
+///
 /// Each LABOUR and PAINT WORK heading prints its own time basis
 /// ("Time Basis 10 WU = 1 HR"; 12 for some makes' labour). Printed work
 /// units are checked against the section total as printed, then divided by
@@ -518,6 +524,7 @@ internal static class AudatexEstimatePdfParser
                 .Concat(sections[Section.Parts].Lines)
                 .Concat(sections[Section.Extras].Lines)
                 .Concat(additionalLines)
+                .Select(WithDescriptionCut)
                 .ToArray();
             if (lines.Length > AssessmentPolicy.MaximumEstimateLines)
             {
@@ -544,6 +551,21 @@ internal static class AudatexEstimatePdfParser
                 Discounts: discounts,
                 LabourRate: sections[Section.Labour].RatePerHour ?? sections[Section.Paint].RatePerHour);
         }
+
+        /// <summary>
+        /// The line with its description cut to what a line holds. The cut is
+        /// made once the lines are complete: a continuation row can still be
+        /// joined to a line after it is emitted. It moves no money, as a
+        /// description's rows carry none.
+        /// </summary>
+        private static EstimateLineInput WithDescriptionCut(EstimateLineInput line) =>
+            line.Description is { Length: > AssessmentPolicy.MaximumEstimateLineDescriptionLength } whole
+                ? line with
+                {
+                    Description = AssessmentPolicy.CutEstimateLineText(
+                        whole, AssessmentPolicy.MaximumEstimateLineDescriptionLength),
+                }
+                : line;
 
         /// <summary>
         /// The rows the closed PARTS section prints under its "Sub Total".
