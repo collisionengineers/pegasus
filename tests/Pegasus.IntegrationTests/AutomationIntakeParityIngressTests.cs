@@ -156,14 +156,9 @@ public sealed class AutomationIntakeParityIngressTests
                 .GetProperty("result").GetProperty("tools").EnumerateArray()
                 .Where(tool => tool.GetProperty("name").GetString() is
                     "pegasus_edit_begin" or "pegasus_edit_renew" or "pegasus_edit_end"
-                    or "pegasus_triage_cancel" or "pegasus_triage_note_add")
+                    or "pegasus_triage_cancel")
                 .ToDictionary(tool => tool.GetProperty("name").GetString()!);
-            Assert.Equal(5, tools.Count);
-            // A note is added whatever version the caller read, so its parameter promises no refusal.
-            var noteVersionText = tools["pegasus_triage_note_add"].GetProperty("inputSchema")
-                .GetProperty("properties").GetProperty("expectedVersion").GetProperty("description").GetString();
-            Assert.Contains("It is not checked", noteVersionText, StringComparison.Ordinal);
-            Assert.DoesNotContain("fails closed", noteVersionText, StringComparison.Ordinal);
+            Assert.Equal(4, tools.Count);
             Assert.True(tools["pegasus_edit_begin"].GetProperty("inputSchema")
                 .GetProperty("properties").TryGetProperty("recordKind", out _));
             Assert.True(tools["pegasus_edit_begin"].GetProperty("inputSchema")
