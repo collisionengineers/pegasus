@@ -149,6 +149,11 @@ $joined = $Arguments -join ' '
 Add-Content -LiteralPath $env:PEGASUS_TEST_AZ_ARGUMENTS_PATH -Value $joined
 if ($joined.Contains('bicep build')) { Get-Content -Raw -LiteralPath $env:PEGASUS_TEST_AZ_COMPILED_TEMPLATE_PATH; exit 0 }
 if ($joined.Contains('PendingWorkRecoverySchedule')) { '0 * * * * *'; exit 0 }
+if ($joined.Contains('functionapp function list')) {
+    'pegasus-prod-classifier-252ow37gij/classify'
+    if ($env:PEGASUS_TEST_AZ_CLASSIFIER_STATE -ne 'MailOnly') { 'pegasus-prod-classifier-252ow37gij/classifyWhatsApp' }
+    exit 0
+}
 if ($joined.Contains('functionapp list')) { if ($env:PEGASUS_TEST_AZ_CLASSIFIER_STATE) { 'pegasus-prod-classifier-252ow37gij' }; exit 0 }
 if ($joined.Contains('resource show') -and $joined.Contains('pegasus-prod-classifier-252ow37gij')) { $env:PEGASUS_TEST_AZ_CLASSIFIER_STATE; exit 0 }
 if ($joined.Contains('configreferences/appsettings')) {
@@ -207,6 +212,7 @@ function New-ReleaseEnvironment {
     $environment['PEGASUS_DEPLOYMENT_MODE'] = 'production'
     $environment['PEGASUS_ALERT_EMAIL'] = 'alerts@example.test'
     $environment['PEGASUS_CLASSIFIER_ACTIVATION'] = 'approved'
+    $environment['WHATSAPP_CLASSIFIER_CLIENT_SECRET_URI'] = 'https://pegasusprodkv252ow37g.vault.azure.net/secrets/whatsapp-classifier-client-secret/version-one'
     $environment['DVSA_TOKEN_URI'] = 'https://example.test/dvsa/token'
     $environment['DVSA_SCOPE'] = 'https://example.test/dvsa/.default'
     foreach ($key in 'GRAPH_CHANGE_NOTIFICATION_CLIENT_STATE_SECRET_URI', 'BOX_CONFIG_JSON_SECRET_URI',
@@ -381,6 +387,10 @@ if ($joined.StartsWith('rest ')) {
             elseif ($targetApp -eq $worker) { $state.keyVault.workerRefs }
             elseif ($targetApp -eq $classifier) { $state.keyVault.classifierRefs }
             else { @() })
+        if ($env:PEGASUS_TEST_FULL_SMOKE_REFS -and $state.classifier.present -and $targetApp -in @($web, $classifier)) {
+            $key = if ($targetApp -eq $web) { 'AutomationMcp__WhatsAppClassifierClientSecret' } else { 'WA_CLASSIFIER_CLIENT_SECRET' }
+            $refs += @{ name = $key; properties = @{ status = 'Resolved'; secretName = 'whatsapp-classifier-client-secret' } }
+        }
         @{ value = @($refs) } | ConvertTo-Json -Depth 6 -Compress; exit 0
     }
     if ($url -match '/providers/Microsoft\.KeyVault/vaults/[^/]+/secrets/([^/?]+)') {
@@ -549,6 +559,7 @@ if ($env:PEGASUS_TEST_FULL_SMOKE -eq 'pass' -and $Arguments -contains '-BaseUri'
 }
 # -File binds -WorkerOnly and the named values as the real script's parameters;
 # splatting a string array would pass them positionally.
+if ($Arguments -contains '-BaseUri') { $env:PEGASUS_TEST_FULL_SMOKE_REFS = '1' }
 & pwsh -NoLogo -NoProfile -File $env:PEGASUS_TEST_REAL_SMOKE_PATH @Arguments
 exit $LASTEXITCODE
 '@
@@ -623,7 +634,10 @@ function New-FixtureArtifacts {
     }
     New-FixtureZip -Path (Join-Path $releaseDirectory 'web.zip') -Entries @('Pegasus.Web.dll', 'Pegasus.Web.runtimeconfig.json')
     New-FixtureZip -Path (Join-Path $releaseDirectory 'worker.zip') -Entries @('.azurefunctions/functions.metadata')
-    New-FixtureZip -Path (Join-Path $releaseDirectory 'classifier.zip') -Entries @('host.json', 'package.json', 'dist/build-version.json', (Get-PegasusClassifierNativeEntry))
+    New-FixtureZip -Path (Join-Path $releaseDirectory 'classifier.zip') -Entries @(
+        'host.json', 'package.json', 'dist/build-version.json', (Get-PegasusClassifierNativeEntry),
+        'functions.mjs', 'dist/function.js', 'node_modules/@pegasus/classifier-common/index.js',
+        'whatsapp/package.json', 'whatsapp/dist/run.js', 'whatsapp/dist/non-content-types.json')
     $bundle = Get-PegasusMigrationBundle
     $bundlePath = Join-Path $releaseDirectory $bundle.Name
     Set-Content -LiteralPath $bundlePath -Value 'fixture bundle: not executable by design' -Encoding ascii
@@ -1024,6 +1038,11 @@ try {
     Assert-True ($result.Output.Contains("The classifier Function App state is 'Running', not Stopped.")) $case 'did not name the state.' $result.Diagnostic
 
     $result = Invoke-WorkerSmoke -Settings (New-ExactSettings 'false') -ExpectedActivation 'approved-live-worker' -ExpectedClassifierState 'Running' -ClassifierState 'Running'
+    $case = 'Running classifier with no WhatsApp credential'
+    Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains('Missing WA_CLASSIFIER_CLIENT_SECRET')) $case 'did not refuse a missing reference.' $result.Diagnostic
+
+    $result = Invoke-WorkerSmoke -Settings (New-ExactSettings 'false') -ExpectedActivation 'approved-live-worker' -ExpectedClassifierState 'Running' -ClassifierState 'Running' `
+        -KeyVaultRefsJson '{"value":[{"name":"WA_CLASSIFIER_CLIENT_SECRET","properties":{"status":"Resolved"}}]}'
     $case = 'Classifier Running as expected'
     Assert-True ($result.ExitCode -eq 0) $case 'should pass.' $result.Diagnostic
     Assert-True ($result.Output.Contains('Classifier Function App state smoke passed (Running).')) $case 'did not report success.' $result.Diagnostic
@@ -1085,11 +1104,17 @@ try {
 
     $result = Invoke-VersionReadBack -ExpectedSourceRevision $released -Answers @{ worker = @($released); classifier = @($released) }
     $case = 'Worker and classifier at the release'
+    Assert-True ($result.Output.Contains('Mail and WhatsApp classifier timers indexed.')) $case 'did not check both timers.' $result.Diagnostic
     Assert-True ($result.ExitCode -eq 0) $case 'should pass.' $result.Diagnostic
     foreach ($app in 'Worker', 'Classifier') {
         Assert-True ($result.Output.Contains("$app version read-back passed: $released")) $case "did not report the $app." $result.Diagnostic
     }
     Assert-True (@($result.VersionReads | Where-Object { $_.EndsWith(' 30') }).Count -eq 2) $case 'did not limit each read to 30 seconds.' $result.Diagnostic
+
+    $result = Invoke-VersionReadBack -ExpectedSourceRevision $released -ClassifierState 'MailOnly' -TimeoutSeconds 0 `
+        -Answers @{ worker = @($released); classifier = @($released) }
+    $case = 'Matching classifier version with missing WhatsApp timer'
+    Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains('classifyWhatsApp')) $case 'did not refuse the missing timer.' $result.Diagnostic
 
     $result = Invoke-VersionReadBack -ExpectedSourceRevision $released -Answers @{ worker = @($stale, $released); classifier = @('', $released) }
     $case = 'First answer stale or missing, then the release'
@@ -1608,7 +1633,7 @@ try {
     $case = 'Matching SHA with wrong version is not an activated release'
     Assert-True ((Get-CallCount $result.Calls 'az webapp deploy*--restart true*') -eq 1) $case 'skipped a site at the wrong version.' $result.Diagnostic
 
-    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $executeNormal -Estate (New-Estate -NewSha $releaseSha -ClassifierPresent $false) -MigrationHead $identity
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $executeNormal -Estate (New-Estate -NewSha $releaseSha -ClassifierPresent $false) -MigrationHead $identity -ClassifierActivation 'disabled' -EnvironmentWithout 'WHATSAPP_CLASSIFIER_CLIENT_SECRET_URI'
     $case = 'Normal route without a classifier'
     Assert-True ($result.ExitCode -ne 0) $case 'should stop at the full smoke run-from-package read.' $result.Diagnostic
     Assert-True ($result.Output.Contains('WEBSITE_RUN_FROM_PACKAGE')) $case 'did not reach the full smoke.' $result.Diagnostic
@@ -1880,7 +1905,7 @@ try {
     Assert-NoCall -Result $result -Case $case -Patterns $writes
 
     # The same preflight without a classifier takes any activation value.
-    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments @('-PreflightOnly') -Estate (New-Estate -NewSha $proposalSha -ClassifierPresent $false) -MigrationHead $identity -ClassifierActivation 'disabled'
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments @('-PreflightOnly') -Estate (New-Estate -NewSha $proposalSha -ClassifierPresent $false) -MigrationHead $identity -ClassifierActivation 'disabled' -EnvironmentWithout 'WHATSAPP_CLASSIFIER_CLIENT_SECRET_URI'
     $case = 'Preflight without a classifier and its activation disabled'
     Assert-True ($result.ExitCode -eq 0) $case 'should pass.' $result.Diagnostic
     Assert-True ($result.Output.Contains('azd environment: complete')) $case 'did not report the environment complete.' $result.Diagnostic
@@ -1917,9 +1942,9 @@ try {
     Assert-True ($result.Output.Contains('Key Vault references (live pegasus-prod-web-252ow37gij): 5 resolved.')) $case 'did not print exact Web resolved count.' $result.Diagnostic
     Assert-True ($result.Output.Contains('Key Vault references (live pegasus-prod-worker-252ow37gij): 2 resolved.')) $case 'did not print exact Worker resolved count.' $result.Diagnostic
     Assert-True ($result.Output.Contains('Key Vault references (live pegasus-prod-classifier-252ow37gij): 0 resolved.')) $case 'did not print exact Classifier 0 count.' $result.Diagnostic
-    Assert-True ($result.Output.Contains('Key Vault secret grants (pegasus-prod-web-252ow37gij / pegasus-prod-web-id-252ow37gij): 12 referenced secret(s) enabled with exact-scope Key Vault Secrets User.')) $case 'did not check all Web template secret grants.' $result.Diagnostic
+    Assert-True ($result.Output.Contains('Key Vault secret grants (pegasus-prod-web-252ow37gij / pegasus-prod-web-id-252ow37gij): 13 referenced secret(s) enabled with exact-scope Key Vault Secrets User.')) $case 'did not check all Web template secret grants.' $result.Diagnostic
     Assert-True ($result.Output.Contains('Key Vault secret grants (pegasus-prod-worker-252ow37gij / pegasus-prod-worker-id-252ow37gij): 7 referenced secret(s) enabled with exact-scope Key Vault Secrets User.')) $case 'did not check all Worker template secret grants.' $result.Diagnostic
-    Assert-True ($result.Output.Contains('Key Vault secret grants (pegasus-prod-classifier-252ow37gij / pegasus-prod-classifier-id-252ow37gij): 2 referenced secret(s) enabled with exact-scope Key Vault Secrets User.')) $case 'did not check all Classifier template secret grants.' $result.Diagnostic
+    Assert-True ($result.Output.Contains('Key Vault secret grants (pegasus-prod-classifier-252ow37gij / pegasus-prod-classifier-id-252ow37gij): 3 referenced secret(s) enabled with exact-scope Key Vault Secrets User.')) $case 'did not check all Classifier template secret grants.' $result.Diagnostic
 
     $sevenResolvedWorkerWithDuplicates = @(
         @{ name = 'Graph__ChangeNotificationClientState'; properties = @{ status = 'Resolved'; vaultName = 'pegasusprodkv252ow37g'; secretName = 'graph-secret'; details = '' } },
@@ -2054,6 +2079,27 @@ try {
     Assert-True ($result.Output.Contains('AutomationMcp__EncryptionCertificateSecretUris__0') -and $result.Output.Contains("secret 'encryption'") -and $result.Output.Contains('disabled')) $case 'did not name the disabled secret.' $result.Diagnostic
     Assert-NoCall -Result $result -Case $case -Patterns $writes
 
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments @('-PreflightOnly') `
+        -Estate (New-Estate -NewSha $proposalSha) -MigrationHead $identity -EnvironmentWithout 'WHATSAPP_CLASSIFIER_CLIENT_SECRET_URI'
+    $case = 'Approved classifier requires the WhatsApp secret URI'
+    Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains('WHATSAPP_CLASSIFIER_CLIENT_SECRET_URI')) $case 'did not refuse the missing URI.' $result.Diagnostic
+    Assert-NoCall -Result $result -Case $case -Patterns $writes
+
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments @('-PreflightOnly') `
+        -Estate (New-Estate -NewSha $proposalSha -DisabledSecrets @('whatsapp-classifier-client-secret')) -MigrationHead $identity
+    $case = 'Disabled WhatsApp classifier secret'
+    Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains("secret 'whatsapp-classifier-client-secret'") -and $result.Output.Contains('disabled')) $case 'did not refuse the disabled secret.' $result.Diagnostic
+    Assert-NoCall -Result $result -Case $case -Patterns $writes
+
+    foreach ($site in 'web', 'classifier') {
+        $principal = "pegasus-prod-$site-id-252ow37gij"
+        $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments @('-PreflightOnly') `
+            -Estate (New-Estate -NewSha $proposalSha -MissingSecretGrants @("$principal/whatsapp-classifier-client-secret")) -MigrationHead $identity
+        $case = "Missing WhatsApp classifier secret grant for $site"
+        Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains($principal) -and $result.Output.Contains('whatsapp-classifier-client-secret') -and $result.Output.Contains('Key Vault Secrets User')) $case 'did not refuse the missing grant.' $result.Diagnostic
+        Assert-NoCall -Result $result -Case $case -Patterns $writes
+    }
+
     # First activation: classifier does not exist live yet, PEGASUS_CLASSIFIER_ACTIVATION is 'approved',
     # and preflight must still verify classifierIdentity's secret-scope grants before provisioning creates it.
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments @('-PreflightOnly') `
@@ -2070,7 +2116,7 @@ try {
         -Estate (New-Estate -NewSha $proposalSha) -MigrationHead $identity -WhatsAppReaders 'cealex_may25,ce_lisa_oct2025'
     $case = 'Preflight with PEGASUS_WHATSAPP_READERS set checks both reader secrets and grants'
     Assert-True ($result.ExitCode -eq 0) $case 'should pass when both secrets and grants exist.' $result.Diagnostic
-    Assert-True ($result.Output.Contains('Key Vault secret grants (pegasus-prod-web-252ow37gij / pegasus-prod-web-id-252ow37gij): 14 referenced secret(s) enabled with exact-scope Key Vault Secrets User.')) $case 'did not check both WhatsApp reader secret grants alongside the 12 existing Web secrets.' $result.Diagnostic
+    Assert-True ($result.Output.Contains('Key Vault secret grants (pegasus-prod-web-252ow37gij / pegasus-prod-web-id-252ow37gij): 15 referenced secret(s) enabled with exact-scope Key Vault Secrets User.')) $case 'did not check both WhatsApp reader secret grants alongside the 13 existing Web secrets.' $result.Diagnostic
     Assert-NoCall -Result $result -Case $case -Patterns $writes
 
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments @('-PreflightOnly') `

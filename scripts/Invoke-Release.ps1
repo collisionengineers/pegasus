@@ -674,13 +674,17 @@ function Assert-AzdEnvironmentComplete {
     # PEGASUS_CLASSIFIER_ACTIVATION is approved: an environment that drops it
     # would delete the classifier at the next provision.
     param([Parameter(Mandatory)][hashtable] $Values, [Parameter(Mandatory)][string] $Sha, [Parameter(Mandatory)][bool] $ClassifierPresent)
-    $required = @(@(Get-PegasusProvisionRequiredKeys) + @(Get-ParameterFileRequiredKeys -Sha $Sha) | Sort-Object -Unique)
+    $required = @(@(Get-PegasusProvisionRequiredKeys -Values $Values) + @(Get-ParameterFileRequiredKeys -Sha $Sha) | Sort-Object -Unique)
     $missing = @($required | Where-Object { -not $Values.ContainsKey($_) -or [string]::IsNullOrWhiteSpace([string]$Values[$_]) })
     if ($missing.Count -gt 0) {
         throw "The $releaseEnvironment azd environment is missing $($missing -join ', '). Set each with 'azd env set <KEY> <value> -e $releaseEnvironment' in the primary checkout and run again; the runbook's deployment inputs table names them."
     }
     if ($ClassifierPresent -and [string]$Values['PEGASUS_CLASSIFIER_ACTIVATION'] -cne 'approved') {
         throw "The classifier Function App exists but PEGASUS_CLASSIFIER_ACTIVATION is '$($Values['PEGASUS_CLASSIFIER_ACTIVATION'])', not 'approved': a provision would delete $classifierApp. Set it in the primary checkout and run again."
+    }
+    if ($Values['PEGASUS_CLASSIFIER_ACTIVATION'] -ceq 'approved' -and
+        $Values['WHATSAPP_CLASSIFIER_CLIENT_SECRET_URI'] -notmatch "^https://$([regex]::Escape($keyVault))\.vault\.azure\.net/secrets/whatsapp-classifier-client-secret/[a-z0-9-]+/?$") {
+        throw 'WHATSAPP_CLASSIFIER_CLIENT_SECRET_URI must be the versioned URI of whatsapp-classifier-client-secret in the production vault.'
     }
     Write-Host "azd environment: complete ($($required.Count) required keys present)."
 }
@@ -857,6 +861,9 @@ function Assert-AzdEnvironment {
         throw 'The azd environment names a subscription, tenant or resource group other than the fixed target.'
     }
     foreach ($key in @($Values.Keys | Where-Object { $_ -like '*_SECRET_URI' -or $_ -like '*_SECRET_URIS' })) {
+        if ($key -eq 'WHATSAPP_CLASSIFIER_CLIENT_SECRET_URI' -and
+            $Values['PEGASUS_CLASSIFIER_ACTIVATION'] -cne 'approved' -and
+            [string]::IsNullOrWhiteSpace([string]$Values[$key])) { continue }
         foreach ($uri in ([string]$Values[$key]).Split(',')) {
             if (-not $uri.Trim().StartsWith("https://$keyVault.vault.azure.net/", [StringComparison]::OrdinalIgnoreCase)) {
                 throw "$key names a secret outside $keyVault."
@@ -1624,7 +1631,8 @@ function Invoke-Preflight {
     return [pscustomobject]@{
         MainSha = $mainSha; DevSha = $devSha; Route = $route; PromotionOnly = ($deployable.Count -eq 0)
         ProvisionNeeded = $provisionNeeded; ServingSha = $servingSha; Head = $head; CandidateIdentity = $candidateIdentity
-        ClassifierPresent = $classifierPresent; LiveVersion = $live; BuildVersion = $buildVersion; Proposal = $proposal; NotGreen = $checks.NotGreen
+        ClassifierApproved = $values['PEGASUS_CLASSIFIER_ACTIVATION'] -ceq 'approved'
+        LiveVersion = $live; BuildVersion = $buildVersion; Proposal = $proposal; NotGreen = $checks.NotGreen
         LostStartupSettings = $lostSettings
     }
 }
@@ -1694,7 +1702,7 @@ function Write-ApprovalRequest {
             Write-Host "  Settings changed   $($Preflight.LostStartupSettings -join ', '), which the live package cannot start under"
         }
     }
-    Write-Host "  Targets            $webApp, $workerApp$(if ($Preflight.ClassifierPresent) { ", $classifierApp" }), SQL pegasus-prod-sql-252ow37gij/pegasus"
+    Write-Host "  Targets            $webApp, $workerApp$(if ($Preflight.ClassifierApproved) { ", $classifierApp" }), SQL pegasus-prod-sql-252ow37gij/pegasus"
     Write-Host "  Old Web SHA        $($Preflight.ServingSha) (destructive route only; the approval names it and a window)"
     Write-Host ''
     $provisionArgument = if ($Preflight.ProvisionNeeded) { ' -Provision' } else { '' }
@@ -1705,8 +1713,13 @@ function Write-ApprovalRequest {
 # --- Approved run ----------------------------------------------------------------
 
 function Invoke-NormalRoute {
-    param([Parameter(Mandatory)][string] $Root, [Parameter(Mandatory)][object] $Manifest, [Parameter(Mandatory)][string] $WebPackagePath, [Parameter(Mandatory)][string] $WebPackageSha256)
-    $classifierPresent = Test-ClassifierPresent
+    param(
+        [Parameter(Mandatory)][string] $Root,
+        [Parameter(Mandatory)][object] $Manifest,
+        [Parameter(Mandatory)][string] $WebPackagePath,
+        [Parameter(Mandatory)][string] $WebPackageSha256,
+        [Parameter(Mandatory)][bool] $ClassifierApproved
+    )
     # An additive migration finishes its boundary before anything is
     # provisioned or deployed; the running release is compatible with it.
     $head = Read-MigrationHead -Values (Get-AzdValues -Root $Root)
@@ -1766,10 +1779,10 @@ function Invoke-NormalRoute {
         Wait-PegasusExpectedWebSite -ExpectedSourceRevision $ApprovedReleaseSha -ExpectedVersion $Version
     }
     Publish-FunctionApp -Name $workerApp -PackagePath (Join-Path $Root "artifacts/releases/$Version/worker.zip") -Label 'Worker'
-    if ($classifierPresent) {
+    if ($ClassifierApproved) {
         Publish-FunctionApp -Name $classifierApp -PackagePath (Join-Path $Root "artifacts/releases/$Version/classifier.zip") -Label 'Classifier'
     }
-    Invoke-FullSmoke -Root $Root -Sha $ApprovedReleaseSha -WebPackageSha256 $WebPackageSha256 -ClassifierPresent $classifierPresent
+    Invoke-FullSmoke -Root $Root -Sha $ApprovedReleaseSha -WebPackageSha256 $WebPackageSha256 -ClassifierPresent $ClassifierApproved
 }
 
 function Invoke-DestructiveRoute {
@@ -1777,7 +1790,13 @@ function Invoke-DestructiveRoute {
     # read back before SQL; after SQL, recovery is forward only. A run that
     # stopped part way is resumed from where the estate is, never from the
     # beginning.
-    param([Parameter(Mandatory)][string] $Root, [Parameter(Mandatory)][object] $Manifest, [Parameter(Mandatory)][string] $WebPackagePath, [Parameter(Mandatory)][string] $WebPackageSha256)
+    param(
+        [Parameter(Mandatory)][string] $Root,
+        [Parameter(Mandatory)][object] $Manifest,
+        [Parameter(Mandatory)][string] $WebPackagePath,
+        [Parameter(Mandatory)][string] $WebPackageSha256,
+        [Parameter(Mandatory)][bool] $ClassifierApproved
+    )
     if ([string]::IsNullOrWhiteSpace($ApprovedOldWebSourceSha)) { throw 'The destructive route needs -ApprovedOldWebSourceSha, the exact old Web source SHA the approval named.' }
     $identity = [string]$Manifest.migrationIdentity
     $classifierPresent = Test-ClassifierPresent
@@ -1880,11 +1899,11 @@ function Invoke-DestructiveRoute {
     # A run resumed past containment staged nothing, and a resume with a new
     # build would otherwise keep the package of the run before it.
     if (-not $workerStaged) { Publish-FunctionApp -Name $workerApp -PackagePath $workerPackagePath -Label 'Worker' }
-    if ($classifierPresent) {
+    if ($ClassifierApproved) {
         if ((Get-FunctionAppState $classifierApp) -cne 'Running') { Start-FunctionApp -Name $classifierApp }
         Publish-FunctionApp -Name $classifierApp -PackagePath (Join-Path $Root "artifacts/releases/$Version/classifier.zip") -Label 'Classifier'
     }
-    Invoke-FullSmoke -Root $Root -Sha $ApprovedReleaseSha -WebPackageSha256 $WebPackageSha256 -ClassifierPresent $classifierPresent
+    Invoke-FullSmoke -Root $Root -Sha $ApprovedReleaseSha -WebPackageSha256 $WebPackageSha256 -ClassifierPresent $ClassifierApproved
 }
 
 function Complete-Release {
@@ -2018,8 +2037,10 @@ switch ($PSCmdlet.ParameterSetName) {
         $executeValues = Get-AzdValues -Root $root
         $executeClassifierPresent = Test-ClassifierPresent
         Assert-AzdEnvironmentComplete -Values $executeValues -Sha $ApprovedReleaseSha -ClassifierPresent $executeClassifierPresent
-        $includeExecuteClassifierGrants = $executeClassifierPresent -or ([string]$executeValues['PEGASUS_CLASSIFIER_ACTIVATION'] -ceq 'approved')
-        Assert-CandidateKeyVaultSecretGrants -CandidateSha $ApprovedReleaseSha -Values $executeValues -IncludeClassifier $includeExecuteClassifierGrants
+        # Provision can create the app on first activation. Deploy and smoke
+        # what the operator approves, even if the app was absent before provision.
+        $classifierApproved = $executeValues['PEGASUS_CLASSIFIER_ACTIVATION'] -ceq 'approved'
+        Assert-CandidateKeyVaultSecretGrants -CandidateSha $ApprovedReleaseSha -Values $executeValues -IncludeClassifier $classifierApproved
         if ($Route -eq 'Destructive') {
             # The route's preconditions are read before any write, so a
             # refusal writes nothing anywhere.
@@ -2068,10 +2089,10 @@ switch ($PSCmdlet.ParameterSetName) {
                 if (-not $script:record.Contains('Shutdown notice')) { Set-RecordValue 'Shutdown notice' 'resumed after shutdown or activation; no second countdown' }
             }
             if ($Route -eq 'Normal') {
-                Invoke-NormalRoute -Root $root -Manifest $manifest -WebPackagePath $webPackagePath -WebPackageSha256 $webPackageSha256
+                Invoke-NormalRoute -Root $root -Manifest $manifest -WebPackagePath $webPackagePath -WebPackageSha256 $webPackageSha256 -ClassifierApproved $classifierApproved
             }
             else {
-                Invoke-DestructiveRoute -Root $root -Manifest $manifest -WebPackagePath $webPackagePath -WebPackageSha256 $webPackageSha256
+                Invoke-DestructiveRoute -Root $root -Manifest $manifest -WebPackagePath $webPackagePath -WebPackageSha256 $webPackageSha256 -ClassifierApproved $classifierApproved
             }
             $routeCompleted = $true
         }

@@ -343,6 +343,17 @@ linking a message to one open Case, marking it `NoCaseNeeded` or
 is limited by the server to its reads, run record and guarded link and mark
 ([automation](automation.md#the-automation-actor)).
 
+The production classifier Function App starts a WhatsApp sweep at seven
+minutes past each hour, taking up to ten eligible windows. The mail timer and
+its Administrator requests run separately. Both timers use the same dry-run
+setting. A dry run records the proposals and leaves the messages and the
+next write sweep’s progress alone.
+
+Administration › Mail classifier shows the runs of both classifiers. If
+recording the start or finish fails, the agent logs the failure and carries
+on. A failed WhatsApp sweep also fails its Functions invocation, including
+when Pegasus is unavailable ([runbook](../runbook.md#release-deployment-inputs)).
+
 - **A request refused for rate.** A sweep reads more than the Automation's
   requests a minute allow. A request refused with 429 is sent again after the
   wait the refusal names, at most three times and never more than a minute

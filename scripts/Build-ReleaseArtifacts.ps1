@@ -112,6 +112,7 @@ try {
     $webPublish = Join-Path $stagingRoot 'web'
     $workerPublish = Join-Path $stagingRoot 'worker'
     $classifierSource = Join-Path $repositoryRoot 'src/pegasus-classifier-agent'
+    $whatsAppSource = Join-Path $repositoryRoot 'src/pegasus-whatsapp-classifier-agent'
     $classifierPublish = Join-Path $stagingRoot 'classifier'
     $classifierCommon = Join-Path $repositoryRoot 'src/pegasus-classifier-common'
     $classifierCommonStage = Join-Path $stagingRoot 'pegasus-classifier-common'
@@ -172,20 +173,27 @@ try {
     # Flex host whatever the workstation, so the Agent SDK's native binary is
     # the one the host runs. Install scripts stay off: they would run for the
     # workstation, not the host.
-    Push-Location $classifierSource
-    try {
-        & npm ci --no-audit --no-fund
-        if ($LASTEXITCODE -ne 0) { throw 'Classifier dependency install failed.' }
-        & npm run build
-        if ($LASTEXITCODE -ne 0) { throw 'Classifier build failed.' }
+    foreach ($agent in $classifierSource, $whatsAppSource) {
+        Push-Location $agent
+        try {
+            & npm ci --no-audit --no-fund
+            if ($LASTEXITCODE -ne 0) { throw "Classifier dependency install failed in $agent." }
+            & npm run build
+            if ($LASTEXITCODE -ne 0) { throw "Classifier build failed in $agent." }
+        }
+        finally { Pop-Location }
     }
-    finally { Pop-Location }
     New-Item -ItemType Directory -Path $classifierPublish | Out-Null
     Copy-Item -LiteralPath $classifierCommon -Destination $classifierCommonStage -Recurse
-    foreach ($classifierFile in @('host.json', 'package.json', 'package-lock.json', '.npmrc')) {
+    foreach ($classifierFile in @('host.json', 'functions.mjs', 'package.json', 'package-lock.json', '.npmrc')) {
         Copy-Item -LiteralPath (Join-Path $classifierSource $classifierFile) -Destination $classifierPublish
     }
     Copy-Item -LiteralPath (Join-Path $classifierSource 'dist') -Destination $classifierPublish -Recurse
+    # Both agents use the host's production dependencies. Each finds its own
+    # version via package.json. The WhatsApp build carries Core's eligibility JSON.
+    $whatsAppPublish = New-Item -ItemType Directory -Path (Join-Path $classifierPublish 'whatsapp')
+    Copy-Item -LiteralPath (Join-Path $whatsAppSource 'package.json') -Destination $whatsAppPublish.FullName
+    Copy-Item -LiteralPath (Join-Path $whatsAppSource 'dist') -Destination $whatsAppPublish.FullName -Recurse
     # The build the classifier answers at diagnostics/version (build-version.ts).
     [ordered]@{ version = $Version; sourceSha = $SourceRevision } | ConvertTo-Json -Compress |
         Set-Content -LiteralPath (Join-Path $classifierPublish 'dist/build-version.json') -Encoding utf8NoBOM

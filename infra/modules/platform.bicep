@@ -25,6 +25,8 @@ param gitHubProblemReportRepository string
 param boxHoldingFolderId string
 param classifierActivation string
 param automationMcpClientSecretUri string
+param whatsAppClassifierClientId string
+param whatsAppClassifierClientSecretUri string
 param automationMcpSigningCertificateSecretUris string
 param automationMcpEncryptionCertificateSecretUris string
 var automationMcpSigningCertificateEnvironment = [for (uri, index) in split(automationMcpSigningCertificateSecretUris, ','): {
@@ -555,6 +557,8 @@ resource webApp 'Microsoft.Web/sites@2024-04-01' = if (webActivationApproved) {
         { name: 'Experian__BaseUri', value: experianBaseUri }
         { name: 'Experian__TokenUri', value: experianTokenUri }
       ], classifierActivation == 'approved' ? [
+        { name: 'AutomationMcp__WhatsAppClassifierClientId', value: whatsAppClassifierClientId }
+        { name: 'AutomationMcp__WhatsAppClassifierClientSecret', value: '@Microsoft.KeyVault(SecretUri=${whatsAppClassifierClientSecretUri})' }
         { name: 'ClassifierSweep__ContainerUri', value: 'https://pegclass${suffix}.blob.core.windows.net/classifier-requests' }
       ] : [], empty(trim(whatsAppReaders)) ? [] : whatsAppReaderEnvironment, empty(trim(whatsAppOwnNumbers)) ? [] : [
         { name: 'WhatsApp__OwnNumbers', value: trim(whatsAppOwnNumbers) }

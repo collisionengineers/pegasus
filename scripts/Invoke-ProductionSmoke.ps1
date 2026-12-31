@@ -31,7 +31,7 @@ param(
     [string] $ExpectedWorkerActivation,
 
     # The release route's classifier Function App state: Stopped before
-    # destructive SQL, Running after activation. An absent app passes.
+    # destructive SQL, Running after activation. A required running app must exist.
     [ValidateSet('Running', 'Stopped')]
     [string] $ExpectedClassifierState,
 
@@ -78,17 +78,19 @@ if (-not $WorkerBaseUri) { $WorkerBaseUri = [uri]"https://$workerAppName.azurewe
 if (-not $ClassifierBaseUri) { $ClassifierBaseUri = [uri]"https://$classifierAppName.azurewebsites.net/" }
 
 function Assert-SiteKeyVaultReferencesResolved {
-    param([Parameter(Mandatory)][string] $AppName)
+    param([Parameter(Mandatory)][string] $AppName, [string] $RequiredReference)
     $maxAttempts = 6
     for ($attempt = 1; $attempt -le $maxAttempts; $attempt++) {
         $refs = @(Get-PegasusLiveKeyVaultReferences -SubscriptionId $SubscriptionId -ResourceGroupName $ResourceGroupName -AppName $AppName)
         $unresolved = @($refs | Where-Object { $_.Status -cne 'Resolved' })
-        if ($unresolved.Count -eq 0) {
+        $missing = $RequiredReference -and @($refs | Where-Object { $_.SettingName -ceq $RequiredReference }).Count -eq 0
+        if ($unresolved.Count -eq 0 -and -not $missing) {
             Write-Output "Key Vault reference smoke passed ($AppName`: $($refs.Count) resolved)."
             return
         }
         if ($attempt -eq $maxAttempts) {
             $details = @($unresolved | ForEach-Object { Format-PegasusKeyVaultReferenceIssue $_ })
+            if ($missing) { $details += "Missing $RequiredReference" }
             throw "Key Vault reference smoke failed for ${AppName}: $($details -join '; ')."
         }
         if ($KeyVaultPollSeconds -gt 0) { Start-Sleep -Seconds $KeyVaultPollSeconds }
@@ -189,6 +191,7 @@ if (-not [string]::IsNullOrEmpty($ExpectedClassifierState)) {
         throw 'Unable to read whether the classifier Function App exists.'
     }
     if ($classifierNames -cnotcontains $classifierAppName) {
+        if ($ExpectedClassifierState -ceq 'Running') { throw 'The approved classifier Function App is absent.' }
         Write-Output 'Classifier Function App absent; no state to check.'
     }
     else {
@@ -209,7 +212,7 @@ if (-not [string]::IsNullOrEmpty($ExpectedClassifierState)) {
         }
         Write-Output "Classifier Function App state smoke passed ($ExpectedClassifierState)."
         if (-not $ActivationOnly -and $classifierState -ceq 'Running') {
-            Assert-SiteKeyVaultReferencesResolved -AppName $classifierAppName
+            Assert-SiteKeyVaultReferencesResolved -AppName $classifierAppName -RequiredReference 'WA_CLASSIFIER_CLIENT_SECRET'
         }
     }
 }
@@ -245,7 +248,8 @@ if (@($acceptedHosts | Where-Object { [string]$_ -ieq $BaseUri.Host }).Count -eq
     throw "The smoke target host '$($BaseUri.Host)' is not a hostname of the Web App ($($acceptedHosts -join ', '))."
 }
 Write-Output "Web App read-back passed: $webAppName is Running on $($webSite.stack) at $($webSite.defaultHostName)."
-Assert-SiteKeyVaultReferencesResolved -AppName $webAppName
+$requiredWebSecret = if ($ExpectedClassifierState -ceq 'Running') { 'AutomationMcp__WhatsAppClassifierClientSecret' } else { '' }
+Assert-SiteKeyVaultReferencesResolved -AppName $webAppName -RequiredReference $requiredWebSecret
 
 $runFromPackage = (& az webapp config appsettings list `
     --subscription $SubscriptionId `
