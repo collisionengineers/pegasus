@@ -2705,6 +2705,32 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         Assert.Null(retained.ResponseNeededRemovedAtUtc);
     }
 
+    /// <summary>
+    /// #2993: a template's tag is answered like a stored mark. A kept Sent
+    /// item that names the e-mail but goes to someone else is no answer; one
+    /// that goes to its writer turns it Replied, and no mark is written.
+    /// </summary>
+    [Fact]
+    public async Task ATemplatesResponseNeededShowsRepliedOnceTheMailboxAnswered()
+    {
+        var database = await shared.FreshAsync();
+        var received = await RetainTemplateTaggedAsync(database);
+        Assert.Equal(RetainedMailResponseTag.ResponseNeeded, await ResponseTagAsync(database, received));
+
+        await RetainAsync(database, NamingReply(
+            SentReply("template-passed-on", "Passed on."), "template-tagged@example.invalid", "garage@example.invalid"));
+        Assert.Equal(RetainedMailResponseTag.ResponseNeeded, await ResponseTagAsync(database, received));
+
+        await RetainAsync(database, NamingReply(
+            SentReply("template-answered", "Booked for Thursday."), "template-tagged@example.invalid", "sender@example.invalid"));
+        Assert.Equal(RetainedMailResponseTag.Replied, await ResponseTagAsync(database, received));
+        await using var context = await database.CreateContextAsync();
+        var retained = await context.RetainedMailboxMessages.SingleAsync(
+            item => item.ImmutableMessageId == received.ImmutableMessageId);
+        Assert.Null(retained.ResponseNeededAtUtc);
+        Assert.Null(retained.ResponseNeededRemovedAtUtc);
+    }
+
     /// <summary>A received e-mail whose tag comes from a template alone.</summary>
     private static async Task<RetainedMailboxMessage> RetainTemplateTaggedAsync(LocalDbTestDatabase database)
     {
