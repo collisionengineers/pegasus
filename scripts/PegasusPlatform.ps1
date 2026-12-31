@@ -1880,15 +1880,43 @@ function Test-PegasusOnTestInstanceHost {
         (Test-PegasusTestInstanceHost -NodeName ([string](Get-PegasusTailscaleNodeName)))
 }
 
-# The test instance's classifier timer runs the ignored dist/ in the primary
-# checkout (classifier-local-run.md), so a move of the checkout leaves it on
-# whatever was last built (#2206). A build is identified by the Git tree of the
-# mail classifier and common-package trees, written beside the output once the build succeeds.
-$script:PegasusClassifierRelativePath = 'src/pegasus-classifier-agent'
+# The test instance's classifier timers run the ignored dist/ in the primary
+# checkout (classifier-local-run.md), so a move of the checkout leaves them on
+# whatever was last built (#2206, #3114). A build is identified by the Git
+# objects of everything it is made from, written beside the output once the
+# build succeeds.
+function Get-PegasusClassifierAgents {
+    <#
+        .SYNOPSIS
+        The classifier agents the test instance runs: each one's folder, the
+        tracked paths its build is made from and its timer's user unit.
+    #>
+    return @(
+        [pscustomobject][ordered]@{
+            Name = 'Classifier'
+            RelativePath = 'src/pegasus-classifier-agent'
+            SourcePaths = @('src/pegasus-classifier-agent', 'src/pegasus-classifier-common')
+            Unit = 'pegasus-classifier.service'
+        },
+        [pscustomobject][ordered]@{
+            Name = 'WhatsAppClassifier'
+            RelativePath = 'src/pegasus-whatsapp-classifier-agent'
+            # The build copies Core's list of non-content types into dist/.
+            SourcePaths = @(
+                'src/pegasus-whatsapp-classifier-agent',
+                'src/pegasus-classifier-common',
+                'src/Pegasus.Core/WhatsApp/non-content-types.json')
+            Unit = 'pegasus-wa-classifier.service'
+        }
+    )
+}
 
 function Get-PegasusClassifierRoot {
-    param([Parameter(Mandatory)][string]$RepositoryRoot)
-    return Join-Path $RepositoryRoot $script:PegasusClassifierRelativePath
+    param(
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][string]$RelativePath
+    )
+    return Join-Path $RepositoryRoot $RelativePath
 }
 
 function Get-PegasusClassifierBuildStampPath {
@@ -1899,16 +1927,16 @@ function Get-PegasusClassifierBuildStampPath {
 function Get-PegasusClassifierSourceTree {
     <#
         .SYNOPSIS
-        An identity for the mail classifier and its common package at HEAD.
-        Changes to either tree require a new install and build.
+        An identity at HEAD for the trees and files a classifier build is made
+        from. A change to any of them requires a new install and build.
     #>
     param(
         [Parameter(Mandatory)][string]$Git,
-        [Parameter(Mandatory)][string]$RepositoryRoot
+        [Parameter(Mandatory)][string]$RepositoryRoot,
+        [Parameter(Mandatory)][string[]]$SourcePaths
     )
 
-    $paths = @($script:PegasusClassifierRelativePath, 'src/pegasus-classifier-common')
-    $trees = foreach ($path in $paths) {
+    $trees = foreach ($path in $SourcePaths) {
         $output = @(& $Git -C $RepositoryRoot rev-parse --verify "HEAD:$path" 2>$null)
         if ($LASTEXITCODE -ne 0 -or $output.Count -ne 1 -or ([string]$output[0]).Trim() -notmatch '^[0-9a-f]{40}$') {
             throw "The classifier source tree could not be read at HEAD ($path)."
@@ -1953,6 +1981,51 @@ function Format-PegasusClassifierBuildState {
     switch ([string]$BuildState.State) {
         'stale' { return "stale (built $(([string]$BuildState.BuiltTree).Substring(0, [Math]::Min(9, ([string]$BuildState.BuiltTree).Length))) / checkout $(([string]$BuildState.SourceTree).Substring(0, 9)))" }
         default { return [string]$BuildState.State }
+    }
+}
+
+function Format-PegasusClassifierLastRun {
+    <#
+        .SYNOPSIS
+        How a classifier timer unit's last run ended, from `systemctl show`
+        lines: 'success at <time>', 'failed (exit N) at <time>', 'no finished
+        run' or 'no unit'. Pure, so the test exercises it.
+    #>
+    param([string[]]$Property = @())
+
+    $values = @{}
+    foreach ($line in $Property) {
+        $name, $value = $line -split '=', 2
+        $values[$name] = [string]$value
+    }
+    if ($values['LoadState'] -eq 'not-found') { return 'no unit' }
+    $at = [string]$values['ExecMainExitTimestamp']
+    $when = if ($at.Length -gt 0) { " at $at" } else { '' }
+    if ($values['Result'] -ne 'success') { return "failed (exit $($values['ExecMainStatus']))$when" }
+    if ($at.Length -eq 0) { return 'no finished run' }
+    return "success$when"
+}
+
+function Get-PegasusClassifierLastRun {
+    <#
+        .SYNOPSIS
+        The last run of a classifier timer's user unit on this host. Never
+        throws: Status does not fail because a unit could not be read.
+    #>
+    param([Parameter(Mandatory)][string]$Unit)
+
+    try {
+        if ($null -eq (Get-Command -Name 'systemctl' -CommandType Application -ErrorAction SilentlyContinue)) {
+            return 'no unit'
+        }
+        $output = @(& systemctl --user show $Unit -p LoadState -p Result -p ExecMainStatus -p ExecMainExitTimestamp 2>&1)
+        if ($LASTEXITCODE -ne 0) {
+            return "unreadable: $($output -join ' ')"
+        }
+        return Format-PegasusClassifierLastRun -Property $output
+    }
+    catch {
+        return "unreadable: $($_.Exception.Message)"
     }
 }
 
