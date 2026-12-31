@@ -746,8 +746,9 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
     };
     const tokenRedirectInvoker = new StreamableHttpMcpInvoker(
       {
-        mcpUrl: `${AuthorizedHostedTestOrigin}/mcp`,
-        tokenUrl: `${AuthorizedHostedTestOrigin}/connect/token`,
+        provisionedOrigin: "https://provisioned.example",
+        mcpUrl: "https://provisioned.example/mcp",
+        tokenUrl: "https://provisioned.example/connect/token",
         clientId: "whatsapp-classifier-fixture",
         clientSecret: "secret",
       },
@@ -771,8 +772,9 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
     };
     const mcpInvoker = new StreamableHttpMcpInvoker(
       {
-        mcpUrl: `${AuthorizedHostedTestOrigin}/mcp`,
-        tokenUrl: `${AuthorizedHostedTestOrigin}/connect/token`,
+        provisionedOrigin: "https://provisioned.example",
+        mcpUrl: "https://provisioned.example/mcp",
+        tokenUrl: "https://provisioned.example/connect/token",
         clientId: "whatsapp-classifier-fixture",
         clientSecret: "secret",
       },
@@ -789,7 +791,7 @@ describe("PegasusWhatsAppClient (exact C# MCP wire contract)", () => {
 
     // Same-origin 307 redirect rejected without following.
     await assert.rejects(
-      () => wrappedFetch(`${AuthorizedHostedTestOrigin}/mcp`, { method: "POST" }),
+      () => wrappedFetch("https://provisioned.example/mcp", { method: "POST" }),
       /Refused HTTP 307 redirect/i,
     );
     assert.equal(tokenCalls, 1);

@@ -218,7 +218,7 @@ export interface MailboxSearch {
 
 /** What the run did with one message, as its record in Pegasus shows it. */
 export type RunAction =
-  | "classified" | "linked" | "case_created" | "one_off_case" | "triage_opened" | "query_opened"
+  | "classified" | "marked" | "linked" | "case_created" | "one_off_case" | "triage_opened" | "query_opened"
   | "left" | "left_for_staff" | "deferred" | "failed" | "set_aside" | "not_reached";
 
 /** One message of a run's batch, as pegasus_classifier_run_record takes it. */
@@ -240,6 +240,7 @@ export interface RunItem {
 
 /** How a run was set up; sent on both stages, so a close whose open was lost still makes the run. */
 export interface RunFacts {
+  source?: "mail" | "whatsapp";
   dryRun: boolean;
   model: string;
   batch: number;

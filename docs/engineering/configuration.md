@@ -120,7 +120,19 @@ letters, digits and single internal underscores) projects each `<id>` to
 character rules), and `PEGASUS_WHATSAPP_OWN_NUMBERS` projects to
 `WhatsApp__OwnNumbers` on both Web and Worker. Leaving either input empty omits
 its setting on both Web and Worker, and leaving `PEGASUS_WHATSAPP_READERS`
-empty keeps WhatsApp off.
+empty keeps the reader surfaces off.
+
+With `PEGASUS_CLASSIFIER_ACTIVATION=approved`, Web gets
+`AutomationMcp:WhatsAppClassifierClientId` (`whatsapp-classifier`) and
+`AutomationMcp:WhatsAppClassifierClientSecret`. The classifier app gets the
+same pair as `WA_CLASSIFIER_CLIENT_ID` and `WA_CLASSIFIER_CLIENT_SECRET`.
+Both secret references use the versioned `WHATSAPP_CLASSIFIER_CLIENT_SECRET_URI`
+([deployment inputs](../runbook.md#release-deployment-inputs)). The timer
+uses the HTTPS origin of `PEGASUS_MCP_URL` for both MCP and `PEGASUS_TOKEN_URL`
+and refuses redirects. Both timers read `CLASSIFIER_DRY_RUN`. The separate
+WhatsApp test CLI accepts only the hosted test origin and loopback. Test
+writes require `WA_CLASSIFIER_DRY_RUN=false` and
+`WA_CLASSIFIER_ENABLE_TEST_WRITES=true`.
 
 How long messages not linked to a Case are kept is a workflow setting an
 Administrator changes on Administration › Configuration, not a deployment

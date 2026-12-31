@@ -252,6 +252,28 @@ class KeysetStreamPegasus implements WhatsAppClassifierPegasus {
 }
 
 describe("WhatsApp classifier runtime (PR 06)", () => {
+  it("continues when recording fails and attempts both stages at both destinations", async () => {
+    const pegasus = new KeysetStreamPegasus([]);
+    const records: RunRecord[] = [];
+    pegasus.recordRun = async record => { records.push(record); throw new Error("offline"); };
+    const mirror: RunRecord[] = [];
+    const warnings: string[] = [];
+    const summary = await runWhatsAppClassifier({
+      config: testConfig(),
+      pegasus,
+      mirror: async record => { mirror.push(record); throw new Error("storage unavailable"); },
+      log: (message, props) => {
+        if (message === "run record failed") warnings.push(`${props?.target}:${props?.stage}`);
+      },
+    });
+    assert.equal(pegasus.listCalls, 1);
+    assert.equal(summary.outcome, "nothing eligible");
+    assert.deepEqual(warnings, ["pegasus:open", "storage:open", "pegasus:close", "storage:close"]);
+    assert.deepEqual(records, mirror);
+    assert.equal(records[1]?.facts.source, "whatsapp");
+    assert.equal(records[1]?.runId, summary.runId);
+  });
+
   it("bounds a run item's reason while keeping a longer valid refusal", () => {
     const outcomes = newOutcomes();
     const reason = "r".repeat(700);

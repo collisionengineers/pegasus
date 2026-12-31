@@ -1,7 +1,6 @@
 // Single shared model driver used identically by:
 // - offline model replay (replay.ts --mode model),
-// - test-instance dry run (run.ts, dryRun=true),
-// - test-instance write mode (run.ts, dryRun=false + explicit opt-in).
+// - dry runs and write sweeps through the CLI and Functions timer.
 //
 // Tool access is strictly bounded to ServerName's seven allowed tools; the
 // subprocess receives only ANTHROPIC_API_KEY and standard OS paths (never

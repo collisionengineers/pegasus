@@ -280,7 +280,7 @@ jobs:
       - name: Test (WhatsApp classifier)
         working-directory: src/pegasus-whatsapp-classifier-agent
         run: npm test
-      - name: Verify isolated mail classifier package
+      - name: Verify both timers in the isolated classifier package
         shell: bash
         run: |
           set -euo pipefail
@@ -288,7 +288,9 @@ jobs:
           trap 'rm -rf "$stage"' EXIT
           mkdir "$stage/classifier"
           cp -R ../pegasus-classifier-common "$stage/pegasus-classifier-common"
-          cp -R dist package.json package-lock.json .npmrc host.json "$stage/classifier/"
+          cp -R dist functions.mjs package.json package-lock.json .npmrc host.json "$stage/classifier/"
+          mkdir "$stage/classifier/whatsapp"
+          cp -R ../pegasus-whatsapp-classifier-agent/{dist,package.json} "$stage/classifier/whatsapp/"
           (cd "$stage/classifier" && npm ci --omit=dev --os=linux --cpu=x64 --libc=glibc --ignore-scripts --no-audit --no-fund)
           test ! -L "$stage/classifier/node_modules/@pegasus/classifier-common"
           for file in index.js index.d.ts package.json; do
@@ -298,7 +300,7 @@ jobs:
           mkdir "$stage/extracted"
           unzip -q "$stage/classifier.zip" -d "$stage/extracted"
           rm -rf "$stage/classifier" "$stage/pegasus-classifier-common"
-          (cd "$stage/extracted" && node --input-type=module -e 'const m = await import("@pegasus/classifier-common"); if (typeof m.agentVersion !== "function") process.exit(1); const r = await import("./dist/runs.js"); if (r.agentVersion() !== "1.0.0") process.exit(1)')
+          node test/package.mjs "$stage/extracted"
           export PEGASUS_CLASSIFIER_ARCHIVE_CHECK="$stage/classifier.zip"
           pwsh -NoProfile -Command '. ../../scripts/PegasusPlatform.ps1; Assert-PegasusClassifierArchiveBoundary -ArchivePath $env:PEGASUS_CLASSIFIER_ARCHIVE_CHECK'
       - uses: ./.github/actions/lane-passed

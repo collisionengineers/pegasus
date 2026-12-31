@@ -1,4 +1,4 @@
-// The mail classifier agent: a TypeScript Flex Consumption Function App that
+// The mail and WhatsApp classifier agents: a TypeScript Flex Consumption Function App that
 // calls the Pegasus Automation MCP server on the Web App. It is its own module
 // because Flex Consumption allows one app per plan and platform.bicep's Worker
 // settings are a fixed census (WorkerTimerContractTests).
@@ -20,6 +20,8 @@ param classifierDryRun string = 'false'
 param webPublicOrigin string
 param applicationInsightsName string
 param automationMcpClientSecretUri string
+param whatsAppClassifierClientId string
+param whatsAppClassifierClientSecretUri string
 param anthropicApiKeySecretUri string
 
 // The same suffix platform.bicep derives in this resource group.
@@ -161,7 +163,7 @@ resource classifierApp 'Microsoft.Web/sites@2024-04-01' = if (classifierActivati
       }
       runtime: { name: 'node', version: '22' }
       scaleAndConcurrency: {
-        // The classifier runs as one timer function.
+        // The two timers share this host.
         maximumInstanceCount: 1
         instanceMemoryMB: 2048
       }
@@ -182,6 +184,9 @@ resource classifierApp 'Microsoft.Web/sites@2024-04-01' = if (classifierActivati
         { name: 'PEGASUS_CLIENT_ID', value: 'pegasus-automation' }
         { name: 'PEGASUS_CLIENT_SECRET', value: '@Microsoft.KeyVault(SecretUri=${automationMcpClientSecretUri})' }
         { name: 'ANTHROPIC_API_KEY', value: '@Microsoft.KeyVault(SecretUri=${anthropicApiKeySecretUri})' }
+        { name: 'WA_CLASSIFIER_CLIENT_ID', value: whatsAppClassifierClientId }
+        { name: 'WA_CLASSIFIER_CLIENT_SECRET', value: '@Microsoft.KeyVault(SecretUri=${whatsAppClassifierClientSecretUri})' }
+        { name: 'WA_CLASSIFIER_TICK_CRON', value: '0 7 * * * *' }
         { name: 'CLASSIFIER_MODEL', value: 'claude-sonnet-5-5' }
         { name: 'CLASSIFIER_TICK_CRON', value: '0 * * * * *' }
         { name: 'CLASSIFIER_SWEEP_INTERVAL_MINUTES', value: '15' }

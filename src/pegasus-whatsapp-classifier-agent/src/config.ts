@@ -1,13 +1,5 @@
-// Test-instance-only runtime configuration for pegasus-whatsapp-classifier-agent.
-//
-// Safety invariants (plans/06-classifier-runtime.md, pegasus-test-instance skill & #2382):
-// - Defaults to dryRun = true (reads + run recording only; zero Pegasus writes).
-// - Enabling test writes requires explicit double opt-in:
-//     WA_CLASSIFIER_DRY_RUN=false AND WA_CLASSIFIER_ENABLE_TEST_WRITES=true
-// - Accepts ONLY the sole authorized hosted test-instance origin
-//   (https://cemattypc-1.tail432b53.ts.net) or local loopback (localhost /
-//   127.0.0.1 / [::1]). Rejects all other hosted origins, non-HTTPS hosted URLs,
-//   alternate ports (such as :8443), embedded credentials, and cross-origin pairs.
+// The CLI is confined to the hosted test instance and loopback. Only the
+// Functions timer supplies a provisioned HTTPS origin and its own credentials.
 
 export const AuthorizedHostedTestOrigin = "https://cemattypc-1.tail432b53.ts.net";
 
@@ -21,6 +13,7 @@ export const DefaultReviewedFile = "./reviewed-whatsapp.json";
 export const DefaultRunLogDir = "./run-logs";
 
 export interface WhatsAppClassifierConfig {
+  provisionedOrigin?: string;
   anthropicApiKey: string;
   mcpUrl: string;
   tokenUrl: string;
@@ -42,13 +35,7 @@ const LoopbackHosts: ReadonlySet<string> = new Set([
   "[::1]",
 ]);
 
-/**
- * Rejects any endpoint other than the sole authorized hosted Pegasus test
- * instance origin (https://cemattypc-1.tail432b53.ts.net) or local loopback.
- * Production, Azure, arbitrary Tailscale hosts, *.local, *.test, and alternate
- * ports or schemes on the hosted host are refused unconditionally.
- */
-export function assertTestEndpointUrl(rawUrl: string, settingName: string): URL {
+function endpoint(rawUrl: string, settingName: string, provisionedOrigin?: string): URL {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -64,6 +51,13 @@ export function assertTestEndpointUrl(rawUrl: string, settingName: string): URL 
     throw new Error(`${settingName} must not embed credentials in the URL.`);
   }
 
+  if (provisionedOrigin !== undefined) {
+    if (parsed.protocol !== "https:" || parsed.port || parsed.origin !== provisionedOrigin) {
+      throw new Error(`${settingName} must use the provisioned HTTPS origin.`);
+    }
+    return parsed;
+  }
+
   const host = parsed.hostname.toLowerCase();
   if (LoopbackHosts.has(host)) {
     return parsed;
@@ -74,18 +68,13 @@ export function assertTestEndpointUrl(rawUrl: string, settingName: string): URL 
   }
 
   throw new Error(
-    `${settingName} origin '${parsed.origin}' is forbidden. The WhatsApp classifier is restricted to the sole authorized hosted test origin (${AuthorizedHostedTestOrigin}) or local loopback (#2382).`,
+    `${settingName} origin '${parsed.origin}' is forbidden. The WhatsApp classifier is restricted to the sole authorized hosted test origin (${AuthorizedHostedTestOrigin}) or local loopback.`,
   );
 }
 
-/**
- * Verifies both URLs target the sole authorized hosted test origin or loopback
- * AND share the exact same origin so bearer tokens or client secrets are never
- * issued by one origin and presented to another.
- */
-export function assertSameTestOrigin(mcpUrl: string, tokenUrl: string): { mcp: URL; token: URL } {
-  const mcp = assertTestEndpointUrl(mcpUrl, "PEGASUS_MCP_URL");
-  const token = assertTestEndpointUrl(tokenUrl, "PEGASUS_TOKEN_URL");
+export function assertSameOrigin(mcpUrl: string, tokenUrl: string, provisionedOrigin?: string): { mcp: URL; token: URL } {
+  const mcp = endpoint(mcpUrl, "PEGASUS_MCP_URL", provisionedOrigin);
+  const token = endpoint(tokenUrl, "PEGASUS_TOKEN_URL", provisionedOrigin);
   if (mcp.origin.toLowerCase() !== token.origin.toLowerCase()) {
     throw new Error(
       `PEGASUS_MCP_URL (${mcp.origin}) and PEGASUS_TOKEN_URL (${token.origin}) must share the same authorized test origin.`,
@@ -127,7 +116,7 @@ export function readWhatsAppConfig(
 ): WhatsAppClassifierConfig {
   const mcpUrl = required(env, "PEGASUS_MCP_URL");
   const tokenUrl = required(env, "PEGASUS_TOKEN_URL");
-  assertSameTestOrigin(mcpUrl, tokenUrl);
+  assertSameOrigin(mcpUrl, tokenUrl);
 
   const rawDryRun = env.WA_CLASSIFIER_DRY_RUN?.trim().toLowerCase();
   const wantsWrites = rawDryRun === "false";
@@ -154,5 +143,30 @@ export function readWhatsAppConfig(
     maxBudgetUsd: boundedPositive(env, "WA_CLASSIFIER_MAX_BUDGET_USD", DefaultMaxBudgetUsd, 25),
     reviewedFile: env.WA_CLASSIFIER_REVIEWED_FILE?.trim() || DefaultReviewedFile,
     runLogDir: env.WA_CLASSIFIER_RUN_LOG_DIR?.trim() || DefaultRunLogDir,
+  };
+}
+
+export function readTimerConfig(env: Readonly<Record<string, string | undefined>>): WhatsAppClassifierConfig {
+  const mcpUrl = required(env, "PEGASUS_MCP_URL");
+  const tokenUrl = required(env, "PEGASUS_TOKEN_URL");
+  const provisionedOrigin = new URL(mcpUrl).origin;
+  assertSameOrigin(mcpUrl, tokenUrl, provisionedOrigin);
+  const dryRun = required(env, "CLASSIFIER_DRY_RUN");
+  if (dryRun !== "true" && dryRun !== "false") {
+    throw new Error("CLASSIFIER_DRY_RUN must be true or false.");
+  }
+  const clientId = required(env, "WA_CLASSIFIER_CLIENT_ID");
+  const clientSecret = required(env, "WA_CLASSIFIER_CLIENT_SECRET");
+  if (clientId.toLowerCase() === env.PEGASUS_CLIENT_ID?.trim().toLowerCase() || clientSecret === env.PEGASUS_CLIENT_SECRET?.trim()) {
+    throw new Error("WhatsApp requires its own Automation client and secret.");
+  }
+  return {
+    provisionedOrigin, mcpUrl, tokenUrl, clientId, clientSecret,
+    anthropicApiKey: required(env, "ANTHROPIC_API_KEY"),
+    dryRun: dryRun === "true",
+    model: DefaultModel,
+    batch: DefaultBatchWindows,
+    scanPages: DefaultScanPages,
+    maxBudgetUsd: DefaultMaxBudgetUsd,
   };
 }

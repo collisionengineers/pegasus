@@ -30,7 +30,7 @@ procedures in the [runbook](runbook.md) and skills; estate facts in
 | --- | --- | --- | --- |
 | Web | `src/Pegasus.Web` | App Service Web App, Linux, .NET 10, one instance on a Basic B2 plan | Staff UI, Automation MCP and its OAuth server, Principal API, photo capture surface, Graph webhook, mail send, report rendering, guide valuations, Experian and Glass's work |
 | Worker | `src/Pegasus.Worker` | Functions Flex Consumption, .NET 10 isolated, 2 GB, one always-ready instance, at most five on demand | One queue function for intake and external work, its poison handler, and four one-minute timers covering pending-work recovery (with the due-work sweep, mailbox recovery and mail tidies), staged-artifact reconciliation, scheduled staff mail and Sent-evidence polling; one anonymous HTTP function answers the running build |
-| Classifier agent | `src/pegasus-classifier-agent` | Functions Flex Consumption on its own plan, Node 22, one timer function and one anonymous HTTP function that answers the running build | Checks for requests every minute and sweeps every 15 minutes or on an Administrator request, classifying and linking mail that is Unclassified or has no Case by calling `/mcp` as the Automation client; a dry-run setting makes it change no mail (its run is still recorded) |
+| Classifier agents | `src/pegasus-classifier-agent` and `src/pegasus-whatsapp-classifier-agent` | One Functions Flex Consumption app on its own plan, Node 22, two timers and one anonymous HTTP function that answers the running build | Mail checks requests every minute and sweeps every 15 minutes or on an Administrator request. WhatsApp reviews up to ten eligible windows hourly. Each calls `/mcp` with its own client. A shared dry run records proposals without acting on messages. |
 
 ### Azure resources
 
@@ -93,11 +93,13 @@ off and seven-day blob soft delete; none has a lifecycle rule.
 - `src/Pegasus.Worker`: the Functions composition root, the six queue and timer
   functions and the version endpoint; a trigger calls a Core use case and holds
   no rule.
-- `src/pegasus-classifier-agent`: the timer entry and request-marker check, the version endpoint, the agent run over
-  Pegasus's MCP tools, its `reviewed` and `runs` stores, and a replay
-  harness over a fixture.
-- `src/pegasus-whatsapp-classifier-agent`: the test-instance-only WhatsApp
-  classifier: its runtime, guardrails and replay harness.
+- `src/pegasus-classifier-agent` hosts both timers in `functions.mjs`,
+  the version endpoint, the mail request check, sweep and replay, and the
+  shared table adapters. The `reviewed` table separates the two sources by
+  partition and keeps the WhatsApp cursor in its own metadata row.
+- `src/pegasus-whatsapp-classifier-agent` owns the WhatsApp sweep, guardrails,
+  test CLI and replay harness. Its build and Core’s non-content message
+  types ship under `whatsapp/` in `classifier.zip`.
 - `src/pegasus-classifier-common`: the helpers the two classifier agents
   share; `classifier.zip` carries it.
 - `tests/`: `Pegasus.Core.Tests` (policy, no database),
@@ -488,12 +490,12 @@ Where a change belongs:
   list, lease and complete through the Automation MCP; Web and Worker never
   call a language model. **Why.** One durable, attributed route with expiry
   and a kill switch.
-- **Decision.** The classifier agent calls an Anthropic model through the
-  Claude Agent SDK (model in an app setting, key in Key Vault), acts as the
-  Automation client under `automation.mail`, `automation.intake` and
-  `automation.cases` (one read of the Case an e-mail is linked to), and
-  records each run in Pegasus and its `runs` table. **Why.** Its writes pass
-  Core's checks, and a prompt change is replayed over exported mail first.
+- **Decision.** Both classifiers call Anthropic through the Claude Agent SDK
+  with the key in Key Vault and record runs in Pegasus and the `runs` table.
+  Mail uses `automation.mail`, `automation.intake` and `automation.cases`
+  (one read of the Case an e-mail is linked to). WhatsApp uses its limited
+  client with `automation.whatsapp` and `automation.cases`. **Why.** Core
+  checks each write, and the server limits the tools each client can call.
 
 ### MCP and authentication
 

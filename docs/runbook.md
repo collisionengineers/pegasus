@@ -122,7 +122,8 @@ Each app answers its running build anonymously: the Web App at
 `/diagnostics/version`, the Worker and the classifier at
 `/api/diagnostics/version`. The full smoke requires the released version and
 source SHA from the Web App, then the same two from the Worker and, when the
-app exists, the classifier. Each Function App has 300 seconds to report them
+app exists, the classifier. The classifier must also list both `classify`
+and `classifyWhatsApp` as indexed functions. Each Function App has 300 seconds to report them
 (`-FunctionVersionTimeoutSeconds`); the failure names the app, the version and
 SHA expected and what was last seen, and `main` does not move.
 
@@ -1424,7 +1425,17 @@ a `Key Vault Secrets User` assignment for the app identity at the secret's
 exact scope. After deploy and provision,
 `Invoke-ProductionSmoke.ps1` retries live references up to six reads ten
 seconds apart and requires every reference on Web, approved Worker and
-running classifier to be `Resolved`.
+running classifier to be `Resolved`. With classifier activation approved, the
+full smoke requires the WhatsApp client reference on both Web and classifier.
+
+Before preflight for an approved classifier deployment, the authorised release
+operator creates a distinct random secret of at least 32 characters named
+`whatsapp-classifier-client-secret` in `pegasusprodkv252ow37g`. Grant
+`Key Vault Secrets User` at that secret’s scope to `pegasus-prod-web-id-252ow37gij`
+and separately to `pegasus-prod-classifier-id-252ow37gij`. Set
+`azd env set WHATSAPP_CLASSIFIER_CLIENT_SECRET_URI <versioned-uri> -e pegasus-prod`
+in the primary checkout. Web registers the limited client. Reuse the same
+version for both sites on rotation and provision the change.
 
 | Input | Value |
 | --- | --- |
@@ -1433,9 +1444,11 @@ running classifier to be `Resolved`.
 | `AZURE_LOCATION`, `PEGASUS_WEB_LOCATION` | The primary region (default `uksouth`) and the Web plan's region (default the primary). |
 | `PEGASUS_WEB_ACTIVATION`, `PEGASUS_WORKER_ACTIVATION` | Fail-closed activation: `approved` creates the Web App, `approved-live-worker` turns the Worker's functions on. Default `disabled`. |
 | `PEGASUS_CLASSIFIER_ACTIVATION` | `approved` creates the classifier Function App (`infra/modules/classifier.bicep`). Default `disabled`. |
+| `WHATSAPP_CLASSIFIER_CLIENT_SECRET_URI` | Versioned URI of `whatsapp-classifier-client-secret`, required only with classifier activation approved. The fixed client id is `whatsapp-classifier`. |
+| `WA_CLASSIFIER_TICK_CRON` | Bicep sets `0 7 * * * *` on the classifier. WhatsApp takes up to ten windows hourly, between scheduled mail starts. |
 | `ClassifierSweep__ContainerUri` | Derived by Bicep when the classifier is approved: the private request container in its storage account; it holds the request marker and the last-started scheduled sweep slot. The Web identity has Blob Data Contributor on the container; the classifier has Blob Data Owner on the account. |
-| `CLASSIFIER_TICK_CRON`, `CLASSIFIER_SWEEP_INTERVAL_MINUTES` | Classifier app settings derived by Bicep: `0 * * * * *` and `15`. Its timer checks for requests every minute and runs scheduled sweeps on quarter-hours. |
-| `PEGASUS_CLASSIFIER_DRY_RUN` | `true` makes every classifier tick log its proposals and change no mail; its run is still recorded. Default `false`. It changes only by a provision: `azd env set PEGASUS_CLASSIFIER_DRY_RUN true -e pegasus-prod`. |
+| `CLASSIFIER_TICK_CRON`, `CLASSIFIER_SWEEP_INTERVAL_MINUTES` | Classifier app settings derived by Bicep: `0 * * * * *` and `15`. The mail timer checks for requests every minute and runs scheduled sweeps on quarter-hours. |
+| `PEGASUS_CLASSIFIER_DRY_RUN` | `true` makes both classifiers record proposals without changing mail or WhatsApp messages. Default `false`. It changes only by a provision: `azd env set PEGASUS_CLASSIFIER_DRY_RUN true -e pegasus-prod`. |
 | `AZURE_PRINCIPAL_ID`, `AZURE_PRINCIPAL_NAME` | The object id, and the display name or UPN, of the Microsoft Entra administrator of the Azure SQL logical server. No default. |
 | `PEGASUS_ALERT_EMAIL` | The address alerts and budget notices go to. No default. |
 | `PEGASUS_ALERT_EMAIL_SECOND` | The second alert address, outside Exchange. Default empty, which adds no second receiver. |
@@ -1608,12 +1621,15 @@ read counts as lower bounds.
   while its results are read and then succeeds when the execution strategy
   retries it. Query:
   `AppTraces | where Message startswith "SQL deadlock victim" | project TimeGenerated, AppRoleName, Message`.
-- **Classifier runs.** Each run the mail classifier records of itself is on
-  Administration › Mail classifier: its outcome, cost, what it did with each
-  e-mail, and the Automation Actor's calls in its window in Action logs, kept
-  in the database rather than Application Insights' 31 days. A run that found
-  Pegasus unavailable records nothing and is in the traces alone; a record the
-  classifier could not write logs `run record failed`. Query:
+- **Classifier runs.** Administration › Mail classifier shows both sources,
+  outcomes, costs and actions. After deployment, check two successive hourly
+  WhatsApp starts and completions, the approved mode and continued mail runs.
+  Use `SELECT TOP (5) StartedAtUtc, FinishedAtUtc, DryRun, Batch, Outcome
+  FROM dbo.ClassifierRuns WHERE Source = 'whatsapp' ORDER BY StartedAtUtc DESC`.
+  A failed or unavailable WhatsApp sweep fails the `classifyWhatsApp`
+  invocation in Application Insights. A failure before connection can leave
+  no database row. A failed open or close logs `run record failed` with
+  stage and target, and the sweep continues. Check the traces with
   `AppTraces | where AppRoleName startswith "pegasus-prod-classifier" and (Message startswith "run complete" or Message startswith "run record failed" or Message startswith "pegasus unavailable") | project TimeGenerated, Message, Properties`.
 
 Readiness probes (`/health`), the version endpoint (`/diagnostics`), static

@@ -99,6 +99,15 @@ the retained folder `release-<version>-<sha8>`.
 
 ## 1. The read-only run
 
+With `PEGASUS_CLASSIFIER_ACTIVATION=approved`, a deployable release requires
+the limited WhatsApp client. Before preflight, on the operator’s authority,
+follow the [deployment inputs](../../../docs/runbook.md#release-deployment-inputs)
+to create `whatsapp-classifier-client-secret`, grant `Key Vault Secrets User`
+at its scope to the Web and classifier identities separately and set
+`WHATSAPP_CLASSIFIER_CLIENT_SECRET_URI` to the versioned URI. Confirm
+`PEGASUS_CLASSIFIER_DRY_RUN` for both timers. Provision the first release
+carrying these settings and name the Web stop in its approval.
+
 ```powershell
 pwsh ./scripts/Invoke-Release.ps1
 ```
@@ -269,6 +278,13 @@ recovered.
 
 ## 4. Judgement calls that stay with the agent
 
+- `classifier.zip` carries both agents. The full smoke requires both
+  WhatsApp Key Vault references and both indexed timers on an approved
+  classifier deployment. For the first release or a timer change, offer
+  a scheduled read-back after two hourly ticks. Record the
+  [runbook](../../../docs/runbook.md#release-deployment-inputs) checks on the
+  issue, including completed `whatsapp` runs, mode and continuing mail.
+  Update the classifier row in operations from the observed estate.
 - A release that moves the Automation MCP server path has the claude.ai
   organisation's owner re-add the one connector at `<origin>/mcp`, and each
   member consent again;

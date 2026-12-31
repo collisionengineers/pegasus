@@ -12,7 +12,7 @@ import { cachedToken } from "@pegasus/classifier-common";
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { assertSameTestOrigin, type WhatsAppClassifierConfig } from "./config.js";
+import { assertSameOrigin, type WhatsAppClassifierConfig } from "./config.js";
 import type {
   RunRecord,
   RunRecorded,
@@ -109,12 +109,12 @@ export class StreamableHttpMcpInvoker implements McpToolInvoker {
   private client: Client | undefined;
 
   constructor(
-    private readonly config: Pick<WhatsAppClassifierConfig, "mcpUrl" | "tokenUrl" | "clientId" | "clientSecret">,
+    private readonly config: Pick<WhatsAppClassifierConfig, "mcpUrl" | "tokenUrl" | "clientId" | "clientSecret" | "provisionedOrigin">,
     fetchImpl: HttpFetch = (input, init) => fetch(input, init),
     private readonly wait: (milliseconds: number) => Promise<void> =
       (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
   ) {
-    const { mcp } = assertSameTestOrigin(config.mcpUrl, config.tokenUrl);
+    const { mcp } = assertSameOrigin(config.mcpUrl, config.tokenUrl, config.provisionedOrigin);
     this.allowedOrigin = mcp.origin.toLowerCase();
     this.fetchImpl = fetchImpl;
   }
@@ -399,7 +399,7 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
 
   constructor(
     configOrInvoker:
-      | Pick<WhatsAppClassifierConfig, "mcpUrl" | "tokenUrl" | "clientId" | "clientSecret">
+      | Pick<WhatsAppClassifierConfig, "mcpUrl" | "tokenUrl" | "clientId" | "clientSecret" | "provisionedOrigin">
       | McpToolInvoker,
   ) {
     this.invoker = "callTool" in configOrInvoker

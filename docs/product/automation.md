@@ -45,8 +45,9 @@ on and off.
   Its link and mark require `eligibleOnly` and `expectedVersions`. The same
   Automation stop control stops this client. Its client id and secret are
   configured as `AutomationMcp:WhatsAppClassifierClientId` and
-  `AutomationMcp:WhatsAppClassifierClientSecret`; the classifier receives
-  those credentials as `PEGASUS_CLIENT_ID` and `PEGASUS_CLIENT_SECRET`.
+  `AutomationMcp:WhatsAppClassifierClientSecret`. The production timer reads
+  `WA_CLASSIFIER_CLIENT_ID` and `WA_CLASSIFIER_CLIENT_SECRET`. The separate
+  test CLI reads `PEGASUS_CLIENT_ID` and `PEGASUS_CLIENT_SECRET`.
 - Its calls are recorded in the Action logs area **Automation**; a lease
   it held is named in a take-over's history as AI.
 
@@ -1270,9 +1271,10 @@ categories are [mailbox](mailbox.md)'s. Source:
   sweep in the same quarter-hour. A crash after recording the slot but before
   starting the sweep can leave that slot recorded without a sweep. The test
   instance's local timer does not read request markers, so its page has no
-  start control. The first press is in the production release smoke. Activation and dry run are deployment parameters;
-  activation is off unless approved. Production runs in write mode; dry run
-  records what it would do and writes nothing.
+  start control. The first press is in the production release smoke.
+  The activation and dry-run settings apply to mail and [WhatsApp](whatsapp.md#classifier). Activation is off
+  unless approved. The default is write mode. Dry runs record proposals
+  without acting on messages.
 - It holds `automation.mail`, `automation.intake` and `automation.cases`
   only, by client credentials, and calls the Automation MCP like any
   Automation caller. Of the Cases scope it uses one read, the Case an e-mail
@@ -1456,9 +1458,9 @@ classifiers send are `success`, `nothing eligible`, `nothing eligible:
 candidates hidden`, `error_max_turns`, `error_max_budget_usd` and
 `failed: …`; any other reads as a failure. The act `marked` is a WhatsApp message marked as needing no Case,
 with the decision as its category. A close with no open opens the run, a
-repeated stage changes nothing. The mail classifier logs a failed run record
-and carries on. The WhatsApp classifier stops its sweep if the open fails;
-if the close fails, it reports that failure after its decisions. Only the Automation Actor writes runs, which change no mail,
+repeated stage changes nothing. Both classifiers log a failed open or close
+and carry on. Each tries Pegasus and the production storage table independently.
+Only the Automation Actor writes runs, which change no mail,
 WhatsApp message, Case or classification. Production also keeps runs in the
 agent's own storage. Administration › Mail classifier shows the runs of both
 classifiers ([administration](administration.md)).

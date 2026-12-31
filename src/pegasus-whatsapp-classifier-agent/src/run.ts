@@ -1,10 +1,4 @@
-// Bounded periodic/one-shot sweep runner for the test-instance WhatsApp
-// classifier (PR 06, plans/06-classifier-runtime.md).
-//
-// Uses the exact same guardrails, tool allow-list, model prompt/runner and
-// run-record contract as offline replay (PR 03), aligned with PR 04 (#2520/#2523)
-// wire shapes and ClassifierRunPolicy.OutcomeOf values.
-
+// The timer and test CLI share this bounded sweep with the replay guardrails.
 import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,8 +7,9 @@ import {
   type ModelAgentOptions,
   type ModelAgentResult,
 } from "./agent.js";
-import { assertSameTestOrigin, readWhatsAppConfig, type WhatsAppClassifierConfig } from "./config.js";
+import { assertSameOrigin, readWhatsAppConfig, type WhatsAppClassifierConfig } from "./config.js";
 import type {
+  RunRecord,
   WhatsAppClassifierPegasus,
   WhatsAppWindowDetail,
   WhatsAppWindowSummary,
@@ -94,6 +89,7 @@ export interface RunWhatsAppClassifierOptions {
   config?: WhatsAppClassifierConfig;
   pegasus?: WhatsAppClassifierPegasus & { connect?: () => Promise<void>; close?: () => Promise<void> };
   reviewed?: ReviewedStore;
+  mirror?: (record: RunRecord, startedAt: Date, finishedAt?: Date) => Promise<void>;
   runAgentFn?: (
     options: ModelAgentOptions,
     context: LiveAgentContext,
@@ -378,7 +374,7 @@ export async function runWhatsAppClassifier(
   options: RunWhatsAppClassifierOptions = {},
 ): Promise<SweepSummary> {
   const config = options.config ?? readWhatsAppConfig();
-  assertSameTestOrigin(config.mcpUrl, config.tokenUrl);
+  assertSameOrigin(config.mcpUrl, config.tokenUrl, config.provisionedOrigin);
 
   const log: Logger = options.log ?? (() => {});
   const now = options.now ?? (() => new Date());
@@ -455,26 +451,32 @@ export async function runWhatsAppClassifier(
     }
   }
 
-  try {
+  // A close can create the row when its open was lost. Try each destination
+  // independently, even when the other one is unavailable.
+  const headers = new Map<string, { subject: string; sender?: string }>();
+  const recordingErrors: Record<string, string> = {};
+  async function record(record: RunRecord, finishedAt?: Date): Promise<void> {
     try {
-      await pegasus.recordRun({
-        runId,
-        stage: "open",
-        operationKey: runKey("open", runId),
-        facts,
-      });
-    } catch (openError) {
-      const finishedAt = now();
-      const durationMs = Math.max(0, finishedAt.getTime() - startedAt.getTime());
-      writeLocalRunLog(config.runLogDir, finishedAt, runId, {
-        runId,
-        recordedAtUtc: finishedAt.toISOString(),
-        facts,
-        result: { ...failedRun(openError), durationMs },
-        refusals: [],
-      });
-      throw openError;
+      await pegasus.recordRun(record);
+    } catch (error) {
+      recordingErrors[`${record.stage}RecordError`] = messageOf(error);
+      log("run record failed", { runId, stage: record.stage, target: "pegasus", error: messageOf(error) });
     }
+    if (options.mirror) {
+      try {
+        const result = record.result;
+        await options.mirror(result ? {
+          ...record,
+          result: { ...result, items: result.items.map(item => ({ ...item, ...headers.get(item.messageId) })) },
+        } : record, startedAt, finishedAt);
+      } catch (error) {
+        log("run record failed", { runId, stage: record.stage, target: "storage", error: messageOf(error) });
+      }
+    }
+  }
+
+  try {
+    await record({ runId, stage: "open", operationKey: runKey("open", runId), facts });
 
     const outcomes = newOutcomes();
     let eligibleWindows = 0;
@@ -484,6 +486,15 @@ export async function runWhatsAppClassifier(
     try {
       const initialCursor = config.dryRun ? null : ((await activeReviewed.getCursor?.()) ?? null);
       const collected = await collectWindowBatch(config, pegasus, activeReviewed, initialCursor);
+
+      if (options.mirror) {
+        for (const { summary, messages } of collected.details.values()) {
+          for (const message of messages) {
+            const sender = message.senderName ?? message.senderPhone;
+            headers.set(message.messageId, { subject: summary.chatName, ...(sender ? { sender } : {}) });
+          }
+        }
+      }
 
       // Per Lead PDF1 ruling: target-evidence unavailability (EvidenceUnavailableError)
       // abstains cleanly for staff; unexpected hydration errors remain failed.
@@ -699,21 +710,13 @@ export async function runWhatsAppClassifier(
     const finishedAt = now();
     const durationMs = Math.max(0, finishedAt.getTime() - startedAt.getTime());
 
-    let closeError: unknown;
-    try {
-      await pegasus.recordRun({
-        runId,
-        stage: "close",
-        operationKey: runKey("close", runId),
-        facts,
-        result: {
-          ...ending,
-          durationMs,
-        },
-      });
-    } catch (error) {
-      closeError = error;
-    }
+    await record({
+      runId,
+      stage: "close",
+      operationKey: runKey("close", runId),
+      facts,
+      result: { ...ending, durationMs },
+    }, finishedAt);
 
     const runLogPath = writeLocalRunLog(config.runLogDir, finishedAt, runId, {
       runId,
@@ -721,12 +724,8 @@ export async function runWhatsAppClassifier(
       facts,
       result: { ...ending, durationMs },
       refusals: outcomes.refusals,
-      ...(closeError !== undefined ? { closeRecordError: messageOf(closeError) } : {}),
+      ...recordingErrors,
     });
-
-    if (closeError !== undefined) {
-      throw closeError;
-    }
 
     return {
       runId,
