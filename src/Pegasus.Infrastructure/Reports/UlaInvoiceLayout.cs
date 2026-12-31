@@ -161,7 +161,7 @@ internal static class UlaInvoiceLayout
                 $"Unsupported report artifact kind '{CaseReportArtifactKind.PrincipalInvoice}'.");
         }
         invoice.Validate();
-        // The VAT total prints the report's own label: refused as the report is without one.
+        // Refused as the report is when its repair costs are incomplete or do not reconcile.
         snapshot.Costs.Validate();
         return (invoice, figures, claimReference);
     }

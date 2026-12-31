@@ -388,8 +388,8 @@ could not be generated."
   rounding penny goes on the largest taxable row so totals match the report.
 - A Contract repair prints one Contract Repair row for the agreed sum. Where
   VAT is not charged on every category, the row carries VAT in the report's
-  share (report VAT ÷ report total), VAT % prints that rate, and the total
-  carries the report's label, "VAT (20% — parts & paint only)".
+  share (report VAT ÷ report total) and VAT % prints that rate. Its VAT total
+  carries the label of the report's VAT row, whichever costs are ticked.
 
 ### The initial report
 
