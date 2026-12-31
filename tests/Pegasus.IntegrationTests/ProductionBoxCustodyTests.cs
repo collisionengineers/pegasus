@@ -2266,17 +2266,20 @@ public sealed class ProductionBoxCustodyTests
 
         Assert.Equal("another writer's bytes", Encoding.UTF8.GetString(box.ContentAt("QDOS31001/001 photo one.jpg")));
         Assert.Equal("retained image bytes"u8.ToArray(), box.ContentAt("QDOS31001/AB12CDE-01 001 photo one.jpg"));
+        Assert.Equal(2, box.MoveRequests);
         Assert.Equal(1, box.MoveCount);
         Assert.False(box.PathExists("AB12CDE-01"));
     }
 
     /// <summary>
-    /// A file whose record-referenced name the Case folder holds as well is
-    /// not moved: the fold fails closed, as on any name it cannot give, and
-    /// the file stays in the record's folder.
+    /// When the name with the record's reference in front is held as well, the
+    /// file takes the next free name, a number after the reference, and the
+    /// fold completes: every file reaches the Case (docs/product/documents.md).
+    /// Here the listing holds the plain name and Box refuses the prefixed one,
+    /// a name the listing did not show.
     /// </summary>
     [Fact]
-    public async Task ANameTheRecordReferenceCannotFreeStopsTheFold()
+    public async Task ANameHeldWithTheRecordReferenceInFrontTakesTheNextFreeName()
     {
         var box = new StatefulBox { AllowDeletes = true };
         var custody = FoldCustody(box);
@@ -2284,13 +2287,61 @@ public sealed class ProductionBoxCustodyTests
         box.SeedFileAt(caseRoot.RemoteId, "001 photo one.jpg", "instruction photograph"u8.ToArray());
         box.OccupyNameBeforeMove = (caseRoot.RemoteId, "AB12CDE-01 001 photo one.jpg");
 
-        await Assert.ThrowsAsync<InvalidDataException>(() =>
-            custody.MergeImageCaseContentsAsync(imageRoot, caseRoot, "fold", default));
+        await custody.MergeImageCaseContentsAsync(imageRoot, caseRoot, "fold", default);
 
-        Assert.Equal(0, box.MoveCount);
+        Assert.Equal("instruction photograph",
+            Encoding.UTF8.GetString(box.ContentAt("QDOS31001/001 photo one.jpg")));
+        Assert.Equal("another writer's bytes",
+            Encoding.UTF8.GetString(box.ContentAt("QDOS31001/AB12CDE-01 001 photo one.jpg")));
+        Assert.Equal("retained image bytes"u8.ToArray(), box.ContentAt("QDOS31001/AB12CDE-01 2 001 photo one.jpg"));
+        Assert.Equal(2, box.MoveRequests);
+        Assert.False(box.PathExists("AB12CDE-01"));
+    }
+
+    /// <summary>
+    /// A numbered name the folder's listing holds is not asked of Box: the
+    /// file takes the first number after the reference the listing leaves
+    /// free, in one move.
+    /// </summary>
+    [Fact]
+    public async Task ANumberedNameTheListingHoldsIsNotAskedOfBox()
+    {
+        var box = new StatefulBox { AllowDeletes = true };
+        var custody = FoldCustody(box);
+        var (imageRoot, caseRoot) = await FoldRootsAsync(custody);
+        box.SeedFileAt(caseRoot.RemoteId, "001 photo one.jpg", "instruction photograph"u8.ToArray());
+        box.SeedFileAt(caseRoot.RemoteId, "AB12CDE-01 001 photo one.jpg", "first other record"u8.ToArray());
+        box.SeedFileAt(caseRoot.RemoteId, "AB12CDE-01 2 001 photo one.jpg", "second other record"u8.ToArray());
+
+        await custody.MergeImageCaseContentsAsync(imageRoot, caseRoot, "fold", default);
+
+        Assert.Equal("retained image bytes"u8.ToArray(), box.ContentAt("QDOS31001/AB12CDE-01 3 001 photo one.jpg"));
+        Assert.Equal(1, box.MoveRequests);
+        Assert.False(box.PathExists("AB12CDE-01"));
+    }
+
+    /// <summary>
+    /// The move under the next name is another write: the lease is checked
+    /// again immediately before it, as before the first. A lease lost when Box
+    /// refused the first name stops the fold with nothing moved.
+    /// </summary>
+    [Fact]
+    public async Task TheLeaseIsCheckedAgainBeforeTheMoveUnderTheNextName()
+    {
+        var box = new StatefulBox { AllowDeletes = true };
+        var custody = FoldCustody(box);
+        var (imageRoot, caseRoot) = await FoldRootsAsync(custody);
+        box.OccupyNameBeforeMove = (caseRoot.RemoteId, "001 photo one.jpg");
+        // The lease stands until Box has been asked for the first move.
+        var leaseGuard = new CustodyEffectLeaseGuard(
+            _ => Task.FromResult(box.MoveRequests == 0));
+
+        await Assert.ThrowsAsync<CustodyProcessingLeaseLostException>(() =>
+            custody.MergeImageCaseContentsAsync(imageRoot, caseRoot, "fold", leaseGuard, default));
+
+        Assert.Equal(1, box.MoveRequests);
         Assert.True(box.PathExists("AB12CDE-01/001 photo one.jpg"));
-        Assert.True(box.PathExists("QDOS31001/001 photo one.jpg"));
-        Assert.True(box.PathExists("QDOS31001/AB12CDE-01 001 photo one.jpg"));
+        Assert.False(box.PathExists("QDOS31001/AB12CDE-01 001 photo one.jpg"));
     }
 
     /// <summary>
@@ -2828,6 +2879,9 @@ public sealed class ProductionBoxCustodyTests
         /// <summary>When set, the next file move is refused with a 409 carrying this Box error code.</summary>
         public string? NextMoveConflictCode { get; set; }
 
+        /// <summary>How many file moves Box has been asked for, refused or taken.</summary>
+        public int MoveRequests { get; private set; }
+
         /// <summary>
         /// When set, the next file move into this parent finds this name already
         /// held there, though no listing showed it: another writer's file that
@@ -3114,6 +3168,7 @@ public sealed class ProductionBoxCustodyTests
                 using var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
                 var name = body.RootElement.GetProperty("name").GetString()!;
                 var parent = body.RootElement.GetProperty("parent").GetProperty("id").GetString()!;
+                MoveRequests++;
                 if (OccupyNameBeforeMove is { } occupied
                     && string.Equals(occupied.Parent, parent, StringComparison.Ordinal))
                 {

@@ -401,6 +401,14 @@ internal sealed partial class BoxContentClient(
     /// </summary>
     internal const long SinglePartUploadLimit = 50_000_000;
 
+    /// <summary>
+    /// The code of Box's 409 that says the folder already holds an item of the
+    /// name asked for. An upload then compares the file it finds; a move has
+    /// nothing to compare and answers that nothing moved. This is the one place
+    /// the code is named.
+    /// </summary>
+    private const string NameInUseCode = "item_name_in_use";
+
     private readonly ILogger logger = logger ?? NullLogger<BoxContentClient>.Instance;
 
     /// <summary>
@@ -886,9 +894,9 @@ internal sealed partial class BoxContentClient(
     /// its name first. The caller owns <paramref name="content"/> and keeps it
     /// unchanged until this returns. Box's answer must name the proved folder
     /// as the file's parent. A name Box already holds is Box's 409
-    /// <c>item_name_in_use</c>: the file is then the same file only when it is
-    /// a file of this length, in this folder, holding these bytes, and the
-    /// result says it was not created. Its type is compared only if Box sends
+    /// <see cref="NameInUseCode"/>: the file is then the same file only when
+    /// it is a file of this length, in this folder, holding these bytes, and
+    /// the result says it was not created. Its type is compared only if Box sends
     /// one, and Box does not (<see cref="IsExpectedRevision"/>). Content over
     /// <see cref="SinglePartUploadLimit"/> is sent in parts, each a slice of
     /// <paramref name="content"/>.
@@ -912,7 +920,7 @@ internal sealed partial class BoxContentClient(
         if (response.StatusCode == HttpStatusCode.Conflict)
         {
             var errorCode = await ReadBoxErrorCodeAsync(response, cancellationToken);
-            if (!string.Equals(errorCode, "item_name_in_use", StringComparison.Ordinal))
+            if (!string.Equals(errorCode, NameInUseCode, StringComparison.Ordinal))
             {
                 throw ConflictFailure(errorCode);
             }
@@ -999,7 +1007,7 @@ internal sealed partial class BoxContentClient(
             if (response.StatusCode == HttpStatusCode.Conflict)
             {
                 var errorCode = await ReadBoxErrorCodeAsync(response, cancellationToken);
-                if (!string.Equals(errorCode, "item_name_in_use", StringComparison.Ordinal))
+                if (!string.Equals(errorCode, NameInUseCode, StringComparison.Ordinal))
                 {
                     throw ConflictFailure(errorCode);
                 }
@@ -2036,7 +2044,7 @@ internal sealed partial class BoxContentClient(
     /// again after it, and a trashed file, or one outside the approved root, is
     /// refused. Each read stops at the proved folder it reaches, as it stops at
     /// the approved root, so no folder is read again for the move.
-    /// A name the destination already holds is Box's 409 <c>item_name_in_use</c>,
+    /// A name the destination already holds is Box's 409 <see cref="NameInUseCode"/>
     /// and nothing moved: the answer is null. Any other 409 is Box asking for
     /// the move again later, or refusing without a code, and is the failure an
     /// upload's is (<see cref="ConflictFailure"/>).
@@ -2059,7 +2067,7 @@ internal sealed partial class BoxContentClient(
         if (response.StatusCode == HttpStatusCode.Conflict)
         {
             var errorCode = await ReadBoxErrorCodeAsync(response, cancellationToken);
-            if (!string.Equals(errorCode, "item_name_in_use", StringComparison.Ordinal))
+            if (!string.Equals(errorCode, NameInUseCode, StringComparison.Ordinal))
             {
                 throw ConflictFailure(errorCode, "move");
             }
@@ -2808,8 +2816,7 @@ internal sealed partial class BoxCaseCustody(
         var destinationNames = new HashSet<string>(
             destinationFilesNow.Select(item => item.Name),
             StringComparer.Ordinal);
-        // The record's reference in front of a name the Case folder already holds.
-        string FoldedName(string name) => $"{CaseFolderName(imageRoot.Reference)} {name}";
+        var reference = CaseFolderName(imageRoot.Reference);
         try
         {
             foreach (var child in children)
@@ -2825,38 +2832,10 @@ internal sealed partial class BoxCaseCustody(
                     continue;
                 }
 
-                // A same-named file already folded from another Image intake keeps
-                // its name unique by prefixing the source reference.
-                string targetName;
-                if (destinationNames.Add(child.Name))
-                {
-                    targetName = child.Name;
-                }
-                else
-                {
-                    targetName = FoldedName(child.Name);
-                    destinationNames.Add(targetName);
-                }
                 await RequireLeaseAsync(leaseGuard, cancellationToken);
                 files?.Moving(child.Id);
-                var moved = await client.MoveFileAsync(child.Id, imageProof, caseProof, targetName, cancellationToken);
-                if (moved is null && string.Equals(targetName, child.Name, StringComparison.Ordinal))
-                {
-                    // A name the listing did not show and Box holds: a file that
-                    // landed since, or one Box spells differently. Box's refusal
-                    // is the Case folder holding the name, so the file takes the
-                    // record's reference in front as the rule above says.
-                    targetName = FoldedName(child.Name);
-                    destinationNames.Add(targetName);
-                    moved = await client.MoveFileAsync(child.Id, imageProof, caseProof, targetName, cancellationToken);
-                }
-
-                if (moved is null)
-                {
-                    throw new InvalidDataException(
-                        "The Box destination already holds a different item with the moved file's name.");
-                }
-
+                await MoveToFirstFreeNameAsync(
+                    child, imageProof, caseProof, reference, destinationNames, leaseGuard, cancellationToken);
                 files?.Moved(child.Id);
             }
         }
@@ -2882,6 +2861,45 @@ internal sealed partial class BoxCaseCustody(
         }
         await RequireLeaseAsync(leaseGuard, cancellationToken);
         await client.DeleteFolderAsync(imageRoot.RemoteId, cancellationToken);
+    }
+
+    /// <summary>
+    /// Moves one file of a fold into the Case folder under the first free
+    /// name: the file's own; then the record's reference in front, which a
+    /// file folded from another record of the same name takes; then a number
+    /// after the reference. A name the folder's listing holds is not asked of
+    /// Box. A name Box refuses (<see cref="BoxContentClient.MoveFileAsync"/>'s
+    /// null) is held though the listing did not show it, and the next name is
+    /// asked for, so every file reaches the Case. The caller checks the lease
+    /// before the first move; after a refusal the lease is checked again before
+    /// the next name is asked for.
+    /// </summary>
+    private async Task MoveToFirstFreeNameAsync(
+        BoxContentClient.BoxItem file,
+        BoxContentClient.ProvedFolder imageProof,
+        BoxContentClient.ProvedFolder caseProof,
+        string reference,
+        HashSet<string> destinationNames,
+        CustodyEffectLeaseGuard? leaseGuard,
+        CancellationToken cancellationToken)
+    {
+        for (var number = 0; ; number++)
+        {
+            var name = number == 0 ? file.Name
+                : number == 1 ? $"{reference} {file.Name}"
+                : $"{reference} {number} {file.Name}";
+            if (!destinationNames.Add(name))
+            {
+                continue;
+            }
+
+            if (await client.MoveFileAsync(file.Id, imageProof, caseProof, name, cancellationToken) is not null)
+            {
+                return;
+            }
+
+            await RequireLeaseAsync(leaseGuard, cancellationToken);
+        }
     }
 
     public async Task<string> CreateAuditReferenceFolderAsync(
