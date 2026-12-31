@@ -1256,6 +1256,11 @@ internal sealed partial class EfQueuedCustodyProcessor(
         // already in Box stays a failure that staff or the Automation Actor retry.
         DbUpdateException collision when IsDocumentOrdinalCollision(collision) =>
             "custody_dependency_failure",
+        // SQL Server ended the save to let another through: it was interrupted,
+        // not refused. Image custody, the fold and the Triage file copy retry
+        // and find what already reached Box. Initial case custody and the
+        // Audit folder are still never retried automatically.
+        _ when StoreConcurrencyRetry.IsDeadlock(exception) => "custody_cancelled",
         _ => Truncate($"{UnexpectedFailureCode}:{exception.GetType().Name}")
     };
 
