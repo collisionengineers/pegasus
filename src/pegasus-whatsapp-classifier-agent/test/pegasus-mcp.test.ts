@@ -1152,6 +1152,75 @@ it("tries a message again when its chat could not be read, and leaves it for sta
   assert.equal((await reviewed.get(messageId))?.outcome, "reviewed");
 });
 
+it("tries a message again when its PDF download failed, and leaves it for staff only when Pegasus withholds the PDF", async () => {
+  const chatId = "20000000-0000-4000-8000-000000000042";
+  const messageId = "40000000-0000-4000-8000-000000000042";
+  const row = serverMessageRow({
+    messageId, chatId, messageType: "document", mimeType: "application/pdf", fileName: "scan.pdf", hasFile: true, fileKept: true,
+  });
+  let download: () => McpToolCallResponse = () => {
+    throw new TypeError("fetch failed");
+  };
+  const pegasus = new PegasusWhatsAppClient(new FakeMcpInvoker((name, args) => {
+    switch (name) {
+      case "pegasus_whatsapp_message_list":
+        return { structuredContent: { messages: [row], next: null } };
+      case "pegasus_whatsapp_message_window":
+        return {
+          structuredContent: {
+            chatId, chatName: "Shop", targetMessageId: messageId, messages: [{ message: row, receipts: [] }], plateReads: {},
+          },
+        };
+      case "pegasus_whatsapp_chat_get":
+        return { structuredContent: serverChatGetResult(chatId, "Shop", true, "Business") };
+      case "pegasus_whatsapp_media_download":
+        return download();
+      case "pegasus_classifier_run_record":
+        return {
+          structuredContent: {
+            runId: args.runId, stage: args.stage, isReplay: false, startedAtUtc: "2026-12-31T09:07:00Z", correlationId: "corr",
+          },
+        };
+      default:
+        throw new Error(`Unexpected ${name}`);
+    }
+  }));
+  const reviewed = new MemoryReviewedStore();
+  const sweep = () => runWhatsAppClassifier({
+    config: {
+      ...RateLimitFixtureConfig, anthropicApiKey: "test", model: "test", dryRun: false, batch: 10, scanPages: 1, maxBudgetUsd: 1,
+    },
+    pegasus,
+    reviewed,
+    runAgentFn: async () => {
+      throw new Error("the model was called");
+    },
+  });
+
+  assert.equal((await sweep()).outcome, "failed: window evidence unavailable");
+  assert.deepEqual(
+    [(await reviewed.get(messageId))?.outcome, (await reviewed.get(messageId))?.attempts], ["retrying", 1]);
+
+  // Pegasus answers its own fault, and a stopped client, as an error result.
+  download = () => ({ isError: true, content: [{ type: "text", text: "The automation action failed." }] });
+  assert.equal((await sweep()).failed, 1);
+  assert.deepEqual(
+    [(await reviewed.get(messageId))?.outcome, (await reviewed.get(messageId))?.attempts], ["retrying", 2]);
+
+  // A PDF it cannot read for text is a normal answer that says so.
+  download = () => ({
+    structuredContent: {
+      messageId, fileName: "scan.pdf", mediaType: "application/pdf", contentLength: 52000, sha256: "abc",
+      contentIncluded: false, notice: "The PDF could not be read for text.", correlationId: "corr",
+    },
+    content: [{ type: "text", text: "scan.pdf. The PDF could not be read for text." }],
+  });
+  const withheld = await sweep();
+  assert.equal(withheld.outcome, "success");
+  assert.equal(withheld.verdicts, 1);
+  assert.equal((await reviewed.get(messageId))?.outcome, "reviewed");
+});
+
 it("sets a message aside after its chat could not be read three times", async () => {
   const chatId = "20000000-0000-4000-8000-000000000041";
   const messageId = "40000000-0000-4000-8000-000000000041";
