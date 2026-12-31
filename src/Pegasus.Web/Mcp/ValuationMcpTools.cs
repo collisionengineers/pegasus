@@ -5,6 +5,7 @@ using ModelContextProtocol.Server;
 using Pegasus.Core;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Identity;
 using Pegasus.Web.Presentation;
 
 namespace Pegasus.Web.Mcp;
@@ -83,6 +84,7 @@ internal sealed class ValuationMcpTools(
     IListAppliedValuations listAppliedValuations,
     IListValuationPresets listValuationPresets,
     IGetCaseValuationSection getValuationSection,
+    IPreviewValuationCalculation previewValuation,
     IFetchGuideValuation fetchGuideValuation,
     TimeProvider timeProvider,
     AutomationMcpAuditor auditor,
@@ -131,7 +133,7 @@ internal sealed class ValuationMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Records valuation guide cards on a case and, optionally, the valuation calculation against a basis card, as the Valuation section's Save does. A card for the same source and guide month replaces the earlier one. A calculation writes the report's Retail and Trade values (assessment.values.retail, assessment.values.trade) from its basis card and automatically ticks and fills PAV commentary for Brego or a prior total loss deduction unless staff or Automation already wrote or unticked it; nothing else writes them. The Engineer's Value (assessment.values.engineer) is written with pegasus_assessment_update. Needs the expected case version.")]
+    [Description("Records valuation guide cards on a case and, optionally, the valuation calculation against a basis card, as the Valuation section's Save does. A card for the same source and guide month replaces the earlier one. A calculation writes the report's Retail and Trade values (assessment.values.retail, assessment.values.trade) from its basis card, sets the Engineer's Value (assessment.values.engineer) to the calculation's figure in place of the one the case holds, and automatically ticks and fills PAV commentary for Brego or a prior total loss deduction unless staff or Automation already wrote or unticked it; nothing else writes Retail and Trade. An Engineer's own figure, with no calculation, is written with pegasus_assessment_update. Needs the expected case version.")]
     public async Task<ValuationSaveToolResult> SaveValuationsAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
@@ -171,12 +173,24 @@ internal sealed class ValuationMcpTools(
                                 cardSource, ParseGuideMonth(card.GuideMonth), DateOnly.FromDateTime(recordedAt)));
                     })
                     .ToArray();
-                var selection = adoption is null ? null : SelectionOf(adoption);
+                // An adoption is the decision to use its card, as a click on the
+                // card is on the Case page: the save records the calculation or
+                // is refused, and never writes Retail and Trade without it.
+                var selection = adoption is null ? null : SelectionOf(adoption) with { Use = true };
                 if (selection is null
                     && cards.All(card => ValuationSources.IsGuide(card.Source) && ValuationPolicy.IsEmptyCard(card)))
                 {
                     throw new McpException("Name at least one guide card or a calculation to record.");
                 }
+                var engineerValue = selection is null
+                    ? null
+                    : await AdoptedEngineerValueAsync(caseId, selector, context.Actor, selection, cards, cancellationToken);
+                var engineerValueField = engineerValue is { } figure
+                    ? new Dictionary<string, string?>(StringComparer.Ordinal)
+                    {
+                        [AssessmentVocabulary.ValueEngineer] = figure.ToString("0.00", CultureInfo.InvariantCulture),
+                    }
+                    : null;
                 var saved = await leases.RunCaseAsync(
                     caseId,
                     expectedVersion,
@@ -187,7 +201,7 @@ internal sealed class ValuationMcpTools(
                         new(caseId, expectedVersion, context.Actor, key, reason, token)
                         {
                             Work = selector,
-                            Valuation = new(cards, selection),
+                            Valuation = new(cards, selection, engineerValueField),
                         },
                         cancellationToken),
                     cancellationToken);
@@ -212,7 +226,7 @@ internal sealed class ValuationMcpTools(
         Idempotent = false,
         OpenWorld = true,
         UseStructuredContent = true)]
-    [Description("Runs the Valuation section's Get valuation for one guide source and records that source's card on the case with the figures it answers, as a member of staff pressing Get valuation and saving does. Pegasus asks the source's connected provider (Glass's, Brego, Cazana, or CAP through Experian) for the case's confirmed registration and mileage in the guide month, files the provider's own valuation report on the case afterwards and fills an empty case VIN the provider names (Glass's, Brego and Cazana offer both; CAP offers neither). CAP is valued only as it stands today, so its card is always the current month. Outcome Recorded carries the figures; Unavailable (no connected provider, or it could not answer), VehicleAge (the source does not value a vehicle of this age), NoVehicleData (the source holds no data for the registration), MileageTooHigh and MileageTooLow (the source does not value a vehicle at this mileage), Declined (the source answered without a valuation and gave no more specific reason) and AlreadyAsked (the case's card already holds the source's answer for this guide month at the current registration and mileage, the source is still answering that ask, or its answer is from before Pegasus kept the figures, so it is not asked or charged again) record nothing. Adopting a basis card, which writes the report's Retail and Trade values, stays with pegasus_valuation_save; the Engineer's Value stays with pegasus_assessment_update. A source is asked once per case and guide month at its confirmed registration and mileage: only an answer with figures uses that ask, and a corrected registration or mileage allows one more. An answer already paid for that no card of the work holds is Recorded from its stored figures, with no second ask or charge. Needs the expected case version.")]
+    [Description("Runs the Valuation section's Get valuation for one guide source and records that source's card on the case with the figures it answers, as a member of staff pressing Get valuation and saving does. Pegasus asks the source's connected provider (Glass's, Brego, Cazana, or CAP through Experian) for the case's confirmed registration and mileage in the guide month, files the provider's own valuation report on the case afterwards and fills an empty case VIN the provider names (Glass's, Brego and Cazana offer both; CAP offers neither). CAP is valued only as it stands today, so its card is always the current month. Outcome Recorded carries the figures; Unavailable (no connected provider, or it could not answer), VehicleAge (the source does not value a vehicle of this age), NoVehicleData (the source holds no data for the registration), MileageTooHigh and MileageTooLow (the source does not value a vehicle at this mileage), Declined (the source answered without a valuation and gave no more specific reason) and AlreadyAsked (the case's card already holds the source's answer for this guide month at the current registration and mileage, the source is still answering that ask, or its answer is from before Pegasus kept the figures, so it is not asked or charged again) record nothing. Adopting a basis card, which writes the report's Retail and Trade values and the Engineer's Value, stays with pegasus_valuation_save; an Engineer's own figure stays with pegasus_assessment_update. A source is asked once per case and guide month at its confirmed registration and mileage: only an answer with figures uses that ask, and a corrected registration or mileage allows one more. An answer already paid for that no card of the work holds is Recorded from its stored figures, with no second ask or charge. Needs the expected case version.")]
     public async Task<ValuationGetToolResult> GetValuationAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
@@ -313,6 +327,49 @@ internal sealed class ValuationMcpTools(
 
     private sealed record FetchedValuation(
         string Outcome, string? Message, GuideValuationQuote? Quote, long? CaseVersion);
+
+    /// <summary>
+    /// The Engineer's Value an adoption's save carries: the calculation's
+    /// figure, so the Engineer's Value follows the chosen card in the same
+    /// save as Retail and Trade (operator, 31 December 2026: "set the
+    /// engineer's value on adoption"). The figure is the preview's, which is
+    /// what the Save uses, from the basis card as the save leaves it: the card
+    /// this call posts for the basis source, else the recorded one. Null when
+    /// that card is not found or holds no retail, which the save refuses.
+    /// </summary>
+    private async Task<decimal?> AdoptedEngineerValueAsync(
+        Guid caseId,
+        CaseWorkSelector work,
+        ActionActor actor,
+        ValuationCalculationSelection selection,
+        ValuationDetails[] cards,
+        CancellationToken cancellationToken)
+    {
+        var recorded = await listValuations.ExecuteAsync(caseId, work, cancellationToken);
+        CaseValuation? chosen = null;
+        if (selection.GuideValuationId != Guid.Empty)
+        {
+            chosen = recorded.FirstOrDefault(card => card.ValuationId == selection.GuideValuationId);
+            if (chosen is null)
+            {
+                return null;
+            }
+        }
+        if ((chosen?.Details.Source ?? selection.GuideSource) is not { } source)
+        {
+            return null;
+        }
+        var posted = cards.LastOrDefault(card => card.Source == source && !ValuationPolicy.IsEmptyCard(card));
+        var basis = posted ?? (chosen ?? recorded.FirstOrDefault(card => card.Details.Source == source))?.Details;
+        if (basis?.RetailValue is not { } retail)
+        {
+            return null;
+        }
+        var preview = await previewValuation.ExecuteAsync(
+            new(caseId, actor, selection) { GuideRetailValue = retail, Work = work },
+            cancellationToken);
+        return ValuationCalculationPolicy.AcceptedValue(preview.Calculation);
+    }
 
     internal static ValuationCalculationSelection SelectionOf(ValuationAdoptionToolInput adoption) =>
         new(adoption.GuideValuationId ?? Guid.Empty, adoption.CommercialVat, adoption.PriorTotalLossPercentage,

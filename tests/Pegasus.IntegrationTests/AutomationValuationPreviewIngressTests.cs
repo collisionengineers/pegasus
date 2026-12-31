@@ -191,6 +191,95 @@ public sealed class AutomationValuationPreviewIngressTests
         Assert.Equal(8_000m, decimal.Parse(values[AssessmentVocabulary.ValueTrade]!, CultureInfo.InvariantCulture));
     }
 
+    /// <summary>
+    /// Adopting another card on a work whose Engineer's Value holds an earlier
+    /// calculation's figure (#3148): the save records the calculation against
+    /// the card it names, and the Engineer's Value follows it with Retail and
+    /// Trade (operator, 31 December 2026: "set the engineer's value on
+    /// adoption"). Before, Retail and Trade changed and nothing else did.
+    /// </summary>
+    [Fact]
+    public async Task AdoptingAnotherCardRecordsItsCalculationAndSetsTheEngineersValue()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcp = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcp);
+        using var client = mcp.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var (version, lease) = await BeginEditAsync(client, token, caseId, 0, 1);
+
+        async Task<Dictionary<string, decimal>> ReportValuesAsync()
+        {
+            await using var scope = mcp.Services.CreateAsyncScope();
+            await using var context = await scope.ServiceProvider
+                .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+                .CreateDbContextAsync();
+            return await context.CaseAssessmentFields.AsNoTracking()
+                .Where(item => item.WorkId == caseId
+                    && (item.FieldPath == AssessmentVocabulary.ValueRetail
+                        || item.FieldPath == AssessmentVocabulary.ValueTrade
+                        || item.FieldPath == AssessmentVocabulary.ValueEngineer))
+                .ToDictionaryAsync(
+                    item => item.FieldPath,
+                    item => decimal.Parse(item.Value, CultureInfo.InvariantCulture));
+        }
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_valuation_save", new
+        {
+            caseId, expectedVersion = version, editLeaseToken = lease, operationKey = "mcp:adopt-brego",
+            guideCards = new[] { new { source = "Brego", retailValue = 20_502m, tradeValue = 17_426m, guideMonth = "2026-04" } },
+            adoption = new
+            {
+                guideValuationId = (Guid?)null, guideSource = "Brego", commercialVat = false,
+                priorTotalLossPercentage = (decimal?)null, conditionDeduction = 0m, additions = Array.Empty<object>()
+            }
+        })))
+        {
+            var saved = await ReadStructuredContentAsync(response);
+            version = saved.GetProperty("caseVersion").GetInt64();
+            Assert.Single(saved.GetProperty("appliedValuations").EnumerateArray());
+        }
+        // The first adoption fills the Engineer's Value too.
+        var afterBrego = await ReportValuesAsync();
+        Assert.Equal(20_502m, afterBrego[AssessmentVocabulary.ValueEngineer]);
+        Assert.Equal(20_502m, afterBrego[AssessmentVocabulary.ValueRetail]);
+
+        Guid glassesId;
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_valuation_save", new
+        {
+            caseId, expectedVersion = version, editLeaseToken = lease, operationKey = "mcp:glasses-card",
+            guideCards = new[] { new { source = "Glasses", retailValue = 19_268m, tradeValue = 15_605m, guideMonth = "2026-04" } }
+        })))
+        {
+            var saved = await ReadStructuredContentAsync(response);
+            version = saved.GetProperty("caseVersion").GetInt64();
+            glassesId = Assert.Single(saved.GetProperty("valuations").EnumerateArray(),
+                card => card.GetProperty("source").GetString() == "Glasses").GetProperty("valuationId").GetGuid();
+        }
+
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_valuation_save", new
+        {
+            caseId, expectedVersion = version, editLeaseToken = lease, operationKey = "mcp:adopt-glasses",
+            adoption = new
+            {
+                guideValuationId = glassesId, guideSource = (string?)null, commercialVat = false,
+                priorTotalLossPercentage = (decimal?)null, conditionDeduction = 0m, additions = Array.Empty<object>()
+            }
+        })))
+        {
+            var applied = (await ReadStructuredContentAsync(response))
+                .GetProperty("appliedValuations").EnumerateArray().ToArray();
+            Assert.Equal(2, applied.Length);
+            // Newest first: the calculation the Case page shows is the Glass's one.
+            Assert.Equal(glassesId, applied[0].GetProperty("guideValuationId").GetGuid());
+            Assert.Equal(19_268m, applied[0].GetProperty("calculation").GetProperty("proposal").GetDecimal());
+        }
+        var afterGlasses = await ReportValuesAsync();
+        Assert.Equal(19_268m, afterGlasses[AssessmentVocabulary.ValueEngineer]);
+        Assert.Equal(19_268m, afterGlasses[AssessmentVocabulary.ValueRetail]);
+        Assert.Equal(15_605m, afterGlasses[AssessmentVocabulary.ValueTrade]);
+    }
+
     [Theory]
     [InlineData("Glasses, Brego")]
     [InlineData("99")]
