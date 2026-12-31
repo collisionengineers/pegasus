@@ -188,7 +188,9 @@ public sealed class CaseArtifactCustodyRecoveryTests
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var reopened = await ReopenTwoPicturesAsync(database);
         await using var db = await database.CreateContextAsync();
-        Assert.Equal((1, 0), await reopened.SweepAsync(1));
+        // Oldest first: the two copies that left with their arrivals, which
+        // the sweep retains, then the first reopened picture.
+        Assert.Equal((1, 0), await reopened.SweepAsync(3));
         Assert.False(await db.Cases.Where(item => item.Id == reopened.CaseId)
             .Select(item => item.ImagesComplete).SingleAsync());
         var owedKey = await (
