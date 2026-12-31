@@ -460,6 +460,9 @@ public sealed class CustodyRetryPolicyAuthority
 
 public interface ICustodyRecoveryPersistence
 {
+    Task<RetryCaseCustodyResult?> FindReplayAsync(
+        RetryCaseCustodyRequest request, string requestHash, CustodyRetryPolicyAuthority policy,
+        CancellationToken cancellationToken) => Task.FromResult<RetryCaseCustodyResult?>(null);
     Task<RetryCaseCustodyResult> RetryAsync(
         RetryCaseCustodyRequest request,
         string normalizedReason,
@@ -470,6 +473,8 @@ public interface ICustodyRecoveryPersistence
 
 public interface IRetryCaseCustody
 {
+    Task<RetryCaseCustodyResult?> FindReplayAsync(RetryCaseCustodyRequest request, CancellationToken cancellationToken = default) =>
+        Task.FromResult<RetryCaseCustodyResult?>(null);
     Task<RetryCaseCustodyResult> ExecuteAsync(
         RetryCaseCustodyRequest request,
         CancellationToken cancellationToken = default);
@@ -481,9 +486,21 @@ public interface IRetryCaseCustody
 /// </summary>
 public sealed class RetryCaseCustody(ICustodyRecoveryPersistence persistence) : IRetryCaseCustody
 {
+    public Task<RetryCaseCustodyResult?> FindReplayAsync(RetryCaseCustodyRequest request, CancellationToken cancellationToken = default)
+    {
+        var (normalized, _, requestHash) = Prepare(request, requireLease: false);
+        return persistence.FindReplayAsync(normalized, requestHash, CustodyRetryPolicyAuthority.Core, cancellationToken);
+    }
+
     public async Task<RetryCaseCustodyResult> ExecuteAsync(
         RetryCaseCustodyRequest request,
         CancellationToken cancellationToken = default)
+    {
+        var (normalized, reason, requestHash) = Prepare(request, requireLease: true);
+        return await persistence.RetryAsync(normalized, reason, requestHash, CustodyRetryPolicyAuthority.Core, cancellationToken);
+    }
+
+    private static (RetryCaseCustodyRequest Request, string Reason, string Hash) Prepare(RetryCaseCustodyRequest request, bool requireLease)
     {
         ArgumentNullException.ThrowIfNull(request);
         // Staff and the Automation Actor both perform casework.
@@ -499,7 +516,7 @@ public sealed class RetryCaseCustody(ICustodyRecoveryPersistence persistence) : 
 
         var reason = RequireText(request.Reason, 500, nameof(request.Reason));
         var operationKey = RequireText(request.OperationKey, 100, nameof(request.OperationKey));
-        var leaseToken = RequireText(request.EditLeaseToken, 200, nameof(request.EditLeaseToken));
+        var leaseToken = requireLease ? RequireText(request.EditLeaseToken, 200, nameof(request.EditLeaseToken)) : string.Empty;
         // The edit token is the caller's authority, not part of what is asked: a
         // repeat of a command that claims its own authority presents a new one.
         var material = JsonSerializer.Serialize(new
@@ -516,7 +533,7 @@ public sealed class RetryCaseCustody(ICustodyRecoveryPersistence persistence) : 
         });
         var requestHash = Convert.ToHexStringLower(
             SHA256.HashData(Encoding.UTF8.GetBytes(material)));
-        return await persistence.RetryAsync(
+        return (
             request with
             {
                 OperationKey = operationKey,
@@ -524,9 +541,7 @@ public sealed class RetryCaseCustody(ICustodyRecoveryPersistence persistence) : 
                 EditLeaseToken = leaseToken
             },
             reason,
-            requestHash,
-            CustodyRetryPolicyAuthority.Core,
-            cancellationToken);
+            requestHash);
     }
 
     private static string RequireText(string? value, int maximumLength, string parameterName)

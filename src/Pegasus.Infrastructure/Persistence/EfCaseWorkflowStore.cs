@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Cases;
@@ -24,6 +25,21 @@ public sealed partial class EfCaseWorkflowStore(
     internal const string ReturnedToEngineerEvent = "case_returned_to_engineer";
     internal const string ClaimLeaseOperationKind = "claim";
     internal const string ReleaseLeaseOperationKind = "release";
+
+    public async Task<bool> FindCallerReplayAsync(Guid caseId, string operationKey, string callerRequestHash,
+        string action, CaseReopenDestination? destination, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        if (!await CaseOperationReplay.FindCallerReplayAsync(context, caseId, operationKey, null, callerRequestHash, cancellationToken))
+            return false;
+        if (action is "close" or "reopen")
+        {
+            var workflow = await WorkflowQuery(context, tracking: false).SingleAsync(item => item.CaseId == caseId, cancellationToken);
+            if (action == "close") RequireCloseReplay(workflow);
+            else await RequireReopenReplayAsync(context, workflow, destination, cancellationToken);
+        }
+        return true;
+    }
 
     public async Task<CaseWorkflowRecord?> GetAsync(Guid caseId, CancellationToken cancellationToken)
     {
@@ -1776,13 +1792,13 @@ public sealed partial class EfCaseWorkflowStore(
         refuse: workflow => CaseLifecycleRules.RequireClosureIsAllowed(StateOf(workflow)),
         // A replay of a Close is exempt only while the Case is still closed; a
         // Case reopened to Report sent refuses the retried key as it always did.
-        refuseReplay: workflow =>
-        {
-            if (!CaseLifecycleRules.IsTerminal(StateOf(workflow)))
-            {
-                CaseLifecycleRules.RequireClosureIsAllowed(StateOf(workflow));
-            }
-        });
+        refuseReplay: RequireCloseReplay);
+
+    private static void RequireCloseReplay(CaseWorkflowEntity workflow)
+    {
+        if (!CaseLifecycleRules.IsTerminal(StateOf(workflow)))
+            CaseLifecycleRules.RequireClosureIsAllowed(StateOf(workflow));
+    }
 
     public Task<CaseWorkflowRecord> ReturnToEngineerAsync(
         ReturnCaseToEngineerRequest request,
@@ -1988,11 +2004,14 @@ public sealed partial class EfCaseWorkflowStore(
                 request.Destination,
                 workflow.ReportSentEvidence is not null
                     || await HasActiveCurrentDeclarationAsync(context, workflow.CaseId, token)),
-        refuseReplayAsync: async (context, workflow, token) =>
-            CaseLifecycleRules.RequireReopenDestinationIsAllowed(
-                request.Destination,
-                workflow.ReportSentEvidence is not null
-                    || await HasActiveCurrentDeclarationAsync(context, workflow.CaseId, token)));
+        refuseReplayAsync: (context, workflow, token) =>
+            RequireReopenReplayAsync(context, workflow, request.Destination, token));
+
+    private static async Task RequireReopenReplayAsync(PegasusDbContext context, CaseWorkflowEntity workflow,
+        CaseReopenDestination? destination, CancellationToken cancellationToken) =>
+        CaseLifecycleRules.RequireReopenDestinationIsAllowed(destination,
+            workflow.ReportSentEvidence is not null
+                || await HasActiveCurrentDeclarationAsync(context, workflow.CaseId, cancellationToken));
 
     public Task<CaseDueWork> RecordManualChaseAsync(ManualChaseRecord request, CancellationToken cancellationToken) =>
         StoreConcurrencyRetry.ExecuteAsync(token => RecordManualChaseOnceAsync(request, token), cancellationToken);
@@ -2307,6 +2326,13 @@ public sealed partial class EfCaseWorkflowStore(
             now,
             beforeJson,
             recordedAfterJson);
+        if (request.CallerRequestHash is { } callerHash)
+        {
+            var replayEvidence = JsonNode.Parse(recordedAfterJson)!.AsObject();
+            replayEvidence["callerRequestHash"] = callerHash;
+            context.CaseWorkflowEvents.Local.Single(item => item.CaseId == request.CaseId && item.OperationKey == operationKey)
+                .ResultJson = replayEvidence.ToJsonString();
+        }
         if (afterEvent is not null)
         {
             await afterEvent(context, workflow, now);

@@ -1,4 +1,5 @@
 ﻿using System.Globalization;
+using System.Text.Json.Serialization;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Reports;
@@ -311,6 +312,8 @@ public sealed record ScaleRepairSpecificationRequest(
     ScalingFloors Floors,
     decimal? EngineerValue = null)
 {
+    [JsonIgnore]
+    public string? CallerRequestHash { get; init; }
     /// <summary>The work whose specification is scaled, and whose Engineer's Value it is scaled to.</summary>
     public CaseWorkSelector Work { get; init; } = CaseWorkSelector.Current;
 }
@@ -323,6 +326,8 @@ public sealed record RemoveRepairSpecificationScalingRequest(
     string EditLeaseToken,
     Guid SpecificationId)
 {
+    [JsonIgnore]
+    public string? CallerRequestHash { get; init; }
     public CaseWorkSelector Work { get; init; } = CaseWorkSelector.Current;
 }
 
@@ -335,6 +340,8 @@ public sealed record RestoreRepairSpecificationSnapshotRequest(
     Guid SpecificationId,
     Guid SnapshotId)
 {
+    [JsonIgnore]
+    public string? CallerRequestHash { get; init; }
     public CaseWorkSelector Work { get; init; } = CaseWorkSelector.Current;
 }
 
@@ -350,6 +357,18 @@ public interface IScaleRepairSpecification
 /// in the existing assessment projection. Persistence owns the single
 /// transaction that scales the saved draft and freezes both versions.
 /// </summary>
+public sealed record EstimateActReplay(RepairSpecificationVersion? Estimate);
+
+public sealed class FindEstimateActReplay(IRepairSpecificationStore store)
+{
+    public Task<EstimateActReplay?> ExecuteAsync(Guid caseId, string operationKey, ActionActor actor,
+        string callerRequestHash, CancellationToken cancellationToken)
+    {
+        StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
+        return store.FindActReplayAsync(caseId, operationKey, callerRequestHash, cancellationToken);
+    }
+}
+
 public sealed class ScaleRepairSpecification(
     ICaseAssessmentStore assessment,
     IRepairSpecificationStore store) : IScaleRepairSpecification

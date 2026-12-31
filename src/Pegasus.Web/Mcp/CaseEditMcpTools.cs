@@ -15,7 +15,8 @@ internal sealed record CaseUpdateDetailsToolResult(
     Guid CaseId,
     long CaseVersion,
     string State,
-    string OperationKey);
+    string OperationKey,
+    bool IsReplay);
 
 internal sealed record CaseNoteAddToolResult(
     Guid CaseId,
@@ -90,6 +91,7 @@ internal sealed record DirectorySearchToolResult(
 internal sealed class CaseEditMcpTools(
     IGetCaseHeader getCaseHeader,
     IGetCaseEditBasis getCaseEditBasis,
+    FindCaseWorkspaceSave findWorkspaceSave,
     IGetCaseAssessment getAssessment,
     ICaseDataQueries caseDataQueries,
     ISaveCaseWorkspace saveCaseWorkspace,
@@ -171,6 +173,24 @@ internal sealed class CaseEditMcpTools(
                 }
                 var (selector, _) = await AutomationCaseWork.ReadWorkAsync(
                     getCaseHeader, caseId, context.Actor, work, cancellationToken);
+                var callerRequestHash = AutomationReplayHash.For("pegasus_case_update_details", context.Actor, new
+                {
+                    expectedVersion, reason,
+                    claimantName, claimantContactNumber, claimantAddress, claimNumber, incidentDate,
+                    accidentCircumstances, vatStatus, repairerName, repairerAddress, repairerDirectoryId,
+                    claimSourceId, principalNotes, claimSourceNotes, dueBy, claimSourceContactName,
+                    claimSourceContactTelephone, claimSourceContactEmail, vehicleRegistration, vehicleMake,
+                    vehicleModel, vehicleYear, vehicleMileage, vehicleMileageUnit, clearMileage, mileageSourceId,
+                    receivedDate, inHire, inspectionAddress, storageLocation, inspectionDate, inspectionDeadline,
+                    signOffEngineerId, work, clearVehicleData
+                });
+                if (await findWorkspaceSave.FindReplayAsync(caseId, key, context.Actor, callerRequestHash, cancellationToken))
+                {
+                    var header = await getCaseHeader.ExecuteAsync(new(caseId, context.Actor), cancellationToken)
+                        ?? throw new McpException("The case was not found.");
+                    return new CaseUpdateDetailsToolResult(caseId, header.Workflow.Version,
+                        header.Workflow.State.ToString(), key, IsReplay: true);
+                }
                 var saved = await leases.RunCaseAsync(
                     caseId,
                     expectedVersion,
@@ -357,6 +377,7 @@ internal sealed class CaseEditMcpTools(
                             return await saveCaseWorkspace.ExecuteAsync(
                                 new(caseId, expectedVersion, context.Actor, key, reason, token)
                                 {
+                                    CallerRequestHash = callerRequestHash,
                                     Work = selector,
                                     Overview = overview,
                                     Inspection = inspection,
@@ -398,7 +419,8 @@ internal sealed class CaseEditMcpTools(
                     caseId,
                     saved.Version,
                     saved.Data.State.ToString(),
-                    key);
+                    key,
+                    IsReplay: false);
             },
             cancellationToken);
     }

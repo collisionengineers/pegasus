@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Identity;
 
@@ -364,7 +365,11 @@ public sealed record LogicallyRemoveDocumentCommand(
     string Reason,
     string OperationKey,
     long ExpectedCaseVersion,
-    string EditLeaseToken);
+    string EditLeaseToken)
+{
+    [JsonIgnore]
+    public string? CallerRequestHash { get; init; }
+}
 
 public sealed record MarkAsOriginalReportCommand(
     Guid CaseId,
@@ -373,7 +378,11 @@ public sealed record MarkAsOriginalReportCommand(
     string OperationKey,
     string EditLeaseToken,
     Guid DocumentOccurrenceId,
-    Guid DocumentVersionId);
+    Guid DocumentVersionId)
+{
+    [JsonIgnore]
+    public string? CallerRequestHash { get; init; }
+}
 
 public sealed record OriginalReportRecorded(
     Guid CaseId,
@@ -383,6 +392,20 @@ public sealed record OriginalReportRecorded(
     // The Inspection date the report's date replaced (yyyy-MM-dd); null when
     // it replaced none. A save prepared before the fill may still post it.
     string? ReplacedInspectionDate = null);
+
+public interface IDocumentActionReplayStore
+{
+    Task<bool> FindReplayAsync(Guid caseId, string operationKey, string callerRequestHash, CancellationToken cancellationToken);
+}
+
+public sealed class FindDocumentActionReplay(IDocumentActionReplayStore store)
+{
+    public Task<bool> ExecuteAsync(Guid caseId, string operationKey, ActionActor actor, string callerRequestHash, CancellationToken cancellationToken)
+    {
+        StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
+        return store.FindReplayAsync(caseId, operationKey, callerRequestHash, cancellationToken);
+    }
+}
 
 public interface IAddCaseDocument
 {

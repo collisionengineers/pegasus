@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
@@ -526,6 +527,37 @@ internal sealed class EfWhatsAppCaseAssociationStore(
             token => LinkOnceAsync(request, nowUtc, token),
             cancellationToken);
 
+    public async Task<WhatsAppCaseLinkReplay?> FindLinkReplayAsync(
+        Guid caseId, string operationKey, string requestHash, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var receipt = await context.Set<WhatsAppCaseLinkReplayEntity>().AsNoTracking()
+            .SingleOrDefaultAsync(item => item.CaseId == caseId && item.OperationKey == operationKey, cancellationToken);
+        if (receipt is null) return null;
+        RequireLinkReplay(receipt, operationKey, requestHash);
+        return new(receipt.ResultJson is null ? null : JsonSerializer.Deserialize<WhatsAppCaseLinkCompletion>(receipt.ResultJson));
+    }
+
+    public async Task CompleteLinkReplayAsync(
+        Guid caseId, string operationKey, string requestHash, WhatsAppCaseLinkCompletion completion, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var receipt = await context.Set<WhatsAppCaseLinkReplayEntity>()
+            .SingleAsync(item => item.CaseId == caseId && item.OperationKey == operationKey, cancellationToken);
+        RequireLinkReplay(receipt, operationKey, requestHash);
+        receipt.ResultJson ??= JsonSerializer.Serialize(completion);
+        await context.SaveChangesAsync(cancellationToken);
+    }
+
+    private static void RequireLinkReplay(WhatsAppCaseLinkReplayEntity receipt, string operationKey, string requestHash)
+    {
+        if (!string.Equals(receipt.OperationKey, operationKey, StringComparison.Ordinal)
+            || !CaseOperationReplay.FixedTimeEquals(receipt.RequestHash, requestHash))
+        {
+            throw new CaseOperationConflictException(receipt.CaseId, operationKey);
+        }
+    }
+
     private async Task<WhatsAppLinkMessagesResult> LinkOnceAsync(
         WhatsAppManualCaseLink request,
         DateTimeOffset nowUtc,
@@ -538,6 +570,11 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         // Every link holds its messages from here, as a mark and the rule's
         // own link do, so the writers of one message stand in order.
         var messages = await WhatsAppMessageEligibility.LockAsync(context, messageIds, track: false, cancellationToken);
+
+        if (request.CallerRequestHash is not null)
+        {
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, request.CaseId, cancellationToken);
+        }
 
         if (request.EligibleOnly)
         {
@@ -692,6 +729,26 @@ internal sealed class EfWhatsAppCaseAssociationStore(
             throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.ActionNotApplicable);
         }
 
+        if (request.CallerRequestHash is { } callerHash)
+        {
+            var receipt = await context.Set<WhatsAppCaseLinkReplayEntity>()
+                .SingleOrDefaultAsync(item => item.CaseId == request.CaseId && item.OperationKey == request.OperationKey, cancellationToken);
+            if (receipt is null && (!request.EligibleOnly || written.Count > 0))
+            {
+                context.Set<WhatsAppCaseLinkReplayEntity>().Add(new()
+                {
+                    CaseId = request.CaseId,
+                    OperationKey = request.OperationKey,
+                    RequestHash = callerHash,
+                    LinkedAtUtc = nowUtc
+                });
+            }
+            else if (receipt is not null)
+            {
+                RequireLinkReplay(receipt, request.OperationKey, callerHash);
+            }
+        }
+
         if (written.Count > 0)
         {
             EfOrganizationAdministration.AddHistory(
@@ -706,8 +763,10 @@ internal sealed class EfWhatsAppCaseAssociationStore(
                 null,
                 new LinkHistory(written, request.Reason ?? DefaultManualReason),
                 PolicyVersion);
-            await context.SaveChangesAsync(cancellationToken);
         }
+
+        if (written.Count > 0 || request.CallerRequestHash is not null)
+            await context.SaveChangesAsync(cancellationToken);
 
         await transaction.CommitAsync(cancellationToken);
         // Already linked is only that: a message the guard left (changed, decided, not found…) is neither.

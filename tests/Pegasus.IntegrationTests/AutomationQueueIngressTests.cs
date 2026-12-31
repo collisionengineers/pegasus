@@ -865,10 +865,8 @@ public sealed class AutomationQueueIngressTests
             Assert.True(rearmedVersion > version);
         }
 
-        if (isTriage)
         {
-            // The same command again claims a scope of its own and answers the
-            // first call's version; a changed command under the key is refused.
+            // Both Case and Triage retries are found before a second lease claim.
             foreach (var (reason, outcome) in new[]
             {
                 ("The storage failure was reviewed.", "Replay"),
@@ -887,13 +885,12 @@ public sealed class AutomationQueueIngressTests
                 }));
                 var repeated = await ReadStructuredContentAsync(response);
                 Assert.Equal(outcome, repeated.GetProperty("outcome").GetString());
+                Assert.Equal(outcome == "Replay", repeated.GetProperty("isReplay").GetBoolean());
                 if (outcome == "Replay")
-                {
                     Assert.Equal(rearmedVersion, repeated.GetProperty("caseVersion").GetInt64());
-                }
             }
             Assert.Equal(rearmedVersion, await database.ScalarAsync<long>(
-                $"SELECT Version FROM Triage WHERE CaseId = '{caseId:D}'"));
+                $"SELECT Version FROM {versions} WHERE CaseId = '{caseId:D}'"));
         }
 
         Assert.Equal(1, await database.ScalarAsync<int>(

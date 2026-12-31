@@ -136,13 +136,15 @@ internal sealed record EstimateActToolResult(
     Guid CaseId,
     long CaseVersion,
     EstimateToolItem? Estimate,
-    string OperationKey);
+    string OperationKey,
+    bool IsReplay = false);
 
 internal sealed record EstimateImportToolResult(
     Guid CaseId,
     Guid EstimateId,
     string Name,
-    string OperationKey);
+    string OperationKey,
+    bool IsReplay = false);
 internal sealed record EstimateListToolItem(
     Guid EstimateId,
     int Version,
@@ -200,7 +202,8 @@ internal sealed record AssessmentUpdateToolResult(
     IReadOnlyList<EstimateLineToolItem> EstimateLines,
     IReadOnlyList<AssessmentReadinessToolItem> Readiness,
     string OperationKey,
-    [property: Description("Set when saveUnroadworthyReasonToBank was asked: Saved, or AlreadyOffered when the bank already holds the wording.")] string? UnroadworthyReasonBank = null);
+    [property: Description("Set when saveUnroadworthyReasonToBank was asked: Saved, or AlreadyOffered when the bank already holds the wording.")] string? UnroadworthyReasonBank = null,
+    bool IsReplay = false);
 
 /// <summary>
 /// Automation Actor assessment and estimate tools: direct
@@ -218,6 +221,7 @@ internal sealed class AssessmentMcpTools(
     SaveAssessment saveAssessment,
     ISaveUnroadworthyReason saveUnroadworthyReason,
     ISaveEstimate saveEstimate,
+    FindEstimateActReplay findEstimateActReplay,
     IListCaseEstimates caseEstimates,
     IListCaseEstimatesByCursor listEstimates,
     IDuplicateEstimate duplicateEstimate,
@@ -265,7 +269,11 @@ internal sealed class AssessmentMcpTools(
                     getCaseHeader, caseId, context.Actor, work, cancellationToken);
                 AutomationMcpErrors.RequireId(occurrenceId, "document occurrence identifier");
                 AutomationMcpErrors.RequireId(documentVersionId, "document version identifier");
-                var imported = await leases.RunCaseAsync(
+                var callerRequestHash = AutomationReplayHash.For("pegasus_estimate_import", context.Actor,
+                    new { expectedVersion, name, occurrenceId, documentVersionId, sha256, work, context.EstimateAwaitsUse });
+                var replayed = await importRawEstimate.FindReplayAsync(caseId, selector, context.Actor, key, sha256,
+                    callerRequestHash, cancellationToken);
+                var imported = replayed ?? await leases.RunCaseAsync(
                     caseId,
                     expectedVersion,
                     editLeaseToken,
@@ -276,12 +284,13 @@ internal sealed class AssessmentMcpTools(
                             occurrenceId, documentVersionId, sha256, key, name)
                         {
                             Work = selector,
-                            AwaitsUse = context.EstimateAwaitsUse
+                            AwaitsUse = context.EstimateAwaitsUse,
+                            CallerRequestHash = callerRequestHash
                         },
                         cancellationToken),
                     cancellationToken);
                 var stored = await FindEstimateAsync(caseId, selector, imported.EstimateId, cancellationToken);
-                return new EstimateImportToolResult(caseId, imported.EstimateId, stored.Details.Name, key);
+                return new EstimateImportToolResult(caseId, imported.EstimateId, stored.Details.Name, key, replayed is not null);
             },
             cancellationToken);
     }
@@ -512,6 +521,12 @@ internal sealed class AssessmentMcpTools(
                     getCaseHeader, caseId, context.Actor, work, cancellationToken);
                 AutomationMcpErrors.RequireId(estimateId, "estimate identifier");
                 var actor = context.Actor;
+                var verb = action?.Trim();
+                if (verb is not ("duplicate" or "discard" or "scale" or "remove_scaling" or "restore"))
+                    throw new McpException("The action must be duplicate, discard, scale, remove_scaling or restore.");
+                var callerRequestHash = AutomationReplayHash.For("pegasus_estimate_act", actor,
+                    new { expectedVersion, estimateId, action, reason, targetPercentOfValue, floorLabourRate, floorPricePercent, snapshotId, work });
+                var replayed = await findEstimateActReplay.ExecuteAsync(caseId, key, actor, callerRequestHash, cancellationToken);
                 string Reason() => string.IsNullOrWhiteSpace(reason)
                     ? throw new McpException("Duplicating or discarding an estimate needs a reason.")
                     : reason;
@@ -519,20 +534,20 @@ internal sealed class AssessmentMcpTools(
                 async Task<RepairSpecificationVersion?> DiscardAsync(string token)
                 {
                     await discardEstimate.ExecuteAsync(
-                        new(caseId, expectedVersion, actor, key, Reason(), token, estimateId) { Work = selector },
+                        new(caseId, expectedVersion, actor, key, Reason(), token, estimateId) { Work = selector, CallerRequestHash = callerRequestHash },
                         cancellationToken);
                     return null;
                 }
-                var result = await leases.RunCaseAsync(
+                var result = replayed is not null ? replayed.Estimate : await leases.RunCaseAsync(
                     caseId,
                     expectedVersion,
                     editLeaseToken,
                     actor,
                     key,
-                    async token => action?.Trim() switch
+                    async token => verb switch
                     {
                         "duplicate" => await duplicateEstimate.ExecuteAsync(
-                            new(caseId, expectedVersion, actor, key, Reason(), token, estimateId) { Work = selector },
+                            new(caseId, expectedVersion, actor, key, Reason(), token, estimateId) { Work = selector, CallerRequestHash = callerRequestHash },
                             cancellationToken),
                         "discard" => await DiscardAsync(token),
                         "scale" => await scaleEstimate.ExecuteAsync(
@@ -540,14 +555,14 @@ internal sealed class AssessmentMcpTools(
                                 targetPercentOfValue
                                     ?? throw new McpException("Scaling needs targetPercentOfValue."),
                                 new(floorLabourRate ?? ScalingFloors.Default.LabourRatePerHour,
-                                    floorPricePercent ?? ScalingFloors.Default.PricePercent)) { Work = selector },
+                                    floorPricePercent ?? ScalingFloors.Default.PricePercent)) { Work = selector, CallerRequestHash = callerRequestHash },
                             cancellationToken),
                         "remove_scaling" => await removeEstimateScaling.ExecuteAsync(
-                            new(caseId, expectedVersion, actor, key, token, estimateId) { Work = selector },
+                            new(caseId, expectedVersion, actor, key, token, estimateId) { Work = selector, CallerRequestHash = callerRequestHash },
                             cancellationToken),
                         "restore" => await restoreEstimateSnapshot.ExecuteAsync(
                             new(caseId, expectedVersion, actor, key, token, estimateId,
-                                snapshotId ?? throw new McpException("Restoring needs snapshotId.")) { Work = selector },
+                                snapshotId ?? throw new McpException("Restoring needs snapshotId.")) { Work = selector, CallerRequestHash = callerRequestHash },
                             cancellationToken),
                         _ => throw new McpException(
                             "The action must be duplicate, discard, scale, remove_scaling or restore."),
@@ -559,7 +574,8 @@ internal sealed class AssessmentMcpTools(
                     caseId,
                     workflow.Version,
                     result is null ? null : MapEstimate(result),
-                    key);
+                    key,
+                    IsReplay: replayed is not null);
             },
             cancellationToken);
     }
@@ -688,7 +704,13 @@ internal sealed class AssessmentMcpTools(
                     _ = UnroadworthyReasonBank.Normalize(bankWording);
                 }
 
-                var projection = await leases.RunCaseAsync(
+                var callerRequestHash = AutomationReplayHash.For("pegasus_assessment_update", context.Actor,
+                    new { expectedVersion, reason, fields, saveUnroadworthyReasonToBank, work });
+                var replayed = await saveAssessment.FindReplayAsync(caseId, normalizedKey, context.Actor, callerRequestHash, cancellationToken);
+                var projection = replayed
+                    ? await getAssessment.ExecuteAsync(caseId, selector, cancellationToken)
+                        ?? throw new McpException("The case was not found.")
+                    : await leases.RunCaseAsync(
                     caseId,
                     expectedVersion,
                     editLeaseToken,
@@ -702,7 +724,11 @@ internal sealed class AssessmentMcpTools(
                             normalizedKey,
                             reason,
                             token,
-                            fields ?? new Dictionary<string, string?>(StringComparer.Ordinal)) { Work = selector },
+                            fields ?? new Dictionary<string, string?>(StringComparer.Ordinal))
+                        {
+                            Work = selector,
+                            CallerRequestHash = callerRequestHash
+                        },
                         cancellationToken),
                     cancellationToken);
                 // The bank is not Case data: the save above stands whatever
@@ -723,7 +749,8 @@ internal sealed class AssessmentMcpTools(
                     projection.EstimateLines.Select(MapLine).ToArray(),
                     projection.Readiness.Select(MapReadiness).ToArray(),
                     normalizedKey,
-                    bank);
+                    bank,
+                    replayed);
             },
             cancellationToken);
     }

@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Pegasus.Core.Identity;
 
 namespace Pegasus.Core.Documents;
@@ -135,7 +136,11 @@ public sealed record TagCaseImageCommand(
     ActionActor Actor,
     string OperationKey,
     long ExpectedCaseVersion,
-    string EditLeaseToken);
+    string EditLeaseToken)
+{
+    [JsonIgnore]
+    public string? CallerRequestHash { get; init; }
+}
 
 /// <summary>Takes one tag off one image occurrence, under the same guards.</summary>
 public sealed record UntagCaseImageCommand(
@@ -145,7 +150,11 @@ public sealed record UntagCaseImageCommand(
     ActionActor Actor,
     string OperationKey,
     long ExpectedCaseVersion,
-    string EditLeaseToken);
+    string EditLeaseToken)
+{
+    [JsonIgnore]
+    public string? CallerRequestHash { get; init; }
+}
 
 /// <summary>
 /// Adds an operator's own entry to the shared vocabulary. The vocabulary is

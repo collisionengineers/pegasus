@@ -170,6 +170,14 @@ public sealed class AddTriageNoteTests
             TriageState targetState,
             CancellationToken cancellationToken) => throw new NotSupportedException();
 
+        public Task<TriageOperationReplay?> ProbeCaseLinkReplayAsync(
+            TriageCaseLinkRequest request, bool linking, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<TriageOperationReplay?> ProbeAssignmentReplayAsync(
+            TriageMutationRequest request, Guid? assigneeId, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task<TriageOperationReplay?> ProbeLinkResponseEvidenceReplayAsync(
             TriageResponseEvidenceLinkRequest request,
             CancellationToken cancellationToken) => throw new NotSupportedException();

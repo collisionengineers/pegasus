@@ -630,6 +630,9 @@ public sealed record SaveAssessmentRequest(
 
 public interface ICaseAssessmentStore
 {
+    Task<bool> FindReplayAsync(Guid caseId, string operationKey, string callerRequestHash, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
     Task<CaseAssessmentProjection?> GetAsync(Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken);
 
     Task<CaseAssessmentProjection> SaveAsync(

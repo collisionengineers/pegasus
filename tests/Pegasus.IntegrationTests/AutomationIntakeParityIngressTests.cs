@@ -537,6 +537,7 @@ public sealed class AutomationIntakeParityIngressTests
         }
 
         var assigneeId = await CreateStaffAccountAsync(mcpFactory.Services, "triage.assignee");
+        var assignmentVersion = version;
         detail = await MutateAsync(client, token, 42, "pegasus_triage_assign", new
         {
             caseId = triageId,
@@ -548,6 +549,7 @@ public sealed class AutomationIntakeParityIngressTests
         Assert.Equal(assigneeId, detail.GetProperty("record").GetProperty("assigneeId").GetGuid());
         version = Version(detail);
 
+        var unassignmentVersion = version;
         detail = await MutateAsync(client, token, 43, "pegasus_triage_assign", new
         {
             caseId = triageId,
@@ -559,6 +561,28 @@ public sealed class AutomationIntakeParityIngressTests
             !detail.GetProperty("record").TryGetProperty("assigneeId", out var cleared)
             || cleared.ValueKind == JsonValueKind.Null);
         version = Version(detail);
+        var assignReplay = await MutateAsync(client, token, 142, "pegasus_triage_assign", new
+        {
+            caseId = triageId, expectedVersion = assignmentVersion, action = "Assign", assigneeId,
+            operationKey = "mcp:triage-assign"
+        });
+        Assert.Equal(version, Version(assignReplay));
+        Assert.True(!assignReplay.GetProperty("record").TryGetProperty("assigneeId", out var replayAssignee)
+            || replayAssignee.ValueKind == JsonValueKind.Null);
+        var unassignReplay = await MutateAsync(client, token, 143, "pegasus_triage_assign", new
+        {
+            caseId = triageId, expectedVersion = unassignmentVersion, action = "Unassign",
+            operationKey = "mcp:triage-unassign"
+        });
+        Assert.Equal(version, Version(unassignReplay));
+        using (var changedAssignment = await PostMcpAsync(client, token, ToolCallPayload(146, "pegasus_triage_assign", new
+        {
+            caseId = triageId, expectedVersion = assignmentVersion, action = "Assign", assigneeId = Guid.NewGuid(),
+            operationKey = "mcp:triage-assign"
+        })))
+        {
+            Assert.Contains("with different inputs", await ReadErrorTextAsync(changedAssignment), StringComparison.Ordinal);
+        }
 
         var noteVersion = version;
         detail = await MutateAsync(client, token, 44, "pegasus_triage_note_add", new
@@ -647,6 +671,8 @@ public sealed class AutomationIntakeParityIngressTests
         }
         version = Version(detail);
         var alreadyLinked = LinkedCase(detail) == instructionCaseId;
+        var linkTriageVersion = version;
+        var linkCaseVersion = await GetWorkflowVersionAsync(mcpFactory, instructionCaseId);
 
         detail = await MutateAsync(client, token, 27, "pegasus_triage_case_link", new
         {
@@ -654,7 +680,7 @@ public sealed class AutomationIntakeParityIngressTests
             instructionCaseId,
             action = alreadyLinked ? "Unlink" : "Link",
             expectedTriageVersion = version,
-            expectedCaseVersion = await GetWorkflowVersionAsync(mcpFactory, instructionCaseId),
+            expectedCaseVersion = linkCaseVersion,
             reason = "Same vehicle as the instruction.",
             // A blank Case token means none was given: the tool holds the Case lease for this command.
             caseEditLeaseToken = "  ",
@@ -662,21 +688,60 @@ public sealed class AutomationIntakeParityIngressTests
         });
         Assert.Equal(alreadyLinked ? null : instructionCaseId, LinkedCase(detail));
         version = Version(detail);
+        var linkReplay = await MutateAsync(client, token, 127, "pegasus_triage_case_link", new
+        {
+            caseId = triageId,
+            instructionCaseId,
+            action = alreadyLinked ? "Unlink" : "Link",
+            expectedTriageVersion = linkTriageVersion,
+            expectedCaseVersion = linkCaseVersion,
+            reason = "Same vehicle as the instruction.",
+            operationKey = "mcp:triage-case-link-first"
+        });
+        Assert.Equal(version, Version(linkReplay));
+        Assert.Equal(LinkedCase(detail), LinkedCase(linkReplay));
+        using (var changedLink = await PostMcpAsync(client, token, ToolCallPayload(128, "pegasus_triage_case_link", new
+        {
+            caseId = triageId,
+            instructionCaseId,
+            action = alreadyLinked ? "Unlink" : "Link",
+            expectedTriageVersion = linkTriageVersion,
+            expectedCaseVersion = linkCaseVersion,
+            reason = "Changed reason.",
+            operationKey = "mcp:triage-case-link-first"
+        })))
+        {
+            Assert.Contains("with different inputs", await ReadErrorTextAsync(changedLink), StringComparison.Ordinal);
+        }
         Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
             $"SELECT COUNT(*) FROM CaseWorkflows WHERE CaseId = '{instructionCaseId:D}' AND EditLeaseHolderKind IS NULL"));
 
+        var secondTriageVersion = version;
+        var secondCaseVersion = await GetWorkflowVersionAsync(mcpFactory, instructionCaseId);
         detail = await MutateAsync(client, token, 28, "pegasus_triage_case_link", new
         {
             caseId = triageId,
             instructionCaseId,
             action = alreadyLinked ? "Link" : "Unlink",
             expectedTriageVersion = version,
-            expectedCaseVersion = await GetWorkflowVersionAsync(mcpFactory, instructionCaseId),
+            expectedCaseVersion = secondCaseVersion,
             reason = "Put back as it was.",
             operationKey = "mcp:triage-case-link-second"
         });
         Assert.Equal(alreadyLinked ? instructionCaseId : null, LinkedCase(detail));
         version = Version(detail);
+        var secondReplay = await MutateAsync(client, token, 130, "pegasus_triage_case_link", new
+        {
+            caseId = triageId,
+            instructionCaseId,
+            action = alreadyLinked ? "Link" : "Unlink",
+            expectedTriageVersion = secondTriageVersion,
+            expectedCaseVersion = secondCaseVersion,
+            reason = "Put back as it was.",
+            operationKey = "mcp:triage-case-link-second"
+        });
+        Assert.Equal(version, Version(secondReplay));
+        Assert.Equal(LinkedCase(detail), LinkedCase(secondReplay));
 
         using var getResponse = await PostMcpAsync(client, token,
             ToolCallPayload(30, "pegasus_triage_get", new { caseId = triageId }));

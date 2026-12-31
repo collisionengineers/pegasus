@@ -1284,6 +1284,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
             entity.Property(item => item.ActorRolesJson).HasMaxLength(500).IsRequired();
             entity.Property(item => item.Reason).HasMaxLength(500).IsRequired();
             entity.Property(item => item.OperationKey).HasMaxLength(200).IsRequired();
+            entity.Property(item => item.RequestHash).HasMaxLength(64).IsFixedLength();
             entity.Property(item => item.TargetKind).HasMaxLength(40);
             entity.Property(item => item.TargetId).HasMaxLength(200);
             entity.Property(item => item.TargetReference).HasMaxLength(200);

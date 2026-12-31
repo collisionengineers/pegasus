@@ -67,7 +67,7 @@ public sealed record WhatsAppFileToCase(
 
 /// <param name="DocumentOccurrenceId">The Case file the message's file became.</param>
 /// <param name="AlreadyFiled">True when the message's file was filed before and nothing was added.</param>
-public sealed record WhatsAppFileToCaseResult(Guid? DocumentOccurrenceId, bool AlreadyFiled);
+public sealed record WhatsAppFileToCaseResult(Guid? DocumentOccurrenceId, bool AlreadyFiled, bool LinkedNow = false);
 
 /// <summary>The shared checks of the three actions a message's link offers.</summary>
 internal static class WhatsAppCaseActionRules
@@ -169,7 +169,7 @@ public sealed class FileWhatsAppMediaToCase(
             operationKey,
             timeProvider.GetUtcNow(),
             cancellationToken);
-        return new(added.Occurrence.Id, added.IsReplay);
+        return new(added.Occurrence.Id, added.IsReplay, LinkedNow: true);
     }
 
     private const int MaximumFileNameLength = 255;

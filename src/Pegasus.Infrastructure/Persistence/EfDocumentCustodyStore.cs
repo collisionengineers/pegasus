@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
@@ -27,6 +28,7 @@ internal sealed partial class EfDocumentCustodyStore(
     IDocumentContentCachePublisher? cachePublisher = null,
     IIntakeQuarantineArtifactStore? quarantineArtifactStore = null) :
     IAddCaseDocument,
+    IDocumentActionReplayStore,
     ISnapshotCaseVideo,
     IDownloadCaseDocument,
     IGetCaseDocumentMetadata,
@@ -55,6 +57,44 @@ internal sealed partial class EfDocumentCustodyStore(
     internal const string ImageInReportEventKind = "case_image_in_report";
     internal const string ImageOutOfReportEventKind = "case_image_out_of_report";
     internal const string ImagesCompletedFromAddedImageEventKind = "case_images_completed_from_added_image";
+
+    public async Task<bool> FindReplayAsync(Guid caseId, string operationKey, string callerRequestHash, CancellationToken cancellationToken)
+    {
+        await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
+        if (await CaseOperationReplay.FindCallerReplayAsync(context, caseId, operationKey, null, callerRequestHash, cancellationToken))
+            return true;
+        var history = await FindDocumentHistoryAsync(context, operationKey, cancellationToken);
+        if (history?.BeforeJson is null) return false;
+        using var before = JsonDocument.Parse(history.BeforeJson);
+        if (before.RootElement.ValueKind != JsonValueKind.Object
+            || !before.RootElement.TryGetProperty("callerRequestHash", out var hash)
+            || hash.ValueKind != JsonValueKind.String || hash.GetString() is not { } recorded) return false;
+        if (!string.Equals(history.AggregateId, caseId.ToString("D"), StringComparison.Ordinal)
+            || !string.Equals(history.CorrelationId, operationKey, StringComparison.Ordinal)
+            || !CaseOperationReplay.FixedTimeEquals(recorded, callerRequestHash))
+            throw new CaseOperationConflictException(caseId, operationKey);
+        return true;
+    }
+
+    private static void RequireCallerHashIfPresent(ActionHistoryEntity history, Guid caseId, string operationKey, string? callerRequestHash)
+    {
+        if (callerRequestHash is null || history.BeforeJson is null) return;
+        using var before = JsonDocument.Parse(history.BeforeJson);
+        if (before.RootElement.ValueKind == JsonValueKind.Object
+            && before.RootElement.TryGetProperty("callerRequestHash", out var hash)
+            && hash.ValueKind == JsonValueKind.String && hash.GetString() is { } recorded
+            && !CaseOperationReplay.FixedTimeEquals(recorded, callerRequestHash))
+            throw new CaseOperationConflictException(caseId, operationKey);
+    }
+
+    private static void RecordCallerHash(PegasusDbContext context, Guid caseId, string operationKey, string? callerRequestHash)
+    {
+        if (callerRequestHash is null) return;
+        var saved = context.CaseWorkflowEvents.Local.Single(item => item.CaseId == caseId && item.OperationKey == operationKey);
+        var result = JsonNode.Parse(saved.ResultJson!)!.AsObject();
+        result["callerRequestHash"] = callerRequestHash;
+        saved.ResultJson = result.ToJsonString();
+    }
 
     public async Task<AddCaseDocumentResult?> FindReplayAsync(
         AddCaseDocumentCommand command,
@@ -818,6 +858,10 @@ internal sealed partial class EfDocumentCustodyStore(
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, command.CaseId, cancellationToken);
+        if (command.CallerRequestHash is { } callerHash
+            && await CaseOperationReplay.FindCallerReplayAsync(
+                context, command.CaseId, command.OperationKey, "case_document_removed", callerHash, cancellationToken))
+            return;
         var occurrence = await context.Set<DocumentOccurrenceEntity>()
             .SingleOrDefaultAsync(
                 value => value.CaseId == command.CaseId && value.Id == command.OccurrenceId,
@@ -890,6 +934,14 @@ internal sealed partial class EfDocumentCustodyStore(
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, command.CaseId, cancellationToken);
+        if (command.CallerRequestHash is { } callerHash
+            && await CaseOperationReplay.FindCallerReplayAsync(context, command.CaseId, operationKey, null, callerHash, cancellationToken))
+        {
+            var saved = await context.CaseWorkflowEvents.AsNoTracking().SingleAsync(
+                item => item.CaseId == command.CaseId && item.OperationKey == operationKey, cancellationToken);
+            return JsonSerializer.Deserialize<OriginalReportRecorded>(saved.ResultJson!)
+                ?? throw new InvalidDataException("The original-report operation result is invalid.");
+        }
         if (await CaseOperationReplay.FindAsync(
                 context,
                 command.CaseId,
@@ -955,6 +1007,7 @@ internal sealed partial class EfDocumentCustodyStore(
         var result = await RecordOriginalReportAsync(
             context, workflow, occurrence, version, command.Actor, operationKey, requestHash,
             reading, "original-report-role-v2", OriginalReportHistoryLine(version), now, cancellationToken);
+        RecordCallerHash(context, command.CaseId, operationKey, command.CallerRequestHash);
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return result;
@@ -1314,6 +1367,9 @@ internal sealed partial class EfDocumentCustodyStore(
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, command.CaseId, cancellationToken);
+        if (command.CallerRequestHash is { } callerHash
+            && await CaseOperationReplay.FindCallerReplayAsync(context, command.CaseId, operationKey, null, callerHash, cancellationToken))
+            return;
         // Answered before any refusal: once applied, the type this key set is
         // the type the document has, which a first submission would refuse.
         if (await CaseOperationReplay.FindAsync(
@@ -1361,6 +1417,7 @@ internal sealed partial class EfDocumentCustodyStore(
             await RecordOriginalReportAsync(
                 context, workflow, occurrence, version, command.Actor, operationKey, requestHash,
                 reading, DocumentTypePolicyVersion, reason, now, cancellationToken);
+            RecordCallerHash(context, command.CaseId, operationKey, command.CallerRequestHash);
             await context.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
             return;
@@ -1389,7 +1446,8 @@ internal sealed partial class EfDocumentCustodyStore(
             JsonSerializer.Serialize(new { occurrence.Id, SemanticRole = beforeRole.ToString() }),
             JsonSerializer.Serialize(new { occurrence.Id, SemanticRole = occurrence.SemanticRole.ToString() }),
             DocumentTypePolicyVersion,
-            now);
+            now,
+            resultJson: command.CallerRequestHash is null ? null : DocumentActionHistory.Serialize(new { command.CallerRequestHash }));
         if (command.NewRole == DocumentSemanticRole.CeEstimate)
         {
             // A figure first read from it as an outside estimate's becomes
@@ -1966,6 +2024,7 @@ internal sealed partial class EfDocumentCustodyStore(
             ActorSubjectId = command.Actor.SubjectId,
             ActorRolesJson = JsonSerializer.Serialize(command.Actor.Roles.OrderBy(role => role)),
             Reason = command.Reason.Trim(),
+            ResultJson = command.CallerRequestHash is null ? null : DocumentActionHistory.Serialize(new { command.CallerRequestHash }),
             OccurredAtUtc = occurredAtUtc,
             BeforeVersion = beforeVersion,
             AfterVersion = workflow.Version
@@ -2001,6 +2060,7 @@ internal sealed partial class EfDocumentCustodyStore(
         // this key already recorded.
         if (history is not null)
         {
+            RequireCallerHashIfPresent(history, command.CaseId, operationKey, command.CallerRequestHash);
             DocumentActionHistory.RequireExactReplay(
                 history,
                 "case_document",
@@ -2061,6 +2121,7 @@ internal sealed partial class EfDocumentCustodyStore(
             command.Actor,
             now,
             operationKey,
+            beforeJson: command.CallerRequestHash is null ? null : DocumentActionHistory.Serialize(new { command.CallerRequestHash }),
             afterJson: afterJson));
         CaseMutationGuard.Complete(workflow);
         await SaveStalingChangedReportImagesAsync(
@@ -2092,6 +2153,7 @@ internal sealed partial class EfDocumentCustodyStore(
             new ImageTagHistoryValue(occurrence.Id, tag.Id, tag.Name));
         if (history is not null)
         {
+            RequireCallerHashIfPresent(history, command.CaseId, operationKey, command.CallerRequestHash);
             DocumentActionHistory.RequireExactReplay(
                 history,
                 "case_document",
@@ -2125,6 +2187,7 @@ internal sealed partial class EfDocumentCustodyStore(
             command.Actor,
             now,
             operationKey,
+            beforeJson: command.CallerRequestHash is null ? null : DocumentActionHistory.Serialize(new { command.CallerRequestHash }),
             afterJson: afterJson));
         CaseMutationGuard.Complete(workflow);
         await SaveStalingChangedReportImagesAsync(
@@ -2153,6 +2216,7 @@ internal sealed partial class EfDocumentCustodyStore(
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
         if (await FindDocumentHistoryAsync(context, operationKey, cancellationToken) is { } history)
         {
+            RequireCallerHashIfPresent(history, command.CaseId, operationKey, command.CallerRequestHash);
             DocumentActionHistory.RequireExactReplay(
                 history,
                 "case_document",
@@ -2192,6 +2256,7 @@ internal sealed partial class EfDocumentCustodyStore(
             command.Actor,
             now,
             operationKey,
+            beforeJson: command.CallerRequestHash is null ? null : DocumentActionHistory.Serialize(new { command.CallerRequestHash }),
             afterJson: afterJson));
         CaseMutationGuard.Complete(workflow);
         await SaveStalingChangedReportImagesAsync(

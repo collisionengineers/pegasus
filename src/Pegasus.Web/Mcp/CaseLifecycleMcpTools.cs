@@ -25,7 +25,8 @@ internal sealed record CaseActionToolResult(
     string? PrimaryReport,
     string? PrimaryReportResult,
     IReadOnlyList<AuditReplacementToolDocument>? PrimaryReportDocuments,
-    string OperationKey);
+    string OperationKey,
+    bool IsReplay = false);
 
 internal sealed record AuditReplacementToolDocument(
     string Kind, string? Outcome, Guid? GenerationId,
@@ -57,6 +58,7 @@ internal sealed class CaseLifecycleMcpTools(
     RunVehicleHistoryCheck runVehicleHistoryCheck,
     IRecordManualCaseChase recordManualChase,
     ICaseWorkflowQueries workflowQueries,
+    FindCaseActionReplay findReplay,
     TimeProvider timeProvider,
     AutomationMcpAuditor auditor,
     OneCommandEdit leases,
@@ -161,7 +163,16 @@ internal sealed class CaseLifecycleMcpTools(
                 }
 
                 var actor = context.Actor;
-                var created = await leases.RunCaseAsync(
+                var canReplay = verb is "hold" or "release_hold" or "return_to_review" or "assign_engineer"
+                    or "return_to_engineer" or "authorise_garage" or "undo_garage_authorisation" or "close" or "reopen";
+                var callerRequestHash = AutomationReplayHash.For("pegasus_case_action", actor, new
+                {
+                    expectedVersion, action, reason, engineerId, reviewOn, outcome, destination, replacementPrincipalCode,
+                    registration, chaseChannel, chaseRecipient, chaseOutcome, chaseNote, auditWorkId
+                });
+                var replayed = canReplay && await findReplay.ExecuteAsync(caseId, key, actor, callerRequestHash,
+                    verb, verb == "reopen" ? reopenTo : null, cancellationToken);
+                var created = replayed ? Created.None : await leases.RunCaseAsync(
                     caseId,
                     expectedVersion,
                     editLeaseToken,
@@ -173,48 +184,48 @@ internal sealed class CaseLifecycleMcpTools(
                         {
                             case "hold":
                                 await holdCase.ExecuteAsync(
-                                    new(caseId, expectedVersion, actor, key, reasonText, token, holdReview),
+                                    new(caseId, expectedVersion, actor, key, reasonText, token, holdReview) { CallerRequestHash = callerRequestHash },
                                     cancellationToken);
                                 return Created.None;
                             case "release_hold":
                                 await releaseCase.ExecuteAsync(
-                                    new ChangeCaseStateRequest(caseId, expectedVersion, actor, key, reasonText, token),
+                                    new ChangeCaseStateRequest(caseId, expectedVersion, actor, key, reasonText, token) { CallerRequestHash = callerRequestHash },
                                     cancellationToken);
                                 return Created.None;
                             case "return_to_review":
                                 await transitionCase.ExecuteAsync(
                                     new(caseId, expectedVersion, actor, key, reasonText, token,
-                                        CaseTransitionDestination.Review),
+                                        CaseTransitionDestination.Review) { CallerRequestHash = callerRequestHash },
                                     cancellationToken);
                                 return Created.None;
                             case "assign_engineer":
                                 await assignEngineer.ExecuteAsync(
-                                    new(caseId, expectedVersion, actor, key, reasonText, token, engineer),
+                                    new(caseId, expectedVersion, actor, key, reasonText, token, engineer) { CallerRequestHash = callerRequestHash },
                                     cancellationToken);
                                 return Created.None;
                             case "return_to_engineer":
                                 await returnToEngineer.ExecuteAsync(
-                                    new(caseId, expectedVersion, actor, key, reasonText, token),
+                                    new(caseId, expectedVersion, actor, key, reasonText, token) { CallerRequestHash = callerRequestHash },
                                     cancellationToken);
                                 return Created.None;
                             case "authorise_garage":
                                 await authoriseGarage.ExecuteAsync(
-                                    new(caseId, expectedVersion, actor, key, reasonText, token),
+                                    new(caseId, expectedVersion, actor, key, reasonText, token) { CallerRequestHash = callerRequestHash },
                                     cancellationToken);
                                 return Created.None;
                             case "undo_garage_authorisation":
                                 await undoGarageAuthorisation.ExecuteAsync(
-                                    new(caseId, expectedVersion, actor, key, reasonText, token),
+                                    new(caseId, expectedVersion, actor, key, reasonText, token) { CallerRequestHash = callerRequestHash },
                                     cancellationToken);
                                 return Created.None;
                             case "close":
                                 await closeCase.ExecuteAsync(
-                                    new(caseId, expectedVersion, actor, key, reasonText, token, closure),
+                                    new(caseId, expectedVersion, actor, key, reasonText, token, closure) { CallerRequestHash = callerRequestHash },
                                     cancellationToken);
                                 return Created.None;
                             case "reopen":
                                 await reopenCase.ExecuteAsync(
-                                    new(caseId, expectedVersion, actor, key, reasonText, token, reopenTo),
+                                    new(caseId, expectedVersion, actor, key, reasonText, token, reopenTo) { CallerRequestHash = callerRequestHash },
                                     cancellationToken);
                                 return Created.None;
                             case "create_linked_replacement":
@@ -303,7 +314,8 @@ internal sealed class CaseLifecycleMcpTools(
                     created.PrimaryReport,
                     created.PrimaryReportResult,
                     created.PrimaryReportDocuments,
-                    key);
+                    key,
+                    replayed);
             },
             cancellationToken);
     }

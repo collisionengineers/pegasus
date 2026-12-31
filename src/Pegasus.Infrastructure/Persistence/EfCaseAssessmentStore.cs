@@ -56,6 +56,13 @@ public sealed class EfCaseAssessmentStore(
         CancellationToken cancellationToken) =>
         StoreConcurrencyRetry.ExecuteAsync(token => SaveOnceAsync(request, token), cancellationToken);
 
+    public async Task<bool> FindReplayAsync(Guid caseId, string operationKey, string callerRequestHash, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await CaseOperationReplay.FindCallerReplayAsync(
+            context, caseId, operationKey, "case_assessment_saved", callerRequestHash, cancellationToken);
+    }
+
     private async Task<CaseAssessmentProjection> SaveOnceAsync(
         SaveAssessmentRequest request,
         CancellationToken cancellationToken)
@@ -189,7 +196,9 @@ public sealed class EfCaseAssessmentStore(
                 new { Fields = afterFields },
                 JsonOptions),
             $"{AssessmentPolicy.PolicyKey}/v{AssessmentPolicy.PolicyVersion}",
-            now);
+            now,
+            resultJson: request.CallerRequestHash is null ? null : JsonSerializer.Serialize(
+                new { request.CallerRequestHash }, JsonOptions));
 
         var freshness = CaseReportFreshness.ClassifyAssessment(beforeAssessment, afterAssessment);
         if (freshness.IsStale)

@@ -512,20 +512,33 @@ cause.
 **Writes and leases.**
 
 - Every change takes an operation key. Document add, Case task acts, Mark
-  report sent, estimate save, Link to Case on an Unidentified item, the link,
+  report sent, estimate import, save and acts, Link to Case on an Unidentified item, the link,
   unlink and change of a message's linked Case, the correction of its e-mail
-  type, every act of `pegasus_image_intake_action`, and Triage note, finding,
+  type, every act of `pegasus_image_intake_action`, assessment and Case detail
+  saves, valuation saves and completed fetches, report wording and image preparation, WhatsApp links
+  with filing or chasing, the hold, release hold, return to review, assign
+  engineer, return to engineer, close, reopen and garage authorisation Case acts,
+  document acts, custody retry, Unidentified close and reopen, and Triage
+  assignment, Case link, note, finding,
   response-evidence and state changes check an identical repeat before the
   version is checked or a one-command lease is claimed; a changed request with
   the same key is refused. A Triage replay returns the current detail, not the
   first answer. A change of a message's linked Case is one write: the message
-  is never left with no Case. The other one-command writes (estimate import and
-  the other estimate acts, assessment and Case details, Case actions, document
-  actions, Glass's, valuations, report generation, wording, image preparation
-  and sending, linking a Triage to its instruction Case, the other acts on an
-  Unidentified item, and a WhatsApp link that also files or chases) need their
-  lease before their own replay check. A new write with a stale version is
-  refused and nothing is written.
+  is never left with no Case. A repeated original-report mark that changed
+  nothing runs the same check under a lease. The other one-command writes (the other Case
+  actions, Glass's, report generation and sending, and the other acts on an
+  Unidentified item) need their lease before their own replay check. A new
+  write with a stale version is refused and nothing is written. Records made
+  before caller fingerprints were added follow the earlier replay rules.
+- A report generation or Glass's finish interrupted part way follows its
+  ordinary lease and recovery rules on another call.
+- If a WhatsApp link was accepted but its filing or chase did not finish, a
+  repeat completes the pending action under a Case lease at the current
+  version; a colleague's lease still refuses it until that lease is released.
+- A valuation fetch that stopped after a paid answer but before its card was
+  saved follows the ordinary lease rules on another call; the ledger reuses
+  the paid answer when the source, guide month, registration and mileage still
+  name the same ask.
 - An ordinary edit given no edit lease token runs under the Case lease the
   member of staff the call acts as already holds (a colleague's lease refuses
   the call), or else claims the record's lease through the same Core port as

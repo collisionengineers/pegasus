@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
@@ -440,7 +441,12 @@ public abstract record CaseMutationRequest(
     ActionActor Actor,
     string OperationKey,
     string Reason,
-    string EditLeaseToken);
+    string EditLeaseToken)
+{
+    /// <summary>The fingerprint of a connector's original request, retained separately from the command's replay identity.</summary>
+    [JsonIgnore]
+    public string? CallerRequestHash { get; init; }
+}
 
 public sealed record ChangeCaseStateRequest(
     Guid CaseId,
@@ -764,6 +770,9 @@ public sealed record AssignCaseQueryRequest(
 
 public interface ICaseWorkflowQueries
 {
+    Task<bool> FindCallerReplayAsync(Guid caseId, string operationKey, string callerRequestHash,
+        string action, CaseReopenDestination? destination, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
     Task<CaseWorkflowRecord?> GetAsync(Guid caseId, CancellationToken cancellationToken);
 
     /// <summary>The workflows of the requested Cases in one read; absent Cases are omitted.</summary>
@@ -779,6 +788,16 @@ public interface ICaseWorkflowQueries
         CancellationToken cancellationToken);
 
     Task<bool> HasOperationAsync(Guid caseId, string operationKey, CancellationToken cancellationToken);
+}
+
+public sealed class FindCaseActionReplay(ICaseWorkflowQueries queries)
+{
+    public Task<bool> ExecuteAsync(Guid caseId, string operationKey, ActionActor actor, string callerRequestHash,
+        string action, CaseReopenDestination? destination, CancellationToken cancellationToken)
+    {
+        StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
+        return queries.FindCallerReplayAsync(caseId, operationKey, callerRequestHash, action, destination, cancellationToken);
+    }
 }
 
 /// <summary>

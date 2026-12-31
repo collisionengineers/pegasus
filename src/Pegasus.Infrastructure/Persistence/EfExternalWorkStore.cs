@@ -38,6 +38,18 @@ internal sealed class EfExternalWorkStore(
             cancellationToken);
     }
 
+    public async Task<RetryCaseCustodyResult?> FindReplayAsync(
+        RetryCaseCustodyRequest request, string requestHash, CustodyRetryPolicyAuthority policy,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var replay = await FindRetryAsync(context, request, requestHash, cancellationToken);
+        return replay is null ? null : policy.Decide(new(
+            OperationExists: true, OperationMatches: replay.Matches, replay.AfterVersion,
+            CaseExists: false, null, WorkExists: false, null, AnotherRetryWon: false, null,
+            CustodyAlreadyConfirmed: false, AuditReferenceExists: true));
+    }
+
     public async Task<RetryCaseCustodyResult> RetryAsync(
         RetryCaseCustodyRequest request,
         string normalizedReason,

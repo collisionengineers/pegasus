@@ -14,6 +14,18 @@ namespace Pegasus.Infrastructure.Persistence;
 public sealed class EfUnidentifiedStore(
     IDbContextFactory<PegasusDbContext> contextFactory) : IUnidentifiedStore
 {
+    public async Task<bool> HasCallerReplayAsync(
+        Guid itemId, string operationKey, string callerRequestHash, CancellationToken cancellationToken = default)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var row = await context.UnidentifiedHistory.AsNoTracking()
+            .SingleOrDefaultAsync(item => item.OperationKey == operationKey.Trim(), cancellationToken);
+        if (row?.RequestHash is null) return false;
+        if (row.UnidentifiedItemId != itemId || !CaseOperationReplay.FixedTimeEquals(row.RequestHash, callerRequestHash))
+            throw new UnidentifiedOperationConflictException();
+        return true;
+    }
+
     public async Task<UnidentifiedRegisterResult> RegisterAsync(
         RegisterUnidentifiedRequest request,
         CancellationToken cancellationToken = default)
@@ -274,6 +286,9 @@ public sealed class EfUnidentifiedStore(
             item => item.OperationKey == operationKey, cancellationToken);
         if (replay is not null)
         {
+            if (replay.RequestHash is not null && (request.CallerRequestHash is null
+                || !CaseOperationReplay.FixedTimeEquals(replay.RequestHash, request.CallerRequestHash)))
+                throw new UnidentifiedOperationConflictException();
             if (replay.UnidentifiedItemId != request.UnidentifiedItemId
                 || !string.Equals(replay.Reason, request.Reason.Trim(), StringComparison.Ordinal)
                 || !string.Equals(replay.TargetKind, request.TargetKind.ToString(), StringComparison.Ordinal)
@@ -353,6 +368,7 @@ public sealed class EfUnidentifiedStore(
             OccurredAtUtc = request.ResolvedAtUtc,
             Reason = request.Reason.Trim(),
             OperationKey = request.OperationKey.Trim(),
+            RequestHash = request.CallerRequestHash,
             TargetKind = request.TargetKind.ToString(),
             TargetId = request.TargetId.Trim(),
             TargetReference = request.TargetReference?.Trim()
@@ -423,6 +439,9 @@ public sealed class EfUnidentifiedStore(
             item => item.OperationKey == operationKey, cancellationToken);
         if (replay is not null)
         {
+            if (replay.RequestHash is not null && (request.CallerRequestHash is null
+                || !CaseOperationReplay.FixedTimeEquals(replay.RequestHash, request.CallerRequestHash)))
+                throw new UnidentifiedOperationConflictException();
             if (replay.UnidentifiedItemId != request.UnidentifiedItemId
                 || replay.PreviousState != UnidentifiedState.Resolved.ToString()
                 || replay.NewState != UnidentifiedState.Open.ToString()
@@ -485,7 +504,8 @@ public sealed class EfUnidentifiedStore(
             ActorRolesJson = JsonSerializer.Serialize(request.Actor.Roles.OrderBy(role => role)),
             OccurredAtUtc = request.ReopenedAtUtc,
             Reason = request.Reason.Trim(),
-            OperationKey = operationKey
+            OperationKey = operationKey,
+            RequestHash = request.CallerRequestHash
         };
         context.Set<UnidentifiedHistoryEntity>().Add(history);
         await context.SaveChangesAsync(cancellationToken);

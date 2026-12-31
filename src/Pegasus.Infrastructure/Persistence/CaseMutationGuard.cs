@@ -625,6 +625,36 @@ internal sealed class CaseMutationGuard
 /// </summary>
 internal static class CaseOperationReplay
 {
+    public static async Task<bool> FindCallerReplayAsync(
+        PegasusDbContext context, Guid caseId, string operationKey, string? eventType,
+        string callerRequestHash, CancellationToken cancellationToken)
+    {
+        var recorded = await context.CaseWorkflowEvents.AsNoTracking()
+            .Where(item => item.CaseId == caseId && item.OperationKey == operationKey)
+            .Select(item => new { item.EventType, item.OperationKey, item.ResultJson })
+            .SingleOrDefaultAsync(cancellationToken);
+        if (recorded is null || (eventType is not null && recorded.EventType != eventType) || recorded.ResultJson is null)
+        {
+            return false;
+        }
+
+        using var result = JsonDocument.Parse(recorded.ResultJson);
+        if (result.RootElement.ValueKind != JsonValueKind.Object
+            || !result.RootElement.TryGetProperty("callerRequestHash", out var sent)
+            || sent.ValueKind != JsonValueKind.String
+            || sent.GetString() is not { } sentHash)
+        {
+            return false;
+        }
+
+        if (!string.Equals(recorded.OperationKey, operationKey, StringComparison.Ordinal)
+            || !FixedTimeEquals(sentHash, callerRequestHash))
+        {
+            throw new CaseOperationConflictException(caseId, operationKey);
+        }
+        return true;
+    }
+
     public static async Task<bool> FindAsync(
         PegasusDbContext context,
         Guid caseId,
