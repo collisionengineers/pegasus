@@ -368,7 +368,9 @@ are absent.
   claimant's; no inspection address is read.
 - **AX.** The letter's "Inspection & Report Due on" date is the Case's Report
   date, read at intake wherever the line stands in the letter's text and
-  tagged Extracted until staff change it.
+  tagged Extracted until staff change it. The same date is the instruction's
+  inspection date, which sets Due by
+  ([Cases](cases.md#due-by-and-chasing)).
 - **Blackstone Legal (BLACK).** Either subject shape; "Our ref" is read after
   the signature as well as above the salutation; an undashed terminal
   registration of a dated shape is accepted.

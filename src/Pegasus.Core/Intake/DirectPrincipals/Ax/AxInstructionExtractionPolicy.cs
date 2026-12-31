@@ -2,17 +2,23 @@ using System.Text.RegularExpressions;
 
 namespace Pegasus.Core.Intake;
 
-/// <summary>Reads AX engineer instructions without treating repairer or deadline facts as inspection facts.</summary>
+/// <summary>
+/// Reads AX engineer instructions without treating repairer facts as the
+/// claimant's. The letter's "Inspection &amp; Report Due on" date is both the
+/// date the report carries and the instruction's inspection date.
+/// </summary>
 public sealed class AxInstructionExtractionPolicy
     : IInstructionExtractionPolicy, IInstructionDocumentProfile, IInstructionFieldRoles
 {
     public const string Key = "ax_instruction";
-    public const int Version = 2;
+    public const int Version = 3;
     public const string SupportedPrincipalCode = "AX";
     public const string DocumentProfileKeyValue = "ax_instruction_document";
     public const int DocumentProfileVersionValue = 1;
 
     private const string ReportDateField = "Report date";
+    private const string InspectionDateField = "Inspection date";
+    private const string InspectionDateLabel = "Completed inspection date";
     private const string RepairerAddressField = "Repairer address";
     private const string RepairerTelephoneField = "Repairer telephone";
     private const char ProtectedNarrativeHyphen = '\u2011';
@@ -41,7 +47,10 @@ public sealed class AxInstructionExtractionPolicy
         new("Repairer name", ["Repairer name"], IsRequired: false, PartyRole: "repairer"),
         new(RepairerAddressField, [RepairerAddressField], IsRequired: false, PartyRole: "repairer"),
         new(RepairerTelephoneField, [RepairerTelephoneField], IsRequired: false, PartyRole: "repairer"),
-        new(ReportDateField, [ReportDateField], IsRequired: false, PartyRole: "deadline")
+        new(ReportDateField, [ReportDateField], IsRequired: false, PartyRole: "deadline"),
+        new(InspectionDateField, [InspectionDateLabel], IsRequired: false,
+            IsValidTyped: value => InstructionFieldEngine.ParseDate(value) is not null,
+            CanonicalValue: InstructionFieldEngine.CanonicalDate, PartyRole: "inspection")
     ];
 
     private static readonly InstructionFieldEngine.LabelRegexCache Cache = new(Definitions);
@@ -96,7 +105,8 @@ public sealed class AxInstructionExtractionPolicy
             InstructionFieldEngine.TypedString(values["Vehicle make"], 100), null, null,
             InstructionFieldEngine.TypedString(values["Accident circumstances"], 2000),
             InstructionFieldEngine.ParseDate(values["Incident date"]),
-            InstructionFieldEngine.TypedString(values["Inspection address"], 1000), null, null,
+            InstructionFieldEngine.TypedString(values["Inspection address"], 1000),
+            InstructionFieldEngine.ParseDate(values[InspectionDateField]), null,
             InstructionFieldEngine.TypedString(values["VAT status"], 100), null, null);
         var evidence = new List<IntakeEvidence>(fieldEvidence)
         {
@@ -122,7 +132,11 @@ public sealed class AxInstructionExtractionPolicy
         yield return fragment with { Text = text[client..clientEnd] };
         yield return fragment with { Text = $"AX Reference: {WrappedValueAfter(header, "AX Reference", endsAtRightColumn: true)}" };
         if (reportDue is not null && DateToken(reportDue) is { } reportDate)
+        {
+            // One printed date is the day the inspection and the report are both due.
             yield return fragment with { Text = $"{ReportDateField}: {reportDate}" };
+            yield return fragment with { Text = $"{InspectionDateLabel}: {reportDate}" };
+        }
         if (Circumstances(text[client..clientEnd]) is { } circumstances)
             yield return fragment with
             {

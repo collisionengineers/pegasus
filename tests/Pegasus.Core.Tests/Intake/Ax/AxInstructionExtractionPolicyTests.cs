@@ -39,7 +39,9 @@ public sealed class AxInstructionExtractionPolicyTests
         Assert.All(result.Fields.SelectMany(field => field.Candidates), candidate =>
             Assert.Equal(IntakeSourceLocator.ForPage(1), candidate.Locator));
         Assert.Null(draft.InspectionAddress);
-        Assert.Null(draft.InspectionDate);
+        Assert.Equal(
+            deadline,
+            draft.InspectionDate?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
         Assert.Equal(deadline, DateOnly.ParseExact(
             Field(result, "Report date")!, "dd/MM/yyyy", System.Globalization.CultureInfo.InvariantCulture)
             .ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
@@ -56,25 +58,39 @@ public sealed class AxInstructionExtractionPolicyTests
 
         Assert.Equal("11/05/2026", Field(result, "Report date"));
         Assert.Equal(new DateOnly(2026, 5, 11), AxInstructionExtractionPolicy.ReportDate(result.Fields));
-        Assert.Null(Assert.IsType<InstructionDraft>(result.InstructionDraft).InspectionDate);
     }
 
     [Fact]
     public void TheReportDueDateBeneathClientDetailsIsTheReportDate()
     {
-        // Invented text in the order a production letter's text gives: the Bodyshop Details and
-        // Client Details blocks first, then the reference and the due date with its label wrapped.
-        var result = Extract(
-            "Bodyshop Details\nName: Example Motors\nAddress: 1 Example Road\nTelephone: 01234 567890\n"
-            + "Client Details\nName: Mr Example\nVRM: AB12CDE\nVehicle: FORD FOCUS\nAccident Date: 30 Dec 2026\n"
-            + "AX Reference : AX-0001\nInspection &\nReport Due on : 05/01/2027\nEngineer Instructions\n"
-            + "Inspect the vehicle.\nThird Party Details\nVRM: ZZ99ZZZ\n");
+        var result = Extract(ProductionOrder);
 
         Assert.Equal("05/01/2027", Field(result, "Report date"));
         Assert.Contains(
             Assert.Single(result.Fields, field => field.Name == "Report date").Candidates,
             candidate => candidate.Value == "05/01/2027");
         Assert.Equal(new DateOnly(2027, 1, 5), AxInstructionExtractionPolicy.ReportDate(result.Fields));
+    }
+
+    /// <summary>
+    /// The date is the day the inspection is due as well, so it is the
+    /// instruction's inspection date, which sets the Case's Due by.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void TheReportDueDateIsTheInstructionsInspectionDate(bool aboveClientDetails)
+    {
+        var result = Extract(aboveClientDetails
+            ? Layout($"{Header}\nInspection & Report Due on : 05/01/2027", "           Name: Example Motors")
+            : ProductionOrder);
+
+        Assert.Equal(new DateOnly(2027, 1, 5), Assert.IsType<InstructionDraft>(result.InstructionDraft).InspectionDate);
+        var field = Assert.Single(result.Fields, item => item.Name == "Inspection date");
+        Assert.False(field.HasConflict);
+        Assert.Single(field.Candidates);
+        Assert.Equal("inspection", new AxInstructionExtractionPolicy().FieldRoles["Inspection date"].PartyRole);
+        Assert.Equal("05/01/2027", Field(result, "Report date"));
     }
 
     [Fact]
@@ -84,6 +100,8 @@ public sealed class AxInstructionExtractionPolicyTests
 
         Assert.Null(Field(result, "Report date"));
         Assert.Null(AxInstructionExtractionPolicy.ReportDate(result.Fields));
+        Assert.Null(Field(result, "Inspection date"));
+        Assert.Null(Assert.IsType<InstructionDraft>(result.InstructionDraft).InspectionDate);
     }
 
     [Fact]
@@ -160,6 +178,14 @@ public sealed class AxInstructionExtractionPolicyTests
     }
 
     private const string Header = "AX Reference      : AX-0001";
+
+    // Invented text in the order a production letter's text gives: the Bodyshop Details and
+    // Client Details blocks first, then the reference and the due date with its label wrapped.
+    private const string ProductionOrder =
+        "Bodyshop Details\nName: Example Motors\nAddress: 1 Example Road\nTelephone: 01234 567890\n"
+        + "Client Details\nName: Mr Example\nVRM: AB12CDE\nVehicle: FORD FOCUS\nAccident Date: 30 Dec 2026\n"
+        + "AX Reference : AX-0001\nInspection &\nReport Due on : 05/01/2027\nEngineer Instructions\n"
+        + "Inspect the vehicle.\nThird Party Details\nVRM: ZZ99ZZZ\n";
 
     private static string Indent(int columns) => new(' ', columns);
 
