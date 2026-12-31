@@ -1599,8 +1599,14 @@ read counts as lower bounds.
   Preview records `report.photos.prepare` and `report.pdf.generate` as events;
   `report.renderer.initialize` fires once per process as an event. Query:
   `AppEvents | where Name == "Pegasus.Document.Read" and tostring(Properties.phase) in ("report.photos.prepare", "report.pdf.generate", "report.renderer.initialize") | project TimeGenerated, Properties, Measurements`.
-- **Deadlocks.** A command that loses a deadlock (SQL error 1205) logs one
-  warning with its statement and how long it ran. Query:
+- **Deadlocks.** A command that loses a deadlock (SQL error 1205) as it starts
+  logs one warning with its statement and how long it ran. A save that loses
+  one while its results are read logs one warning with the number of tables it
+  was writing and the names of up to 20 of them; the losing statement is not
+  known. Each failure logs one line. Two are not logged: a plain query that
+  loses while its rows are read, and a save outside a transaction that loses
+  while its results are read and then succeeds when the execution strategy
+  retries it. Query:
   `AppTraces | where Message startswith "SQL deadlock victim" | project TimeGenerated, AppRoleName, Message`.
 - **Classifier runs.** Each run the mail classifier records of itself is on
   Administration › Mail classifier: its outcome, cost, what it did with each

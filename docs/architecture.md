@@ -262,6 +262,12 @@ Where a change belongs:
   folder that loses one fails and waits for `retry_custody`. **Why.** SQL
   Server rolled the save back whole, and the next attempt finds the files
   that already reached Box.
+- **Decision.** One interceptor in the SQL configuration both hosts share logs
+  each lost deadlock once: with its statement when the command fails as it
+  starts, and with the tables being saved when a save fails while its results
+  are read. A plain query that loses while its rows are read is not logged
+  ([runbook](runbook.md)). **Why.** Entity Framework raises no command event
+  once results have begun to arrive, and most lost saves fail there.
 - **Decision.** A writer locking both WhatsApp messages and a Case takes
   the retained messages first, the workflow or Triage second and the
   standing links last. Batches pass distinct message IDs in sorted order.
