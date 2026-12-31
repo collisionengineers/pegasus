@@ -933,9 +933,10 @@ scope, and the page then offers the record's changes.
   write by the person holding the scope runs under it.
 - System work never yields to a scope: merging, pairing, filing, a recorded
   reply and automatic resolution go on, and where they move the record's
-  version the edit stands. The automatic link that closes a Triage Case ends
-  the edit left on it. An edit left on a Vehicle images record or an
-  Unidentified item the system closed is no longer renewed, and lapses.
+  version the edit stands. The automatic link that closes a Triage Case and the
+  automatic resolution that closes an Unidentified item end the edit left on
+  the record. An edit left on a Vehicle images record the system closed is no
+  longer renewed, and lapses.
 - A scope covers its record only; a command touching a Triage Case and an
   instruction Case checks both. The page's Link case and Unlink case claim the
   instruction Case's lease for that one command.

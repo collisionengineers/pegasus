@@ -532,25 +532,55 @@ public sealed class RecordEditSessionWebTests
 
         async Task MoveVersionAsync()
         {
+            await using var context = await (await factory.DatabaseAsync).CreateContextAsync();
             if (kind == EditScopeKind.Triage)
             {
-                await using var context = await (await factory.DatabaseAsync).CreateContextAsync();
                 await context.Triage.Where(triage => triage.CaseId == id).ExecuteUpdateAsync(update =>
                     update.SetProperty(triage => triage.Version, triage => triage.Version + 1));
                 return;
             }
 
-            await using var scope = factory.Services.CreateAsyncScope();
-            var store = scope.ServiceProvider.GetRequiredService<IUnidentifiedStore>();
-            var system = ActionActor.Automation(ReconcileUnidentifiedDestinations.AutomationActorId);
-            await store.ResolveAsync(new(
-                id, 0, system, "system-resolve", "Resolved by the system.",
-                UnidentifiedResolutionTargetKind.ExternalReference, "target-1", null,
-                IntakeWebApplicationFactory.FixedUtcNow));
-            await store.ReopenAsync(new(
-                id, 1, system, "system-reopen", "The destination was withdrawn.",
-                IntakeWebApplicationFactory.FixedUtcNow));
+            await context.UnidentifiedItems.Where(item => item.Id == id).ExecuteUpdateAsync(update =>
+                update.SetProperty(item => item.Version, item => item.Version + 1));
         }
+    }
+
+    /// <summary>
+    /// The system resolves an item while a colleague edits it: their edit ends with the item, so the
+    /// next member of staff reopens it at once.
+    /// </summary>
+    [Fact]
+    public async Task AnItemTheSystemResolvesEndsTheEditLeftOnItAndIsReopenedByAnyone()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var id = await SeedAsync(factory, EditScopeKind.Unidentified);
+        var colleague = await ColleagueAsync(factory);
+        var held = await RecordEditTestDriver.ClaimAsAsync(factory, EditScopeKind.Unidentified, id, colleague);
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        await services.GetRequiredService<IUnidentifiedStore>().ResolveAsync(new(
+            id, 0, ActionActor.Automation(ReconcileUnidentifiedDestinations.AutomationActorId),
+            "system-resolve", "Resolved by the system.",
+            UnidentifiedResolutionTargetKind.ExternalReference, "target-1", null,
+            IntakeWebApplicationFactory.FixedUtcNow));
+
+        Assert.Null(await RecordEditTestDriver.HolderAsync(factory, EditScopeKind.Unidentified, id));
+        await Assert.ThrowsAsync<EditScopeExpiredException>(() =>
+            services.GetRequiredService<IEditScopeLeases>().HeartbeatAsync(
+                new(EditScopeKind.Unidentified, id, colleague, held.Token), CancellationToken.None));
+
+        var address = RecordEditTestDriver.Address(EditScopeKind.Unidentified, id);
+        using var response = await RecordEditTestDriver.PostAsync(client, address, "Reopen", new()
+        {
+            ["expectedVersion"] = "1",
+            ["operationKey"] = Guid.NewGuid().ToString("N"),
+            ["reason"] = "Closed by mistake."
+        });
+        var reopened = await PageAsync(client, address, response);
+        Assert.Contains("data-record-edit-form", reopened, StringComparison.Ordinal);
+        Assert.Equal(2, await VersionAsync(factory, EditScopeKind.Unidentified, id));
     }
 
     private static readonly string MadeUpToken = new('a', CaseEditAuthority.LeaseTokenLength);
