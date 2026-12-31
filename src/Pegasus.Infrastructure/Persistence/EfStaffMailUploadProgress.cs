@@ -11,15 +11,18 @@ internal sealed class EfStaffMailUploadProgress(
 {
     private const string Purpose = "Pegasus.StaffMail.UploadProgress.v1";
 
+    /// <summary>
+    /// The progress as this send last read or saved it. A save goes on from it
+    /// without reading the row again, and only while the row is unchanged.
+    /// </summary>
+    private Held? held;
+
     public async Task<StaffMailUploadSession?> GetAsync(
         Guid operationId, Guid attachmentVersionId, CancellationToken cancellationToken)
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var protectedValue = await db.Set<StaffMailSendOperationEntity>().AsNoTracking()
-            .Where(value => value.Id == operationId)
-            .Select(value => value.ProtectedUploadSession)
-            .SingleOrDefaultAsync(cancellationToken);
-        var payload = Read(protectedValue);
+        held = await ReadHeldAsync(db, operationId, cancellationToken);
+        var payload = Read(held?.ProtectedValue);
         var item = payload.Items.SingleOrDefault(value => value.AttachmentVersionId == attachmentVersionId);
         return item is null ? null : new(
             item.UploadUrl is null ? null : new Uri(item.UploadUrl),
@@ -54,30 +57,43 @@ internal sealed class EfStaffMailUploadProgress(
         CancellationToken cancellationToken)
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var entity = await db.Set<StaffMailSendOperationEntity>().SingleAsync(
-            value => value.Id == operationId, cancellationToken);
-        var payload = Read(entity.ProtectedUploadSession);
+        var current = held is { } known && known.OperationId == operationId
+            ? known
+            : await ReadHeldAsync(db, operationId, cancellationToken)
+                ?? throw new InvalidOperationException("The staff mail operation was not found.");
+        var payload = Read(current.ProtectedValue);
         mutate(payload);
-        entity.ProtectedUploadSession = dataProtection.CreateProtector(Purpose)
+        var protectedValue = dataProtection.CreateProtector(Purpose)
             .Protect(JsonSerializer.Serialize(payload));
-        entity.UploadSessionExpiresAtUtc = payload.Items
+        var expiresAtUtc = payload.Items
             .Where(value => !value.Completed)
             .Select(value => (DateTimeOffset?)value.ExpiresAtUtc)
             .Max();
-        if (expiry is not null && entity.UploadSessionExpiresAtUtc < expiry)
+        if (expiry is not null && expiresAtUtc < expiry)
         {
-            entity.UploadSessionExpiresAtUtc = expiry;
+            expiresAtUtc = expiry;
         }
-        entity.ConcurrencyToken = Guid.NewGuid();
-        try
+        var concurrencyToken = Guid.NewGuid();
+        held = null;
+        var saved = await db.Set<StaffMailSendOperationEntity>()
+            .Where(value => value.Id == operationId && value.ConcurrencyToken == current.ConcurrencyToken)
+            .ExecuteUpdateAsync(setters => setters
+                .SetProperty(value => value.ProtectedUploadSession, protectedValue)
+                .SetProperty(value => value.UploadSessionExpiresAtUtc, expiresAtUtc)
+                .SetProperty(value => value.ConcurrencyToken, concurrencyToken), cancellationToken);
+        if (saved == 0)
         {
-            await db.SaveChangesAsync(cancellationToken);
+            throw new InvalidOperationException("Staff mail upload progress changed concurrently.");
         }
-        catch (DbUpdateConcurrencyException exception)
-        {
-            throw new InvalidOperationException("Staff mail upload progress changed concurrently.", exception);
-        }
+        held = new(operationId, protectedValue, concurrencyToken);
     }
+
+    private static Task<Held?> ReadHeldAsync(
+        PegasusDbContext db, Guid operationId, CancellationToken cancellationToken) =>
+        db.Set<StaffMailSendOperationEntity>().AsNoTracking()
+            .Where(value => value.Id == operationId)
+            .Select(value => new Held(value.Id, value.ProtectedUploadSession, value.ConcurrencyToken))
+            .SingleOrDefaultAsync(cancellationToken);
 
     private Payload Read(string? protectedValue)
     {
@@ -90,6 +106,7 @@ internal sealed class EfStaffMailUploadProgress(
             ?? throw new InvalidDataException("The protected staff mail upload progress is invalid.");
     }
 
+    private sealed record Held(Guid OperationId, string? ProtectedValue, Guid ConcurrencyToken);
     private sealed record Payload(List<Item> Items);
     private sealed record Item(
         Guid AttachmentVersionId, string? UploadUrl,

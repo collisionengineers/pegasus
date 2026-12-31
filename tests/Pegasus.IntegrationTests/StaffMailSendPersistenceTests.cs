@@ -2342,6 +2342,94 @@ public sealed class StaffMailSendPersistenceTests
         Assert.Equal("https://upload.example.test/session-secret", resumed.UploadUrl!.AbsoluteUri);
     }
 
+    /// <summary>
+    /// A save goes on from the progress the same send last read or saved, so
+    /// each save keeps the other attachments' progress; once the row has
+    /// changed underneath, the save is refused and writes nothing.
+    /// </summary>
+    [Fact]
+    public async Task UploadProgressSavesFromTheRowItReadAndRefusesOneChangedSince()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var command = Command();
+        var first = Guid.NewGuid();
+        var second = Guid.NewGuid();
+        await using var scope = database.CreateAsyncScope();
+        var store = scope.ServiceProvider.GetRequiredService<IStaffMailSendStore>();
+        var operation = await store.PrepareAsync(
+            command, new string('A', 64), DateTimeOffset.UtcNow, CancellationToken.None);
+        var progress = scope.ServiceProvider.GetRequiredService<IStaffMailUploadProgress>();
+
+        Assert.Null(await progress.GetAsync(operation.Id, first, CancellationToken.None));
+        await progress.SaveAsync(
+            operation.Id, first, new(null, DateTimeOffset.MaxValue, 0), CancellationToken.None);
+        await progress.CompleteAsync(operation.Id, first, CancellationToken.None);
+        Assert.Null(await progress.GetAsync(operation.Id, second, CancellationToken.None));
+
+        // The operation moves on after the read: its row is no longer the one read.
+        await store.TransitionAsync(
+            command.Actor.SubjectId, operation.Id, operation.Version, StaffMailState.DraftCreating,
+            StaffMailAttemptStage.CreateDraft, null, null, null, null, CancellationToken.None);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => progress.SaveAsync(
+            operation.Id, second, new(null, DateTimeOffset.MaxValue, 0), CancellationToken.None));
+
+        Assert.True((await progress.GetAsync(operation.Id, first, CancellationToken.None))!.Completed);
+        Assert.Null(await progress.GetAsync(operation.Id, second, CancellationToken.None));
+    }
+
+    /// <summary>
+    /// The sender and the mailbox read together answer as the two reads do: a
+    /// refusal for an account that is disabled or holds no casework role, the
+    /// mailbox when it can send, and nothing when it cannot.
+    /// </summary>
+    [Fact]
+    public async Task TheSenderAndTheMailboxReadTogetherAnswerAsTheTwoReadsDo()
+    {
+        await using var database = await CreateDatabaseAsync();
+        var actor = await SeedStaffAsync(database, "mail.joined.read");
+        var staffId = Guid.Parse(actor.SubjectId);
+        var open = StaffSendMailbox(Guid.NewGuid(), "open", allowOutgoing: true, sentFolderIdentity: "sent");
+        var closed = StaffSendMailbox(Guid.NewGuid(), "closed", allowOutgoing: false, sentFolderIdentity: "sent");
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            db.ApprovedMailboxes.AddRange(open, closed);
+            await db.SaveChangesAsync();
+        }
+        var store = scope.ServiceProvider.GetRequiredService<EfStaffMailSendStore>();
+
+        var sendable = await store.GetForCurrentStaffAsync(actor.SubjectId, open.Id, CancellationToken.None);
+        Assert.NotNull(sendable);
+        Assert.Equal(await store.GetAsync(open.Id, CancellationToken.None), sendable);
+        Assert.Null(await store.GetForCurrentStaffAsync(actor.SubjectId, closed.Id, CancellationToken.None));
+        Assert.Null(await store.GetForCurrentStaffAsync(actor.SubjectId, Guid.NewGuid(), CancellationToken.None));
+
+        // Disabled, with the casework role still held.
+        await SetEnabledAsync(false);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => store.GetForCurrentStaffAsync(actor.SubjectId, open.Id, CancellationToken.None));
+        await SetEnabledAsync(true);
+        Assert.NotNull(await store.GetForCurrentStaffAsync(actor.SubjectId, open.Id, CancellationToken.None));
+
+        // Enabled, with no casework role.
+        await using (var db = await factory.CreateDbContextAsync())
+        {
+            await db.UserRoles.Where(role => role.UserId == staffId).ExecuteDeleteAsync();
+        }
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => store.GetForCurrentStaffAsync(actor.SubjectId, open.Id, CancellationToken.None));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => store.GetForCurrentStaffAsync(Guid.NewGuid().ToString("D"), open.Id, CancellationToken.None));
+
+        async Task SetEnabledAsync(bool enabled)
+        {
+            await using var db = await factory.CreateDbContextAsync();
+            Assert.Equal(1, await db.Users.Where(user => user.Id == staffId)
+                .ExecuteUpdateAsync(update => update.SetProperty(user => user.IsEnabled, enabled)));
+        }
+    }
+
     [Fact]
     public async Task EnabledAccountWithoutCurrentCaseworkRoleCannotSend()
     {
@@ -3106,6 +3194,10 @@ public sealed class StaffMailSendPersistenceTests
 
     private sealed class ApprovedMailboxQueries(Guid mailboxId) : IApprovedStaffSendMailboxQueries
     {
+        public Task<ApprovedStaffSendMailbox?> GetForCurrentStaffAsync(
+            string actorSubjectId, Guid requestedMailboxId, CancellationToken cancellationToken) =>
+            GetAsync(requestedMailboxId, cancellationToken);
+
         public Task<ApprovedStaffSendMailbox?> GetAsync(
             Guid requestedMailboxId, CancellationToken cancellationToken) =>
             Task.FromResult<ApprovedStaffSendMailbox?>(requestedMailboxId == mailboxId

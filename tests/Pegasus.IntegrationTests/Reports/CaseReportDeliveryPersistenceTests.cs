@@ -1,7 +1,12 @@
+using System.Net;
+using System.Text;
 using System.Text.Json;
+using Azure.Core;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.Extensions.Caching.Memory;
 using Pegasus.Core.Documents;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
@@ -9,8 +14,10 @@ using Pegasus.Core.Lifecycle;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Workflow;
+using Pegasus.Infrastructure.Email;
 using Pegasus.Infrastructure.Persistence;
 using Pegasus.IntegrationTests.Support;
+using Xunit.Abstractions;
 
 namespace Pegasus.IntegrationTests.Reports;
 
@@ -24,7 +31,7 @@ namespace Pegasus.IntegrationTests.Reports;
 /// here sends or records a Sent state.
 /// </summary>
 [Trait("Category", "SqlServer")]
-public sealed class CaseReportDeliveryPersistenceTests
+public sealed class CaseReportDeliveryPersistenceTests(ITestOutputHelper output)
 {
     private static readonly DateTimeOffset StartUtc = new(2026, 9, 6, 12, 0, 0, TimeSpan.Zero);
     private static readonly JsonSerializerOptions SnapshotJsonOptions = new(JsonSerializerDefaults.Web);
@@ -577,6 +584,38 @@ public sealed class CaseReportDeliveryPersistenceTests
             transport.Attached,
             report => Assert.Equal(harness.ArtifactVersionId, report.VersionId),
             note => Assert.Equal(feeNote.VersionId, note.VersionId));
+    }
+
+    /// <summary>
+    /// The statements one Send report press makes from its prepare to the
+    /// accepted send, for a report and its fee note that answer the
+    /// instruction e-mail: the use case, journal, upload progress and Graph
+    /// sender are the real ones, and only Graph and the files' bytes are
+    /// doubles. The three application locks are not counted (they are not
+    /// Entity Framework commands), nor is the one read that opens each file.
+    /// </summary>
+    [Fact]
+    public async Task ASendOfAReportAndItsFeeNoteStaysWithinItsStatements()
+    {
+        const int ceiling = 51;
+        await using var harness = await Harness.CreateAsync();
+        await harness.SeedSendingStaffAsync();
+        await harness.SeedRetainedInstructionAsync([]);
+        await harness.SeedFeeNoteAsync();
+        var counter = new SqlStatementCounter();
+
+        var operation = await harness.PressSendAsync(
+            harness.Request() with
+            {
+                Attach = [CaseReportArtifactKind.AssessmentReport, CaseReportArtifactKind.FeeNote]
+            },
+            counter);
+
+        output.WriteLine($"{counter.Count} statements");
+        output.WriteLine(counter.Describe());
+        Assert.Null(operation.FailureCode);
+        Assert.Equal(StaffMailState.Submitted, operation.State);
+        Assert.True(counter.Count <= ceiling, $"{counter.Count} statements:{Environment.NewLine}{counter.Describe()}");
     }
 
     [Fact]
@@ -1546,6 +1585,68 @@ public sealed class CaseReportDeliveryPersistenceTests
                 .ExecuteAsync(await DrawnAsync(request), CancellationToken.None);
         }
 
+        /// <summary>
+        /// One send with every store, the upload progress and the Graph sender
+        /// real, over a context that reports its statements to
+        /// <paramref name="counter"/>. What the form was drawn from is read first
+        /// and not counted.
+        /// </summary>
+        public async Task<StaffMailOperation> PressSendAsync(
+            SendCaseReportRequest request, SqlStatementCounter counter)
+        {
+            var drawn = await DrawnAsync(request);
+            await using (var context = await Factory.CreateDbContextAsync())
+            {
+                context.ApprovedMailboxes.Add(new ApprovedMailboxEntity
+                {
+                    Id = ChosenMailboxId,
+                    Address = ChosenMailboxAddress,
+                    AllowOutgoing = true,
+                    MailboxIdentity = "reports-mailbox",
+                    SentFolderIdentity = "sent",
+                    ActivatedAtUtc = StartUtc,
+                    MailboxGeneration = 1,
+                    Version = 1
+                });
+                await context.SaveChangesAsync();
+            }
+
+            var counted = new PooledDbContextFactory<PegasusDbContext>(
+                new DbContextOptionsBuilder<PegasusDbContext>()
+                    .UseSqlServer(database.ConnectionString)
+                    .AddInterceptors(counter)
+                    .Options);
+            var clock = new FixedTimeProvider(StartUtc);
+            var generations = new EfCaseReportGenerationStore(
+                counted, new UnusedSnapshotSource(), RecordingLogicalDocumentVersionReader.Refusing(), clock);
+            var sends = new EfStaffMailSendStore(counted);
+            using var graph = new HttpClient(new AcceptingGraph());
+            using var cache = new MemoryCache(new MemoryCacheOptions());
+            var mail = new StaffMailSend(
+                sends,
+                sends,
+                new EchoingVersionReader(),
+                new GraphStaffMailSender(
+                    new GraphMailClient(new FixedCredential(), new Uri("https://graph.microsoft.com/v1.0/"), graph),
+                    graph,
+                    new EfStaffMailUploadProgress(counted, new EphemeralDataProtectionProvider())),
+                clock,
+                new SqlStaffMailExecutionLock(counted),
+                null!,
+                null!);
+            return await new SendCaseReport(
+                    generations,
+                    new EfCaseReportSendHistoryQueries(counted),
+                    new EfReportRecipientSuggestionQueries(counted),
+                    new ResolveCaseMailSender(
+                        new EfCaseInstructionEmailQueries(counted), new EfApprovedMailboxStore(counted, clock, cache)),
+                    new StaffReportSend(
+                        new ReportSendReadiness(generations, new EfFiledEstimateAttachmentQueries(counted)), mail),
+                    clock,
+                    new PlaceRepairInvoiceHold(new EfCaseWorkflowStore(counted, clock)))
+                .ExecuteAsync(drawn, CancellationToken.None);
+        }
+
         /// <summary>The sending member of staff as an enabled account, which a send re-checks.</summary>
         public async Task SeedSendingStaffAsync()
         {
@@ -2254,6 +2355,10 @@ public sealed class CaseReportDeliveryPersistenceTests
 
     private sealed class ChosenSendMailbox : IApprovedStaffSendMailboxQueries
     {
+        public Task<ApprovedStaffSendMailbox?> GetForCurrentStaffAsync(
+            string actorSubjectId, Guid mailboxId, CancellationToken cancellationToken) =>
+            GetAsync(mailboxId, cancellationToken);
+
         public Task<ApprovedStaffSendMailbox?> GetAsync(
             Guid mailboxId, CancellationToken cancellationToken) =>
             Task.FromResult<ApprovedStaffSendMailbox?>(new(
@@ -2311,6 +2416,29 @@ public sealed class CaseReportDeliveryPersistenceTests
             ApprovedStaffSendMailbox mailbox, string immutableDraftId,
             CancellationToken cancellationToken, Func<CancellationToken, Task>? beforeSend = null) =>
             Task.FromResult(new StaffMailSubmitResult(StartUtc));
+    }
+
+    /// <summary>Graph accepting everything: a draft created, each file attached, the draft sent.</summary>
+    private sealed class AcceptingGraph : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(request.RequestUri!.AbsolutePath.EndsWith("/send", StringComparison.Ordinal)
+                ? new HttpResponseMessage(HttpStatusCode.Accepted)
+                : new HttpResponseMessage(HttpStatusCode.Created)
+                {
+                    Content = new StringContent("{\"id\":\"draft-id\"}", Encoding.UTF8, "application/json")
+                });
+    }
+
+    private sealed class FixedCredential : TokenCredential
+    {
+        public override AccessToken GetToken(TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            new("token", DateTimeOffset.UtcNow.AddHours(1));
+
+        public override ValueTask<AccessToken> GetTokenAsync(
+            TokenRequestContext requestContext, CancellationToken cancellationToken) =>
+            ValueTask.FromResult(GetToken(requestContext, cancellationToken));
     }
 
     private sealed class RecordingSend : IStaffReportSend

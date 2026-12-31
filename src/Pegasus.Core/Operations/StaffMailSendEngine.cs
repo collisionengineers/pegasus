@@ -43,6 +43,15 @@ public sealed record ApprovedStaffSendMailbox(
 public interface IApprovedStaffSendMailboxQueries
 {
     Task<ApprovedStaffSendMailbox?> GetAsync(Guid mailboxId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// <see cref="IStaffMailSendStore.RequireCurrentStaffAsync"/> and
+    /// <see cref="GetAsync"/> in one read, for the steps that ask both: the
+    /// same refusal when the staff account is not current, else the mailbox,
+    /// or null when it cannot send.
+    /// </summary>
+    Task<ApprovedStaffSendMailbox?> GetForCurrentStaffAsync(
+        string actorSubjectId, Guid mailboxId, CancellationToken cancellationToken);
 }
 
 public interface IStaffMailExecutionLock
@@ -611,15 +620,24 @@ public sealed class StaffMailSend(
     private async Task<ApprovedStaffSendMailbox> RequireCurrentSenderAndMailboxAsync(
         StaffMailSendCommand command, CancellationToken cancellationToken)
     {
-        await RequireCurrentSenderAsync(command.Actor, cancellationToken);
-        return await RequireMailboxAsync(command, cancellationToken);
+        await RequireIngressEnabledAsync(command.Actor, cancellationToken);
+        return command.Actor.Kind == ActorKind.Staff
+            ? RequireMailbox(command, await mailboxes.GetForCurrentStaffAsync(
+                command.Actor.SubjectId, command.ApprovedMailboxId, cancellationToken))
+            : await RequireMailboxAsync(command, cancellationToken);
     }
 
     private async Task<ApprovedStaffSendMailbox> RequireMailboxAsync(
-        StaffMailSendCommand command, CancellationToken cancellationToken)
+        StaffMailSendCommand command, CancellationToken cancellationToken) =>
+        RequireMailbox(command, await mailboxes.GetAsync(command.ApprovedMailboxId, cancellationToken));
+
+    private static ApprovedStaffSendMailbox RequireMailbox(
+        StaffMailSendCommand command, ApprovedStaffSendMailbox? mailbox)
     {
-        var mailbox = await mailboxes.GetAsync(command.ApprovedMailboxId, cancellationToken)
-            ?? throw new UnauthorizedAccessException("The approved mailbox cannot send staff mail.");
+        if (mailbox is null)
+        {
+            throw new UnauthorizedAccessException("The approved mailbox cannot send staff mail.");
+        }
         if (mailbox.Generation != command.ExpectedMailboxGeneration)
         {
             throw new UnauthorizedAccessException("The approved mailbox generation changed.");
@@ -778,14 +796,20 @@ public sealed class StaffMailSend(
     /// </summary>
     private async Task RequireCurrentSenderAsync(ActionActor actor, CancellationToken cancellationToken)
     {
+        await RequireIngressEnabledAsync(actor, cancellationToken);
+        if (actor.Kind == ActorKind.Staff)
+        {
+            await store.RequireCurrentStaffAsync(actor.SubjectId, cancellationToken);
+        }
+    }
+
+    /// <summary>The Automation client registration is still enabled, for a send that came through it.</summary>
+    private async Task RequireIngressEnabledAsync(ActionActor actor, CancellationToken cancellationToken)
+    {
         if ((actor.Kind == ActorKind.Automation || actor.ViaConnector)
             && (automationIngress is null || !await automationIngress.IsEnabledAsync(cancellationToken)))
         {
             throw new UnauthorizedAccessException("The Automation client registration is disabled.");
-        }
-        if (actor.Kind == ActorKind.Staff)
-        {
-            await store.RequireCurrentStaffAsync(actor.SubjectId, cancellationToken);
         }
     }
 

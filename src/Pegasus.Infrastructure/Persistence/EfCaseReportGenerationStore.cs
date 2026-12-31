@@ -855,25 +855,25 @@ public sealed class EfCaseReportGenerationStore(
             .ConfigureAwait(false)
             ?? throw new InvalidOperationException(
                 $"Case report generation '{request.GenerationId}' is unavailable on case '{request.CaseId}'.");
-        var workflow = await context.CaseWorkflows
-            .AsNoTracking()
-            .SingleOrDefaultAsync(item => item.CaseId == request.CaseId, cancellationToken)
-            .ConfigureAwait(false)
-            ?? throw new KeyNotFoundException($"Case '{request.CaseId}' was not found.");
-
         // A work's current report is delivered: the current work's, or the
         // Inspection's once the Audit exists, which stays deliverable on its
         // own work (operator, 1 October 2026). The generation must be of the
         // work the request names.
-        var workId = await CaseWorkScope.ResolveIdAsync(context, request.CaseId, request.Work, cancellationToken)
-            .ConfigureAwait(false);
-        if (generation.WorkId != workId)
+        var selectedWorkIds = CaseWorkScope.SelectedIds(context, request.CaseId, request.Work);
+        var delivery = await context.CaseWorkflows
+            .AsNoTracking()
+            .Where(item => item.CaseId == request.CaseId)
+            .Select(item => new { Workflow = item, IsOfTheWork = selectedWorkIds.Contains(generation.WorkId) })
+            .SingleOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false)
+            ?? throw new KeyNotFoundException($"Case '{request.CaseId}' was not found.");
+        if (!delivery.IsOfTheWork)
         {
             throw new InvalidOperationException("The case report generation is unavailable.");
         }
         CaseReportDeliveryPolicy.RequireDeliverable(generation, request.ExpectedGenerationVersion);
         CaseMutationGuard.Require(
-            workflow, request.Actor, request.ExpectedCaseVersion, request.LeaseToken, timeProvider.GetUtcNow());
+            delivery.Workflow, request.Actor, request.ExpectedCaseVersion, request.LeaseToken, timeProvider.GetUtcNow());
         return generation;
     }
 
