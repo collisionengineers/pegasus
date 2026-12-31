@@ -2291,6 +2291,112 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         Assert.Equal(2L, await database.ScalarAsync<long>("SELECT COUNT(*) FROM IntakeSearchDocuments"));
     }
 
+    /// <summary>
+    /// A term matches whatever its case, in each kind and in a Sent item's own
+    /// subject, sender and text, and LIKE's own characters match only
+    /// themselves. The search narrowed to a Principal finds what the search of
+    /// every message finds.
+    /// </summary>
+    [Fact]
+    public async Task ASearchIgnoresCaseAndTakesEachCharacterAsWrittenWithAPrincipalOrWithout()
+    {
+        var database = await shared.FreshAsync();
+        await SeedPollStateAsync(database);
+        var received = Message("case-received");
+        received = received with
+        {
+            Metadata = received.Metadata with { Attachments = [new("Scan FINAL_v2.PDF", "application/pdf", 2048)] }
+        };
+        var sent = Message(
+            "case-sent",
+            subject: "Loss ASSESSMENT",
+            senderAddress: "Desk@Example.Invalid",
+            bodyPlainText: "The Horizon figure is 90% [net].") with { Folder = MailFolderScope.Sent };
+        foreach (var message in new[] { received, sent })
+        {
+            await RetainAsync(database, message);
+            await StoreClassifiedReceiptAsync(
+                database, message, MailClassificationResult.Unclassified([], "fixture", "test", 1));
+        }
+        await using (var context = await database.CreateContextAsync())
+        {
+            foreach (var receipt in await context.IntakeReceipts.ToListAsync())
+            {
+                context.Set<IntakeMailRouteDecisionEntity>().Add(new()
+                {
+                    IntakeReceiptId = receipt.Id,
+                    Disposition = "Accepted",
+                    PrincipalCode = "QDOS",
+                    PredicatesJson = "[]",
+                    Reason = "Fixture route.",
+                    PolicyKey = "fixture",
+                    PolicyVersion = 1,
+                    TransportIdentitiesJson = "[]",
+                    OriginalIdentitiesJson = "[]"
+                });
+                if (receipt.ExternalReceiptToken != received.ExternalReceiptToken)
+                {
+                    continue;
+                }
+                context.IntakeSearchDocuments.Add(new()
+                {
+                    Id = Guid.NewGuid(),
+                    IntakeReceiptId = receipt.Id,
+                    Ordinal = 0,
+                    SourceLabel = "message body",
+                    Text = @"Please INSPECT 100% of item_7 [rear] on N:\Share."
+                });
+                context.IntakeSearchDocuments.Add(new()
+                {
+                    Id = Guid.NewGuid(),
+                    IntakeReceiptId = receipt.Id,
+                    Ordinal = 1,
+                    AttachmentOrdinal = 0,
+                    SourceLabel = "message, attachment 1",
+                    AttachmentFileName = "Scan FINAL_v2.PDF",
+                    Text = "Replacement Wing"
+                });
+            }
+            await context.SaveChangesAsync();
+        }
+        var receivedId = await RetainedIdAsync(database, received);
+        var body = new RetainedMailSearchHit(receivedId, MailSearchMatchKind.MessageBody, null, null);
+        var fileName = new RetainedMailSearchHit(
+            receivedId, MailSearchMatchKind.AttachmentFileName, "Scan FINAL_v2.PDF", 0);
+        var content = fileName with { Kind = MailSearchMatchKind.AttachmentContent };
+        var sentItem = new RetainedMailSearchHit(await RetainedIdAsync(database, sent), null, null, null);
+        var expectations = new (string Term, RetainedMailSearchHit? Found)[]
+        {
+            ("inspect", body),
+            ("scan final", fileName),
+            ("REPLACEMENT wing", content),
+            ("loss assessment", sentItem),
+            ("desk@EXAMPLE", sentItem),
+            ("HORIZON", sentItem),
+            ("100% OF", body),
+            ("ITEM_7", body),
+            ("[REAR]", body),
+            (@"n:\share", body),
+            ("final_V2", fileName),
+            ("90% [NET]", sentItem),
+            ("100%rear", null),
+            ("ite__7", null),
+            ("[r]ear", null),
+            (@"n:\\share", null)
+        };
+
+        await using var scope = database.CreateAsyncScope();
+        var queries = scope.ServiceProvider.GetRequiredService<IRetainedMailQueries>();
+        foreach (var (term, expected) in expectations)
+        {
+            foreach (var principal in new string?[] { null, "QDOS" })
+            {
+                var found = await queries.FindSearchMatchesAsync(term, principal, CancellationToken.None);
+                Assert.Equal((term, principal, expected), (term, principal, found.Hits.SingleOrDefault()));
+            }
+        }
+    }
+
     [Fact]
     public async Task RedeliveryIsRefusedByTheUniqueIndexAndRetainIsANoOperation()
     {

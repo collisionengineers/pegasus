@@ -259,6 +259,9 @@ internal sealed class EfRetainedMailboxMessageStore(
     /// narrowed to a Principal, the Principal's messages are resolved first
     /// and only their search documents and attachments are sought. The enum
     /// values are <see cref="MailSearchMatchKind"/>'s.
+    /// Every comparison, narrowed or not, is of lowered text under the binary
+    /// collation: it ignores case as the columns' own collation does, for
+    /// about a tenth of the CPU.
     /// </summary>
     private static async Task<RetainedMailSearchMatches> FindSearchMatchesAsync(
         PegasusDbContext context,
@@ -295,18 +298,18 @@ internal sealed class EfRetainedMailboxMessageStore(
                 ON [r].[Id] = [d].[IntakeReceiptId] AND [r].[SourceChannel] = N'mailbox'
             INNER HASH JOIN [dbo].[RetainedMailboxMessages] AS [m]
                 ON [m].[ExternalReceiptToken] = [r].[ExternalReceiptToken]
-            WHERE [d].[Text] LIKE {pattern} ESCAPE N'\'
+            WHERE LOWER([d].[Text]) COLLATE Latin1_General_100_BIN2 LIKE LOWER({pattern}) ESCAPE N'\'
             UNION ALL
             SELECT [a].[RetainedMailboxMessageId], {fileName}, [a].[FileName], [a].[Ordinal]
             FROM [dbo].[RetainedMailboxAttachments] AS [a]
-            WHERE [a].[FileName] LIKE {pattern} ESCAPE N'\'
+            WHERE LOWER([a].[FileName]) COLLATE Latin1_General_100_BIN2 LIKE LOWER({pattern}) ESCAPE N'\'
             UNION ALL
             SELECT [s].[Id], CAST(NULL AS int), CAST(NULL AS nvarchar(260)), CAST(NULL AS int)
             FROM [dbo].[RetainedMailboxMessages] AS [s]
             WHERE [s].[FolderScope] = {sent}
-                AND ([s].[Subject] LIKE {pattern} ESCAPE N'\'
-                    OR [s].[SenderAddress] LIKE {pattern} ESCAPE N'\'
-                    OR [s].[BodyPlainText] LIKE {pattern} ESCAPE N'\')
+                AND (LOWER([s].[Subject]) COLLATE Latin1_General_100_BIN2 LIKE LOWER({pattern}) ESCAPE N'\'
+                    OR LOWER([s].[SenderAddress]) COLLATE Latin1_General_100_BIN2 LIKE LOWER({pattern}) ESCAPE N'\'
+                    OR LOWER([s].[BodyPlainText]) COLLATE Latin1_General_100_BIN2 LIKE LOWER({pattern}) ESCAPE N'\')
             """).ToListAsync(cancellationToken);
         return new(searchTerm, hits, null);
     }
@@ -357,7 +360,7 @@ internal sealed class EfRetainedMailboxMessageStore(
                 [MessageId] uniqueidentifier '$.MessageId') AS [p]
             INNER LOOP JOIN [dbo].[IntakeSearchDocuments] AS [d] WITH (FORCESEEK)
                 ON [d].[IntakeReceiptId] = [p].[ReceiptId]
-            WHERE [d].[Text] LIKE {pattern} ESCAPE N'\'
+            WHERE LOWER([d].[Text]) COLLATE Latin1_General_100_BIN2 LIKE LOWER({pattern}) ESCAPE N'\'
             UNION ALL
             SELECT [p].[MessageId], {fileName}, [a].[FileName], [a].[Ordinal]
             FROM OPENJSON({messagesJson}) WITH (
@@ -365,7 +368,7 @@ internal sealed class EfRetainedMailboxMessageStore(
                 [MessageId] uniqueidentifier '$.MessageId') AS [p]
             INNER LOOP JOIN [dbo].[RetainedMailboxAttachments] AS [a] WITH (FORCESEEK)
                 ON [a].[RetainedMailboxMessageId] = [p].[MessageId]
-            WHERE [a].[FileName] LIKE {pattern} ESCAPE N'\'
+            WHERE LOWER([a].[FileName]) COLLATE Latin1_General_100_BIN2 LIKE LOWER({pattern}) ESCAPE N'\'
             """).ToListAsync(cancellationToken);
 
         var sentIds = principalMessages
@@ -387,9 +390,9 @@ internal sealed class EfRetainedMailboxMessageStore(
                 INNER LOOP JOIN [dbo].[RetainedMailboxMessages] AS [s] WITH (FORCESEEK)
                     ON [s].[Id] = [p].[Id]
                 WHERE [s].[FolderScope] = {sent}
-                    AND ([s].[Subject] LIKE {pattern} ESCAPE N'\'
-                        OR [s].[SenderAddress] LIKE {pattern} ESCAPE N'\'
-                        OR [s].[BodyPlainText] LIKE {pattern} ESCAPE N'\')
+                    AND (LOWER([s].[Subject]) COLLATE Latin1_General_100_BIN2 LIKE LOWER({pattern}) ESCAPE N'\'
+                        OR LOWER([s].[SenderAddress]) COLLATE Latin1_General_100_BIN2 LIKE LOWER({pattern}) ESCAPE N'\'
+                        OR LOWER([s].[BodyPlainText]) COLLATE Latin1_General_100_BIN2 LIKE LOWER({pattern}) ESCAPE N'\')
                 """).ToListAsync(cancellationToken);
             hits.AddRange(sentHits);
         }
