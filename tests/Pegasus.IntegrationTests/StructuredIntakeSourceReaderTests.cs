@@ -897,11 +897,13 @@ public sealed class StructuredIntakeSourceReaderTests
 
     /// <summary>
     /// Whole photographs stacked with no gap fit together as strips do. They
-    /// stay apart when the joined picture would be no photograph: here three
-    /// of 210 by 297 would make one of 210 by 891.
+    /// stay apart only when the joined picture would be no photograph: here
+    /// three portrait ones of 210 by 297 would make one of 210 by 891, a ratio
+    /// over 3. <see cref="LandscapePhotographsStackedWithNoGapAreJoinedWhenThePictureIsPhotographShaped"/>
+    /// is the other case.
     /// </summary>
     [Fact]
-    public async Task WholePhotographsStackedWithNoGapStayApart()
+    public async Task PortraitPhotographsStackedWithNoGapStayApartWhenThePictureWouldBeTooLong()
     {
         var result = await ReadAsync(new TestEmail(
             "images.pdf",
@@ -923,12 +925,37 @@ public sealed class StructuredIntakeSourceReaderTests
     }
 
     /// <summary>
-    /// One photograph in the stack is enough to keep it apart: a thin image
-    /// of the same width under three whole ones does not cost them, and is no
-    /// Image itself.
+    /// Whole landscape photographs stacked with no gap are joined, because
+    /// nothing tells them from strips and the joined picture is
+    /// photograph-shaped: three of 1025 by 769 make one of 1025 by 2307, a
+    /// ratio of 2.25.
     /// </summary>
     [Fact]
-    public async Task WholePhotographsWithAThinImageUnderThemStayApart()
+    public async Task LandscapePhotographsStackedWithNoGapAreJoinedWhenThePictureIsPhotographShaped()
+    {
+        var result = await ReadAsync(new TestEmail(
+            "images.pdf",
+            "application/pdf",
+            BuildPdf(new PdfFixturePage(
+                null,
+                Strip(SKColors.Red, "205 0 0 154 60 594", jpeg: true, height: 769, width: 1025),
+                Strip(SKColors.Lime, "205 0 0 154 60 440", jpeg: true, height: 769, width: 1025),
+                Strip(SKColors.Blue, "205 0 0 154 60 286", jpeg: true, height: 769, width: 1025)))));
+
+        var picture = Assert.Single(result.AssetCandidates);
+        Assert.Equal(1025, picture.WidthPixels);
+        Assert.Equal(2307, picture.HeightPixels);
+        Assert.True(InstructionEvidenceImages.IsRetentionCandidate(picture));
+    }
+
+    /// <summary>
+    /// The rule asks whether any image of the stack is a photograph, not
+    /// whether all are: three whole portrait ones with a thin image of the same
+    /// width under them would join into a picture that is too long, so all four
+    /// stay apart, and the thin one is no Image itself.
+    /// </summary>
+    [Fact]
+    public async Task PortraitPhotographsWithAThinImageUnderThemStayApartWhenThePictureWouldBeTooLong()
     {
         var result = await ReadAsync(new TestEmail(
             "images.pdf",
@@ -1133,24 +1160,29 @@ public sealed class StructuredIntakeSourceReaderTests
     private const int StripHeight = PhotoHeight / 3;
 
     /// <summary>A band of a photograph's rows, a third of them unless told, in one colour, as raw samples or as a JPEG.</summary>
-    private static PdfFixtureImage Strip(SKColor colour, string placement, bool jpeg = false, int height = StripHeight)
+    private static PdfFixtureImage Strip(
+        SKColor colour,
+        string placement,
+        bool jpeg = false,
+        int height = StripHeight,
+        int width = PhotoWidth)
     {
         const string samples = "/ColorSpace /DeviceRGB /BitsPerComponent 8";
         if (!jpeg)
         {
             byte[] pixel = [colour.Red, colour.Green, colour.Blue];
             return new(
-                PhotoWidth,
+                width,
                 height,
                 samples,
-                [.. Enumerable.Repeat(pixel, PhotoWidth * height).SelectMany(bytes => bytes)],
+                [.. Enumerable.Repeat(pixel, width * height).SelectMany(bytes => bytes)],
                 placement);
         }
 
-        using var bitmap = new SKBitmap(PhotoWidth, height, SKColorType.Rgba8888, SKAlphaType.Opaque);
+        using var bitmap = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Opaque);
         bitmap.Erase(colour);
         using var encoded = bitmap.Encode(SKEncodedImageFormat.Jpeg, 90);
-        return new(PhotoWidth, height, $"{samples} /Filter /DCTDecode", encoded.ToArray(), placement);
+        return new(width, height, $"{samples} /Filter /DCTDecode", encoded.ToArray(), placement);
     }
 
     /// <summary>
