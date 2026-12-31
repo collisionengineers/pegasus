@@ -231,6 +231,111 @@ public sealed class CaseArtifactCustodyRecoveryTests
     }
 
     /// <summary>
+    /// Box confirms one reopened picture and staff change the type of the one
+    /// it still owes to Other (operator, 31 December 2026, #3171). It no
+    /// longer counts towards the Case's images, so the change completes them
+    /// on the picture left, once, for the system. Box taking the retyped file
+    /// later adds nothing.
+    /// </summary>
+    [Fact]
+    public async Task RetypingTheLastReopenedPictureBoxOwesCompletesTheImagesOnce()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var reopened = await ReopenTwoPicturesAsync(database);
+        await using var db = await database.CreateContextAsync();
+        // Oldest first: the two copies that left with their arrivals, which
+        // the sweep retains, then the first reopened picture.
+        Assert.Equal((1, 0), await reopened.SweepAsync(3));
+        Assert.False(await ImagesCompleteAsync(db, reopened.CaseId));
+
+        await RetypeFileAsync(database, reopened.CaseId, reopened.SecondKey, DocumentSemanticRole.Other);
+
+        Assert.True(await ImagesCompleteAsync(db, reopened.CaseId));
+        var line = Assert.Single(await ImagesLinesAsync(db, reopened.CaseId));
+        Assert.Equal(EfDocumentCustodyStore.ImagesCompletedFromAddedImageEventKind, line.EventType);
+        Assert.Equal("Confirmed image addition completed the Case's images.", line.Reason);
+        Assert.Equal((nameof(ActorKind.SystemWorker), "intake-processing"), (line.ActorKind, line.ActorSubjectId));
+
+        Assert.Equal((1, 0), await reopened.SweepAsync(10));
+        Assert.Single(await ImagesLinesAsync(db, reopened.CaseId));
+        Assert.Equal(1, await db.IntakeMutationHistory.CountAsync(item => item.OperationKey == reopened.CompletionKey));
+    }
+
+    /// <summary>
+    /// One of two reopened pictures is retyped while Box owes both (operator,
+    /// 31 December 2026, #3171). The change completes nothing, and the
+    /// retyped file neither completes the Case's images nor holds them back,
+    /// whichever file Box confirms first: they complete with the other
+    /// picture, once.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARetypedReopenedPictureNeitherCompletesNorHoldsBackTheImages(bool boxConfirmsTheRetypedFirst)
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var reopened = await ReopenTwoPicturesAsync(database);
+        await using var db = await database.CreateContextAsync();
+
+        await RetypeFileAsync(database, reopened.CaseId,
+            boxConfirmsTheRetypedFirst ? reopened.FirstKey : reopened.SecondKey, DocumentSemanticRole.Other);
+        Assert.False(await ImagesCompleteAsync(db, reopened.CaseId));
+
+        // The two copies that left with their arrivals, then the first
+        // reopened picture.
+        Assert.Equal((1, 0), await reopened.SweepAsync(3));
+        Assert.Equal(!boxConfirmsTheRetypedFirst, await ImagesCompleteAsync(db, reopened.CaseId));
+
+        Assert.Equal((1, 0), await reopened.SweepAsync(10));
+        Assert.True(await ImagesCompleteAsync(db, reopened.CaseId));
+        Assert.Single(await ImagesLinesAsync(db, reopened.CaseId));
+        Assert.Equal(1, await db.IntakeMutationHistory.CountAsync(item => item.OperationKey == reopened.CompletionKey));
+    }
+
+    /// <summary>With every reopened picture retyped there is no photograph to complete the Case's images, at the change or when Box confirms them.</summary>
+    [Fact]
+    public async Task RetypingEveryReopenedPictureCompletesNothing()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var reopened = await ReopenTwoPicturesAsync(database);
+        await using var db = await database.CreateContextAsync();
+
+        await RetypeFileAsync(database, reopened.CaseId, reopened.FirstKey, DocumentSemanticRole.Other);
+        await RetypeFileAsync(database, reopened.CaseId, reopened.SecondKey, DocumentSemanticRole.Other);
+        Assert.False(await ImagesCompleteAsync(db, reopened.CaseId));
+
+        Assert.Equal((2, 0), await reopened.SweepAsync(10));
+        Assert.False(await ImagesCompleteAsync(db, reopened.CaseId));
+        Assert.Empty(await ImagesLinesAsync(db, reopened.CaseId));
+    }
+
+    /// <summary>
+    /// A picture whose change of type completed the images can be typed back
+    /// to Image before Box has it. If the images are incomplete again by
+    /// then, Box's confirmation completes them again under a line of its own.
+    /// </summary>
+    [Fact]
+    public async Task AReopenedPictureTypedBackToImageCanCompleteTheImagesAgain()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var reopened = await ReopenTwoPicturesAsync(database);
+        await using var db = await database.CreateContextAsync();
+        Assert.Equal((1, 0), await reopened.SweepAsync(3));
+        await RetypeFileAsync(database, reopened.CaseId, reopened.SecondKey, DocumentSemanticRole.Other);
+        Assert.Single(await ImagesLinesAsync(db, reopened.CaseId));
+
+        // As removing the last image of a Case in Review leaves them.
+        await db.Cases.Where(item => item.Id == reopened.CaseId)
+            .ExecuteUpdateAsync(update => update.SetProperty(item => item.ImagesComplete, false));
+        await RetypeFileAsync(database, reopened.CaseId, reopened.SecondKey, DocumentSemanticRole.Image);
+        Assert.False(await ImagesCompleteAsync(db, reopened.CaseId));
+
+        Assert.Equal((1, 0), await reopened.SweepAsync(10));
+        Assert.True(await ImagesCompleteAsync(db, reopened.CaseId));
+        Assert.Equal(2, (await ImagesLinesAsync(db, reopened.CaseId)).Count);
+    }
+
+    /// <summary>
     /// A receipt's filing and an Override on Upload complete the Case's
     /// images once between them, whichever Box confirms first (operator,
     /// 31 December 2026, #3163). The receipt plans two pictures, one is
@@ -396,6 +501,63 @@ public sealed class CaseArtifactCustodyRecoveryTests
         Assert.False(proved.FilingIncomplete);
         Assert.Single(await filing.CompletionsAsync(db));
         Assert.Single(await ImagesLinesAsync(db, filing.CaseId));
+    }
+
+    /// <summary>
+    /// A planned photograph retyped before Box has it is still a file of its
+    /// receipt's filing (operator, 31 December 2026, #3171): the change
+    /// completes nothing, and Box's confirmation of that file completes the
+    /// filing, and the images on the photograph that is left, once.
+    /// </summary>
+    [Fact]
+    public async Task RetypingThePhotographAnOpenFilingWaitsForLeavesTheCompletionToBox()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var filing = await OpenFilingAsync(database, ActorKind.SystemWorker);
+        await using var db = await database.CreateContextAsync();
+
+        await RetypeFileAsync(database, filing.CaseId, filing.Owed.OperationKey, DocumentSemanticRole.Other);
+        Assert.Empty(await filing.CompletionsAsync(db));
+        Assert.False(await ImagesCompleteAsync(db, filing.CaseId));
+
+        Assert.Equal((1, 0), await filing.SweepAsync(10));
+        Assert.Single(await filing.CompletionsAsync(db));
+        Assert.True(await ImagesCompleteAsync(db, filing.CaseId));
+        Assert.Equal("case_images_completed_from_automatic_intake_evidence",
+            Assert.Single(await ImagesLinesAsync(db, filing.CaseId)).EventType);
+    }
+
+    /// <summary>
+    /// A receipt's only photograph is retyped, so its filing completes with
+    /// no photograph and leaves the Case's images incomplete (operator,
+    /// 31 December 2026, #3171), whether Box confirms the document it still
+    /// owes or staff remove that document.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AFilingWhoseOnlyPhotographWasRetypedCompletesNoImages(bool owedIsRemoved)
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var filing = await OpenFilingAsync(database, ActorKind.SystemWorker, owedIsPhotograph: false);
+        await using var db = await database.CreateContextAsync();
+        await RetypeFileAsync(database, filing.CaseId, filing.Kept.OperationKey, DocumentSemanticRole.Other);
+        Assert.Empty(await filing.CompletionsAsync(db));
+
+        if (owedIsRemoved)
+        {
+            await RemoveFileAsync(database, filing.CaseId, filing.Owed.OperationKey);
+        }
+        else
+        {
+            Assert.Equal((1, 0), await filing.SweepAsync(10));
+        }
+
+        Assert.Equal(
+            "All planned retained receipt evidence has confirmed Case custody; no selected photographs were present.",
+            Assert.Single(await filing.CompletionsAsync(db)).Reason);
+        Assert.False(await ImagesCompleteAsync(db, filing.CaseId));
+        Assert.Empty(await ImagesLinesAsync(db, filing.CaseId));
     }
 
     [Theory]
@@ -5513,27 +5675,45 @@ public sealed class CaseArtifactCustodyRecoveryTests
         return assetId;
     }
 
+    private static Task<bool> ImagesCompleteAsync(PegasusDbContext db, Guid caseId) =>
+        db.Cases.Where(item => item.Id == caseId).Select(item => item.ImagesComplete).SingleAsync();
+
     /// <summary>Removes the Case file filed under the operation key, as a member of staff does on the Case page.</summary>
-    private static async Task RemoveFileAsync(LocalDbTestDatabase database, Guid caseId, string operationKey)
+    private static Task RemoveFileAsync(LocalDbTestDatabase database, Guid caseId, string operationKey) =>
+        EditFileAsync(database, caseId, operationKey, (documents, file, staff, lease) =>
+            ((ILogicallyRemoveDocument)documents).ExecuteAsync(
+                new(caseId, file.Id, staff, "Not a vehicle image", $"remove-image:{Guid.NewGuid():N}",
+                    lease.Version, lease.Token), default));
+
+    /// <summary>Changes the type of the Case file filed under the operation key, as Change type does on the Case page.</summary>
+    private static Task RetypeFileAsync(
+        LocalDbTestDatabase database, Guid caseId, string operationKey, DocumentSemanticRole newRole) =>
+        EditFileAsync(database, caseId, operationKey, (documents, file, staff, lease) =>
+            ((ISetDocumentTypeStore)documents).SetDocumentTypeAsync(
+                new(caseId, file.Id, file.VersionId, newRole, staff, "Filed as the wrong type",
+                    $"retype-file:{Guid.NewGuid():N}", lease.Version, lease.Token), reading: null, default));
+
+    /// <summary>One edit of a Case file by a member of staff, under an edit lease of its own.</summary>
+    private static async Task EditFileAsync(
+        LocalDbTestDatabase database, Guid caseId, string operationKey,
+        Func<EfDocumentCustodyStore, DocumentOccurrenceEntity, ActionActor, CaseEditLease, Task> edit)
     {
         await using var db = await database.CreateContextAsync();
-        var occurrenceId = await db.Set<DocumentOccurrenceEntity>()
-            .Where(item => item.CaseId == caseId && item.OperationKey == operationKey)
-            .Select(item => item.Id).SingleAsync();
+        var file = await db.Set<DocumentOccurrenceEntity>().AsNoTracking()
+            .SingleAsync(item => item.CaseId == caseId && item.OperationKey == operationKey);
         var version = await db.CaseWorkflows.Where(item => item.CaseId == caseId)
             .Select(item => item.Version).SingleAsync();
         var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
         await using var scope = database.CreateAsyncScope();
         var lease = await scope.ServiceProvider.GetRequiredService<ILeaseCaseForEdit>()
-            .ClaimAsync(new(caseId, version, staff, $"remove-image-lease:{Guid.NewGuid():N}"), default);
-        // Built here because the composition registers the removal only with
-        // document storage, which these tests bring themselves.
+            .ClaimAsync(new(caseId, version, staff, $"edit-file-lease:{Guid.NewGuid():N}"), default);
+        // Built here because the composition registers the document store only
+        // with document storage, which these tests bring themselves.
         using var cache = new MemoryCache(new MemoryCacheOptions());
-        ILogicallyRemoveDocument documents = new EfDocumentCustodyStore(
-            InterceptedFactory(database), new IdentifiedContentStore(), TimeProvider.System, cache);
-        await documents.ExecuteAsync(
-            new(caseId, occurrenceId, staff, "Not a vehicle image", $"remove-image:{Guid.NewGuid():N}",
-                lease.Version, lease.Token), default);
+        await edit(
+            new EfDocumentCustodyStore(
+                InterceptedFactory(database), new IdentifiedContentStore(), TimeProvider.System, cache),
+            file, staff, lease);
     }
 
     /// <summary>A context factory over the test database with the given interceptors.</summary>

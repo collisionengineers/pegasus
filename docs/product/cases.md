@@ -304,6 +304,10 @@ is not worked out at that moment. A file the reader passed over in the same
 message still gets [its own line](#case-history).
 A [picture left out as a duplicate](documents.md#images-already-on-the-case)
 does not count as a newly filed photograph or complete images on its own.
+When the filing of a received message's files completes the images, a
+photograph is a file whose type on the Case is Image: one staff
+[changed to another type](documents.md#images-already-on-the-case) does not
+count.
 
 - Follow-up photographs matched to a Case: once the selected photographs and
   required source files are confirmed in custody. Pending or failed filing
@@ -311,12 +315,15 @@ does not count as a newly filed photograph or complete images on its own.
   [nothing left to file](intake.md#filing-what-is-associated): staff removing
   the last file Box still owed completes the images on the photographs that
   are left, while the association still files on the Case, and the line is
-  recorded for the system.
+  recorded for the system. A photograph staff changed to another type is
+  still one of the files to confirm; with no other photograph the filing
+  completes and the images do not.
 - Photographs left out as duplicates and filed after all, because the copy
-  that held them left the Case: once every one still on the Case is confirmed
-  in Box custody. Staff removing the last one Box still owed completes the
-  images as Box's confirmation does, and the line is recorded for the system.
-  With none left, nothing is completed.
+  that held them left the Case: once every one still on the Case as an Image
+  is confirmed in Box custody. Staff removing the last one Box still owed, or
+  changing it to another type, completes the images as Box's confirmation
+  does, and the line is recorded for the system. With none left, nothing is
+  completed.
 - A merged Vehicle images record: when the merge files its photographs
   ([image-intake](image-intake.md)).
 - A photo link: once per capture, when it settles
