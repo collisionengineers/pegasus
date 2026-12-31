@@ -38,9 +38,10 @@ const wordingRefusal = /const string Unavailable =\s*"([^"]+)";/.exec(wordingOwn
     + /const string UnavailableOnPage = Unavailable \+ "([^"]+)";/.exec(wordingOwner)[1];
 
 // The page as the Case page draws it, as far as the frame's script reads it: the sticky block and its
-// section row (standing 19px lower at the top of the page than once it has stuck, as under the real
-// page's padding), the sections in their order with the deferred ones as placeholders (Vehicle and
-// Valuation while reading; Files and Notes always), the ribbon's Actions menu, the aside's blocker
+// section row with a phone's section button and the links (standing 19px lower at the top of the page
+// than once it has stuck, as under the real page's padding), the sections in their order with the
+// deferred ones as placeholders (Vehicle and Valuation while reading; Files and Notes always), the
+// ribbon's Actions menu, the aside's blocker
 // links and its scrolling Report not ready list and, while editing, the Save form, a guide card with
 // Get valuation and its notices, the valuation calculator's two Other rows and its preview, the Repair
 // Spec's More menu, tab strip and line grid with its Delete all dialog, the Report section's tabs and wording panel with two blocks, and an image tile in Files with
@@ -51,6 +52,7 @@ function fixture() {
     <style>
     html{scroll-behavior:smooth}body{margin:0;padding-top:19px;font:13px sans-serif}
     [data-sticky-block]{position:sticky;top:0;height:96px;background:#fff;z-index:1}
+    .section-menu{display:none}
     .record-section{box-sizing:border-box;height:1200px;overflow:hidden;border-top:1px solid #999}
     .record-section.is-short{height:300px}.record-section.section-placeholder{height:120px}
     h2{margin:0;height:30px}.cell{height:40px}.cell--top{margin-top:30px}.cell--deep{margin-top:800px}
@@ -413,6 +415,13 @@ function fixture() {
             + (chasing ? '<button type="button" data-dialog-open="case-chase-dialog" data-record-chase>Record chase</button>' : '')
             + '</div></details></div>';
     }
+    // A phone's section button as Details.cshtml draws it: hidden until the script shows it, and not
+    // drawn at the widths these scenarios use.
+    function sectionButton(current) {
+        return '<button type="button" class="btn section-menu" aria-expanded="false" aria-controls="case-section-nav" data-section-menu hidden>'
+            + '<span class="sr-only">Case sections</span><span data-section-menu-name>' + current + '</span>'
+            + '<svg class="icon" aria-hidden="true"></svg></button>';
+    }
     function aside() {
         return '<div data-case-aside>' + pinnedCard()
             + '<a id="blocker-claim" href="/case?section=claim" data-section-jump="claim" data-section-field="claim-number">Claim number</a> '
@@ -432,10 +441,10 @@ function fixture() {
             + '<template data-saved-not-refreshed><div class="notice notice--warning" role="status" data-not-refreshed>'
             + '<span>Your change was saved, but the page could not be refreshed. Reload the page to see it.</span></div></template>'
             + record()
-            + '<div data-sticky-block>' + ribbon() + '<nav data-section-nav>'
+            + '<div data-sticky-block>' + ribbon() + '<div class="section-row">' + sectionButton(current) + '<nav id="case-section-nav" data-section-nav>'
             + order.filter(function (key) { return !parentOf[key]; }).map(function (key) {
-                return '<a href="/case?section=' + key + '" data-section-link="' + key + '" aria-current="' + (key === current ? 'true' : 'false') + '">' + key + '</a>';
-            }).join(' ') + '</nav></div>'
+                return '<a href="/case?section=' + key + '" data-section-link="' + key + '" aria-current="' + (key === current ? 'true' : 'false') + '"><span>' + key + '</span></a>';
+            }).join(' ') + '</nav></div></div>'
             + '<div id="case-main">' + order.map(function (key) { return deferred(key) ? placeholder(key) : body(key); }).join('') + '</div>'
             + aside() + '</article><div data-case-viewer-host>' + viewerFixture() + '</div><div data-case-dialogs>' + caseDialogs() + '</div><div class="toast-region" data-toast-region></div>';
     }
