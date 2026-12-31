@@ -3081,7 +3081,7 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
                         [new(occurrenceId, expectedVersion, null, rotation, CaseAssetCrop.Full, FullPage: true)]),
                     preparedAt, CancellationToken.None);
                 await db.SaveChangesAsync();
-                return Assert.Single(saved);
+                return Assert.Single(saved, item => item.OccurrenceId == occurrenceId);
             }
 
             // This database composes no document surface, so the store is
