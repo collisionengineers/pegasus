@@ -464,15 +464,15 @@ whose choices are Search's and Unassigned; and an **Urgent** toggle
 and **Clear** removes all of them. Results update in place and keep the Find
 field mounted, preserving its current text and selection while staff type.
 
-**Order.** Case queues start newest Created date first; other lists start newest received first. In the Case queues each
+**Order.** Case queues start earliest Created date first; other lists start newest received first. In the Case queues each
 heading sorts its column (`sort=`, `dir=`), both ways; only the sorted heading
-shows a direction. A first press sorts text A to Z and Due soonest first;
-Created date and Last Update start newest first. Engineer sorts by the words the row shows, so an
+shows a direction. A first press sorts text A to Z, Due soonest first and
+Created date earliest first; Last Update starts newest first. Engineer sorts by the words the row shows, so an
 account that no longer resolves sorts as "Former staff". A Case without a value
 for the sorted column comes last either way. Held sorts State by review date; Queries puts the Held
 Cases with a review date before those reading Query, and the other way round.
 Missing orders the 100 Not ready Cases the queue read, which under that sort
-are the newest. Under any other sort Not ready reads the first 100 in that
+are the earliest created. Under any other sort Not ready reads the first 100 in that
 order. Triage and Unassigned Images keep their order and have plain headings.
 An unknown `sort`, `dir` or `engineer` value answers Not found.
 
@@ -480,7 +480,7 @@ An unknown `sort`, `dir` or `engineer` value answers Not found.
 others. A row is a card with its headings as captions, so a list beside the
 filters, spoken as "Sort", offers the same columns: choosing one gives that
 column's first direction, and the arrow turns it round. The arrow is spoken with
-the column and the order the list is in ("Sort Created date, descending"). Both keep
+the column and the order the list is in ("Sort Created date, ascending"). Both keep
 the queue and its filters and, like a heading, start at page 1. A press on a card
 opens the row and its reference opens the Case, as in the table.
 

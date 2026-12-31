@@ -1142,10 +1142,10 @@ public sealed class TriageQueuesWebTests
     }
 
     /// <summary>
-    /// The Not ready queue opens with the newest created Case first.
+    /// The Not ready queue opens with the earliest created Case first.
     /// </summary>
     [Fact]
-    public async Task NotReadyRowsRenderNewestCreatedFirst()
+    public async Task NotReadyRowsRenderEarliestCreatedFirst()
     {
         using var factory = new IntakeWebApplicationFactory();
         using var client = IntakeWebDriver.CreateClient(factory);
@@ -1177,8 +1177,8 @@ public sealed class TriageQueuesWebTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var first = html.IndexOf($">{olderReference}</a>", StringComparison.Ordinal);
         var second = html.IndexOf($">{newerReference}</a>", StringComparison.Ordinal);
-        Assert.True(first >= 0 && second >= 0 && first < second,
-            "The row order must put the newest created Case first.");
+        Assert.True(first >= 0 && second >= 0 && second < first,
+            "The row order must put the earliest created Case first.");
     }
 
     private static readonly byte[] TinyPng = Convert.FromBase64String(

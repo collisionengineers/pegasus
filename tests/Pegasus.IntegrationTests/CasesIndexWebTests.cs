@@ -1028,7 +1028,12 @@ public sealed class CasesIndexWebTests
         // The shell's rail toggle is expanded; no row control names an open detail.
         Assert.DoesNotContain("aria-controls=\"cases-detail-", plain, StringComparison.Ordinal);
         Assert.Equal(1, Regex.Count(plain, "aria-sort=\""));
-        Assert.Contains("aria-sort=\"descending\"", plain, StringComparison.Ordinal);
+        Assert.Contains("aria-sort=\"ascending\"", plain, StringComparison.Ordinal);
+        // The queue opens earliest Created date first; a press on that heading turns it round.
+        Assert.True(RowAt(plain, first) >= 0 && RowAt(plain, first) < RowAt(plain, second));
+        Assert.Contains("href=\"/Cases?tab=review&amp;sort=created&amp;dir=desc#cases-sort-created\"", plain, StringComparison.Ordinal);
+        var newestCreated = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=review&sort=created&dir=desc");
+        Assert.True(RowAt(newestCreated, second) < RowAt(newestCreated, first));
 
         var opened = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases?tab=review&selected={first:D}");
         Assert.Equal(1, Regex.Count(opened, "data-cases-detail=\""));
@@ -1037,6 +1042,8 @@ public sealed class CasesIndexWebTests
         var ascending = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=review&sort=registration&dir=asc");
         Assert.Contains("aria-sort=\"ascending\"", ascending, StringComparison.Ordinal);
         Assert.True(RowAt(ascending, first) < RowAt(ascending, second));
+        // From another column, a first press on Created date is the list's own order.
+        Assert.Contains("href=\"/Cases?tab=review#cases-sort-created\"", ascending, StringComparison.Ordinal);
         var descending = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=review&sort=registration&dir=desc");
         Assert.True(RowAt(descending, second) < RowAt(descending, first));
 
@@ -1076,7 +1083,7 @@ public sealed class CasesIndexWebTests
     }
 
     /// <summary>
-    /// The queue orders by Case creation; the Case page shows its creation time.
+    /// The queue orders by Case creation, earliest first; the Case page shows its creation time.
     /// </summary>
     [Fact]
     public async Task ACaseWhoseInstructionDateWasChangedKeepsItsCreatedDate()
@@ -1102,7 +1109,7 @@ public sealed class CasesIndexWebTests
         }
 
         var queue = await IntakeWebDriver.GetHtmlAsync(client, "/Cases?tab=review");
-        Assert.True(RowAt(queue, second) >= 0 && RowAt(queue, second) < RowAt(queue, first));
+        Assert.True(RowAt(queue, first) >= 0 && RowAt(queue, first) < RowAt(queue, second));
         Assert.DoesNotContain("data-label=\"Instruction date\"", queue, StringComparison.Ordinal);
         Assert.Contains("data-label=\"Created date\">01 Jul 2026</td>", queue, StringComparison.Ordinal);
         using var refused = await client.GetAsync("/Cases?tab=review&sort=received");
@@ -1140,7 +1147,7 @@ public sealed class CasesIndexWebTests
         Assert.Matches("<option value=\"created\" selected=\"selected\">", form);
         Assert.Contains($"<label class=\"sr-only\" for=\"queue-sort\">{Pegasus.Web.Presentation.OperatorLabels.WorkCentre.Sort}</label>", form, StringComparison.Ordinal);
         Assert.DoesNotContain("name=\"dir\"", form, StringComparison.Ordinal);
-        Assert.Contains("<span class=\"sr-only\">Sort Created date, descending</span>", form, StringComparison.Ordinal);
+        Assert.Contains("<span class=\"sr-only\">Sort Created date, ascending</span>", form, StringComparison.Ordinal);
 
         var sorted = SortForm(await IntakeWebDriver.GetHtmlAsync(
             client, "/Cases?tab=review&find=AA11AAA&urgent=true&sort=last-update&dir=asc"));
