@@ -542,6 +542,38 @@ public sealed class TriageReferenceAllocationTests
         Assert.True(picked.ExpiresAtUtc > clock.GetUtcNow());
     }
 
+    /// <summary>
+    /// Notes leave the Triage's version as it is, so several stand at one version: the history
+    /// reads them in the order they were written, whatever version their writer had read.
+    /// </summary>
+    [Fact]
+    public async Task NotesWrittenAtOneVersionAreReadInTheOrderTheyWereWritten()
+    {
+        var clock = new CaseWorkflowPersistenceTests.MutableTimeProvider(IntakeWebApplicationFactory.FixedUtcNow);
+        using var factory = new IntakeWebApplicationFactory(clock);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var created = await OpenTriageAsync(services, "AB12CDE", "TRIAGE-NOTE-ORDER");
+        var author = ActionActor.Staff(DevelopmentOfflineIdentity.AdministratorId, [StaffRole.Administrator]);
+        var addNote = services.GetRequiredService<AddTriageNote>();
+        var written = Enumerable.Range(1, 6)
+            .Select(number => $"Note {number.ToString(CultureInfo.InvariantCulture)}")
+            .ToArray();
+        foreach (var note in written)
+        {
+            clock.Advance(TimeSpan.FromSeconds(1));
+            var noted = await addNote.ExecuteAsync(
+                new(created.CaseId, created.Version, author, $"triage-note:{note}", note), CancellationToken.None);
+            Assert.Equal(created.Version, noted.Version);
+        }
+
+        var detail = Assert.IsType<TriageDetail>(
+            await services.GetRequiredService<ITriageQueries>().GetAsync(created.CaseId, CancellationToken.None));
+        Assert.Equal(
+            written,
+            detail.History.Where(entry => entry.EventType == TriageNotes.EventType).Select(entry => entry.Reason));
+    }
+
     private static async Task AskAsync(IServiceProvider services, TriageRecord triage, ActionActor asker)
     {
         var raised = await services.GetRequiredService<IEditScopeRequests>().RaiseRequestAsync(

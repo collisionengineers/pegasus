@@ -2345,8 +2345,7 @@ public sealed partial class DetailsModel(
         }
 
         // The parameter is Core's own name for the value, never one staff sent.
-        var sentence = argument.Message.Replace(
-            $" (Parameter '{member}')", string.Empty, StringComparison.Ordinal);
+        var sentence = RefusalText.WithoutParameterTail(argument);
         if (!CaseDataMembers.Contains(member))
         {
             return sentence;

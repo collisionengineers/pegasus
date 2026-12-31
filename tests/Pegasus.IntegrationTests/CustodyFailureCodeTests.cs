@@ -1,3 +1,4 @@
+using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Custody;
 using Pegasus.Infrastructure.Persistence;
 
@@ -20,6 +21,29 @@ public sealed class CustodyFailureCodeTests
         Assert.Equal(
             expected,
             EfQueuedCustodyProcessor.GetFailureCode((Exception)Activator.CreateInstance(exceptionType)!));
+
+    /// <summary>
+    /// SQL Server ends one of two deadlocked saves, and Entity Framework wraps
+    /// its error once or twice. The work was interrupted and can run again, so
+    /// it takes a code the image custody retry policy re-arms.
+    /// </summary>
+    [Fact]
+    public void ADeadlockIsATransientCustodyFailure()
+    {
+        var saved = new DbUpdateException("save", DeadlockOnceCommandInterceptor.Deadlock());
+        Exception[] deadlocks =
+            [DeadlockOnceCommandInterceptor.Deadlock(), saved, new InvalidOperationException("transient", saved)];
+
+        Assert.All(deadlocks, deadlock =>
+        {
+            var code = EfQueuedCustodyProcessor.GetFailureCode(deadlock);
+            Assert.Equal("custody_cancelled", code);
+            Assert.Equal(TimeSpan.FromMinutes(1), ImageCustodyRetryPolicy.NextAttemptDelay(1, code));
+            Assert.Equal(
+                "Case evidence storage was interrupted before completion.",
+                EfQueuedCustodyProcessor.GetFailureReason(deadlock));
+        });
+    }
 
     [Fact]
     public void AnUnclassifiedFailureNamesItsOwnType() =>

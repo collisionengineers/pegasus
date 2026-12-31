@@ -689,7 +689,7 @@ is the answer at once.
 | A series upload Box answers 412 (another version arrived) | The file is read again and the upload retried once; a second 412 leaves the version pending ([Regenerated documents](#regenerated-documents)). |
 | Automatic intake evidence promotion | Any HTTP failure from Box is transient and goes back to intake's own bounded retry before the item fails ([intake](intake.md)). |
 | Queued holding custody after a 404 on the configured holding folder's own identity check | The work item waits without spending an attempt. Automatic recovery resumes it after a read-only proof confirms the folder is present; an inconclusive proof leaves it waiting. |
-| Storing a Vehicle images folder, its fold into a Case, and the copy of a Triage Case's files | A dependency failure, lost lease or cancellation retries after 1, 5 and 15 minutes, 1 hour and 6 hours, then fails visibly. A fold waiting for a folder still being stored waits 30 seconds without spending an attempt. Once the Vehicle images folder is ready, a fold waiting on a [failed Case folder](image-intake.md#pairing-and-merge) stays off the timer until the Case folder is recorded. |
+| Storing a Vehicle images folder, its fold into a Case, and the copy of a Triage Case's files | A dependency failure, lost lease, cancellation or save lost to a database deadlock retries after 1, 5 and 15 minutes, 1 hour and 6 hours, then fails visibly. A fold waiting for a folder still being stored waits 30 seconds without spending an attempt. Once the Vehicle images folder is ready, a fold waiting on a [failed Case folder](image-intake.md#pairing-and-merge) stays off the timer until the Case folder is recorded. |
 | A failed initial custody or Audit folder | Never automatic; only the Automation Actor's `retry_custody`. |
 
 ## Regenerated documents
@@ -839,11 +839,14 @@ whole and verified.
 - The same sweep prepares up to 12 report print pictures for in-report images
   filed in the last 30 days, including the page-one picture for an Overview,
   after thumbnails and within their 20-second budget. Each minute it looks at
-  the images filed, rotated, cropped, put in or taken out of the report, or
-  marked Overview in the last 20 minutes. It looks at every image of the
-  30 days when the Worker starts, each minute while it finds a picture to
-  prepare, and otherwise every 15 minutes. Generate report prepares any
-  picture the sweep missed.
+  the images filed, rotated, cropped or marked Overview in the last 20
+  minutes, and at an image put in the report in the last 20 minutes while it
+  has no picture, so such an image is looked at on the next minute. It looks
+  at every image of the 30 days when the Worker starts, each minute while it
+  finds a picture to prepare, and otherwise every 15 minutes. A rotation or a
+  crop gets a new picture; any other change to an image keeps the picture it
+  has, so an image put in the report that already has its picture is not
+  listed again. Generate report prepares any picture the sweep missed.
 - Cache entries are addressed by content hash, so they are immutable and safe
   to share. A small thumbnail serves galleries and tiles; the full image
   serves the viewer and Crop.

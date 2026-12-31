@@ -714,6 +714,7 @@ internal sealed class EfIntakeMutationStore(
                 workItem.State = "pending";
                 workItem.ProcessedReceiptId = receipt.Id;
                 workItem.DueAtUtc = occurredAtUtc;
+                workItem.AttemptCount = 0;
                 workItem.LeaseToken = null;
                 workItem.LeaseExpiresAtUtc = null;
                 workItem.FailureCode = null;
@@ -761,7 +762,26 @@ internal sealed class EfIntakeMutationStore(
         ExecuteAssociationAsync(
             request.ReceiptId,
             request.CaseId,
-            context => ApplyLinkRequestAsync(context, request, occurredAtUtc, cancellationToken),
+            async context =>
+            {
+                await RequireMaterialFreeAsync(context, request.ReceiptId, request.Actor, cancellationToken);
+                return await ApplyLinkRequestAsync(context, request, occurredAtUtc, cancellationToken);
+            },
+            cancellationToken);
+
+    /// <summary>
+    /// Refuses the link while a colleague edits the record the receipt stands on, and holds that
+    /// record's scope until the link ends. It runs before the transaction's first write: a claim
+    /// waiting here has read nothing the link changes.
+    /// </summary>
+    private async Task RequireMaterialFreeAsync(
+        PegasusDbContext context, Guid receiptId, ActionActor actor, CancellationToken cancellationToken) =>
+        await EfEditScopeStore.RequireMaterialFreeAsync(
+            context,
+            await EfEditScopeStore.MaterialRecordsAsync(context, [receiptId], cancellationToken),
+            [receiptId],
+            actor,
+            timeProvider.GetUtcNow(),
             cancellationToken);
 
     /// <summary>One link inside the caller's transaction, whose association locks are held.</summary>
@@ -858,6 +878,7 @@ internal sealed class EfIntakeMutationStore(
                 context, transaction, caseId, request.ReceiptId, cancellationToken);
         }
 
+        await RequireMaterialFreeAsync(context, request.ReceiptId, request.Actor, cancellationToken);
         _ = await ApplyReversalRequestAsync(
             context,
             new(request.ReceiptId, linkedCaseId, request.ExpectedIntakeVersion, request.ExpectedLinkedCaseVersion,
@@ -980,6 +1001,9 @@ internal sealed class EfIntakeMutationStore(
     {
         var ids = request.Members.Select(member => member.ReceiptId).ToArray();
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        // Read outside the serializable transaction, which would keep the item's row shared-locked
+        // and could deadlock with a reconciliation resolving it.
+        var records = await EfEditScopeStore.MaterialRecordsAsync(context, ids, cancellationToken);
         // Serialize against discard and a change of work state as well as
         // another association. Take the same locks, in the same order, as Link.
         await using var transaction = await context.Database.BeginSerializableAsync(cancellationToken);
@@ -989,6 +1013,8 @@ internal sealed class EfIntakeMutationStore(
             await AcquireCaseQueryLockAsync(context, transaction, request.CaseId, id, cancellationToken);
         }
         await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, request.CaseId, cancellationToken);
+        await EfEditScopeStore.RequireMaterialFreeAsync(
+            context, records, ids, request.Actor, timeProvider.GetUtcNow(), cancellationToken);
         var authority = await CaseMutationGuard.LoadAsync(context, request.CaseId, cancellationToken)
             ?? throw new KeyNotFoundException("The case does not exist.");
         if (authority.Version != request.ExpectedCaseVersion)

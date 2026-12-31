@@ -55,6 +55,27 @@
         }
     }
 
+    // On a phone Activity is drawn under the panel of tabs, so it is moved there
+    // in the page too: reading and tab order follow what is drawn. From 600px up
+    // it stands beside Office queues again.
+    function placeActivity() {
+        var current = root();
+        var card = current && current.querySelector('[data-wc-activity]');
+        var grid = current && current.querySelector('.wc-stats-grid');
+        if (!card || !grid) {
+            return;
+        }
+        var home = phone.matches ? current : grid;
+        if (card.parentElement === home) {
+            return;
+        }
+        var focused = card.contains(document.activeElement) ? document.activeElement : null;
+        home.appendChild(card);
+        if (focused) {
+            focused.focus({ preventScroll: true });
+        }
+    }
+
     // The section tabs (v30 WD) are links to the same page with ?tab=; with
     // script they switch the rendered panels in place and write the tab into
     // the address, so a background refresh and F5 keep the section.
@@ -270,6 +291,7 @@
         live.replaceWith(adopted);
         restoreScroll(adopted, savedScroll);
         showCurrentTab();
+        placeActivity();
         if (retained) {
             setOutcome(adopted, 'partial');
         }
@@ -401,6 +423,8 @@
         focusable.focus({ preventScroll: false });
     }
 
+    placeActivity();
+    phone.addEventListener('change', placeActivity);
     showCurrentTab();
     focusNamedRow();
 

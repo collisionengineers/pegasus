@@ -180,12 +180,18 @@ public sealed class EfCaseAssetPreparationStore(
                 continue;
             }
 
+            // The Worker's sweep counts a kept picture only from this moment,
+            // so it moves only when a rotation or a crop changes the picture.
+            var pictureChanged = (short)final.Rotation != occurrence.RotationDegrees || ToCrop(occurrence) != final.Crop;
             occurrence.PreparationFullPage = final.FullPage;
             occurrence.RotationDegrees = (short)final.Rotation;
             WriteCrop(occurrence, final.Crop);
             occurrence.PreparationVersion = checked(occurrence.PreparationVersion + 1);
-            occurrence.PreparedBy = actorStamp;
-            occurrence.PreparedAtUtc = now;
+            if (pictureChanged)
+            {
+                occurrence.PreparedBy = actorStamp;
+                occurrence.PreparedAtUtc = now;
+            }
         }
 
         // Rebuilt from the now-mutated tracked entities, not the

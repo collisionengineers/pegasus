@@ -318,6 +318,7 @@ public sealed class EfUnidentifiedStore(
                 request = request with { Reason = reason };
             }
             UnidentifiedValidation.ValidateResolve(request);
+            await EndEditAsync(context, item.Id, cancellationToken);
             ApplyResolution(context, item, request);
         }
     }
@@ -363,7 +364,8 @@ public sealed class EfUnidentifiedStore(
     /// <summary>
     /// Proves the item's edit scope for a change a member of staff or the Automation Actor makes,
     /// and completes it at the version the change leaves. The reconciliation that records where the
-    /// system took the material holds no scope: it runs in the Worker too, and yields to nobody.
+    /// system took the material holds no scope and yields to nobody: closing the item, it ends the
+    /// edit left on it.
     /// </summary>
     private static async Task ProveEditScopeAsync(
         PegasusDbContext context,
@@ -378,6 +380,10 @@ public sealed class EfUnidentifiedStore(
         if (actor.Kind == ActorKind.Automation
             && string.Equals(actor.SubjectId, ReconcileUnidentifiedDestinations.AutomationActorId, StringComparison.Ordinal))
         {
+            if (closesRecord)
+            {
+                await EndEditAsync(context, entity.Id, cancellationToken);
+            }
             return;
         }
 
@@ -386,6 +392,21 @@ public sealed class EfUnidentifiedStore(
             occurredAtUtc, cancellationToken);
         EfEditScopeStore.Complete(
             context, EditScopeKind.Unidentified, entity.Id, entity.Version, closesRecord);
+    }
+
+    /// <summary>
+    /// Ends whatever edit stands on an item the system closes, as a staff closure ends its own, so
+    /// nobody's Reopen is refused for an edit of a record that takes none. The scope is locked before
+    /// the item is written, as a staff write takes it.
+    /// </summary>
+    private static async Task EndEditAsync(
+        PegasusDbContext context, Guid itemId, CancellationToken cancellationToken)
+    {
+        if (await EfEditScopeStore.FindForUpdateAsync(
+                context, EditScopeKind.Unidentified, itemId, cancellationToken) is { } scope)
+        {
+            context.Remove(scope);
+        }
     }
 
     public async Task<UnidentifiedReopenResult> ReopenAsync(

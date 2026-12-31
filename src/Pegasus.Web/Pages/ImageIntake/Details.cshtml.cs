@@ -310,7 +310,7 @@ public sealed class DetailsModel(
         }
         catch (ArgumentException exception)
         {
-            ModelState.AddModelError("principalId", exception.Message);
+            ModelState.AddModelError("principalId", RefusalText.WithoutParameterTail(exception));
             return await OnGetAsync(id, cancellationToken);
         }
         catch (DbUpdateConcurrencyException)
@@ -372,7 +372,7 @@ public sealed class DetailsModel(
         }
         catch (ArgumentException exception)
         {
-            ModelState.AddModelError("registration", exception.Message);
+            ModelState.AddModelError("registration", RefusalText.WithoutParameterTail(exception));
             return await OnGetAsync(id, cancellationToken);
         }
         catch (DbUpdateConcurrencyException)
@@ -451,7 +451,7 @@ public sealed class DetailsModel(
         }
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
         {
-            refusal = exception.Message;
+            refusal = RefusalText.WithoutParameterTail(exception);
         }
 
         ModelState.AddModelError(string.Empty, refusal);
@@ -487,7 +487,7 @@ public sealed class DetailsModel(
         }
         catch (ArgumentException exception)
         {
-            ModelState.AddModelError("reason", exception.Message);
+            ModelState.AddModelError("reason", RefusalText.WithoutParameterTail(exception));
             return await OnGetAsync(id, cancellationToken);
         }
         catch (DbUpdateConcurrencyException)

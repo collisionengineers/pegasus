@@ -179,7 +179,7 @@ public sealed partial class DetailsModel
         catch (Exception exception) when (exception is
             ArgumentException or InvalidOperationException or KeyNotFoundException or CaseOperationConflictException)
         {
-            TempData["CaseError"] = exception.Message;
+            TempData["CaseError"] = RefusalText.WithoutParameterTail(exception);
         }
 
         return RedirectToSection(id, section);

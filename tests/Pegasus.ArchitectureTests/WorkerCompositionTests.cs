@@ -1,4 +1,6 @@
-﻿using Microsoft.Extensions.Configuration;
+﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
@@ -360,6 +362,33 @@ public sealed class WorkerCompositionTests
             Assert.NotNull(scope.ServiceProvider.GetRequiredService<Pegasus.Core.Assessment.IListCaseEstimatesByCursor>());
             Assert.Throws<InvalidOperationException>(() =>
                 provider.GetRequiredService<Pegasus.Core.ICursorProtector>().Protect("scope", "key", Guid.NewGuid()));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// The Worker's own database contexts carry the interceptor that logs the
+    /// statement a deadlock ended.
+    /// </summary>
+    [Theory]
+    [InlineData("DevelopmentOffline")]
+    [InlineData("Production")]
+    public void TheWorkersDatabaseContextsCarryTheDeadlockInterceptor(string profile)
+    {
+        var root = CreateTemporaryRoot();
+        try
+        {
+            var services = CreateWorkerServices(CreateConfiguration(profile, root), new TestHostEnvironment(root));
+
+            using var provider = services.BuildServiceProvider(validateScopes: true);
+
+            var options = provider.GetRequiredService<DbContextOptions<PegasusDbContext>>();
+            Assert.Contains(
+                DeadlockLoggingInterceptor.Instance,
+                options.FindExtension<CoreOptionsExtension>()!.Interceptors!);
         }
         finally
         {

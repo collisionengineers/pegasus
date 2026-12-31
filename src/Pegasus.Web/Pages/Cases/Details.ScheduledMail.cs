@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Identity;
+using Pegasus.Web.Presentation;
 
 namespace Pegasus.Web.Pages.Cases;
 
@@ -39,7 +40,7 @@ public sealed partial class DetailsModel
         }
         catch (ArgumentException error)
         {
-            TempData["CaseError"] = error.Message;
+            TempData["CaseError"] = RefusalText.WithoutParameterTail(error);
         }
         return RedirectToPage("/Cases/Details", null, new { id, section = "files" }, "case-files-correspondence");
     }

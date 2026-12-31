@@ -424,35 +424,33 @@ public sealed class ReconcileUnidentifiedDestinations(
         CancellationToken cancellationToken)
     {
         var group = await groupStore.GetAsync(groupId, cancellationToken);
-        if (group is null
-            || group.Members.Count == 0
-            || group.Members.Count != group.ExpectedMemberCount)
+        if (group is null)
         {
             return null;
         }
 
-        var receipts = await Task.WhenAll(group.Members.Select(async member =>
+        var members = await Task.WhenAll(group.Members.Select(async member =>
         {
             var status = await statuses.GetAsync(member.StagedReceiptId, cancellationToken);
-            if (status is not { Status: QueuedIntakeStatusKind.Complete }
-                || status.ProcessedReceiptId is not { } receiptId)
-            {
-                return null;
-            }
-            return await receiptQueries.GetAsync(receiptId, cancellationToken);
+            return new SubmissionGroupMemberWork(status?.Status, status?.ProcessedReceiptId);
         }));
+        if (!EveryMemberProcessed(group.ExpectedMemberCount, members))
+        {
+            return null;
+        }
+
+        var receipts = await Task.WhenAll(members.Select(member =>
+            receiptQueries.GetAsync(member.ProcessedReceiptId!.Value, cancellationToken)));
         if (receipts.Any(receipt => receipt is null))
         {
             return null;
         }
 
         var associationVersion = receipts.Sum(receipt => receipt!.ManualAssociationVersion ?? 0);
-        var first = receipts[0]!;
-        if (first.CurrentCaseId is { } caseId
-            && receipts.All(receipt => receipt!.CurrentCaseId == caseId))
+        if (CommonCase([.. receipts.Select(receipt => receipt!.CurrentCaseId)]) is { } caseId)
         {
             return new(
-                CaseDestination(caseId, first.CurrentCaseReference,
+                CaseDestination(caseId, receipts[0]!.CurrentCaseReference,
                     await triageQueries.GetRecordAsync(caseId, cancellationToken) is not null),
                 associationVersion);
         }
@@ -473,6 +471,31 @@ public sealed class ReconcileUnidentifiedDestinations(
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// Whether a grouped upload has every file it was sent with and the work of each is complete.
+    /// Its item takes no destination before that, and never does when a member's work failed. An
+    /// edit of the item is refused for a link by the same test, so it is refused only while the
+    /// item is about to be resolved.
+    /// </summary>
+    public static bool EveryMemberProcessed(
+        int expectedMemberCount, IReadOnlyCollection<SubmissionGroupMemberWork> members)
+    {
+        ArgumentNullException.ThrowIfNull(members);
+        return members.Count > 0
+            && members.Count == expectedMemberCount
+            && members.All(member =>
+                member is { Status: QueuedIntakeStatusKind.Complete, ProcessedReceiptId: not null });
+    }
+
+    /// <summary>The Case every one of the receipts stands linked to; null where one has none or another.</summary>
+    public static Guid? CommonCase(IReadOnlyList<Guid?> currentCaseIds)
+    {
+        ArgumentNullException.ThrowIfNull(currentCaseIds);
+        return currentCaseIds.Count > 0 && currentCaseIds.All(caseId => caseId == currentCaseIds[0])
+            ? currentCaseIds[0]
+            : null;
     }
 
     private Task<UnidentifiedResolveResult> ResolveAsync(
@@ -558,3 +581,6 @@ public sealed class ReconcileUnidentifiedDestinations(
         UnidentifiedDestination Destination,
         long AssociationVersion);
 }
+
+/// <summary>One file of a grouped upload: how far its work is, and the receipt it was processed to.</summary>
+public sealed record SubmissionGroupMemberWork(QueuedIntakeStatusKind? Status, Guid? ProcessedReceiptId);

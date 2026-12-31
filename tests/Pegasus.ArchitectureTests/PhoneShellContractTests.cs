@@ -188,6 +188,24 @@ public sealed class PhoneShellContractTests
         Assert.Matches(@"nextKinds\.open = kinds\.open;[\s\S]*live\.replaceWith\(adopted\);\s*restoreScroll\(adopted, savedScroll\);\s*showCurrentTab\(\);", script);
     }
 
+    /// <summary>
+    /// A phone draws Activity under the panel of tabs, and the script moves it
+    /// there, so reading and tab order match; a refresh draws the body again and
+    /// moves it again. With script off the strip of tabs wraps, so the open tab
+    /// shows (#3124).
+    /// </summary>
+    [Fact]
+    public void APhonesActivityFollowsTheTabsAndAScriptlessStripShowsTheOpenTab()
+    {
+        var script = Read("src/Pegasus.Web/wwwroot/js/work-centre.js");
+        Assert.Contains("var home = phone.matches ? current : grid;", script, StringComparison.Ordinal);
+        Assert.Contains("phone.addEventListener('change', placeActivity);", script, StringComparison.Ordinal);
+        Assert.Matches(@"live\.replaceWith\(adopted\);\s*restoreScroll\(adopted, savedScroll\);\s*showCurrentTab\(\);\s*placeActivity\(\);", script);
+
+        var css = Read("src/Pegasus.Web/wwwroot/css/work-centre.css");
+        Assert.Matches(@"@media \(max-width: 599px\) and \(scripting: none\) \{\s*\.wc-panel-head \.wc-tabs \{ flex-wrap: wrap; \}", css);
+    }
+
     /// <summary>The phone rules stand last in the Case page's stylesheet, so they win over the rules they answer.</summary>
     private static string CasePhoneRules()
     {

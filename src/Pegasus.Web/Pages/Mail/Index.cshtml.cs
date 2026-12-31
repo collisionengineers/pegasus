@@ -804,8 +804,8 @@ public sealed class IndexModel(
     }
 
     /// <summary>
-    /// The Received heading follows the Cases list: its default is newest first,
-    /// and oldest first is <c>sort=received&amp;dir=asc</c>.
+    /// The Received heading uses the Cases list's <c>sort</c> and <c>dir</c> keys: its
+    /// default is newest first, and oldest first is <c>sort=received&amp;dir=asc</c>.
     /// </summary>
     internal static bool TryParseSort(string? value, string? direction, out bool oldestFirst)
     {

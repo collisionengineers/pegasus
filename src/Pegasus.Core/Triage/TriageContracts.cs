@@ -140,7 +140,7 @@ public sealed record AssignTriageRequest(
 /// <remarks>
 /// A note is not a second kind of record: it is an entry in the same
 /// attributed, versioned, replay-safe history every state change writes, so it
-/// carries the version it was written against, an operation key and its text,
+/// carries the version its writer read, which is not checked, an operation key and its text,
 /// and it is appended — never edited and never replaced. As a Case note, it
 /// needs no edit scope and leaves the version as it is.
 /// </remarks>

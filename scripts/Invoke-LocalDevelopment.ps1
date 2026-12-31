@@ -2043,19 +2043,24 @@ try {
                 break
             }
 
-            # On the hosted test instance's host the classifier timer runs this
-            # checkout's dist/; Status says whether that build is the
-            # checkout's (#2206). Read only: Initialize rebuilds it.
-            $classifierBuild = $null
+            # On the hosted test instance's host the classifier timers run this
+            # checkout's dist/; Status says for each agent whether that build is
+            # the checkout's (#2206) and how its timer's last run ended (#3114).
+            # Read only: Initialize rebuilds.
+            $classifierLines = [ordered]@{}
             if (Test-PegasusOnTestInstanceHost) {
-                try {
-                    $classifierBuild = Format-PegasusClassifierBuildState -BuildState (
-                        Get-PegasusClassifierBuildState `
-                            -ClassifierRoot (Get-PegasusClassifierRoot -RepositoryRoot $repositoryRoot) `
-                            -SourceTree (Get-PegasusClassifierSourceTree -Git (Get-RequiredApplication -Name 'git') -RepositoryRoot $repositoryRoot))
-                }
-                catch {
-                    $classifierBuild = "unreadable: $($_.Exception.Message)"
+                foreach ($agent in Get-PegasusClassifierAgents) {
+                    try {
+                        $classifierBuild = Format-PegasusClassifierBuildState -BuildState (
+                            Get-PegasusClassifierBuildState `
+                                -ClassifierRoot (Get-PegasusClassifierRoot -RepositoryRoot $repositoryRoot -RelativePath $agent.RelativePath) `
+                                -SourceTree (Get-PegasusClassifierSourceTree -Git (Get-RequiredApplication -Name 'git') -RepositoryRoot $repositoryRoot -SourcePaths $agent.SourcePaths))
+                    }
+                    catch {
+                        $classifierBuild = "unreadable: $($_.Exception.Message)"
+                    }
+                    $classifierLines["$($agent.Name)Build"] = $classifierBuild
+                    $classifierLines["$($agent.Name)LastRun"] = Get-PegasusClassifierLastRun -Unit $agent.Unit
                 }
             }
 
@@ -2064,8 +2069,8 @@ try {
                 try {
                     $manifest = Read-OwnedManifest -ManifestPath $manifestPath
                     $status = Test-RunStatus -Manifest $manifest
-                    if ($null -ne $classifierBuild) {
-                        $status | Add-Member -NotePropertyName ClassifierBuild -NotePropertyValue $classifierBuild
+                    foreach ($line in $classifierLines.GetEnumerator()) {
+                        $status | Add-Member -NotePropertyName $line.Key -NotePropertyValue $line.Value
                     }
                     $status
                 }

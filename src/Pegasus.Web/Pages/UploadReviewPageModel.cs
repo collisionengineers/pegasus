@@ -165,7 +165,7 @@ public abstract partial class UploadReviewPageModel(
             LogRegisterImagesFailed(logger, id, exception);
             TempData["UploadConfirmationError"] = exception switch
             {
-                ArgumentException argument => argument.Message,
+                ArgumentException argument => RefusalText.WithoutParameterTail(argument),
                 EditScopeConflictException held => RecordEditSession.HeldBySomeone(held.ScopeKind),
                 _ => OperatorLabels.ActionNotApplied
             };

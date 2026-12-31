@@ -381,15 +381,20 @@ operator's word.
 
 Ports and the public origin come from the manifest; `--initialize-development`
 migrates the existing database forward and keeps its data. On this host
-Initialize also rebuilds the classifier agent (section 8) whenever its folder's
-tree changed since the last build, and says which. Status prints
-`SourceSha` and `ClassifierBuild`; the instance is current when `SourceSha`
-equals `git rev-parse origin/dev` or the named head and `ClassifierBuild` reads
-`current`. The release preflight refuses a candidate the instance is
-not serving, so the instance is back on `dev`'s tip before a release.
-Its `Version` reads `0.0.0-dev`, as in every build that is not a release;
-the SHA is its identity. Whoever walks the instance is told which
-head it serves and whether the classifier is built from it.
+Initialize also rebuilds both classifier agents, mail (section 8) and WhatsApp,
+each whenever what it is built from changed since its last build, and says
+which. Status prints `SourceSha`, `ClassifierBuild` and
+`WhatsAppClassifierBuild`; the instance is current when `SourceSha` equals
+`git rev-parse origin/dev` or the named head and both builds read `current`.
+`ClassifierLastRun` and `WhatsAppClassifierLastRun` say how each agent's timer
+unit last ended (`pegasus-classifier.service` and
+`pegasus-wa-classifier.service`): `success` or `failed (exit N)` with the time,
+`no finished run` or `no unit`. Read them after a move; a failed run's log is
+`journalctl --user -u <unit>`. The release preflight refuses a candidate the
+instance is not serving, so the instance is back on `dev`'s tip before a
+release. Its `Version` reads `0.0.0-dev`, as in every build that is not a
+release; the SHA is its identity. Whoever walks the instance is told which
+head it serves and whether the classifiers are built from it.
 
 ## 7. Rehearse a release on a copy of production
 

@@ -1514,7 +1514,9 @@ public sealed class EfTriageStore(
             entity.CreatedAtUtc,
             entity.Findings.OrderBy(item => item.RecordedAtUtc).ThenBy(item => item.Id).Select(Map).ToArray(),
             entity.ResponseEvidenceLinks.OrderBy(item => item.LinkedAtUtc).ThenBy(item => item.SentEvidenceId).Select(Map).ToArray(),
-            entity.History.OrderBy(item => item.AfterVersion).ThenBy(item => item.Id).Select(Map).ToArray(),
+            // A note leaves the version as it is, so entries at one version stand in the order written.
+            entity.History.OrderBy(item => item.AfterVersion).ThenBy(item => item.OccurredAtUtc)
+                .ThenBy(item => item.Id).Select(Map).ToArray(),
             Array.Empty<TriageResponseEvidenceCandidate>(),
             entity.Case.Principal.Code,
             entity.Case.Principal.Organization.NotesOnEveryCase)

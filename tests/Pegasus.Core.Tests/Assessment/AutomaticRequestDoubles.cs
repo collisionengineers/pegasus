@@ -35,6 +35,7 @@ internal static class AutomaticRequestDoubles
                 [], caseData, new SaveAssessment(new UnusedAssessmentStore()), new KeptHistoryAnswers()),
             new OneCommandEditAuthority(
                 new CaseEditLeases(leases ?? new ScriptedCaseLeases(), new RecordingCaseEditSignal()),
+                new UnusedEditScopes(),
                 new UnusedEditScopes()),
             caseData,
             store,
@@ -296,8 +297,19 @@ internal sealed class ScriptedCaseLeases : ILeaseCaseForEdit
         throw new NotSupportedException();
 }
 
-internal sealed class UnusedEditScopes : IEditScopeLeases
+internal sealed class UnusedEditScopes : IEditScopeLeases, IEditScopeRequests
 {
+    public Task<EditScopeRequestRaised> RaiseRequestAsync(
+        RaiseEditScopeRequestRequest request, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task AnswerRequestAsync(AnswerEditScopeRequestRequest request, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    public Task<EditScopeRequestView> ReadRequestAsync(
+        EditScopeKind scopeKind, Guid recordId, ActionActor actor, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
     public Task<EditScopeSnapshot?> GetActiveAsync(
         EditScopeKind scopeKind, Guid recordId, ActionActor actor, CancellationToken cancellationToken) =>
         throw new NotSupportedException();

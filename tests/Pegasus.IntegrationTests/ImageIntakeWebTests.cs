@@ -1352,7 +1352,7 @@ public sealed class ImageIntakeWebTests
         Assert.Equal(expected, match.Groups["value"].Value.Trim());
     }
 
-    private static async Task<Guid> RegisterImageIntakeForPrincipalAsync(
+    internal static async Task<Guid> RegisterImageIntakeForPrincipalAsync(
         IntakeWebApplicationFactory factory,
         HttpClient client)
     {

@@ -221,12 +221,12 @@ Europe/London, both to the instant of the read. All are office-wide.
 | --- | --- |
 | New cases | Cases created in the window, Triage Cases excluded, as the New cases tab counts them; links to that tab when it is shown |
 | Sent to Engineer | Cases whose first entry into With Engineer falls in the window; a later return is not counted |
-| Reports sent | Reports whose earliest send falls in the window, each once. E-mail uses Outlook Sent time, falling back to when Pegasus first observed it if that time is absent; a report-sent mark uses the time it was marked. An Inspection + Audit Case's two reports count two even when one e-mail carried both. A re-send is not counted and there is no Re-send figure, and an initial report's send is not counted. Management Reports counts the same sends ([administration](administration.md)) |
+| Reports sent | Reports whose earliest send falls in the window, each once. E-mail uses Outlook Sent time, falling back to when Pegasus first observed it if that time is absent; a report-sent mark uses the time it was marked. An Inspection + Audit Case's two reports count two even when one e-mail carried both. A re-send is not counted, and an initial report's send is not counted. Management Reports counts the same sends ([administration](administration.md)) |
 | E-mails received | Mailbox receipts; uploads, other channels and pictures [split off](image-intake.md#image-intake-records) an e-mail are not counted |
 
 On a phone (under 600px wide) the five counts take two short rows and Activity
-is drawn under the panel of tabs; read aloud and by keyboard it still follows
-Office queues.
+is drawn under the panel of tabs, where reading and tab order also reach it.
+With script off, reading and tab order reach it straight after Office queues.
 
 Each card reads on its own. A failed read shows the card's unavailable
 notice ("Activity is unavailable." for Activity) and no figure. A dismissal
@@ -257,7 +257,8 @@ list cannot be read it says **Scheduled e-mails are unavailable.**
   refresh keep it. One search box in the panel head applies `q` to the
   active tab, on the server.
 - On a phone the tabs are one strip that scrolls sideways to the tab in view,
-  and every row is a card.
+  and every row is a card. With script off the strip wraps onto further lines,
+  so the open tab shows.
 
 ### Needs attention
 
@@ -464,15 +465,15 @@ whose choices are Search's and Unassigned; and an **Urgent** toggle
 and **Clear** removes all of them. Results update in place and keep the Find
 field mounted, preserving its current text and selection while staff type.
 
-**Order.** Case queues start newest Created date first; other lists start newest received first. In the Case queues each
+**Order.** Case queues start earliest Created date first; other lists start newest received first. In the Case queues each
 heading sorts its column (`sort=`, `dir=`), both ways; only the sorted heading
-shows a direction. A first press sorts text A to Z and Due soonest first;
-Created date and Last Update start newest first. Engineer sorts by the words the row shows, so an
+shows a direction. A first press sorts text A to Z, Due soonest first and
+Created date earliest first; Last Update starts newest first. Engineer sorts by the words the row shows, so an
 account that no longer resolves sorts as "Former staff". A Case without a value
 for the sorted column comes last either way. Held sorts State by review date; Queries puts the Held
 Cases with a review date before those reading Query, and the other way round.
 Missing orders the 100 Not ready Cases the queue read, which under that sort
-are the newest. Under any other sort Not ready reads the first 100 in that
+are the earliest created. Under any other sort Not ready reads the first 100 in that
 order. Triage and Unassigned Images keep their order and have plain headings.
 An unknown `sort`, `dir` or `engineer` value answers Not found.
 
@@ -480,7 +481,7 @@ An unknown `sort`, `dir` or `engineer` value answers Not found.
 others. A row is a card with its headings as captions, so a list beside the
 filters, spoken as "Sort", offers the same columns: choosing one gives that
 column's first direction, and the arrow turns it round. The arrow is spoken with
-the column and the order the list is in ("Sort Created date, descending"). Both keep
+the column and the order the list is in ("Sort Created date, ascending"). Both keep
 the queue and its filters and, like a heading, start at page 1. A press on a card
 opens the row and its reference opens the Case, as in the table.
 

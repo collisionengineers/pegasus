@@ -678,8 +678,7 @@ facts are fixed for particular Principals:
   send Swinton a copy of the report on WhatsApp.
 - **AA.** The code is AA Motor Claims only; AA Taxis Ltd's work goes under
   PRIVATE. AA has no Cc rule.
-- **KBS.** The Quick Reference's Harry's Auto Replacement Cc rule is not
-  followed; there is no such rule. Rapidlongton@gmail.com is copied when the
+- **KBS.** Rapidlongton@gmail.com is copied when the
   Claim Source is Rapid Claims Bureau, a Claim Source linked to KBS with no
   e-mail, so its mail is not routed as an intermediary's. Rapid Rental
   Solutions is linked to BC.

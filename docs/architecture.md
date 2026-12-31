@@ -254,6 +254,20 @@ Where a change belongs:
   is the case in point. **Why.** Two system writers
   reach a new Case within the same second, and the loser has lost nothing a
   second read does not recover.
+- **Decision.** A save that loses a deadlock while a Vehicle images folder is
+  stored, folded into a Case, or a Triage Case's files are copied is a
+  transient failure: the work item waits for its next attempt on
+  `ImageCustodyRetryPolicy`'s schedule
+  ([retries](product/documents.md#retries)). A first custody or an Audit
+  folder that loses one fails and waits for `retry_custody`. **Why.** SQL
+  Server rolled the save back whole, and the next attempt finds the files
+  that already reached Box.
+- **Decision.** One interceptor in the SQL configuration both hosts share logs
+  each lost deadlock once: with its statement when the command fails as it
+  starts, and with the tables being saved when a save fails while its results
+  are read. A plain query that loses while its rows are read is not logged
+  ([runbook](runbook.md)). **Why.** Entity Framework raises no command event
+  once results have begun to arrive, and most lost saves fail there.
 - **Decision.** A writer locking both WhatsApp messages and a Case takes
   the retained messages first, the workflow or Triage second and the
   standing links last. Batches pass distinct message IDs in sorted order.
@@ -414,8 +428,8 @@ Where a change belongs:
   in Box's answer; chunked uploads send two parts at a time and abort on a
   failed part without resuming; a custody item uploads up to three files at
   once, in order. **Why.** Bounded memory, and no file in an unproved folder.
-- **Decision.** The reconciliation sweep deletes staged blobs; there is no
-  lifecycle rule. **Why.** Deletion follows Pegasus's own record of what is
+- **Decision.** The reconciliation sweep deletes staged blobs. **Why.**
+  Deletion follows Pegasus's own record of what is
   safely in Box ([documents](product/documents.md) owns the windows).
 - **Decision.** The read cache is a SQL row plus a blob; a filing writes it
   after Box confirms, never throws, gives up after five seconds and skips the
@@ -430,10 +444,11 @@ Where a change belongs:
   a render that finds it busy keeps nothing), and an unused picture goes
   14 days after its last use, as the cached original does. The Worker's minute
   sweep also prepares print pictures for in-report images filed in the last
-  30 days: each minute for the images filed or edited in the last 20 minutes,
-  and for all of them when the Worker starts, each minute while one is still
-  to prepare, and otherwise every 15 minutes; a report prepares any picture it
-  misses. **Why.** The cache
+  30 days: each minute for the images filed, rotated, cropped or marked
+  Overview in the last 20 minutes and for an image put in the report while it
+  has no picture, and for all of them when the Worker starts, each minute
+  while one is still to prepare, and otherwise every 15 minutes; a report
+  prepares any picture it misses. **Why.** The cache
   never fails or stalls a filing, a slice cannot be checked against the whole
   file's hash, a repeat render need not decode the same photograph again, a
   release that leaves the preparation alone keeps the pictures, and a look at

@@ -148,7 +148,8 @@ public sealed class UploadCaseDecision(
     IGetIntake getIntake,
     OneCommandEdit oneCommandEdit,
     ILinkIntake linkIntake,
-    IIntakeAssociationDestinationQueries destinations) : IUploadCaseDecision
+    IIntakeAssociationDestinationQueries destinations,
+    RecordEditSession recordEdit) : IUploadCaseDecision
 {
     public async Task<IReadOnlyList<UploadCaseSuggestion>> SearchForUploadsAsync(
         IReadOnlyList<Guid> receiptIds,
@@ -386,7 +387,7 @@ public sealed class UploadCaseDecision(
         }
         catch (EditScopeConflictException held)
         {
-            return new(false, RecordEditSession.HeldBySomeone(held.ScopeKind));
+            return new(false, await recordEdit.HeldMessageAsync(held.ScopeKind, held.RecordId, actor, cancellationToken));
         }
         catch (Exception exception) when (
             exception is not StaffAuthorizationException
@@ -479,7 +480,7 @@ public sealed class UploadCaseDecision(
         }
         catch (EditScopeConflictException held)
         {
-            return new(false, RecordEditSession.HeldBySomeone(held.ScopeKind));
+            return new(false, await recordEdit.HeldMessageAsync(held.ScopeKind, held.RecordId, actor, cancellationToken));
         }
         catch (Exception exception) when (exception is not StaffAuthorizationException
             && IntakeExceptionPolicy.IsRecoverable(exception))

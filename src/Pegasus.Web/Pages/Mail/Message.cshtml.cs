@@ -51,6 +51,7 @@ public sealed class MessageModel(
     ICaseInstructionEmailQueries caseSendFrom,
     IGetIntake getIntake,
     OneCommandEditAuthority editAuthority,
+    RecordEditSession recordEdit,
     ILinkIntake linkIntake,
     IReverseIntakeLink reverseIntakeLink,
     IOpenCaseQuery openCaseQuery,
@@ -1030,7 +1031,7 @@ public sealed class MessageModel(
         }
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
         {
-            ModelState.AddModelError(string.Empty, exception.Message);
+            ModelState.AddModelError(string.Empty, RefusalText.WithoutParameterTail(exception));
             return await ReloadAsync(actor, id, cancellationToken);
         }
     }
@@ -1291,7 +1292,8 @@ public sealed class MessageModel(
         }
         catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
         {
-            ModelState.AddModelError(string.Empty, AssociationPreparationFailureMessage(exception));
+            ModelState.AddModelError(
+                string.Empty, await AssociationPreparationFailureMessageAsync(actor, exception, cancellationToken));
             return await ReloadAsync(actor, id, cancellationToken);
         }
     }
@@ -1435,7 +1437,7 @@ public sealed class MessageModel(
         }
         catch (ArgumentException exception)
         {
-            ModelState.AddModelError(string.Empty, exception.Message);
+            ModelState.AddModelError(string.Empty, RefusalText.WithoutParameterTail(exception));
             return await ReloadAsync(actor, id, cancellationToken);
         }
 
@@ -1486,7 +1488,7 @@ public sealed class MessageModel(
         }
         catch (Exception exception) when (exception is InvalidOperationException or ArgumentException)
         {
-            ModelState.AddModelError(string.Empty, exception.Message);
+            ModelState.AddModelError(string.Empty, RefusalText.WithoutParameterTail(exception));
             return await ReloadAsync(actor, id, cancellationToken);
         }
 
@@ -1634,7 +1636,7 @@ public sealed class MessageModel(
                 string.Empty,
                 exception switch
                 {
-                    ArgumentException argument => argument.Message,
+                    ArgumentException argument => RefusalText.WithoutParameterTail(argument),
                     EditScopeConflictException held => RecordEditSession.HeldBySomeone(held.ScopeKind),
                     _ => OperatorLabels.ActionNotApplied
                 });
@@ -1853,7 +1855,7 @@ public sealed class MessageModel(
         {
             // The send may have written its operation before it refused.
             retainedOperationRead = false;
-            ModelState.AddModelError(string.Empty, exception.Message);
+            ModelState.AddModelError(string.Empty, RefusalText.WithoutParameterTail(exception));
             return await ReloadAsync(actor, id, cancellationToken);
         }
         catch (StaffMailOutcomeUnknownException exception)
@@ -2250,7 +2252,7 @@ public sealed class MessageModel(
         }
         catch (ArgumentException exception)
         {
-            ModelState.AddModelError(string.Empty, exception.Message);
+            ModelState.AddModelError(string.Empty, RefusalText.WithoutParameterTail(exception));
         }
     }
 
@@ -2508,7 +2510,7 @@ public sealed class MessageModel(
         }
         catch (Exception exception) when (IntakeExceptionPolicy.IsRecoverable(exception))
         {
-            return (null, new(AssociationPreparationFailureMessage(exception), []));
+            return (null, new(await AssociationPreparationFailureMessageAsync(actor, exception, cancellationToken), []));
         }
     }
 
@@ -2541,7 +2543,8 @@ public sealed class MessageModel(
             // done the form keeps its confirmation so the same confirmation retries.
             if (!IsDefinitiveAssociationFailure(exception))
             {
-                return new(AssociationFailureMessage(exception), [.. claims.Select(item => item.OperationKey)]);
+                return new(
+                    await AssociationFailureMessageAsync(actor, exception), [.. claims.Select(item => item.OperationKey)]);
             }
 
             var standing = new List<string>();
@@ -2556,7 +2559,9 @@ public sealed class MessageModel(
                 }
             }
             return new(
-                standing.Count > 0 ? AssociationReleaseFailureMessage : AssociationFailureMessage(exception),
+                standing.Count > 0
+                    ? AssociationReleaseFailureMessage
+                    : await AssociationFailureMessageAsync(actor, exception),
                 [.. standing]);
         }
     }
@@ -2617,12 +2622,13 @@ public sealed class MessageModel(
         or IntakeVersionConflictException
         or IntakeAssociationConflictException;
 
-    private static string AssociationFailureMessage(Exception exception) => exception switch
+    private async Task<string> AssociationFailureMessageAsync(ActionActor actor, Exception exception) => exception switch
     {
         IntakeOperationConflictException =>
             "This confirmation identity was already used with different details. Reload and review the action again.",
-        // The record the message's own material stands on, not the destination.
-        EditScopeConflictException held => RecordEditSession.HeldBySomeone(held.ScopeKind),
+        // The record the message's own material stands on, or a Triage Case claimed since.
+        EditScopeConflictException held =>
+            await recordEdit.HeldMessageAsync(held.ScopeKind, held.RecordId, actor, CancellationToken.None),
         _ when IsDefinitiveAssociationFailure(exception) =>
             "The message or case changed. Reload it, review the current target, and try again.",
         _ => OperatorLabels.AssociationResultUnconfirmed
@@ -2634,9 +2640,12 @@ public sealed class MessageModel(
     private const string AssociationReleaseFailureMessage =
         "The association was not applied, but edit authority could not be released. Retry this same confirmation.";
 
-    private static string AssociationPreparationFailureMessage(Exception exception) => exception switch
+    private async Task<string> AssociationPreparationFailureMessageAsync(
+        ActionActor actor, Exception exception, CancellationToken cancellationToken) => exception switch
     {
-        CaseEditLeaseConflictException or EditScopeConflictException =>
+        EditScopeConflictException held =>
+            await recordEdit.HeldMessageAsync(held.ScopeKind, held.RecordId, actor, cancellationToken),
+        CaseEditLeaseConflictException =>
             "This case is currently being edited. Reload and try again later.",
         _ => "The message or case changed. Reload it, review the current target, and try again."
     };

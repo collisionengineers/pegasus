@@ -222,7 +222,7 @@ public sealed class NewMessageModel(
         }
         catch (ArgumentException exception)
         {
-            ModelState.AddModelError(string.Empty, exception.Message);
+            ModelState.AddModelError(string.Empty, RefusalText.WithoutParameterTail(exception));
             return Page();
         }
         catch (StaffMailOutcomeUnknownException exception)
