@@ -156,9 +156,9 @@ public sealed class AutomationIntakeParityIngressTests
                 .GetProperty("result").GetProperty("tools").EnumerateArray()
                 .Where(tool => tool.GetProperty("name").GetString() is
                     "pegasus_edit_begin" or "pegasus_edit_renew" or "pegasus_edit_end"
-                    or "pegasus_triage_cancel")
+                    or "pegasus_triage_cancel" or "pegasus_triage_note_add")
                 .ToDictionary(tool => tool.GetProperty("name").GetString()!);
-            Assert.Equal(4, tools.Count);
+            Assert.Equal(5, tools.Count);
             Assert.True(tools["pegasus_edit_begin"].GetProperty("inputSchema")
                 .GetProperty("properties").TryGetProperty("recordKind", out _));
             Assert.True(tools["pegasus_edit_begin"].GetProperty("inputSchema")
@@ -170,6 +170,17 @@ public sealed class AutomationIntakeParityIngressTests
             Assert.True(tools["pegasus_triage_cancel"].GetProperty("inputSchema")
                 .GetProperty("properties").TryGetProperty("editLeaseToken", out _));
             Assert.False(string.IsNullOrWhiteSpace(tools["pegasus_triage_cancel"].GetProperty("description").GetString()));
+
+            // What a version does is in each tool's own text: a note is added whatever version
+            // the caller read, and the other Triage tools fail closed on a stale one.
+            var noteVersionText = tools["pegasus_triage_note_add"].GetProperty("inputSchema")
+                .GetProperty("properties").GetProperty("expectedVersion").GetProperty("description").GetString()!;
+            Assert.Equal(
+                "The Triage version the caller observed. It is not checked: the note is added whatever the Triage's version is now. A retry sends the same value.",
+                noteVersionText);
+            var cancelVersionText = tools["pegasus_triage_cancel"].GetProperty("inputSchema")
+                .GetProperty("properties").GetProperty("expectedVersion").GetProperty("description").GetString()!;
+            Assert.Equal("The Triage version the caller observed; a stale value fails closed.", cancelVersionText);
         }
         using (var linkResponse = await PostMcpAsync(client, token, ToolsListPayload(11)))
         {

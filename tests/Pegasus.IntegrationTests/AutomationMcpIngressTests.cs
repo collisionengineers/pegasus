@@ -484,6 +484,24 @@ public sealed class AutomationMcpIngressTests
     }
 
     [Fact]
+    public async Task ServedInstructionsSayATriageNoteTakesTheVersionAndNoScope()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        using var client = mcpFactory.CreateClient();
+        var accessToken = await RequestTokenAsync(client, string.Join(' ', AutomationMcp.Scopes));
+
+        using var initialize = await PostMcpAsync(client, accessToken, InitializePayload(1));
+        Assert.Equal(HttpStatusCode.OK, initialize.StatusCode);
+        using var initDocument = await ReadJsonRpcAsync(initialize);
+        var instructions = initDocument.RootElement.GetProperty("result").GetProperty("instructions").GetString()!;
+
+        // A note takes no edit scope, and the version it is sent is not checked.
+        Assert.Contains("pegasus_triage_note_add takes the Triage version and no scope", instructions, StringComparison.Ordinal);
+        Assert.DoesNotContain("takes the Triage version and scope", instructions, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task ABearerGetOnMcpAnswers405InsteadOfTheStaffSignInRedirect()
     {
         using var factory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
