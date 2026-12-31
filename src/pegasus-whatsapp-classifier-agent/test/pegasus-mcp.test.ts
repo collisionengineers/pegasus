@@ -2,12 +2,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, it } from "node:test";
+import { MaxRateLimitWaits, retryAfterMs } from "@pegasus/classifier-common";
 import { AuthorizedHostedTestOrigin } from "../src/config.js";
 import {
   EvidenceUnavailableError,
-  MaxRateLimitWaits,
   PegasusWhatsAppClient,
-  retryAfterMs,
   StreamableHttpMcpInvoker,
   type HttpFetch,
   type McpToolCallResponse,
@@ -1054,6 +1053,20 @@ it("gives a rate refusal back after three waits of at most a minute each", async
   assert.deepEqual(waited, [60_000, 60_000, 60_000]);
   assert.equal(retryAfterMs(new Response(null, { status: 429, headers: { "Retry-After": "600" } })), 60_000);
   assert.equal(retryAfterMs(new Response(null, { status: 429, headers: { "Retry-After": "Fri, 11 Dec 2026 16:32:00 GMT" } })), 60_000);
+});
+
+it("waits out a rate refusal of the token request too", async () => {
+  const waited: number[] = [];
+  let calls = 0;
+  const invoker = new StreamableHttpMcpInvoker(RateLimitFixtureConfig, async () => ++calls === 1
+    ? new Response(null, { status: 429, headers: { "Retry-After": "60" } })
+    : new Response(JSON.stringify({ access_token: "token", expires_in: 600 }), { status: 200 }),
+  async (milliseconds) => {
+    waited.push(milliseconds);
+  });
+  assert.equal(await invoker.accessToken(), "token");
+  assert.equal(calls, 2);
+  assert.deepEqual(waited, [60_000]);
 });
 
 it("requests the WhatsApp scope, caches a fresh token and refreshes a short one", async () => {

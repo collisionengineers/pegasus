@@ -39,6 +39,7 @@ import {
   type RunOutcomes,
 } from "./tools.js";
 
+/** A sweep's time from its start, collecting and its rate waits included. */
 const RunTimeLimitMs = 12 * 60 * 1000;
 
 // A message whose write failed, or that a completed run gave no verdict, is
@@ -219,6 +220,7 @@ export async function runAgent(
   server: ReturnType<typeof createClassifierServer>,
   batchSize: number,
   log: Logger,
+  timeLimitMs = RunTimeLimitMs,
 ): Promise<AgentResult> {
   // The subprocess gets only what it needs to run: no Azure identity
   // endpoint, storage settings or Pegasus secret.
@@ -233,7 +235,7 @@ export async function runAgent(
 
   // End the run cleanly before the Functions host's 14-minute limit.
   const abortController = new AbortController();
-  const timer = setTimeout(() => abortController.abort(), RunTimeLimitMs);
+  const timer = setTimeout(() => abortController.abort(), timeLimitMs);
   const result: AgentResult = { outcome: "no result", completed: false, costUsd: 0, turns: 0, summary: undefined };
   try {
     for await (const message of query({
@@ -283,6 +285,7 @@ export async function runAgent(
 }
 
 export async function runClassifier(log: Logger): Promise<RunSummary> {
+  const startedAt = Date.now();
   const config = readConfig();
   const reviewed: ReviewedStore = config.dryRun
     ? new MemoryReviewedStore()
@@ -312,7 +315,7 @@ export async function runClassifier(log: Logger): Promise<RunSummary> {
       log);
     await recorder.open();
     try {
-      return await sweep(config, pegasus, reviewed, recorder, log);
+      return await sweep(config, pegasus, reviewed, recorder, log, startedAt);
     } catch (error) {
       await recorder.close(failedRun(error));
       throw error;
@@ -329,6 +332,7 @@ async function sweep(
   reviewed: ReviewedStore,
   recorder: RunRecorder,
   log: Logger,
+  startedAt: number,
 ): Promise<RunSummary> {
   const collected = await collectBatch(config, pegasus, reviewed);
   const { batch } = collected;
@@ -345,7 +349,7 @@ async function sweep(
 
   const outcomes = newOutcomes();
   const server = createClassifierServer({ pegasus, batch, outcomes, dryRun: config.dryRun, log });
-  const result = await runAgent(config, server, batch.size, log);
+  const result = await runAgent(config, server, batch.size, log, RunTimeLimitMs - (Date.now() - startedAt));
   let { outcome } = result;
 
   // A completed run that decided nothing, with eligible mail and no refused

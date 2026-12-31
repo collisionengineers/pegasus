@@ -363,6 +363,7 @@ when Pegasus is unavailable ([runbook](../runbook.md#release-deployment-inputs))
   requests a minute allow. A request refused with 429 is sent again after the
   wait the refusal names, at most three times and never more than a minute
   each; the refusal came before any tool ran, so no link or mark is repeated.
+  The mail classifier shares that allowance and does the same.
 - **Conflicting Case evidence in a PDF file name.** When a PDF attachment's
   file name names one Case's reference and a vehicle registration that belongs
   to a different Case, the two signals disagree and the classifier leaves the
