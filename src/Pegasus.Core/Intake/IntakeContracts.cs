@@ -1547,6 +1547,13 @@ public interface IIntakeMutationStore
         DateTimeOffset occurredAtUtc,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Links the receipt. A link closes the open Unidentified item or Vehicle images record the
+    /// material stands on, so it is refused with <see cref="Pegasus.Core.Workflow.EditScopeConflictException"/>
+    /// while somebody else is editing that record. The refusal and the link are decided in one
+    /// transaction: an edit begun while the link is in flight waits for it, and is refused once the
+    /// link stands. <see cref="ChangeLinkAsync"/> and <see cref="LinkGroupAsync"/> refuse the same way.
+    /// </summary>
     Task LinkAsync(
         LinkIntakeRequest request,
         DateTimeOffset occurredAtUtc,

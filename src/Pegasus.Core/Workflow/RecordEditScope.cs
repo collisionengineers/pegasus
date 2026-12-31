@@ -92,8 +92,9 @@ public sealed class EditScopeVersionConflictException(
     Guid recordId,
     long expectedVersion,
     long actualVersion)
-    : InvalidOperationException(
-        $"{scopeKind} '{recordId}' is at version {actualVersion}, not expected version {expectedVersion}.")
+    : InvalidOperationException(expectedVersion == actualVersion
+        ? $"{scopeKind} '{recordId}' changed since it was read."
+        : $"{scopeKind} '{recordId}' is at version {actualVersion}, not expected version {expectedVersion}.")
 {
     public EditScopeKind ScopeKind { get; } = scopeKind;
     public Guid RecordId { get; } = recordId;
@@ -481,8 +482,10 @@ public interface IEditScopeLeases
     /// received material from elsewhere in Pegasus (the Inbox, an upload, a Case's own page, a
     /// connector tool) while somebody else is editing the open Unidentified item or Vehicle images
     /// record any of the material stands on. Material no open record holds, and a record the actor
-    /// is editing, pass. This is read before the change and not in its transaction: an edit begun
-    /// in between does not stop the change, and that editor's next save is refused as changed.
+    /// is editing, pass. A link makes the same check inside its own transaction
+    /// (<see cref="Pegasus.Core.Intake.IIntakeMutationStore.LinkAsync"/>); this one is read before
+    /// the change it guards, so an edit begun in between does not stop that change, and that
+    /// editor's next save is refused as changed.
     /// </summary>
     Task RequireMaterialFreeAsync(
         IReadOnlyCollection<Guid> receiptIds,

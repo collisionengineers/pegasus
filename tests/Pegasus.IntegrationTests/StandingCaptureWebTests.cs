@@ -1179,6 +1179,16 @@ public sealed partial class StandingCaptureWebTests
         var mutations = services.GetRequiredService<IIntakeMutationStore>();
         var receipts = services.GetRequiredService<IIntakeReceiptQueries>();
         var workflows = services.GetRequiredService<Pegasus.Core.Workflow.ICaseWorkflowQueries>();
+        // Held before the first link: a record whose merge staff's links owe takes no new edit.
+        var opened = await store.GetAsync(recordId, CancellationToken.None);
+        var recordLease = await services.GetRequiredService<Pegasus.Core.Workflow.IEditScopeLeases>().ClaimAsync(
+            new(
+                Pegasus.Core.Workflow.EditScopeKind.ImageIntake,
+                recordId,
+                opened!.LifecycleVersion,
+                Administrator,
+                $"photo-capture-merge-lease:{recordId:N}"),
+            CancellationToken.None);
         foreach (var receiptId in receiptIds)
         {
             var workflow = await workflows.GetAsync(caseId, CancellationToken.None);
@@ -1194,14 +1204,6 @@ public sealed partial class StandingCaptureWebTests
         }
 
         var detail = await store.GetAsync(recordId, CancellationToken.None);
-        var recordLease = await services.GetRequiredService<Pegasus.Core.Workflow.IEditScopeLeases>().ClaimAsync(
-            new(
-                Pegasus.Core.Workflow.EditScopeKind.ImageIntake,
-                recordId,
-                detail!.LifecycleVersion,
-                Administrator,
-                $"photo-capture-merge-lease:{recordId:N}"),
-            CancellationToken.None);
         await store.MergeAsync(
             new(
                 recordId,
@@ -1209,7 +1211,7 @@ public sealed partial class StandingCaptureWebTests
                 Administrator,
                 $"photo-capture-merge:{recordId:N}",
                 "The Image-initiated case was merged into the linked formal Case.",
-                detail.LifecycleVersion,
+                detail!.LifecycleVersion,
                 ExpectedStaffOriginAssociationVersion: 0)
             {
                 EditLeaseToken = recordLease.Token

@@ -2668,7 +2668,8 @@ public sealed class GroupedImageIntakeConcurrencyTests
         }
     }
 
-    private sealed class PauseBeforeSavingFactory(
+    /// <summary>Stops a writer at its save, its transaction open and its locks held, until the test lets it go.</summary>
+    internal sealed class PauseBeforeSavingFactory(
         IDbContextFactory<PegasusDbContext> inner,
         Func<PegasusDbContext, bool> shouldPause,
         TaskCompletionSource paused,

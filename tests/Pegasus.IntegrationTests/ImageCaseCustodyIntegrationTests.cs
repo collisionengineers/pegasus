@@ -2711,6 +2711,17 @@ public sealed class ImageCaseCustodyIntegrationTests
         var mutations = services.GetRequiredService<IIntakeMutationStore>();
         var receipts = services.GetRequiredService<IIntakeReceiptQueries>();
         var workflows = services.GetRequiredService<ICaseWorkflowQueries>();
+        // The record is held before the first link: staff's links owe its merge, and a record whose
+        // merge is owed takes no new edit.
+        var opened = await store.GetAsync(record.Id, CancellationToken.None);
+        var imageIntakeLease = await services.GetRequiredService<IEditScopeLeases>().ClaimAsync(
+            new(
+                EditScopeKind.ImageIntake,
+                record.Id,
+                opened!.LifecycleVersion,
+                StaffActor(),
+                $"image-intake-merge-lease:{record.Origin.ReceiptId:N}"),
+            CancellationToken.None);
         foreach (var receiptId in memberReceiptIds)
         {
             var workflow = await workflows.GetAsync(caseId, CancellationToken.None);
@@ -2724,14 +2735,6 @@ public sealed class ImageCaseCustodyIntegrationTests
                 DateTimeOffset.UtcNow, CancellationToken.None);
         }
         var detail = await store.GetAsync(record.Id, CancellationToken.None);
-        var imageIntakeLease = await services.GetRequiredService<IEditScopeLeases>().ClaimAsync(
-            new(
-                EditScopeKind.ImageIntake,
-                record.Id,
-                detail!.LifecycleVersion,
-                StaffActor(),
-                $"image-intake-merge-lease:{record.Origin.ReceiptId:N}"),
-            CancellationToken.None);
         var merged = await store.MergeAsync(
             new(
                 record.Id,

@@ -926,7 +926,10 @@ scope, and the page then offers the record's changes.
   lapses within five minutes.
   A change to any of the received material behind an Unidentified item or a Vehicle
   images record (linking it, registering it, creating a Case or a Triage from
-  it) is refused while somebody else edits that record. A connector or Desktop
+  it) is refused while somebody else edits that record. A link and an Edit
+  pressed at the same moment never both go through: either the link meets the
+  edit and is refused, or Edit is refused as changed once the link stands,
+  because the link is about to close the record. A connector or Desktop
   write by the person holding the scope runs under it.
 - System work never yields to a scope: merging, pairing, filing, a recorded
   reply and automatic resolution go on, and where they move the record's

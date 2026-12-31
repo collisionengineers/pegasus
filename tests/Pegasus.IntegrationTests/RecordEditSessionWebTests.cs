@@ -5,10 +5,12 @@ using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.Identity;
+using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
 using Pegasus.Core.Intake.Unidentified;
 using Pegasus.Core.Triage;
 using Pegasus.Core.Workflow;
+using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web.Authentication;
 using Pegasus.Web.Presentation;
 
@@ -371,6 +373,97 @@ public sealed class RecordEditSessionWebTests
     }
 
     /// <summary>
+    /// Edit pressed on a record while a link of its material is being saved waits for the link, and
+    /// is refused as changed once the link stands: the link goes on to close the record, and never
+    /// under an edit that began meanwhile.
+    /// </summary>
+    [Theory]
+    [InlineData(EditScopeKind.Unidentified)]
+    [InlineData(EditScopeKind.ImageIntake)]
+    public async Task AnEditPressedWhileALinkIsSavedIsRefusedOnceTheLinkStands(EditScopeKind kind)
+    {
+        using var factory = LinkFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (recordId, link) = await SeedLinkAsync(factory, client, kind);
+        var colleague = await ColleagueAsync(factory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var clock = services.GetRequiredService<TimeProvider>();
+        var paused = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var letGo = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var links = new EfIntakeMutationStore(
+            new GroupedImageIntakeConcurrencyTests.PauseBeforeSavingFactory(
+                services.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
+                context => context.ChangeTracker.Entries<IntakeManualAssociationEntity>()
+                    .Any(entry => entry.State == EntityState.Added),
+                paused,
+                letGo),
+            clock);
+
+        var linking = Task.Run(() => links.LinkAsync(link, clock.GetUtcNow(), CancellationToken.None));
+        if (await Task.WhenAny(paused.Task, linking) == linking)
+        {
+            // A link that ended before its save reports its own failure.
+            await linking;
+        }
+        var editing = RecordEditTestDriver.ClaimAsAsync(factory, kind, recordId, colleague);
+        try
+        {
+            await WaitUntilBlockedAsync(factory, editing);
+        }
+        finally
+        {
+            letGo.TrySetResult();
+        }
+
+        await linking;
+        var refused = await Assert.ThrowsAsync<EditScopeVersionConflictException>(() => editing);
+        Assert.Equal((kind, recordId), (refused.ScopeKind, refused.RecordId));
+        Assert.Null(await RecordEditTestDriver.HolderAsync(factory, kind, recordId));
+    }
+
+    /// <summary>
+    /// The other order: Edit has the record but has not finished being given it when a link of its
+    /// material arrives. The link waits for the edit, sees it and is refused.
+    /// </summary>
+    [Theory]
+    [InlineData(EditScopeKind.Unidentified)]
+    [InlineData(EditScopeKind.ImageIntake)]
+    public async Task ALinkThatMeetsAnEditBeingGivenIsRefused(EditScopeKind kind)
+    {
+        using var factory = LinkFactory();
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var (recordId, link) = await SeedLinkAsync(factory, client, kind);
+        var colleague = await ColleagueAsync(factory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+
+        await using var editor = await (await factory.DatabaseAsync).CreateContextAsync();
+        await using var giving = await editor.Database.BeginReadCommittedAsync(CancellationToken.None);
+        Assert.Null(await EfEditScopeStore.FindForUpdateAsync(editor, kind, recordId, CancellationToken.None));
+        editor.Add(new EditScopeEntity
+        {
+            ScopeKind = kind.ToString(),
+            RecordId = recordId,
+            HolderKind = nameof(ActorKind.Staff),
+            Holder = colleague.SubjectId,
+            TokenHash = MadeUpToken,
+            Generation = 1,
+            ExpiresAtUtc = services.GetRequiredService<TimeProvider>().GetUtcNow() + EditScopeAuthority.Duration
+        });
+        await editor.SaveChangesAsync();
+
+        var linking = services.GetRequiredService<ILinkIntake>().ExecuteAsync(link, CancellationToken.None);
+        await WaitUntilBlockedAsync(factory, linking);
+        await giving.CommitAsync();
+
+        var refused = await Assert.ThrowsAsync<EditScopeConflictException>(() => linking);
+        Assert.Equal((kind, recordId), (refused.ScopeKind, refused.RecordId));
+        Assert.Null((await services.GetRequiredService<IIntakeReceiptQueries>()
+            .GetAsync(link.ReceiptId, CancellationToken.None))!.CurrentCaseId);
+    }
+
+    /// <summary>
     /// An upload's Add to an existing case holds the Triage Case for that one command: a link that
     /// is refused gives it back, so the uploader is not left editing it, and the same confirmation
     /// goes through once the refusal's cause is gone.
@@ -474,6 +567,54 @@ public sealed class RecordEditSessionWebTests
         kind == EditScopeKind.Triage ? "Triage" + name : name;
 
     private static Guid RecordId(string address) => Guid.Parse(address[(address.LastIndexOf('/') + 1)..]);
+
+    private static IntakeWebApplicationFactory LinkFactory() =>
+        new("Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+
+    /// <summary>An open record, and the link of its material to a Case that the viewer is about to make.</summary>
+    private static async Task<(Guid RecordId, LinkIntakeRequest Link)> SeedLinkAsync(
+        IntakeWebApplicationFactory factory, HttpClient client, EditScopeKind kind)
+    {
+        var caseId = await ImageIntakeTestData.SeedInstructionCaseAsync(factory, client, "XY34 ZZZ", "EDIT-RACE-01");
+        Guid recordId;
+        Guid receiptId;
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        if (kind == EditScopeKind.ImageIntake)
+        {
+            recordId = await ImageIntakeWebTests.RegisterImageIntakeForPrincipalAsync(factory, client);
+            receiptId = (await services.GetRequiredService<IImageIntakeQueries>()
+                .GetAsync(recordId, CancellationToken.None))!.Record.Origin.ReceiptId;
+        }
+        else
+        {
+            (receiptId, recordId, _) = await UnidentifiedRecordWebTests.SeedOpenItemAsync(
+                factory, UnidentifiedReasonCode.UnreadableOrCorruptContent);
+        }
+
+        var receipt = await services.GetRequiredService<IIntakeReceiptQueries>()
+            .GetAsync(receiptId, CancellationToken.None);
+        var lease = await ImageIntakePersistenceTests.ClaimLeaseAsync(services, caseId, Viewer, "edit-race-lease");
+        return (recordId, new(
+            receiptId, caseId, receipt!.Version, lease.Version, lease.Token, Viewer, "edit-race-link",
+            "Belongs to this Case."));
+    }
+
+    /// <summary>Returns once a writer waits on a lock the test holds; <paramref name="waiter"/> must not end first.</summary>
+    private static async Task WaitUntilBlockedAsync(IntakeWebApplicationFactory factory, Task waiter)
+    {
+        await using var context = await (await factory.DatabaseAsync).CreateContextAsync();
+        var giveUpAtUtc = DateTime.UtcNow + TimeSpan.FromSeconds(30);
+        while (await context.Database.SqlQuery<int>($"""
+            SELECT COUNT(*) AS [Value] FROM sys.dm_exec_requests
+            WHERE database_id = DB_ID() AND blocking_session_id <> 0
+            """).SingleAsync() == 0)
+        {
+            Assert.False(waiter.IsCompleted, "The second act did not wait for the first.");
+            Assert.True(DateTime.UtcNow < giveUpAtUtc, "The second act never reached the first one's lock.");
+            await Task.Delay(25);
+        }
+    }
 
     private static async Task<Guid> SeedAsync(IntakeWebApplicationFactory factory, EditScopeKind kind)
     {
