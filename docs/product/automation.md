@@ -349,21 +349,10 @@ and other Case work.
   ([mailbox](mailbox.md#response-needed-and-replied)).
 - Where a page offers an act only in some situations, one Core rule says
   so, and the page, its handler and the tool all follow it: a new act the
-  page would not offer is refused. A repeat of an act already recorded (the
-  same operation key, or Leave on an upload already left) gets the first
-  answer again, except Triage assignment, Case link, note, finding, response-evidence and state
-  replays return the current Triage detail, a repeated pre-Case image act
-  returns the photograph as it stands now, and a repeated link, unlink or
-  change of a message's linked Case, correction of its e-mail type, estimate
-  save and acts, Case details, assessment, valuation save and completed fetch,
-  report wording and image preparation, any act of `pegasus_case_action` or
-  `pegasus_report_action`, report send, Glass's start and finish, document
-  acts, custody retry, Unidentified close, the dismissal of a registration
-  reading, WhatsApp links, or set Principal, registration correction or Close
-  on a Vehicle images record returns the record as it stands now with
-  `isReplay` true; a repeated Create audit, Undo audit or Mark report sent
-  returns the version and state that act left. Read tools say what is offered (`canDismiss` on an
-  Unidentified reading, `canLeave` on an upload, a photo link's acts).
+  page would not offer is refused. A repeat of an act already recorded is
+  answered as [Calling conventions](#calling-conventions) says. Read tools
+  say what is offered (`canDismiss` on an Unidentified reading, `canLeave` on
+  an upload, a photo link's acts).
 - `pegasus_unidentified_action` `link_case` is **Link to Case** on an
   Unidentified item: it links the item's received file to a Case or Triage
   Case through the staff command, which resolves the item; filing continues
@@ -532,8 +521,7 @@ cause.
   response-evidence and state changes answer the identical repeat of a finished
   act from its record, whatever the version is now, and claim no one-command
   lease for it; a changed request with the same key is refused, except the
-  `finish` that lands a held Glass's estimate. A Triage replay returns the current detail, not the
-  first answer. A change of a message's linked Case is one write: the message
+  `finish` that lands a held Glass's estimate. A change of a message's linked Case is one write: the message
   is never left with no Case. A repeated original-report mark that changed
   nothing runs the same check under a lease. The repeat of a finished call
   renders, sends, files and asks a provider for nothing, so it is answered
@@ -545,6 +533,17 @@ cause.
   is refused once the Case was reopened to Report sent; a repeated reopen to
   Report sent is refused when the sent evidence or mark has gone; a repeated
   Unidentified reopen returns the state the reopen left.
+- The repeat of a recorded act (the same operation key, or Leave on an upload
+  already left) gets the first answer again, except:
+  - the Triage acts named above return the current Triage detail;
+  - a pre-Case image act returns the photograph as it stands now;
+  - Create audit, Undo audit and Mark report sent return the version and state
+    that act left, with `isReplay` true;
+  - the other acts named above, and any WhatsApp link, return the record as it
+    stands now with `isReplay` true, apart from document add, the Case task acts, an
+    Unidentified item's acts other than Close and the dismissal of a
+    registration reading, and a Vehicle images record's other than set
+    Principal, registration correction and Close.
 - A call interrupted part way is not finished by its repeat, which follows
   the ordinary lease and recovery rules: a report generation until every
   document it makes is stored or storing, a Create audit or Undo audit until
