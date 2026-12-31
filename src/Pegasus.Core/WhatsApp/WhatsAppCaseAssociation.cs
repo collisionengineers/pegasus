@@ -247,7 +247,24 @@ public sealed record WhatsAppManualCaseLink(
     string? Reason,
     string OperationKey,
     bool EligibleOnly = false,
-    IReadOnlyDictionary<Guid, long>? ExpectedVersions = null);
+    IReadOnlyDictionary<Guid, long>? ExpectedVersions = null)
+{
+    /// <summary>The connector request, including its follow-on, before the link is made.</summary>
+    public string? CallerRequestHash { get; init; }
+
+    /// <summary>Filing and chasing require the Case's edit authority at the point the link is accepted.</summary>
+    public (long ExpectedVersion, string Token)? FollowOnLease { get; init; }
+}
+
+public sealed record WhatsAppCaseLinkCompletion(bool ImageAlreadyHeld)
+{
+    /// <summary>The reasons an eligible-only batch left messages without a link.</summary>
+    public IReadOnlyDictionary<Guid, WhatsAppLinkMessageOutcome>? Skipped { get; init; }
+}
+public sealed record WhatsAppCaseLinkReplay(WhatsAppCaseLinkCompletion? Completion)
+{
+    public bool Complete => Completion is not null;
+}
 
 /// <summary>What a link did with one message of its request.</summary>
 public enum WhatsAppLinkMessageOutcome
@@ -303,7 +320,10 @@ public sealed record WhatsAppLinkMessageResult(Guid MessageId, WhatsAppLinkMessa
 public sealed record WhatsAppLinkMessagesResult(
     int Linked,
     int AlreadyLinked,
-    IReadOnlyList<WhatsAppLinkMessageResult> Messages);
+    IReadOnlyList<WhatsAppLinkMessageResult> Messages)
+{
+    public bool IsReplay { get; init; }
+}
 
 /// <summary>Staff ending one message's link to a Case.</summary>
 public sealed record WhatsAppManualCaseUnlink(
@@ -353,6 +373,11 @@ public sealed class WhatsAppCaseLinkException(WhatsAppCaseLinkError error)
 /// </summary>
 public interface IWhatsAppCaseAssociationStore
 {
+    Task<WhatsAppCaseLinkReplay?> FindLinkReplayAsync(Guid caseId, string operationKey, string requestHash, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
+    Task CompleteLinkReplayAsync(Guid caseId, string operationKey, string requestHash, WhatsAppCaseLinkCompletion completion, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
     /// <summary>
     /// The next messages after <paramref name="after"/>, oldest first, that
     /// have no Case link in any state and are not revoked, regardless of mark.
@@ -402,6 +427,18 @@ public interface IWhatsAppCaseAssociationStore
 /// <summary>Staff link one or more messages to a Case, with one history entry for the request.</summary>
 public sealed class LinkWhatsAppMessagesToCase(IWhatsAppCaseAssociationStore store, TimeProvider timeProvider)
 {
+    public Task<WhatsAppCaseLinkReplay?> FindReplayAsync(Guid caseId, string operationKey, ActionActor actor, string requestHash, CancellationToken cancellationToken)
+    {
+        StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
+        return store.FindLinkReplayAsync(caseId, operationKey, requestHash, cancellationToken);
+    }
+
+    public Task CompleteReplayAsync(Guid caseId, string operationKey, ActionActor actor, string requestHash, WhatsAppCaseLinkCompletion completion, CancellationToken cancellationToken)
+    {
+        StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
+        return store.CompleteLinkReplayAsync(caseId, operationKey, requestHash, completion, cancellationToken);
+    }
+
     public const int MaximumMessages = 100;
 
     /// <summary>

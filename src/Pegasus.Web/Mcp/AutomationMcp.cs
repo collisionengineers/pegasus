@@ -168,7 +168,7 @@ public static class AutomationMcp
         + "pegasus_edit_begin; without one it runs under the Case lease the member of staff you act as already "
         + "holds (a colleague's lease refuses the call), or else holds the record's edit lease for that one "
         + "command. pegasus_case_note_add and pegasus_case_query need no lease or version "
-        + "(pegasus_triage_note_add takes the Triage version and scope). Report generation needs a lease "
+        + "(pegasus_triage_note_add takes the Triage version and no scope). Report generation needs a lease "
         + "but does not consume a token it is given.";
     private const string ExplicitLease =
         "pegasus_edit_begin, pegasus_edit_renew and pegasus_edit_end hold a record for multi-step work; "

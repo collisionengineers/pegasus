@@ -272,6 +272,22 @@ public sealed class AutomationEstimatePreviewIngressTests
             var actual = (await ReadStructuredContentAsync(response)).GetProperty("estimate").GetProperty("totals").GetProperty("gross").GetDecimal();
             Assert.Equal(previewGross, actual);
         }
+        using (var repeated = await PostMcpAsync(client, token, ToolCallPayload(114, "pegasus_estimate_act", new
+        {
+            caseId, estimateId, action = "scale", targetPercentOfValue = 70m,
+            expectedVersion = version, operationKey = "mcp:estimate-preview:scale"
+        })))
+        {
+            var replay = await ReadStructuredContentAsync(repeated);
+            Assert.True(replay.GetProperty("isReplay").GetBoolean());
+            Assert.Equal(previewGross, replay.GetProperty("estimate").GetProperty("totals").GetProperty("gross").GetDecimal());
+        }
+        using (var changed = await PostMcpAsync(client, token, ToolCallPayload(115, "pegasus_estimate_act", new
+        {
+            caseId, estimateId, action = "scale", targetPercentOfValue = 71m,
+            expectedVersion = version, operationKey = "mcp:estimate-preview:scale"
+        })))
+            Assert.NotEmpty(await ReadErrorTextAsync(changed));
         Guid beforeScaling;
         Guid otherSnapshot;
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(18, "pegasus_estimate_get", new { caseId, estimateId })))

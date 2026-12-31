@@ -94,6 +94,32 @@ public sealed class AutomationReportPreparationIngressTests
             Assert.Equal(ClientId, image.GetProperty("preparedBy").GetString());
         }
 
+        using (var repeated = await PostMcpAsync(client, token, ToolCallPayload(40, "pegasus_image_prepare", new
+        {
+            caseId,
+            expectedVersion = caseVersion,
+            operationKey = "mcp:prepare",
+            reason = "Straighten the front image.",
+            images = new[] { new { occurrenceId, expectedPreparationVersion = preparationVersion, rotation = 90,
+                crop = new { left = 0.1m, top = 0.2m, width = 0.5m, height = 0.6m }, fullPage = true } },
+        })))
+        {
+            var replay = await ReadStructuredContentAsync(repeated);
+            Assert.True(replay.GetProperty("isReplay").GetBoolean());
+            Assert.Equal(90, Assert.Single(replay.GetProperty("images").EnumerateArray()).GetProperty("rotation").GetInt32());
+        }
+        using (var changed = await PostMcpAsync(client, token, ToolCallPayload(41, "pegasus_image_prepare", new
+        {
+            caseId,
+            expectedVersion = caseVersion,
+            operationKey = "mcp:prepare",
+            reason = "Straighten the front image.",
+            images = new[] { new { occurrenceId, expectedPreparationVersion = preparationVersion, rotation = 180 } },
+        })))
+        {
+            Assert.NotEmpty(await ReadErrorTextAsync(changed));
+        }
+
         // The preparation version moved, so a call that read the old one is stale.
         using (var stale = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_image_prepare", new
         {

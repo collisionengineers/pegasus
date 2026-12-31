@@ -223,6 +223,18 @@ public sealed class UnassignTriage(ITriageStore store)
 /// <summary>Reads the existing full-request Triage replay probes before a lease claim.</summary>
 public sealed class FindTriageReplay(ITriageStore store)
 {
+    public Task<TriageOperationReplay?> AssignmentAsync(TriageMutationRequest request, Guid? assigneeId, CancellationToken token)
+    {
+        TriageLifecycleRules.ValidateMutation(request);
+        return store.ProbeAssignmentReplayAsync(request, assigneeId, token);
+    }
+
+    public Task<TriageOperationReplay?> CaseLinkAsync(TriageCaseLinkRequest request, bool linking, CancellationToken token)
+    {
+        TriageLifecycleRules.ValidateCaseLinkArguments(request);
+        return store.ProbeCaseLinkReplayAsync(request, linking, token);
+    }
+
     public Task<TriageOperationReplay?> StateAsync(TriageMutationRequest request, TriageState state, CancellationToken token)
     {
         TriageLifecycleRules.ValidateMutation(request);

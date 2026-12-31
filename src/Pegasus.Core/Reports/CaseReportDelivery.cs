@@ -58,7 +58,19 @@ public sealed record SendCaseReportRequest(
     IReadOnlyDictionary<CaseReportArtifactKind, string>? AttachmentNames = null,
     bool TidiesCaseCorrespondence = false,
     IReadOnlyList<Guid>? OfferedFileIds = null,
-    IReadOnlyDictionary<Guid, string>? CaseFileNames = null);
+    IReadOnlyDictionary<Guid, string>? CaseFileNames = null)
+{
+    /// <summary>The fingerprint of a connector's original request, retained separately from the send's payload.</summary>
+    public string? CallerRequestHash { get; init; }
+}
+
+/// <summary>
+/// A report send that went as far as the provider, or ended before it: the
+/// operation as it stands, with the names its e-mail carries, the work its
+/// report belongs to and the other work's generation it also carried.
+/// </summary>
+public sealed record RecordedReportSend(
+    StaffMailOperation Operation, CaseWorkKind WorkKind, Guid? OtherGenerationId);
 
 /// <summary>
 /// The other work's report one send also carries: its generation at the
@@ -73,6 +85,16 @@ public interface ISendCaseReport
 {
     Task<StaffMailOperation> ExecuteAsync(
         SendCaseReportRequest request, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The send an identical connector call already made, or null when none is
+    /// recorded or it stopped before the provider was asked to send, which
+    /// <see cref="ExecuteAsync"/> then recovers.
+    /// </summary>
+    Task<RecordedReportSend?> FindReplayAsync(
+        ActionActor actor, Guid caseId, string operationKey, string callerRequestHash,
+        CancellationToken cancellationToken) =>
+        Task.FromResult<RecordedReportSend?>(null);
 }
 
 /// <summary>
@@ -155,6 +177,15 @@ public interface ICaseReportSendHistoryQueries
 {
     /// <summary>The sends of <paramref name="work"/>'s reports; a work's re-send suffix counts its own sends only.</summary>
     Task<CaseReportSendHistory> GetAsync(Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The report send the connector call with this fingerprint recorded, or
+    /// null when none is recorded; a different request under the key is a conflict.
+    /// </summary>
+    Task<RecordedReportSend?> FindCallerReplayAsync(
+        ActionActor actor, Guid caseId, string operationKey, string callerRequestHash,
+        CancellationToken cancellationToken) =>
+        Task.FromResult<RecordedReportSend?>(null);
 }
 
 /// <summary>
@@ -1017,6 +1048,22 @@ public sealed class SendCaseReport(
         return await DispatchAsync(prepared, cancellationToken).ConfigureAwait(false);
     }
 
+    public async Task<RecordedReportSend?> FindReplayAsync(
+        ActionActor actor, Guid caseId, string operationKey, string callerRequestHash,
+        CancellationToken cancellationToken)
+    {
+        CaseReportDeliveryPolicy.RequireSender(actor);
+        var recorded = await sendHistory
+            .FindCallerReplayAsync(actor, caseId, operationKey, callerRequestHash, cancellationToken)
+            .ConfigureAwait(false);
+        // The states the send engine answers without sending. Any other is a
+        // send still to be made, which only a call under the lease may go on with.
+        return recorded?.Operation.State is StaffMailState.Sending or StaffMailState.Submitted
+            or StaffMailState.Sent or StaffMailState.Failed or StaffMailState.Unknown or StaffMailState.Cancelled
+            ? recorded
+            : null;
+    }
+
     public async Task<PreparedReportMail> PrepareAsync(
         SendCaseReportRequest request, CancellationToken cancellationToken)
     {
@@ -1189,6 +1236,7 @@ public sealed class SendCaseReport(
             SecondReport: second is null ? null : new(second.Id, second.Version),
             TidiesCaseCorrespondence: request.TidiesCaseCorrespondence)
         {
+            CallerRequestHash = request.CallerRequestHash,
             ReportDispatch = new(
                 plan.Holds,
                 plan.Stop,

@@ -67,6 +67,7 @@ internal sealed class TriageMcpTools(
 {
     private const string TriageIdDescription = "The Triage Case identifier (caseId from pegasus_triage_list).";
     private const string VersionDescription = "The Triage version the caller observed; a stale value fails closed.";
+    private const string NoteVersionDescription = "The Triage version the caller observed. It is not checked: the note is added whatever the Triage's version is now. A retry sends the same value.";
     private const string ReasonDescription = "Why, for the Triage history (at most 500 characters).";
     private const string HeldLeaseDescription = AutomationToolText.TriageLeaseToken;
     private const string LeaseDescription = HeldLeaseDescription + " An identical committed retry without a lease replays without claiming one and returns current Triage detail, not the original snapshot.";
@@ -278,6 +279,9 @@ internal sealed class TriageMcpTools(
                 },
                 cancellationToken),
             cancellationToken,
+            hasReplay: async (actor, key) => await findReplay.CaseLinkAsync(
+                new(caseId, instructionCaseId, expectedTriageVersion, expectedCaseVersion, actor, key, reason, string.Empty),
+                parsedAction == TriageLinkAction.Link, cancellationToken) is not null,
             validate: (actor, key) =>
             {
                 // The refusals the claim would otherwise hide behind an edit
@@ -304,6 +308,11 @@ internal sealed class TriageMcpTools(
         CancellationToken cancellationToken = default)
     {
         var parsedAction = AutomationMcpErrors.ParseName<TriageAssignAction>(action, "action must be Assign or Unassign.");
+        async Task<bool> HasReplayAsync(ActionActor actor, string key) =>
+            await findReplay.AssignmentAsync(
+                new(caseId, expectedVersion, actor, key, UnassignTriage.Reason),
+                parsedAction == TriageAssignAction.Assign ? assigneeId : null, cancellationToken) is not null;
+
         return MutateAsync("pegasus_triage_assign", caseId, expectedVersion, operationKey, editLeaseToken,
             async (actor, key, token) =>
             {
@@ -315,6 +324,7 @@ internal sealed class TriageMcpTools(
 
                 await assign.ExecuteAsync(new(caseId, expectedVersion, assigneeId!.Value, actor, key, string.Empty) { EditLeaseToken = token }, cancellationToken);
             }, cancellationToken,
+            hasReplay: HasReplayAsync,
             validate: async (actor, key) =>
             {
                 if (parsedAction == TriageAssignAction.Unassign)
@@ -330,13 +340,16 @@ internal sealed class TriageMcpTools(
                 // The assignee is chosen from the eligible roster, as on the
                 // Triage page; a choice outside it is no choice.
                 var staffId = assigneeId ?? throw new McpException("Assign needs assigneeId.");
+                TriageLifecycleRules.ValidateAssign(new(caseId, expectedVersion, staffId, actor, key, string.Empty));
+                if (string.IsNullOrWhiteSpace(editLeaseToken) && await HasReplayAsync(actor, key))
+                {
+                    return;
+                }
                 var roster = await engineerChoices.GetAsync(actor, cancellationToken);
                 if (roster.All(choice => choice.StaffId != staffId))
                 {
                     throw new McpException("The assignee is not an enabled member of staff.");
                 }
-
-                TriageLifecycleRules.ValidateAssign(new(caseId, expectedVersion, staffId, actor, key, string.Empty));
             });
     }
 
@@ -344,7 +357,7 @@ internal sealed class TriageMcpTools(
     [Description("Adds a note to the Triage's permanent history, as a member of staff adds one: append-only, recorded under whom this connection acts as, never edited or replaced; a correction is another note. It needs no edit lease and leaves the Triage's version as it is, so it is taken while somebody edits the Triage. At most 500 characters.")]
     public Task<TriageDetailToolResult> AddNoteAsync(
         [Description(TriageIdDescription)] Guid caseId,
-        [Description(VersionDescription)] long expectedVersion,
+        [Description(NoteVersionDescription)] long expectedVersion,
         [Description("The note text, at most 500 characters.")] string note,
         [Description(AutomationToolText.OperationKey)] string operationKey,
         [Description("Not needed: a note takes no edit lease.")] string? editLeaseToken = null,

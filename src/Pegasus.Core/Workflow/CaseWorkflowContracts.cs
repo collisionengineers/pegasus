@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Intake;
@@ -440,7 +441,12 @@ public abstract record CaseMutationRequest(
     ActionActor Actor,
     string OperationKey,
     string Reason,
-    string EditLeaseToken);
+    string EditLeaseToken)
+{
+    /// <summary>The fingerprint of a connector's original request, retained separately from the command's replay identity.</summary>
+    [JsonIgnore]
+    public string? CallerRequestHash { get; init; }
+}
 
 public sealed record ChangeCaseStateRequest(
     Guid CaseId,
@@ -678,6 +684,11 @@ public sealed record UnlinkReportEvidenceRequest(
     CaseWorkSelector Work = CaseWorkSelector.Current)
     : CaseMutationRequest(CaseId, ExpectedVersion, Actor, OperationKey, Reason, EditLeaseToken);
 
+/// <summary>
+/// A close. <c>RejectionEmailDeclined</c> is true when staff left the
+/// rejection e-mail tick unticked in Close case; only then does a rejected
+/// close record "Rejection e-mail not sent".
+/// </summary>
 public sealed record CloseCaseRequest(
     Guid CaseId,
     long ExpectedVersion,
@@ -685,7 +696,10 @@ public sealed record CloseCaseRequest(
     string OperationKey,
     string Reason,
     string EditLeaseToken,
-    CaseClosureOutcome Outcome)
+    CaseClosureOutcome Outcome,
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool RejectionEmailDeclined = false)
     : CaseMutationRequest(CaseId, ExpectedVersion, Actor, OperationKey, Reason, EditLeaseToken);
 
 public sealed record ReopenCaseRequest(
@@ -764,6 +778,12 @@ public sealed record AssignCaseQueryRequest(
 
 public interface ICaseWorkflowQueries
 {
+    Task<bool> IsLiveLeaseAsync(Guid caseId, ActionActor actor, string token, CancellationToken cancellationToken) =>
+        Task.FromResult(false);
+
+    Task<bool> FindCallerReplayAsync(Guid caseId, string operationKey, string callerRequestHash,
+        string action, CaseReopenDestination? destination, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
     Task<CaseWorkflowRecord?> GetAsync(Guid caseId, CancellationToken cancellationToken);
 
     /// <summary>The workflows of the requested Cases in one read; absent Cases are omitted.</summary>
@@ -779,6 +799,16 @@ public interface ICaseWorkflowQueries
         CancellationToken cancellationToken);
 
     Task<bool> HasOperationAsync(Guid caseId, string operationKey, CancellationToken cancellationToken);
+}
+
+public sealed class FindCaseActionReplay(ICaseWorkflowQueries queries)
+{
+    public Task<bool> ExecuteAsync(Guid caseId, string operationKey, ActionActor actor, string callerRequestHash,
+        string action, CaseReopenDestination? destination, CancellationToken cancellationToken)
+    {
+        StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
+        return queries.FindCallerReplayAsync(caseId, operationKey, callerRequestHash, action, destination, cancellationToken);
+    }
 }
 
 /// <summary>

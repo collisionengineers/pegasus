@@ -66,7 +66,7 @@ public sealed class TransitionCase(
                 request.Actor,
                 request.OperationKey,
                 request.Reason,
-                request.EditLeaseToken),
+                request.EditLeaseToken) { CallerRequestHash = request.CallerRequestHash },
             cancellationToken);
 
     private Task<CaseWorkflowRecord> StartCaseWorkAsync(
@@ -79,6 +79,6 @@ public sealed class TransitionCase(
                 request.Actor,
                 request.OperationKey,
                 request.Reason,
-                request.EditLeaseToken),
+                request.EditLeaseToken) { CallerRequestHash = request.CallerRequestHash },
             cancellationToken);
 }

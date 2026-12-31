@@ -301,6 +301,7 @@ function Test-PegasusArtifactManifest {
     Assert-ZipRootFile -ArchivePath (Join-Path $manifestDirectory 'classifier.zip') -RequiredFile (Get-PegasusClassifierNativeEntry)
     # Without it the classifier answers no SHA and the release cannot finish.
     Assert-ZipRootFile -ArchivePath (Join-Path $manifestDirectory 'classifier.zip') -RequiredFile 'dist/build-version.json'
+    Assert-PegasusClassifierArchiveBoundary -ArchivePath (Join-Path $manifestDirectory 'classifier.zip')
 
     $webPackage = $manifest.PSObject.Properties['webPackage']
     if (
@@ -316,29 +317,22 @@ function Test-PegasusArtifactManifest {
 }
 
 function Assert-PegasusClassifierArchiveBoundary {
-    <# Validate the neutral shared module and keep WhatsApp agent assets out of the mail ZIP. #>
     param([Parameter(Mandatory)][string] $ArchivePath)
 
     $archive = [IO.Compression.ZipFile]::OpenRead($ArchivePath)
     try {
-        $commonPresent = $false
+        $required = [Collections.Generic.HashSet[string]]::new([string[]]@(
+            'functions.mjs', 'dist/function.js', 'node_modules/@pegasus/classifier-common/index.js',
+            'whatsapp/package.json', 'whatsapp/dist/run.js', 'whatsapp/dist/non-content-types.json'
+        ), [StringComparer]::Ordinal)
         foreach ($entry in $archive.Entries) {
             $name = $entry.FullName.Replace('\', '/')
-            if ($name -ceq 'node_modules/@pegasus/classifier-common/index.js') { $commonPresent = $true }
-            if ($name -match '(?i)(^|/)pegasus-whatsapp-classifier-agent(/|$)|(^|/)non-content-types\.json$' -or
-                $name -match '(?i)^(dist/|node_modules/@pegasus/).*whatsapp') {
-                throw "Classifier archive contains WhatsApp agent material: $name"
-            }
-            if ($name -match '^(dist/|node_modules/@pegasus/).*\.js$') {
-                $reader = [IO.StreamReader]::new($entry.Open())
-                try { $content = $reader.ReadToEnd() }
-                finally { $reader.Dispose() }
-                if ($content -match 'automation\.whatsapp|pegasus_whatsapp_') {
-                    throw "Classifier archive contains a WhatsApp scope or tool: $name"
-                }
+            [void]$required.Remove($name)
+            if ($name -match '^(whatsapp/)?(\.env(\..*)?|local\.settings\.json|reviewed[^/]*\.json|run-logs/.+|fixtures/.+)$') {
+                throw "Classifier archive contains local files: $name"
             }
         }
-        if (-not $commonPresent) { throw 'Classifier archive is missing the common classifier module.' }
+        if ($required.Count) { throw "Classifier archive is missing: $($required -join ', ')." }
     }
     finally { $archive.Dispose() }
 }
@@ -380,6 +374,10 @@ function Get-PegasusProvisionRequiredKeys {
         again before azd provision. The preflight adds to this list every key
         infra/main.parameters.json references without a default.
     #>
+    param([Parameter(Mandatory)][System.Collections.IDictionary] $Values)
+    if ($Values['PEGASUS_CLASSIFIER_ACTIVATION'] -ceq 'approved') {
+        'WHATSAPP_CLASSIFIER_CLIENT_SECRET_URI'
+    }
     return @(
         'AZURE_SUBSCRIPTION_ID',
         'AZURE_TENANT_ID',
@@ -579,6 +577,9 @@ function Get-PegasusTemplateSecretReferences {
 
     $siteSettings = Get-PegasusSiteAppSettings -TemplateText $ModuleTemplateText -ResourceName $ResourceName
     foreach ($entry in $siteSettings.GetEnumerator()) {
+        # Web receives this credential only in the classifierActivation branch.
+        if ($entry.Key -ceq 'AutomationMcp__WhatsAppClassifierClientSecret' -and
+            $AzdValues['PEGASUS_CLASSIFIER_ACTIVATION'] -cne 'approved') { continue }
         if ($entry.Value -match "'@Microsoft\.KeyVault\(SecretUri=\$\{([A-Za-z_][A-Za-z0-9_]*)\}\)'") {
             & $addResolved $entry.Key $Matches[1] ''
         }
@@ -669,6 +670,10 @@ function Assert-PegasusFunctionAppVersions {
         every other answer is read again until that app's bound is spent. One
         read is limited to 30 seconds, or to what is left of the bound (at
         least 5).
+
+        The classifier's bound also covers its function list: an app that
+        reports the release can still be indexing, so a list that lacks a timer
+        or cannot be read is read again.
     #>
     param(
         [Parameter(Mandatory)][string] $SubscriptionId,
@@ -707,7 +712,26 @@ function Assert-PegasusFunctionAppVersions {
             }
             # Both, as for the Web App: one commit can be released twice under
             # two versions.
-            if ($served -ceq $ExpectedSourceRevision -and $servedVersion -ceq $ExpectedVersion) { break }
+            if ($served -ceq $ExpectedSourceRevision -and $servedVersion -ceq $ExpectedVersion) {
+                if ($app.Key -cne 'Classifier') { break }
+                # Trigger sync can lag the version endpoint on a new package, and
+                # the list can fail while the host restarts onto it.
+                $indexed = @(& az functionapp function list --name $ClassifierAppName --subscription $SubscriptionId `
+                    --resource-group $ResourceGroupName --query '[].name' --output tsv)
+                $listed = $LASTEXITCODE -eq 0
+                $names = @(if ($listed) { $indexed | ForEach-Object { ($_ -split '/')[-1] } })
+                $missing = @('classify', 'classifyWhatsApp' | Where-Object { $names -cnotcontains $_ })
+                if ($missing.Count -eq 0) {
+                    Write-Output 'Mail and WhatsApp classifier timers indexed.'
+                    break
+                }
+                if ($waited.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
+                    $seen = if (-not $listed) { 'the function list could not be read' }
+                        elseif ($names.Count -eq 0) { 'no indexed function' }
+                        else { "indexed $($names -join ', ')" }
+                    throw "$ClassifierAppName did not index $($missing -join ' and ') within $TimeoutSeconds seconds; last seen: $seen."
+                }
+            }
             if ($waited.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
                 # An error page is named by its status and first line only.
                 $firstLine = ($read.Body.Trim() -split '\r?\n')[0]

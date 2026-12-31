@@ -68,6 +68,58 @@ public interface ICaseClosureReasonQueries
 public sealed record CaseRejectionEmail(string Subject, string Body);
 
 /// <summary>
+/// The Case history line a rejected close writes when staff left the
+/// rejection e-mail tick unticked, and the background record a dismissal
+/// without a send writes (operator, 10 December 2026).
+/// </summary>
+public static class CaseRejectionEmailPolicy
+{
+    public const string NotSentEventType = "rejection_email_not_sent";
+    public const string NotSentHistory = "Rejection e-mail not sent";
+
+    /// <summary>
+    /// Whether <paramref name="request"/> closes a Case as Collision Engineers
+    /// rejected with the rejection e-mail tick declined in Close case.
+    /// </summary>
+    public static bool RecordsNotSent(CloseCaseRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return request.Outcome == CaseClosureOutcome.CollisionEngineersRejected
+            && request.RejectionEmailDeclined;
+    }
+}
+
+/// <summary>
+/// Records the rejection e-mail as not sent when the dialogue a rejected close
+/// opened is dismissed without a send (operator, 10 December 2026).
+/// </summary>
+public interface ICaseRejectionEmailStore
+{
+    Task RecordNotSentAsync(Guid caseId, ActionActor actor, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// The act behind the rejection e-mail dialogue's dismissal: the store checks
+/// the Case is still closed as rejected, no line was already written for that
+/// close, and no send was made since it.
+/// </summary>
+public sealed class RecordRejectionEmailNotSent(ICaseRejectionEmailStore store)
+{
+    private readonly ICaseRejectionEmailStore _store = store ?? throw new ArgumentNullException(nameof(store));
+
+    public Task ExecuteAsync(Guid caseId, ActionActor actor, CancellationToken cancellationToken)
+    {
+        if (caseId == Guid.Empty)
+        {
+            throw new ArgumentException("A case identifier is required.", nameof(caseId));
+        }
+        ArgumentNullException.ThrowIfNull(actor);
+        StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
+        return _store.RecordNotSentAsync(caseId, actor, cancellationToken);
+    }
+}
+
+/// <summary>
 /// The Case rejection template rendered for one Case, which the e-mail
 /// dialogue opens on after Close case. Only a Case
 /// that stands closed as Collision Engineers rejected has one; for

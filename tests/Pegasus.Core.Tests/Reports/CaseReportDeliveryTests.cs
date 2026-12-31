@@ -759,6 +759,45 @@ public sealed class CaseReportDeliveryTests
     }
 
     /// <summary>
+    /// A connector's repeated send is answered from its record only once the
+    /// engine would send nothing for it; one still to be sent goes on as the
+    /// call it is, under its lease.
+    /// </summary>
+    [Theory]
+    [InlineData(StaffMailState.Prepared, false)]
+    [InlineData(StaffMailState.DraftCreating, false)]
+    [InlineData(StaffMailState.DraftReady, false)]
+    [InlineData(StaffMailState.Sending, true)]
+    [InlineData(StaffMailState.Submitted, true)]
+    [InlineData(StaffMailState.Sent, true)]
+    [InlineData(StaffMailState.Failed, true)]
+    [InlineData(StaffMailState.Unknown, true)]
+    [InlineData(StaffMailState.Cancelled, true)]
+    public async Task ARepeatedSendIsAnsweredOnlyOnceNothingIsLeftToSend(StaffMailState state, bool answered)
+    {
+        var send = new RecordingSend();
+        var recorded = new RecordedReportSend(
+            new(Guid.NewGuid(), state, null, 1, GeneratedAtUtc, null, null, null,
+                Guid.NewGuid(), 1, new string('d', 64), null, null,
+                StaffMailPurpose.CaseReport, GenerationId, 1, null),
+            CaseWorkKind.Primary,
+            null);
+
+        var replay = await new SendCaseReport(
+                new FixedGenerations(Generation()),
+                new RecordedSends(recorded),
+                new FixedSuggestions(Facts()),
+                Senders(null, Mailbox()),
+                send,
+                new FixedTime(),
+                NoHolds())
+            .FindReplayAsync(Staff(), CaseId, "mcp:send-1", new string('a', 64), CancellationToken.None);
+
+        Assert.Equal(answered ? recorded : null, replay);
+        Assert.Empty(send.Commands);
+    }
+
+    /// <summary>
     /// An initial report's accepted send asks the garage owner for the repair
     /// invoice hold, keyed by the send (operator, 2 December 2026); another
     /// report's send, or one the provider refused, asks nothing.
@@ -2254,6 +2293,18 @@ public sealed class CaseReportDeliveryTests
     {
         public Task<CaseReportSendHistory> GetAsync(Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken) =>
             Task.FromResult(work == CaseWorkSelector.Primary ? primary : current);
+    }
+
+    /// <summary>The send one connector call recorded.</summary>
+    private sealed class RecordedSends(RecordedReportSend recorded) : ICaseReportSendHistoryQueries
+    {
+        public Task<CaseReportSendHistory> GetAsync(Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken) =>
+            Task.FromResult(CaseReportSendHistory.None);
+
+        public Task<RecordedReportSend?> FindCallerReplayAsync(
+            ActionActor actor, Guid caseId, string operationKey, string callerRequestHash,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<RecordedReportSend?>(recorded);
     }
 
     /// <summary>Generations handed to a delivery by the identity it names.</summary>

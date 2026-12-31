@@ -18,9 +18,18 @@ namespace Pegasus.Infrastructure.Persistence;
 /// The replay window's cutoff is the one Core passes in, so this adapter
 /// reads no clock of its own.
 /// </summary>
+/// <remarks>
+/// A link with no window (a member of staff's, or one that follows a record)
+/// stays in the listing's reach for good, so reading them all each minute
+/// costs more with every link ever made. With a <see cref="CaseFilingReplayLook"/>
+/// (the Worker's) that is done when a <see cref="WholeLook"/> is due. The
+/// looks between ask for the receipts of the links that can be due: those
+/// already listed, those linked since, and every pipeline link inside its
+/// window. Without one every look is whole.
+/// </remarks>
 internal sealed class EfCaseFilingReplayStore(
     IDbContextFactory<PegasusDbContext> contextFactory, ICaseCustody custody,
-    EfCaseFolderHold? caseFolderHold = null) : ICaseFilingReplayStore
+    EfCaseFolderHold? caseFolderHold = null, CaseFilingReplayLook? look = null) : ICaseFilingReplayStore
 {
     internal const string ReplayFailedEventType = "replay_failed";
     internal const string ReplayExhaustedEventType = "replay_exhausted";
@@ -81,18 +90,63 @@ internal sealed class EfCaseFilingReplayStore(
         EfQueuedCustodyProcessor.ResolveFailedImageMovesAsync(
             contextFactory, custody, now, maximumItems, onFailure, cancellationToken, caseFolderHold: caseFolderHold);
 
-    public Task<IReadOnlyList<CaseFilingReplayCandidate>> ListDueAsync(
+    public async Task<IReadOnlyList<CaseFilingReplayCandidate>> ListDueAsync(
         CaseFilingReplayCursor? after,
         DateTimeOffset systemAssociationCutoff,
         int maximumItems,
-        CancellationToken cancellationToken) =>
-        ListAsync(after, systemAssociationCutoff, maximumItems, null, cancellationToken);
+        CancellationToken cancellationToken)
+    {
+        // The store's clock, as the cutoff was taken from it.
+        var now = systemAssociationCutoff + IntakeEscapeWindow.Length;
+        if (look is null || look.IsWhole(firstPage: after is null, now))
+        {
+            var page = await ListAsync(after, systemAssociationCutoff, maximumItems, null, null, cancellationToken);
+            look?.Read(page.Select(candidate => candidate.ReceiptId), lastPage: page.Count < maximumItems, now);
+            return page;
+        }
+
+        var receiptIds = await RecentReceiptsAsync(
+            look.Listed(), systemAssociationCutoff, now - WholeLook.RecentWindow, cancellationToken);
+        if (receiptIds.Length == 0)
+        {
+            return [];
+        }
+        var recent = await ListAsync(
+            after, systemAssociationCutoff, maximumItems, null, receiptIds, cancellationToken);
+        look.Remember(recent.Select(candidate => candidate.ReceiptId));
+        return recent;
+    }
+
+    /// <summary>
+    /// The receipts a look between two whole looks asks for: those listed
+    /// since the last one began, and those of the active links that are inside the
+    /// pipeline's window or were made since <paramref name="linkedAfter"/>.
+    /// It reads the association index alone, and keeps the listing's own
+    /// statement to these receipts, which it reaches by their key.
+    /// </summary>
+    private async Task<Guid[]> RecentReceiptsAsync(
+        Guid[] listed,
+        DateTimeOffset systemAssociationCutoff,
+        DateTimeOffset linkedAfter,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var linked = await context.IntakeManualAssociations.AsNoTracking()
+            .Where(association => association.IsActive
+                && ((association.ActorKind == SystemWorkerKind
+                        && association.LinkedAtUtc > systemAssociationCutoff)
+                    || (association.ActorKind != SystemWorkerKind
+                        && association.LinkedAtUtc > linkedAfter)))
+            .Select(association => association.IntakeReceiptId)
+            .ToArrayAsync(cancellationToken);
+        return [.. listed.Union(linked)];
+    }
 
     public Task<IReadOnlyList<CaseFilingReplayCandidate>> ListFailedForStagedReceiptAsync(
         Guid stagedReceiptId,
         DateTimeOffset systemAssociationCutoff,
         CancellationToken cancellationToken) =>
-        ListAsync(null, systemAssociationCutoff, 1, stagedReceiptId, cancellationToken);
+        ListAsync(null, systemAssociationCutoff, 1, stagedReceiptId, null, cancellationToken);
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage(
         "Globalization",
@@ -103,6 +157,7 @@ internal sealed class EfCaseFilingReplayStore(
         DateTimeOffset systemAssociationCutoff,
         int maximumItems,
         Guid? stagedReceiptId,
+        Guid[]? receiptIds,
         CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumItems);
@@ -214,6 +269,10 @@ internal sealed class EfCaseFilingReplayStore(
                         ? history.OperationKey.EndsWith(":" + association.Version.ToString())
                         : history.OccurredAtUtc > association.LinkedAtUtc))
             select new { association, receipt.Version, work.State };
+        if (receiptIds is not null)
+        {
+            listed = listed.Where(row => EF.Parameter(receiptIds).Contains(row.association.IntakeReceiptId));
+        }
         if (heldCases.Length != 0)
         {
             // A wait on a versionless image claim would take the oldest
@@ -273,7 +332,10 @@ internal sealed class EfCaseFilingReplayStore(
             .ToArrayAsync(cancellationToken);
 
         // Each pair's planned files, and one grouped read of which of them the
-        // Case already records and which still wait for custody.
+        // Case already records and which still wait for custody. A file
+        // removed from the Case is recorded and waits for nothing: nothing is
+        // left to file for it (operator, 31 December 2026), whether or not Box
+        // ever takes its copy.
         var planned = page.ToDictionary(
             row => row.IntakeReceiptId,
             row => PlannedKeys(row.CaseId, row.IntakeReceiptId, row.PlanJson));
@@ -290,13 +352,13 @@ internal sealed class EfCaseFilingReplayStore(
                         on occurrence.VersionId equals version.Id
                     where caseIds.Contains(occurrence.CaseId)
                         && keys.Contains(occurrence.OperationKey)
-                        && !version.IsLogicallyRemoved
-                    select new { occurrence.OperationKey, version.CustodyStatus })
+                    select new { occurrence.OperationKey, version.CustodyStatus, version.IsLogicallyRemoved })
                     .ToArrayAsync(cancellationToken))
                 .GroupBy(item => item.OperationKey, StringComparer.Ordinal)
                 .ToDictionary(
                     group => group.Key,
-                    group => group.Any(item => item.CustodyStatus == DocumentCustodyStatus.Pending),
+                    group => group.Any(item => item.CustodyStatus == DocumentCustodyStatus.Pending
+                        && !item.IsLogicallyRemoved),
                     StringComparer.Ordinal);
 
         return page.Select(row =>

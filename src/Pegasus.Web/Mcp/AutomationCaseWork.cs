@@ -35,4 +35,19 @@ internal static class AutomationCaseWork
             ? (CaseWorkSelector.Primary, key)
             : throw new McpException($"The work must be current or {key}.");
     }
+
+    /// <summary>The name a recorded act's work goes by now: its Audit makes the primary work a past one.</summary>
+    internal static async Task<string> NameOfAsync(
+        IGetCaseHeader getCaseHeader,
+        Guid caseId,
+        ActionActor actor,
+        CaseWorkKind workKind,
+        CancellationToken cancellationToken)
+    {
+        var header = await getCaseHeader.ExecuteAsync(new(caseId, actor), cancellationToken)
+            ?? throw new McpException("The case was not found.");
+        return workKind == CaseWorkKind.Primary && header.Works?.HasAudit == true
+            ? DetailsModel.PrimaryViewKeyOf(header.Summary.CaseType)
+            : "current";
+    }
 }

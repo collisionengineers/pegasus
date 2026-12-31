@@ -247,6 +247,8 @@ public static class WorkerDependencyInjection
         services.AddScoped<Pegasus.Core.WhatsApp.FillCasePartiesFromWhatsApp>();
         services.AddScoped<ReconcileGroupedImageIntake>();
         services.AddScoped<AssociateThreadSiblings>();
+        // One per process: it remembers when every link was last looked at.
+        services.AddSingleton<CaseFilingReplayLook>();
         services.AddScoped<ReplayCaseFilings>();
         services.AddSingleton<IExternalWorkEnqueuer>(serviceProvider =>
         {

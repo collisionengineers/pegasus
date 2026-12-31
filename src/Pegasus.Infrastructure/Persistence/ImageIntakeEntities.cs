@@ -125,6 +125,9 @@ internal sealed class ImageVrmSuggestionEntity
     public string? DispositionActor { get; set; }
     public string? DispositionReason { get; set; }
     public string? DispositionOperationKey { get; set; }
+
+    /// <summary>The connector call that decided the reading, as it was sent; null when staff decided it.</summary>
+    public string? DispositionRequestHash { get; set; }
     public DateTimeOffset? DisposedAtUtc { get; set; }
 }
 

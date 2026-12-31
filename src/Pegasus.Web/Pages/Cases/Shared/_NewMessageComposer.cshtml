@@ -18,6 +18,10 @@
         ImmediateOnly = true,
         Id = "mailMessageDialog",
         InDialog = Model.InDialog,
+        BackdropAttributes = new Dictionary<string, string?>
+        {
+            ["data-rejection-not-sent"] = Url.Page("/Cases/Closure", "RejectionEmailNotSent", new { id = Model.Id })
+        },
         Eyebrow = Model.Case?.Summary.Reference,
         Title = OperatorLabels.StaffMail.NewMessage,
         BackHref = Model.InDialog ? null : Url.Page("/Cases/Details", new { id = Model.Id }),

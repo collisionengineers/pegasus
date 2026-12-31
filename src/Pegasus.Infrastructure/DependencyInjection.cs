@@ -569,7 +569,9 @@ public static class DependencyInjection
         services.AddScoped<IAutoLinkReportEvidenceStore>(
             provider => provider.GetRequiredService<EfCaseWorkflowStore>());
         services.AddScoped<ICaseWorkflowQueries>(provider => provider.GetRequiredService<EfCaseWorkflowStore>());
+        services.AddScoped<FindCaseActionReplay>();
         services.AddScoped<ICaseClosureReasonQueries>(provider => provider.GetRequiredService<EfCaseWorkflowStore>());
+        services.AddScoped<ICaseRejectionEmailStore>(provider => provider.GetRequiredService<EfCaseWorkflowStore>());
         services.AddScoped<IStaffNotificationStore, EfStaffNotificationStore>();
         // The WhatsApp tables for the reader's endpoints and the hourly purge. Nothing
         // reads them where WhatsApp is not composed.
@@ -668,6 +670,7 @@ public static class DependencyInjection
         services.AddScoped<RewordUnroadworthyReason>();
         services.AddScoped<RemoveUnroadworthyReason>();
         services.AddScoped<IScaleRepairSpecification, ScaleRepairSpecification>();
+        services.AddScoped<FindEstimateActReplay>();
         services.AddScoped<RemoveRepairSpecificationScaling>();
         services.AddScoped<RestoreRepairSpecificationSnapshot>();
         // Every retained-source caller uses this same format set. One PDF
@@ -800,6 +803,7 @@ public static class DependencyInjection
         services.AddScoped<IAutoLinkReportEvidence, AutoLinkReportEvidence>();
         services.AddScoped<IUnlinkReportEvidence, UnlinkReportEvidence>();
         services.AddScoped<ICloseCase, CloseCase>();
+        services.AddScoped<RecordRejectionEmailNotSent>();
         services.AddScoped<IReopenCase, ReopenCase>();
         services.AddScoped<ReturnCaseToEngineer>();
         services.AddScoped<IOpenCaseQuery, OpenCaseQuery>();
@@ -873,6 +877,8 @@ public static class DependencyInjection
             services.AddScoped<RegisterUnidentifiedSubmissionGroup>();
 
             services.AddScoped<EfDocumentCustodyStore>();
+            services.AddScoped<IDocumentActionReplayStore>(provider => provider.GetRequiredService<EfDocumentCustodyStore>());
+            services.AddScoped<FindDocumentActionReplay>();
             services.AddScoped<IAddCaseDocument>(provider =>
                 provider.GetRequiredService<EfDocumentCustodyStore>());
             services.AddScoped<ReadWhatsAppMedia>();

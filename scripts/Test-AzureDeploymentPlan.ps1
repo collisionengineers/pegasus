@@ -155,6 +155,12 @@ Assert-Text $classifierAppResource "minTlsVersion:\s*'1\.2'" 'The classifier Fun
 Assert-Text $classifierAppResource "keyVaultReferenceIdentity:\s*classifierIdentity\.id" 'The classifier must resolve Key Vault references through its own identity.'
 Assert-Text $classifierAppResource "name:\s*'APPLICATIONINSIGHTS_AUTHENTICATION_STRING'" 'The classifier must authenticate to Application Insights with its managed identity.'
 Assert-Text $classifierAppResource "PEGASUS_CLIENT_SECRET',\s*value:\s*'@Microsoft\.KeyVault\(SecretUri=\$\{automationMcpClientSecretUri\}\)'" 'The classifier must receive the Automation client secret only through its Key Vault reference.'
+Assert-Text $classifierAppResource "name:\s*'WA_CLASSIFIER_TICK_CRON',\s*value:\s*'0 7 \* \* \* \*'" 'The WhatsApp timer must run hourly between mail starts.'
+Assert-Text $webAppResource "classifierActivation\s*==\s*'approved'\s*\?\s*\[\s*\{ name: 'AutomationMcp__WhatsAppClassifierClientId', value: whatsAppClassifierClientId" 'Web must receive the limited client only with classifier activation.'
+Assert-Text $classifierAppResource "name: 'WA_CLASSIFIER_CLIENT_ID', value: whatsAppClassifierClientId" 'The timer must use the limited client.'
+$clientReference = [regex]::Escape('value: ''@Microsoft.KeyVault(SecretUri=${whatsAppClassifierClientSecretUri})''')
+Assert-Text $classifierAppResource "name: 'WA_CLASSIFIER_CLIENT_SECRET', $clientReference" 'The timer must reference the limited client secret.'
+Assert-Text $webAppResource "name: 'AutomationMcp__WhatsAppClassifierClientSecret', $clientReference" 'Web must reference the limited client secret.'
 Assert-Text $classifierAppResource "name:\s*'CLASSIFIER_TICK_CRON',\s*value:\s*'0 \* \* \* \* \*'" 'The new classifier timer checks requests every minute.'
 Assert-Text $classifierAppResource "name:\s*'CLASSIFIER_SWEEP_INTERVAL_MINUTES',\s*value:\s*'15'" 'The classifier keeps the quarter-hour cadence.'
 Assert-Text $classifierBicep "resource\s+classifierRequestsContainer[\s\S]*?name:\s*'classifier-requests'" 'The classifier has a private request container.'
@@ -362,7 +368,7 @@ if ($Mode -eq 'PreProvision') {
 
     $environmentValues = Get-AzdEnvironmentMap -Name $Environment
     # The same list the release preflight refuses on before the approval (#1931).
-    foreach ($key in (Get-PegasusProvisionRequiredKeys)) {
+    foreach ($key in (Get-PegasusProvisionRequiredKeys -Values $environmentValues)) {
         if (-not $environmentValues.ContainsKey($key) -or
             [string]::IsNullOrWhiteSpace([string]$environmentValues[$key])) {
             throw "azd environment $Environment is missing $key."
@@ -370,8 +376,9 @@ if ($Mode -eq 'PreProvision') {
     }
     # An empty or malformed secret URI still deploys, as an app setting the
     # platform can never resolve; the feature behind it then fails for ever.
-    foreach ($key in @('GITHUB_PROBLEM_REPORT_TOKEN_SECRET_URI',
-        'ANTHROPIC_API_KEY_SECRET_URI')) {
+    $secretKeys = @('GITHUB_PROBLEM_REPORT_TOKEN_SECRET_URI', 'ANTHROPIC_API_KEY_SECRET_URI')
+    if ($environmentValues['PEGASUS_CLASSIFIER_ACTIVATION'] -ceq 'approved') { $secretKeys += 'WHATSAPP_CLASSIFIER_CLIENT_SECRET_URI' }
+    foreach ($key in $secretKeys) {
         $secretUri = $null
         if (-not [Uri]::TryCreate([string]$environmentValues[$key], [UriKind]::Absolute, [ref]$secretUri) -or
             $secretUri.Scheme -ne 'https' -or

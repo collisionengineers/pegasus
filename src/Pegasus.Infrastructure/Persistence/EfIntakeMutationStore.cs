@@ -235,9 +235,22 @@ internal sealed class EfIntakeMutationStore(
             await EfCaseArtifactCustody.CompleteAutomaticPromotionIfReadyAsync(
                 context, request.CaseId, receipt.Id, target.Version, now, cancellationToken);
         }
+        // A file removed from the Case is nothing left to file (operator,
+        // 31 December 2026): the filer leaves it out. What is left of the
+        // plan may already be confirmed, or be nothing at all. A linked
+        // failed mail's remaining files complete with their Box proofs.
+        var removed = await EfCaseArtifactCustody.RemovedPlannedAssetsAsync(
+            context, request.CaseId, receipt.Id, plan.AssetIds, cancellationToken);
+        if (removed.Length != 0 && waiting.Length == 0
+            && (request.AssociationVersion is null || removed.Length == plan.AssetIds.Count))
+        {
+            await EfCaseArtifactCustody.CompleteAutomaticPromotionIfReadyAsync(
+                context, request.CaseId, receipt.Id, target.Version, now, cancellationToken,
+                request.AssociationVersion);
+        }
         await transaction.CommitAsync(cancellationToken);
         return new(AutomaticCaseEvidencePromotionPreparationDisposition.Ready, request.CaseId,
-            target.Version, reservations, skipped, waiting);
+            target.Version, reservations, skipped, waiting, removed);
     }
 
     private static DocumentSemanticRole RoleFor(IntakeReceiptEntity receipt, IntakeAssetRecord asset) =>

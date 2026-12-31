@@ -100,7 +100,7 @@ export type RunAct = Omit<RunItem, "messageId">;
 
 /** The acts that wrote to Pegasus, or that a dry run would have written. */
 export const WriteActions: ReadonlySet<RunAction> = new Set<RunAction>([
-  "classified", "linked", "case_created", "one_off_case", "triage_opened", "query_opened",
+  "classified", "marked", "linked", "case_created", "one_off_case", "triage_opened", "query_opened",
 ]);
 
 /**

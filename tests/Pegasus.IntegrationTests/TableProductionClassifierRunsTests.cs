@@ -25,7 +25,7 @@ public sealed class TableProductionClassifierRunsTests
     {
         var service = new TableService(
             Page("""
-                {"value":[{"PartitionKey":"2031-05-05","RowKey":"6f0b8f0e-0f4a-4f41-9b8e-1a2b3c4d5e6f","startedAt":"2031-05-05T23:30:00.000Z","finishedAt":"2031-05-05T23:32:00.000Z","dryRun":false,"outcome":"success","eligible":3,"awaitingDecision":3,"candidatesHidden":false,"hiddenRuns":0,"costUsd":0.42,"durationMs":120000,"counts":"{\"classified\":2,\"linked\":1,\"archived\":4}"}]}
+                {"value":[{"PartitionKey":"2031-05-05","RowKey":"6f0b8f0e-0f4a-4f41-9b8e-1a2b3c4d5e6f","startedAt":"2031-05-05T23:30:00.000Z","finishedAt":"2031-05-05T23:32:00.000Z","dryRun":false,"outcome":"success","eligible":3,"awaitingDecision":3,"candidatesHidden":false,"hiddenRuns":0,"costUsd":0.42,"durationMs":120000,"source":"whatsapp","counts":"{\"classified\":2,\"linked\":1,\"archived\":4}"}]}
                 """, ("x-ms-continuation-NextPartitionKey", "1!20!MjAzMS0wNS0wNg--"), ("x-ms-continuation-NextRowKey", "1!48!abc")),
             Page("""
                 {"value":[{"PartitionKey":"2031-05-06","RowKey":"7a1c9e1f-1a5b-4a52-8c9f-2b3c4d5e6f70","startedAt":"2031-05-06T08:00:00.000Z","dryRun":true,"maxBudgetUsd":2},{"PartitionKey":"2031-05-06","RowKey":"not-a-run","startedAt":"2031-05-06T08:00:00.000Z"},{"PartitionKey":"2031-05-06","RowKey":"8b2d0f20-2b6c-4b63-9d0a-3c4d5e6f7081","startedAt":"2031-05-06T23:59:00.000Z","finishedAt":"2031-05-07T00:01:00.000Z","outcome":"nothing eligible","costUsd":0}]}
@@ -41,6 +41,7 @@ public sealed class TableProductionClassifierRunsTests
         var query = Uri.UnescapeDataString(service.Requests[0].RequestUri!.Query);
         Assert.Contains("$filter=PartitionKey ge '2031-05-05' and PartitionKey le '2031-05-06'", query, StringComparison.Ordinal);
         Assert.Contains("$select=PartitionKey,RowKey,startedAt,", query, StringComparison.Ordinal);
+        Assert.Contains(",counts,source", query, StringComparison.Ordinal);
         Assert.DoesNotContain("items", query, StringComparison.Ordinal);
         Assert.Contains("NextPartitionKey=1!20!MjAzMS0wNS0wNg--", Uri.UnescapeDataString(service.Requests[1].RequestUri!.Query), StringComparison.Ordinal);
         Assert.All(service.Requests, request =>
@@ -55,6 +56,8 @@ public sealed class TableProductionClassifierRunsTests
         var finished = runs[0];
         Assert.Equal(ClassifierRunEnvironment.Live, finished.Environment);
         Assert.Equal(ClassifierRunOutcome.Completed, finished.ClosedOutcome);
+        Assert.Equal(ClassifierRunSource.WhatsApp, finished.Source);
+        Assert.Equal(ClassifierRunSource.Mail, runs[1].Source);
         Assert.Equal(0.42m, finished.CostUsd);
         Assert.Equal(120_000, finished.DurationMs);
         Assert.Equal(2, finished.Actions[ClassifierRunAction.Classified]);

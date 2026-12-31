@@ -199,6 +199,13 @@ the calculation and the Engineer's Value box. Guide cards and Get valuation are 
 - A Get valuation answer with a retail figure is the same decision on its
   card ([vehicle-checks-and-valuations](vehicle-checks-and-valuations.md)).
   The last decision wins.
+- The Automation Actor's valuation save that names a basis card
+  (`pegasus_valuation_save`, which staff also reach through the connector) is
+  the same decision. It records the calculation against that card, writes
+  Retail and Trade from it and sets the Engineer's Value to the calculation's
+  figure, in place of the figure the work held (operator, 31 December 2026:
+  "set the engineer's value on adoption"). A save that cannot record the
+  calculation is refused and writes nothing.
 - The Save also records the calculation when it changed since the page
   opened (a different card, the card's retail or trade, or any calculator
   control). A save that does neither records no calculation, so an

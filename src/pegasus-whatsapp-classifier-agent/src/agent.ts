@@ -1,7 +1,6 @@
 // Single shared model driver used identically by:
 // - offline model replay (replay.ts --mode model),
-// - test-instance dry run (run.ts, dryRun=true),
-// - test-instance write mode (run.ts, dryRun=false + explicit opt-in).
+// - dry runs and write sweeps through the CLI and Functions timer.
 //
 // Tool access is strictly bounded to ServerName's seven allowed tools; the
 // subprocess receives only ANTHROPIC_API_KEY and standard OS paths (never
@@ -18,7 +17,8 @@ import {
   type Logger,
 } from "./tools.js";
 
-const RunTimeLimitMs = 12 * 60 * 1000;
+/** A sweep's time from its start, collecting included: inside the Functions host's 14 minutes (host.json). */
+export const RunTimeLimitMs = 12 * 60 * 1000;
 
 /** Calls per window: read_window, up to 2 case searches/reads, and 1 decision/leave call. */
 export const TurnsPerWindow = 5;

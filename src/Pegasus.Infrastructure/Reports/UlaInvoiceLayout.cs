@@ -161,7 +161,7 @@ internal static class UlaInvoiceLayout
                 $"Unsupported report artifact kind '{CaseReportArtifactKind.PrincipalInvoice}'.");
         }
         invoice.Validate();
-        // The VAT total prints the report's own label: refused as the report is without one.
+        // Refused as the report is when its repair costs are incomplete or do not reconcile.
         snapshot.Costs.Validate();
         return (invoice, figures, claimReference);
     }
@@ -350,7 +350,7 @@ internal static class UlaInvoiceLayout
                     columns.RelativeColumn();
                 });
                 SumRow(table, UlaInvoiceWording.SubTotalLabel, AssessmentReportWording.Money(figures.SubTotal));
-                SumRow(table, snapshot.Costs.VatLabel!, AssessmentReportWording.Money(figures.Vat));
+                SumRow(table, snapshot.Costs.VatLabel, AssessmentReportWording.Money(figures.Vat));
                 table.Cell().ColumnSpan(2).Height(BeforeTotal, Unit.Millimetre);
                 TotalCell(table.Cell()).Text(UlaInvoiceWording.TotalLabel);
                 TotalCell(table.Cell()).AlignRight().Text(AssessmentReportWording.Money(figures.Total));

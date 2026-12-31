@@ -7,19 +7,25 @@ namespace Pegasus.Infrastructure.Persistence;
 // use the same lock, so neither can cross the other's duplicate check.
 internal static class EfScheduledReportGuard
 {
-    internal static async Task CheckAsync(PegasusDbContext db, StaffMailSendCommand command,
-        Guid? expectedCaseId, bool booking, CancellationToken cancellationToken)
+    /// <summary>The guard for a booking, whose reports must all be the named Case's.</summary>
+    internal static async Task CheckBookingAsync(PegasusDbContext db, StaffMailSendCommand command,
+        Guid expectedCaseId, CancellationToken cancellationToken)
     {
-        var ids = command.SecondReport is { } second
-            ? new[] { command.ContextId, second.ContextId }
-            : [command.ContextId];
+        var ids = ReportIds(command);
         var generations = await db.Set<CaseReportGenerationEntity>().AsNoTracking()
             .Where(generation => ids.Contains(generation.Id))
             .Select(generation => new { generation.Id, generation.CaseId }).ToArrayAsync(cancellationToken);
         if (generations.Length != ids.Length || generations.Select(generation => generation.CaseId).Distinct().ToArray() is not [var caseId]
-            || (expectedCaseId is { } namedCase && namedCase != caseId))
+            || expectedCaseId != caseId)
             throw new InvalidOperationException("The report generation is not linked to an exact Case.");
+        await CheckAsync(db, command, caseId, booking: true, cancellationToken);
+    }
 
+    /// <summary>The guard for a command whose reports are already known to be this Case's.</summary>
+    internal static async Task CheckAsync(PegasusDbContext db, StaffMailSendCommand command,
+        Guid caseId, bool booking, CancellationToken cancellationToken)
+    {
+        var ids = ReportIds(command);
         var open = await db.Set<ScheduledMailEntity>().AsNoTracking().Where(row => row.CaseId == caseId
             && row.Id != command.ScheduleId && (row.State == ScheduledMailState.Pending || row.State == ScheduledMailState.Dispatching
                 || row.State == ScheduledMailState.Review || row.State == ScheduledMailState.Unknown))
@@ -62,4 +68,7 @@ internal static class EfScheduledReportGuard
             cancellationToken))
             throw new ScheduledReportConflictException(ScheduledReportConflictException.Sending);
     }
+
+    private static Guid[] ReportIds(StaffMailSendCommand command) =>
+        command.SecondReport is { } second ? [command.ContextId, second.ContextId] : [command.ContextId];
 }

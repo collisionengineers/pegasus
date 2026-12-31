@@ -329,9 +329,21 @@ follows the existing gates; an e-mail left without a Case waits in No Case Found
   hours; a non-transient fault stops at once. Then `replay_exhausted` is
   recorded and the work item stays completed, or Failed when its intake work
   failed, so a later replay, a staff link's included, still runs.
+- A file removed from the Case is nothing left to file. The replay files
+  nothing for it, makes no further attempt on it and records neither
+  `replay_failed` nor `replay_exhausted`. The receipt's filing completes on
+  the files that are left, and only their photographs count towards the
+  Case's images.
 - A pipeline association is replayed only within two hours of being made; a
   staff one, or one under that exception, has no window. An e-mail whose Case
   becomes eligible later stays No Case Found for a person.
+- The replay runs each minute. Every run reads the pipeline associations
+  inside their two hours, the associations made in the last 20 minutes and the
+  filings it already knows are waiting. It reads every association when the
+  Worker starts and every 15 minutes, so an older one with no window that
+  becomes fileable without a new link is tried within 15 minutes: its e-mail's
+  processing completed late or ended in failure, its Case folder's hold ended,
+  or the attempt made when its e-mail's processing failed did not file it.
 - One Core rule owns the two-hour window
   ([IntakeEscapeWindow](../../src/Pegasus.Core/Intake/IntakeEscapeWindow.cs))
   and measures it on the SQL server's clock, read through one port: the
@@ -630,7 +642,9 @@ when the first picture was removed.
 The decision records the person, time, Case, retained file and content
 hash. The server checks the upload, destination, Case version and staff
 edit authority again. Repeating the same override adds nothing further.
-It leaves the other pictures' decisions alone.
+It leaves the other pictures' decisions alone. Once the added picture is
+confirmed in Box it
+[completes the Case's images](cases.md#when-images-become-complete).
 
 An [automatically discarded upload](image-intake.md#manual-uploads-that-match-a-case)
 stays discarded. Even if several Cases hold those files, the Case found

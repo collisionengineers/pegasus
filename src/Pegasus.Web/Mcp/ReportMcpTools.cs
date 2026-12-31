@@ -6,6 +6,7 @@ using ModelContextProtocol;
 using ModelContextProtocol.Server;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Identity;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Workflow;
@@ -107,7 +108,8 @@ internal sealed record ReportActionToolResult(
     string? ImagePackOutcome,
     [property: Description("The Repair Spec (the figure breakdown), made after the report when the Principal's rules require it at send.")]
     string? RepairSpecOutcome,
-    string OperationKey);
+    string OperationKey,
+    bool IsReplay = false);
 
 /// <summary>
 /// Automation Actor report tools: the Case's report
@@ -135,6 +137,7 @@ internal sealed class ReportMcpTools(
     ResolveCaseMailSender caseMailSenders,
     CaseReportActs reportActs,
     ICaseWorkflowQueries workflowQueries,
+    FindCaseActionReplay findReplay,
     AutomationMcpAuditor auditor,
     Pegasus.Web.Presentation.OneCommandEdit leases)
 {
@@ -261,7 +264,7 @@ internal sealed class ReportMcpTools(
     public async Task<ReportActionToolResult> ActAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
-        [Description("Caller idempotency key prefixed 'mcp:'; replaying the same key returns the same outcome without rendering again.")] string operationKey,
+        [Description("Caller idempotency key prefixed 'mcp:'. The same call again answers from the record with isReplay true and renders nothing; a generation that stopped before all its documents were recorded runs again and needs its lease.")] string operationKey,
         [Description("The act: generate_report, generate_repair_spec, generate_image_pack, record_approval, mark_report_sent, link_sent_evidence or unlink_sent_evidence.")] string action,
         [Description(AutomationCaseWork.WorkDescription + " " + UnlinkScopeDescription)] string? work = null,
         [Description("generate_repair_spec and generate_image_pack: the current generation the companion document extends, whether or not its report's filing is confirmed yet; omit for the work's current generation.")] Guid? generationId = null,
@@ -294,22 +297,27 @@ internal sealed class ReportMcpTools(
                 {
                     throw new McpException("unlink_sent_evidence acts on the current work only.");
                 }
+                var callerRequestHash = AutomationReplayHash.For("pegasus_report_action", context.Actor, new
+                {
+                    expectedVersion, action, work, generationId, artifactId, evidenceId, channel, fromMailboxId,
+                    declarationId, reason
+                });
                 var result = verb switch
                 {
                     "generate_report" => await GenerateAsync(
                         context, caseId, expectedVersion, key, CaseReportArtifactKind.AssessmentReport,
-                        null, selector, editLeaseToken, cancellationToken),
+                        null, selector, callerRequestHash, editLeaseToken, cancellationToken),
                     "generate_repair_spec" => await GenerateAsync(
                         context, caseId, expectedVersion, key, CaseReportArtifactKind.RepairSpecification,
-                        generationId, selector, editLeaseToken, cancellationToken),
+                        generationId, selector, callerRequestHash, editLeaseToken, cancellationToken),
                     "generate_image_pack" => await GenerateAsync(
                         context, caseId, expectedVersion, key, CaseReportArtifactKind.ImagePack,
-                        generationId, selector, editLeaseToken, cancellationToken),
+                        generationId, selector, callerRequestHash, editLeaseToken, cancellationToken),
                     _ => await RecordAsync(
                         context, verb, caseId, expectedVersion, key, selector, artifactId, evidenceId,
                         verb == "mark_report_sent" ? string.Empty : RequireReason(verb, reason),
                         generationId, channel, fromMailboxId, declarationId,
-                        editLeaseToken, cancellationToken),
+                        callerRequestHash, editLeaseToken, cancellationToken),
                 };
                 var workflow = result.Workflow ?? await workflowQueries.GetAsync(caseId, cancellationToken)
                     ?? throw new McpException("The case was not found.");
@@ -331,7 +339,8 @@ internal sealed class ReportMcpTools(
                     result.PrincipalInvoiceOutcome,
                     result.ImagePackOutcome,
                     result.RepairSpecOutcome,
-                    key);
+                    key,
+                    result.IsReplay);
             },
             cancellationToken);
     }
@@ -353,10 +362,34 @@ internal sealed class ReportMcpTools(
         CaseReportArtifactKind kind,
         Guid? targetGenerationId,
         CaseWorkSelector selector,
+        string callerRequestHash,
         string? editLeaseToken,
         CancellationToken cancellationToken)
     {
         var actor = context.Actor;
+        var companionKeys = kind != CaseReportArtifactKind.AssessmentReport
+            ? CaseReportCompanionKeys.None
+            : new CaseReportCompanionKeys(
+                OneCommandEditAuthority.DeriveOperationKey(key, ":fee-note"),
+                OneCommandEditAuthority.DeriveOperationKey(key, ":principal-invoice"),
+                OneCommandEditAuthority.DeriveOperationKey(key, ":image-pack"),
+                OneCommandEditAuthority.DeriveOperationKey(key, ":repair-spec"));
+        // The same call sent again while the first is still drawing waits for it
+        // here, then reads the record, so each document is drawn once.
+        await using var held = await reportGenerations.HoldCallAsync(caseId, key, cancellationToken);
+        if (await reportGenerations.FindCallerReplayAsync(actor, caseId, key, callerRequestHash, cancellationToken) is { } made
+            && await reportActs.IsCompleteAsync(
+                CaseReportActs.RequestFor(actor, caseId, expectedVersion, string.Empty, key, kind, targetGenerationId, selector),
+                companionKeys, made, cancellationToken))
+        {
+            return new ActOutcome(
+                RecordedOutcome(made, key)!, made, [],
+                RecordedOutcome(made, companionKeys.FeeNote),
+                RecordedOutcome(made, companionKeys.PrincipalInvoice),
+                RecordedOutcome(made, companionKeys.ImagePack),
+                RecordedOutcome(made, companionKeys.RepairSpec),
+                IsReplay: true);
+        }
         if (await reportActs.GetAccessAsync(actor, caseId, cancellationToken) == CaseReportActAccess.NotOpen)
         {
             throw new McpException("The case was not found or its report cannot be generated in its state.");
@@ -376,7 +409,8 @@ internal sealed class ReportMcpTools(
             async token =>
             {
                 var request = CaseReportActs.RequestFor(
-                    actor, caseId, expectedVersion, token, key, kind, targetGenerationId, selector);
+                    actor, caseId, expectedVersion, token, key, kind, targetGenerationId, selector)
+                    with { CallerRequestHash = callerRequestHash };
                 if (kind != CaseReportArtifactKind.AssessmentReport)
                 {
                     // One custody batch around the document's filing, as for a press.
@@ -388,11 +422,7 @@ internal sealed class ReportMcpTools(
 
                 var documents = await reportActs.GenerateReportAsync(
                     request,
-                    new CaseReportCompanionKeys(
-                        OneCommandEditAuthority.DeriveOperationKey(key, ":fee-note"),
-                        OneCommandEditAuthority.DeriveOperationKey(key, ":principal-invoice"),
-                        OneCommandEditAuthority.DeriveOperationKey(key, ":image-pack"),
-                        OneCommandEditAuthority.DeriveOperationKey(key, ":repair-spec")),
+                    companionKeys,
                     cancellationToken);
                 // Every document's outcome is read in the order they were made,
                 // so the first not found or faulted fails the call.
@@ -426,6 +456,17 @@ internal sealed class ReportMcpTools(
             },
             cancellationToken);
     }
+
+    /// <summary>
+    /// How a document this call already made stands now, as the call that made it answers: Generated
+    /// once Box confirms it, Pending on its way there. Null for one the call did not make.
+    /// </summary>
+    private static string? RecordedOutcome(CaseReportGenerationRecord generation, string? operationKey) =>
+        generation.Artifacts.FirstOrDefault(artifact => artifact.OperationKey == operationKey) is { } artifact
+            ? (artifact.Status == CaseReportArtifactStatus.Confirmed
+                ? CaseReportGenerationOutcome.Generated
+                : CaseReportGenerationOutcome.Pending).ToString()
+            : null;
 
     private async Task<CaseReportGenerationResult> GenerateOneAsync(
         GenerateCaseReportRequest request,
@@ -478,10 +519,39 @@ internal sealed class ReportMcpTools(
         string? channel,
         Guid? fromMailboxId,
         Guid? declarationId,
+        string callerRequestHash,
         string? editLeaseToken,
         CancellationToken cancellationToken)
     {
         var actor = context.Actor;
+        switch (verb)
+        {
+            case "record_approval" when artifactId.GetValueOrDefault() == Guid.Empty:
+                throw new McpException("The record_approval action needs artifactId.");
+            case "link_sent_evidence" when evidenceId.GetValueOrDefault() == Guid.Empty:
+                throw new McpException("The link_sent_evidence action needs evidenceId.");
+            case "unlink_sent_evidence" when declarationId == Guid.Empty:
+                throw new McpException("This report has no active mark to remove.");
+        }
+
+        // A repeat is answered before the act's subject is read: a recorded
+        // act may have changed what the Case holds, and an Audit created since
+        // an approval leaves its report on the first work.
+        if (verb != "mark_report_sent"
+            && await findReplay.ExecuteAsync(caseId, key, actor, callerRequestHash, verb, null, cancellationToken))
+        {
+            return new ActOutcome(
+                "Recorded",
+                verb == "record_approval"
+                    ? await ApprovedAsync(actor, caseId, selector, artifactId!.Value, cancellationToken)
+                        ?? await ApprovedAsync(actor, caseId, CaseWorkSelector.Primary, artifactId.Value, cancellationToken)
+                    : null,
+                [],
+                null,
+                null,
+                IsReplay: true);
+        }
+
         ReportApprovalSubmission? submission = null;
         CaseReportGenerationRecord? approved = null;
         CaseReportGenerationRecord? markedGeneration = null;
@@ -491,11 +561,8 @@ internal sealed class ReportMcpTools(
         switch (verb)
         {
             case "record_approval":
-                var id = artifactId is { } requested && requested != Guid.Empty
-                    ? requested
-                    : throw new McpException("The record_approval action needs artifactId.");
-                var generations = await reportGenerations.ListAsync(actor, caseId, selector, cancellationToken);
-                approved = generations.FirstOrDefault(generation => generation.Artifacts.Any(item => item.Id == id))
+                var id = artifactId!.Value;
+                approved = await ApprovedAsync(actor, caseId, selector, id, cancellationToken)
                     ?? throw new McpException("The artifact is not a report artifact of this work.");
                 var artifact = approved.Artifacts.Single(item => item.Id == id);
                 if (!CaseReportDeliveryPolicy.IsDeliverable(artifact) || string.IsNullOrWhiteSpace(artifact.Sha256))
@@ -507,9 +574,7 @@ internal sealed class ReportMcpTools(
                 submission = new(ApprovalId(caseId, key), artifact.Id.ToString("D"), artifact.Sha256);
                 break;
             case "link_sent_evidence":
-                evidence = evidenceId is { } link && link != Guid.Empty
-                    ? link
-                    : throw new McpException("The link_sent_evidence action needs evidenceId.");
+                evidence = evidenceId!.Value;
                 break;
             case "mark_report_sent":
                 if (generationId == Guid.Empty)
@@ -524,14 +589,7 @@ internal sealed class ReportMcpTools(
                 };
                 break;
             default:
-                if (declarationId is { } declaration)
-                {
-                    if (declaration == Guid.Empty)
-                    {
-                        throw new McpException("This report has no active mark to remove.");
-                    }
-                }
-                else
+                if (declarationId is null)
                 {
                     evidence = evidenceId is { } named && named != Guid.Empty
                         ? named
@@ -571,7 +629,8 @@ internal sealed class ReportMcpTools(
                     null,
                     null,
                     Workflow: replay.Workflow,
-                    GenerationId: markedGenerationId);
+                    GenerationId: markedGenerationId,
+                    IsReplay: true);
             }
 
             markedGeneration = generationId is { } selectedGenerationId
@@ -591,13 +650,13 @@ internal sealed class ReportMcpTools(
             token => verb switch
             {
                 "record_approval" => recordApproval.ExecuteAsync(
-                    new(caseId, expectedVersion, actor, key, reason, token, submission!, selector),
+                    new(caseId, expectedVersion, actor, key, reason, token, submission!, selector) { CallerRequestHash = callerRequestHash },
                     cancellationToken),
                 "mark_report_sent" => MarkAsync(token),
                 "link_sent_evidence" => LinkAsync(
-                    new(caseId, expectedVersion, actor, key, reason, token, evidence, selector)),
+                    new(caseId, expectedVersion, actor, key, reason, token, evidence, selector) { CallerRequestHash = callerRequestHash }),
                 _ => unlinkEvidence.ExecuteAsync(
-                    new(caseId, expectedVersion, actor, key, reason, token, evidence, declarationId, selector),
+                    new(caseId, expectedVersion, actor, key, reason, token, evidence, declarationId, selector) { CallerRequestHash = callerRequestHash },
                     cancellationToken),
             },
             cancellationToken);
@@ -628,6 +687,12 @@ internal sealed class ReportMcpTools(
                 cancellationToken)).Workflow;
         }
     }
+
+    /// <summary>The work's generation that holds the artifact an approval names, or null.</summary>
+    private async Task<CaseReportGenerationRecord?> ApprovedAsync(
+        ActionActor actor, Guid caseId, CaseWorkSelector selector, Guid artifactId, CancellationToken cancellationToken) =>
+        (await reportGenerations.ListAsync(actor, caseId, selector, cancellationToken))
+            .FirstOrDefault(generation => generation.Artifacts.Any(item => item.Id == artifactId));
 
     private static string RequireReason(string verb, string? reason) =>
         string.IsNullOrWhiteSpace(reason)
@@ -697,5 +762,6 @@ internal sealed class ReportMcpTools(
         string? ImagePackOutcome = null,
         string? RepairSpecOutcome = null,
         CaseWorkflowRecord? Workflow = null,
-        Guid? GenerationId = null);
+        Guid? GenerationId = null,
+        bool IsReplay = false);
 }

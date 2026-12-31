@@ -1483,7 +1483,9 @@ public sealed partial class AssessmentEstimateImportWebTests
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         var saved = Assert.Single(store.SavedEstimates);
         Assert.Equal(EstimateVatPolicy.For(RepairerVatStatus.Registered), saved.Details.VatPolicy);
-        Assert.NotNull(Pegasus.Core.Reports.ReportRepairCosts.VatLabelOf(saved.Details.VatPolicy, saved.Details.VatPercent));
+        Assert.Equal(
+            "VAT (20%)",
+            Pegasus.Core.Reports.ReportRepairCosts.VatLabelOf(saved.Details.VatPolicy, saved.Details.VatPercent));
     }
 
     [Fact]

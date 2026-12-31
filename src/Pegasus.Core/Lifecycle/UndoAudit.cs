@@ -29,6 +29,14 @@ public sealed record UndoAuditResult(
 public interface IUndoAuditStore
 {
     Task<UndoAuditResult> UndoAsync(UndoAuditRequest request, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// What the connector call with this fingerprint committed, with the replacement documents
+    /// recorded since, or null when none is recorded; a different request under the key is a conflict.
+    /// </summary>
+    Task<UndoAuditResult?> FindCallerReplayAsync(
+        Guid caseId, string operationKey, string callerRequestHash, CancellationToken cancellationToken) =>
+        Task.FromResult<UndoAuditResult?>(null);
 }
 
 /// <summary>A stale dialog or a send that won the race leaves the Case unchanged.</summary>
@@ -43,6 +51,15 @@ public sealed class UndoAudit(IUndoAuditStore store, CaseReportActs reportActs)
 {
     private readonly IUndoAuditStore _store = store ?? throw new ArgumentNullException(nameof(store));
     private readonly CaseReportActs _reportActs = reportActs ?? throw new ArgumentNullException(nameof(reportActs));
+
+    /// <summary>What an identical connector call already completed, or null when none did.</summary>
+    public async Task<UndoAuditResult?> FindReplayAsync(
+        Guid caseId, string operationKey, ActionActor actor, string callerRequestHash, CancellationToken cancellationToken)
+    {
+        StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
+        var replayed = await _store.FindCallerReplayAsync(caseId, operationKey, callerRequestHash, cancellationToken);
+        return replayed?.IsComplete == true ? replayed : null;
+    }
 
     public async Task<UndoAuditResult> ExecuteAsync(UndoAuditRequest request, CancellationToken cancellationToken)
     {

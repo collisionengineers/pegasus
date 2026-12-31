@@ -16,8 +16,8 @@ public sealed record ReplayCaseFilingsResult(
 /// <param name="FailedAttempts">The <c>replay_failed</c> rows recorded for this receipt and Case since <paramref name="LinkedAtUtc"/>.</param>
 /// <param name="LastFailedAtUtc">When the latest of those was recorded.</param>
 /// <param name="PlannedOccurrences">How many files this receipt's filing plan for this Case names; zero without one.</param>
-/// <param name="RecordedOccurrences">How many of those are already recorded on the Case.</param>
-/// <param name="PendingOccurrences">How many of those still wait for custody.</param>
+/// <param name="RecordedOccurrences">How many of those are already recorded on the Case. One since removed from the Case still counts: nothing is left to file for it.</param>
+/// <param name="PendingOccurrences">How many of those still wait for custody. One since removed from the Case does not.</param>
 public sealed record CaseFilingReplayCandidate(
     Guid ReceiptId,
     Guid CaseId,
@@ -76,7 +76,10 @@ public interface ICaseFilingReplayStore
     /// neither a completed filing on that Case nor a <c>replay_exhausted</c>
     /// row since the association was made. A pipeline association made at or
     /// before <paramref name="systemAssociationCutoff"/> is not listed; a
-    /// member of staff's is listed until it files. Each candidate carries its
+    /// member of staff's is listed until it files. The store may leave one
+    /// that became due without a new link to a later sweep, up to 15 minutes
+    /// on; one already listed, one newly linked and a pipeline association
+    /// inside its window are always listed. Each candidate carries its
     /// plan's counts, read for the whole page at once. The store reads no
     /// clock of its own.
     /// </summary>

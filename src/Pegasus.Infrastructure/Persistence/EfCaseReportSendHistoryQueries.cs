@@ -2,7 +2,9 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Identity;
 using Pegasus.Core.Reports;
+using Pegasus.Core.Workflow;
 
 namespace Pegasus.Infrastructure.Persistence;
 
@@ -55,6 +57,48 @@ internal sealed class EfCaseReportSendHistoryQueries(
                     && context.Set<CaseReportGenerationEntity>().Any(generation => generation.WorkId == workId
                         && (generation.Id == send.ContextId || generation.Id == send.SecondContextId))));
 
+    }
+
+    public async Task<RecordedReportSend?> FindCallerReplayAsync(
+        ActionActor actor, Guid caseId, string operationKey, string callerRequestHash,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var recorded = await context.Set<StaffMailSendOperationEntity>().AsNoTracking()
+            .Where(send => send.ActorSubjectId == actor.SubjectId && send.OperationKey == operationKey
+                && send.CallerRequestHash != null)
+            .Select(send => new
+            {
+                Send = send,
+                Report = context.Set<CaseReportGenerationEntity>()
+                    .Where(generation => generation.Id == send.ContextId)
+                    .Select(generation => new { generation.CaseId, generation.Work.Kind })
+                    .FirstOrDefault()
+            })
+            .FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+        if (recorded is null)
+        {
+            return null;
+        }
+
+        var sent = recorded.Send;
+        if (recorded.Report is not { } report
+            || report.CaseId != caseId
+            || !string.Equals(sent.OperationKey, operationKey, StringComparison.Ordinal)
+            || !CaseOperationReplay.FixedTimeEquals(sent.CallerRequestHash!, callerRequestHash))
+        {
+            throw new CaseOperationConflictException(caseId, operationKey);
+        }
+
+        var attachments = JsonSerializer.Deserialize<StaffMailAttachment[]>(sent.AttachmentsJson) ?? [];
+        return new(
+            EfStaffMailSendStore.Map(sent) with
+            {
+                AttachmentFileNames = [.. attachments.Select(attachment => attachment.FileName)]
+            },
+            report.Kind == CaseWorkKinds.Audit ? CaseWorkKind.Audit : CaseWorkKind.Primary,
+            sent.SecondContextId);
     }
 
     public async Task<CaseReportSendHistory> GetAsync(Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken)

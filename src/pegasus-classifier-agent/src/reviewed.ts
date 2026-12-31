@@ -50,23 +50,23 @@ export function attemptsAt(record: ReviewedRecord | undefined, fingerprint: stri
   return record !== undefined && record.fingerprint === fingerprint ? record.attempts : 0;
 }
 
-const Partition = "mail";
+interface ScanCursor { beforeUtc: string; beforeId: string }
 const MetaPartition = "meta";
 const HiddenTicksRow = "hidden-ticks";
 
 export class TableReviewedStore implements ReviewedStore {
   private readonly table: TableClient;
 
-  constructor(storageAccount: string) {
-    this.table = new TableClient(
+  constructor(storageAccount: string | TableClient, private readonly partition: "mail" | "whatsapp" = "mail") {
+    this.table = typeof storageAccount === "string" ? new TableClient(
       `https://${storageAccount}.table.core.windows.net`,
       "reviewed",
-      new ManagedIdentityCredential({ clientId: process.env.AZURE_CLIENT_ID }));
+      new ManagedIdentityCredential({ clientId: process.env.AZURE_CLIENT_ID })) : storageAccount;
   }
 
   async get(messageId: string): Promise<ReviewedRecord | undefined> {
     try {
-      const entity = await this.table.getEntity<ReviewedRecord>(Partition, messageId);
+      const entity = await this.table.getEntity<ReviewedRecord>(this.partition, messageId);
       return { fingerprint: entity.fingerprint, outcome: entity.outcome, attempts: entity.attempts };
     } catch (error) {
       if ((error as { statusCode?: number }).statusCode === 404) {
@@ -77,7 +77,24 @@ export class TableReviewedStore implements ReviewedStore {
   }
 
   async set(messageId: string, record: ReviewedRecord): Promise<void> {
-    await this.table.upsertEntity({ partitionKey: Partition, rowKey: messageId, ...record }, "Replace");
+    await this.table.upsertEntity({ partitionKey: this.partition, rowKey: messageId, ...record }, "Replace");
+  }
+
+  async getCursor(): Promise<ScanCursor | null> {
+    try {
+      const { beforeUtc, beforeId } = await this.table.getEntity<ScanCursor>(MetaPartition, this.partition + "-cursor");
+      return beforeUtc && beforeId ? { beforeUtc, beforeId } : null;
+    } catch (error) {
+      if ((error as { statusCode?: number }).statusCode === 404) return null;
+      throw error;
+    }
+  }
+
+  async setCursor(cursor: ScanCursor | null): Promise<void> {
+    await this.table.upsertEntity({
+      partitionKey: MetaPartition, rowKey: this.partition + "-cursor",
+      beforeUtc: cursor?.beforeUtc ?? "", beforeId: cursor?.beforeId ?? "",
+    }, "Replace");
   }
 
   async hiddenTicks(): Promise<number> {

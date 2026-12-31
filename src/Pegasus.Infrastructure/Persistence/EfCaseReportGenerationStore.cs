@@ -407,7 +407,7 @@ public sealed class EfCaseReportGenerationStore(
             now,
             snapshot.OperationKey,
             request.Reason,
-            afterJson: DocumentActionHistory.Serialize(new
+            afterJson: CaseOperationReplay.WithCallerRequestHash(DocumentActionHistory.Serialize(new
             {
                 GenerationId = generation.Id,
                 ArtifactId = artifact.Id,
@@ -417,7 +417,7 @@ public sealed class EfCaseReportGenerationStore(
                 snapshot.TemplateVersion,
                 snapshot.RendererVersion,
                 snapshot.ReportDate,
-            })));
+            }), request.CallerRequestHash)));
 
         if (newGeneration && feeNoteKey is not null && !feeNoteKeyExists)
         {
@@ -457,6 +457,52 @@ public sealed class EfCaseReportGenerationStore(
             return new(CaseReportFreezeOutcome.Frozen, frozen, artifact.Id, []);
         }
         catch { recordTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
+    }
+
+    public async Task<CaseReportGenerationRecord?> FindCallerReplayAsync(
+        ActionActor actor, Guid caseId, string operationKey, string callerRequestHash,
+        CancellationToken cancellationToken)
+    {
+        StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        if (await FindCallerFreezeAsync(context, caseId, operationKey, callerRequestHash, cancellationToken)
+                .ConfigureAwait(false) is not { } frozenJson)
+        {
+            return null;
+        }
+
+        using var recorded = JsonDocument.Parse(frozenJson);
+        return await RequireRecordAsync(
+            context, caseId, recorded.RootElement.GetProperty("generationId").GetGuid(), cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<IAsyncDisposable?> HoldCallAsync(
+        Guid caseId, string operationKey, CancellationToken cancellationToken) =>
+        await SqlSessionAppLock.AcquireAsync(
+            contextFactory,
+            $"pegasus:report-generation:{caseId:D}:{operationKey}",
+            "report generation lock",
+            cancellationToken).ConfigureAwait(false);
+
+    /// <summary>
+    /// What the freeze under this key recorded when the connector call with this fingerprint made
+    /// it; null when no freeze is recorded or it names no call, and a conflict when it names another.
+    /// </summary>
+    private static async Task<string?> FindCallerFreezeAsync(
+        PegasusDbContext context, Guid caseId, string operationKey, string callerRequestHash,
+        CancellationToken cancellationToken)
+    {
+        var caseKey = caseId.ToString("D");
+        var frozen = await context.ActionHistory.AsNoTracking()
+            .Where(item => item.AggregateType == "case" && item.CorrelationId == operationKey
+                && item.AggregateId == caseKey && item.EventKind == FrozenEventKind)
+            .Select(item => new { item.CorrelationId, item.AfterJson })
+            .SingleOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+        return frozen is not null && CaseOperationReplay.IsCallerReplay(
+                caseId, operationKey, frozen.CorrelationId, frozen.AfterJson, callerRequestHash)
+            ? frozen.AfterJson
+            : null;
     }
 
     private static async Task<CaseReportFreezeResult> FreezeCompanionAsync(
@@ -540,7 +586,7 @@ public sealed class EfCaseReportGenerationStore(
             now,
             operationKey,
             request.Reason,
-            afterJson: DocumentActionHistory.Serialize(new
+            afterJson: CaseOperationReplay.WithCallerRequestHash(DocumentActionHistory.Serialize(new
             {
                 GenerationId = generation.Id,
                 ArtifactId = artifact.Id,
@@ -550,7 +596,7 @@ public sealed class EfCaseReportGenerationStore(
                 snapshot.TemplateVersion,
                 snapshot.RendererVersion,
                 snapshot.ReportDate,
-            })));
+            }), request.CallerRequestHash)));
 
         await context.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -606,6 +652,14 @@ public sealed class EfCaseReportGenerationStore(
             || !settingsMatch)
         {
             throw new CaseOperationConflictException(request.CaseId, replay.OperationKey);
+        }
+        // A connector call that read the record before this freeze was in it is
+        // refused here when it asks for anything else under the key.
+        if (request.CallerRequestHash is { } callerRequestHash)
+        {
+            await FindCallerFreezeAsync(
+                context, request.CaseId, request.OperationKey.Trim(), callerRequestHash, cancellationToken)
+                .ConfigureAwait(false);
         }
 
         return await LoadRecordAsync(context, generation, cancellationToken, snapshot).ConfigureAwait(false);
@@ -855,25 +909,25 @@ public sealed class EfCaseReportGenerationStore(
             .ConfigureAwait(false)
             ?? throw new InvalidOperationException(
                 $"Case report generation '{request.GenerationId}' is unavailable on case '{request.CaseId}'.");
-        var workflow = await context.CaseWorkflows
-            .AsNoTracking()
-            .SingleOrDefaultAsync(item => item.CaseId == request.CaseId, cancellationToken)
-            .ConfigureAwait(false)
-            ?? throw new KeyNotFoundException($"Case '{request.CaseId}' was not found.");
-
         // A work's current report is delivered: the current work's, or the
         // Inspection's once the Audit exists, which stays deliverable on its
         // own work (operator, 1 October 2026). The generation must be of the
         // work the request names.
-        var workId = await CaseWorkScope.ResolveIdAsync(context, request.CaseId, request.Work, cancellationToken)
-            .ConfigureAwait(false);
-        if (generation.WorkId != workId)
+        var selectedWorkIds = CaseWorkScope.SelectedIds(context, request.CaseId, request.Work);
+        var delivery = await context.CaseWorkflows
+            .AsNoTracking()
+            .Where(item => item.CaseId == request.CaseId)
+            .Select(item => new { Workflow = item, IsOfTheWork = selectedWorkIds.Contains(generation.WorkId) })
+            .SingleOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false)
+            ?? throw new KeyNotFoundException($"Case '{request.CaseId}' was not found.");
+        if (!delivery.IsOfTheWork)
         {
             throw new InvalidOperationException("The case report generation is unavailable.");
         }
         CaseReportDeliveryPolicy.RequireDeliverable(generation, request.ExpectedGenerationVersion);
         CaseMutationGuard.Require(
-            workflow, request.Actor, request.ExpectedCaseVersion, request.LeaseToken, timeProvider.GetUtcNow());
+            delivery.Workflow, request.Actor, request.ExpectedCaseVersion, request.LeaseToken, timeProvider.GetUtcNow());
         return generation;
     }
 

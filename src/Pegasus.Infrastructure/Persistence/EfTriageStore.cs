@@ -773,7 +773,7 @@ public sealed class EfTriageStore(
             assignmentReason,
             request.EditLeaseToken,
             "triage_assigned",
-            Hash($"assign|{request.CaseId:N}|{request.ExpectedVersion}|{request.AssigneeId:N}|{request.Actor.Kind}|{request.Actor.SubjectId}"),
+            AssignmentRequestHash(request.CaseId, request.ExpectedVersion, request.Actor, request.AssigneeId),
             item =>
             {
                 if (item.AssigneeId == request.AssigneeId)
@@ -1670,7 +1670,7 @@ public sealed class EfTriageStore(
             request.Reason,
             request.EditLeaseToken,
             eventType,
-            Hash($"{eventType}|{request.CaseId:N}|{request.ExpectedVersion}|{request.Actor.Kind}|{request.Actor.SubjectId}|{request.Reason.Trim()}"),
+            StateNeutralRequestHash(request, eventType),
             mutation,
             cancellationToken);
     }
@@ -1737,9 +1737,7 @@ public sealed class EfTriageStore(
         }
 
         var eventType = linking ? "triage_case_linked" : "triage_case_unlinked";
-        var actorRolesJson = JsonSerializer.Serialize(request.Actor.Roles.OrderBy(role => role));
-        var requestHash = Hash(
-            $"{eventType}|{request.CaseId:N}|{request.ExpectedTriageVersion}|{request.InstructionCaseId:N}|{request.ExpectedCaseVersion}|{request.Actor.Kind}|{request.Actor.SubjectId}|{actorRolesJson}|{request.Reason.Trim()}");
+        var requestHash = CaseLinkRequestHash(request, eventType);
         var operationKey = request.OperationKey.Trim();
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
@@ -1815,7 +1813,7 @@ public sealed class EfTriageStore(
             ActorKind = request.Actor.Kind.ToString(),
             ViaConnector = request.Actor.ViaConnector,
             ActorSubjectId = request.Actor.SubjectId,
-            ActorRolesJson = actorRolesJson,
+            ActorRolesJson = JsonSerializer.Serialize(request.Actor.Roles.OrderBy(role => role)),
             Reason = request.Reason.Trim(),
             OccurredAtUtc = now,
             BeforeVersion = beforeCaseVersion,
@@ -1881,6 +1879,40 @@ public sealed class EfTriageStore(
             editLeaseToken,
             UtcNow(),
             cancellationToken);
+
+    public Task<TriageOperationReplay?> ProbeAssignmentReplayAsync(
+        TriageMutationRequest request,
+        Guid? assigneeId,
+        CancellationToken cancellationToken)
+    {
+        var eventType = assigneeId is null ? "triage_unassigned" : "triage_assigned";
+        var requestHash = assigneeId is { } id
+            ? AssignmentRequestHash(request.CaseId, request.ExpectedVersion, request.Actor, id)
+            : StateNeutralRequestHash(request, eventType);
+        return ProbeReplayAsync(request.CaseId, request.OperationKey, eventType, requestHash, cancellationToken);
+    }
+
+    private static string AssignmentRequestHash(Guid caseId, long version, ActionActor actor, Guid assigneeId) =>
+        Hash($"assign|{caseId:N}|{version}|{assigneeId:N}|{actor.Kind}|{actor.SubjectId}");
+
+    private static string StateNeutralRequestHash(TriageMutationRequest request, string eventType) =>
+        Hash($"{eventType}|{request.CaseId:N}|{request.ExpectedVersion}|{request.Actor.Kind}|{request.Actor.SubjectId}|{request.Reason.Trim()}");
+
+    public Task<TriageOperationReplay?> ProbeCaseLinkReplayAsync(
+        TriageCaseLinkRequest request,
+        bool linking,
+        CancellationToken cancellationToken)
+    {
+        var eventType = linking ? "triage_case_linked" : "triage_case_unlinked";
+        return ProbeReplayAsync(request.CaseId, request.OperationKey, eventType,
+            CaseLinkRequestHash(request, eventType), cancellationToken);
+    }
+
+    private static string CaseLinkRequestHash(TriageCaseLinkRequest request, string eventType)
+    {
+        var actorRolesJson = JsonSerializer.Serialize(request.Actor.Roles.OrderBy(role => role));
+        return Hash($"{eventType}|{request.CaseId:N}|{request.ExpectedTriageVersion}|{request.InstructionCaseId:N}|{request.ExpectedCaseVersion}|{request.Actor.Kind}|{request.Actor.SubjectId}|{actorRolesJson}|{request.Reason.Trim()}");
+    }
 
     private async Task<TriageOperationReplay?> ProbeReplayAsync(
         Guid triageId,

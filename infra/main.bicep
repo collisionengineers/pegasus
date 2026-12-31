@@ -71,6 +71,8 @@ param gitHubProblemReportRepository string
 param boxHoldingFolderId string
 @description('Versioned Key Vault secret URI containing the Automation MCP OAuth client secret.')
 param automationMcpClientSecretUri string
+@description('Versioned Key Vault secret URI of the limited WhatsApp client, required for approved classifier activation.')
+param whatsAppClassifierClientSecretUri string = ''
 @description('Comma-separated versioned Key Vault secret URIs for current and retained OAuth signing certificates (passwordless PFX).')
 @minLength(1)
 param automationMcpSigningCertificateSecretUris string
@@ -110,6 +112,7 @@ param whatsAppReaders string = ''
 @description('Optional comma- or semicolon-separated list of Collision Engineers own phone numbers for WhatsApp (read by both Web and Worker). Empty omits the setting on both Web and Worker.')
 param whatsAppOwnNumbers string = ''
 
+var whatsAppClassifierClientId = 'whatsapp-classifier'
 var activationAllowed = environmentName == 'prod' && deploymentMode == 'approved-live-deployment'
 var resourceGroupName = 'rg-pegasus-prod'
 var commonTags = {
@@ -146,6 +149,8 @@ module platform 'modules/platform.bicep' = if (activationAllowed) {
     gitHubProblemReportTokenSecretUri: gitHubProblemReportTokenSecretUri
     gitHubProblemReportRepository: gitHubProblemReportRepository
     automationMcpClientSecretUri: automationMcpClientSecretUri
+    whatsAppClassifierClientId: whatsAppClassifierClientId
+    whatsAppClassifierClientSecretUri: whatsAppClassifierClientSecretUri
     automationMcpSigningCertificateSecretUris: automationMcpSigningCertificateSecretUris
     automationMcpEncryptionCertificateSecretUris: automationMcpEncryptionCertificateSecretUris
     automationMcpRedirectUris: automationMcpRedirectUris
@@ -178,6 +183,8 @@ module classifier 'modules/classifier.bicep' = if (activationAllowed) {
     webPublicOrigin: platform!.outputs.webPublicOrigin
     applicationInsightsName: platform!.outputs.applicationInsightsName
     automationMcpClientSecretUri: automationMcpClientSecretUri
+    whatsAppClassifierClientId: whatsAppClassifierClientId
+    whatsAppClassifierClientSecretUri: whatsAppClassifierClientSecretUri
     anthropicApiKeySecretUri: anthropicApiKeySecretUri
   }
 }

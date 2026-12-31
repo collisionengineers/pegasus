@@ -10,8 +10,8 @@ namespace Pegasus.Core.Intake;
 /// Retention applies the photograph rule to every image a reading yields,
 /// attached, inline or embedded in a PDF or Word document alike, so only
 /// photographs are stored as images, and letterhead art is never one (a
-/// picture on every page of a PDF, or in a Word document's header or
-/// footer); a directly uploaded image source is
+/// picture on every page of a PDF that is no photo sheet, or in a Word
+/// document's header or footer); a directly uploaded image source is
 /// always kept. One photograph carried twice (attached and embedded, or
 /// repeated across pages) appears once, preferring the attached copy.
 /// Custody promotion and the case evidence gallery both resolve through
@@ -107,7 +107,8 @@ public static class InstructionEvidenceImages
     /// The reader candidates that become separately retained receipt assets:
     /// those <see cref="IsRetentionCandidate"/> keeps, less letterhead art,
     /// meaning an image placed on every page of a PDF of two or more pages
-    /// (operator, 22 October 2026) or in a Word document's header or footer.
+    /// (operator, 22 October 2026) that is no photo sheet (operator,
+    /// 31 December 2026), or in a Word document's header or footer.
     /// Inside a capture PDF an image must also
     /// be one of its designated photographs. The capture
     /// designation is the caller's, computed once per reading and shared with
@@ -146,6 +147,12 @@ public static class InstructionEvidenceImages
     /// its images are kept. One pass groups the embedded images by the PDF
     /// that carries them, and each group is checked against its own PDF's
     /// page count.
+    ///
+    /// A photo sheet has no letterhead art by repetition. a.PCH26253-p's
+    /// "Engineers Repair Images" sheet printed the same six photographs on
+    /// both of its two pages, because the sender's file held each one twice,
+    /// and the every-page test removed all six. The sheet is asked for only
+    /// when a PDF has an image on every page.
     /// </summary>
     private static HashSet<IntakeAssetCandidate> LetterheadArt(IntakeSourceReadResult readResult)
     {
@@ -170,17 +177,29 @@ public static class InstructionEvidenceImages
             }
 
             var counts = pageCounts[pdf.Key];
-            foreach (var placements in pdf.GroupBy(candidate => candidate.Content, SameBytes))
+            var onEveryPage = pdf
+                .GroupBy(candidate => candidate.Content, SameBytes)
+                .Where(placements => counts.Contains(
+                    placements.Select(candidate => candidate.PageNumber).Distinct().Count()))
+                .SelectMany(placements => placements)
+                .ToArray();
+            if (onEveryPage.Length != 0 && !IsPhotoSheet(readResult, pdf.Key))
             {
-                if (counts.Contains(placements.Select(candidate => candidate.PageNumber).Distinct().Count()))
-                {
-                    art.UnionWith(placements);
-                }
+                art.UnionWith(onEveryPage);
             }
         }
 
         return art;
     }
+
+    /// <summary>
+    /// Whether the PDF is a photo sheet: read on its own, it lists its
+    /// photographs by file name and no report signature claims it, the role
+    /// intake records for the file.
+    /// </summary>
+    private static bool IsPhotoSheet(IntakeSourceReadResult readResult, string pdfLabel) =>
+        ThirdPartyReportProfiles.IsPhotoSheet(
+            ThirdPartySourcePage.Read(ThirdPartyReportDocuments.ForDocument(readResult, pdfLabel)));
 
     /// <summary>The label of the PDF an embedded image's "label, page n, image m" names.</summary>
     private static string PdfLabel(string imageLabel)
@@ -238,6 +257,13 @@ public static class InstructionEvidenceImages
     public static IReadOnlyList<IntakeAssetRecord> Servable(
         IEnumerable<IntakeAssetRecord> assets) =>
         [.. Select(assets).Where(asset => asset.CustodyState == IncomingArtifactCustodyState.Confirmed)];
+
+    /// <summary>
+    /// Whether an image embedded in a document is sized and shaped like a
+    /// photograph. The PDF reader asks it before it joins images into one.
+    /// </summary>
+    public static bool IsPhotographShaped(int widthPixels, int heightPixels) =>
+        IsPhotographShaped(IntakeAssetKind.EmbeddedImage, widthPixels, heightPixels);
 
     /// <summary>
     /// Whether an image is sized and shaped like a photograph: its shortest

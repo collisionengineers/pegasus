@@ -259,6 +259,9 @@ internal sealed class EfRetainedMailboxMessageStore(
     /// narrowed to a Principal, the Principal's messages are resolved first
     /// and only their search documents and attachments are sought. The enum
     /// values are <see cref="MailSearchMatchKind"/>'s.
+    /// Every comparison, narrowed or not, is of lowered text under the binary
+    /// collation: it ignores case as the columns' own collation does, for
+    /// about a tenth of the CPU.
     /// </summary>
     private static async Task<RetainedMailSearchMatches> FindSearchMatchesAsync(
         PegasusDbContext context,
@@ -276,7 +279,7 @@ internal sealed class EfRetainedMailboxMessageStore(
                 return new(searchTerm, [], principalCode);
             }
 
-            var principalHits = await FindPrincipalSearchHitsAsync(
+            var principalHits = await FindMessageSearchHitsAsync(
                 context, principalMessages, pattern, cancellationToken);
             return new(searchTerm, principalHits, principalCode);
         }
@@ -295,18 +298,18 @@ internal sealed class EfRetainedMailboxMessageStore(
                 ON [r].[Id] = [d].[IntakeReceiptId] AND [r].[SourceChannel] = N'mailbox'
             INNER HASH JOIN [dbo].[RetainedMailboxMessages] AS [m]
                 ON [m].[ExternalReceiptToken] = [r].[ExternalReceiptToken]
-            WHERE [d].[Text] LIKE {pattern} ESCAPE N'\'
+            WHERE LOWER([d].[Text]) COLLATE Latin1_General_100_BIN2 LIKE LOWER({pattern}) ESCAPE N'\'
             UNION ALL
             SELECT [a].[RetainedMailboxMessageId], {fileName}, [a].[FileName], [a].[Ordinal]
             FROM [dbo].[RetainedMailboxAttachments] AS [a]
-            WHERE [a].[FileName] LIKE {pattern} ESCAPE N'\'
+            WHERE LOWER([a].[FileName]) COLLATE Latin1_General_100_BIN2 LIKE LOWER({pattern}) ESCAPE N'\'
             UNION ALL
             SELECT [s].[Id], CAST(NULL AS int), CAST(NULL AS nvarchar(260)), CAST(NULL AS int)
             FROM [dbo].[RetainedMailboxMessages] AS [s]
             WHERE [s].[FolderScope] = {sent}
-                AND ([s].[Subject] LIKE {pattern} ESCAPE N'\'
-                    OR [s].[SenderAddress] LIKE {pattern} ESCAPE N'\'
-                    OR [s].[BodyPlainText] LIKE {pattern} ESCAPE N'\')
+                AND (LOWER([s].[Subject]) COLLATE Latin1_General_100_BIN2 LIKE LOWER({pattern}) ESCAPE N'\'
+                    OR LOWER([s].[SenderAddress]) COLLATE Latin1_General_100_BIN2 LIKE LOWER({pattern}) ESCAPE N'\'
+                    OR LOWER([s].[BodyPlainText]) COLLATE Latin1_General_100_BIN2 LIKE LOWER({pattern}) ESCAPE N'\')
             """).ToListAsync(cancellationToken);
         return new(searchTerm, hits, null);
     }
@@ -335,13 +338,14 @@ internal sealed class EfRetainedMailboxMessageStore(
             .ToListAsync(cancellationToken);
     }
 
-    private static async Task<List<RetainedMailSearchHit>> FindPrincipalSearchHitsAsync(
+    /// <summary>What the search finds in the messages named, a Principal's or the one opened.</summary>
+    private static async Task<List<RetainedMailSearchHit>> FindMessageSearchHitsAsync(
         PegasusDbContext context,
-        List<PrincipalMessageRow> principalMessages,
+        List<PrincipalMessageRow> messages,
         string pattern,
         CancellationToken cancellationToken)
     {
-        var messagesJson = JsonSerializer.Serialize(principalMessages);
+        var messagesJson = JsonSerializer.Serialize(messages);
         var body = (int)MailSearchMatchKind.MessageBody;
         var fileName = (int)MailSearchMatchKind.AttachmentFileName;
         var content = (int)MailSearchMatchKind.AttachmentContent;
@@ -357,7 +361,7 @@ internal sealed class EfRetainedMailboxMessageStore(
                 [MessageId] uniqueidentifier '$.MessageId') AS [p]
             INNER LOOP JOIN [dbo].[IntakeSearchDocuments] AS [d] WITH (FORCESEEK)
                 ON [d].[IntakeReceiptId] = [p].[ReceiptId]
-            WHERE [d].[Text] LIKE {pattern} ESCAPE N'\'
+            WHERE LOWER([d].[Text]) COLLATE Latin1_General_100_BIN2 LIKE LOWER({pattern}) ESCAPE N'\'
             UNION ALL
             SELECT [p].[MessageId], {fileName}, [a].[FileName], [a].[Ordinal]
             FROM OPENJSON({messagesJson}) WITH (
@@ -365,10 +369,10 @@ internal sealed class EfRetainedMailboxMessageStore(
                 [MessageId] uniqueidentifier '$.MessageId') AS [p]
             INNER LOOP JOIN [dbo].[RetainedMailboxAttachments] AS [a] WITH (FORCESEEK)
                 ON [a].[RetainedMailboxMessageId] = [p].[MessageId]
-            WHERE [a].[FileName] LIKE {pattern} ESCAPE N'\'
+            WHERE LOWER([a].[FileName]) COLLATE Latin1_General_100_BIN2 LIKE LOWER({pattern}) ESCAPE N'\'
             """).ToListAsync(cancellationToken);
 
-        var sentIds = principalMessages
+        var sentIds = messages
             .Where(row => row.IsSent)
             .Select(row => row.MessageId)
             .Distinct()
@@ -387,9 +391,9 @@ internal sealed class EfRetainedMailboxMessageStore(
                 INNER LOOP JOIN [dbo].[RetainedMailboxMessages] AS [s] WITH (FORCESEEK)
                     ON [s].[Id] = [p].[Id]
                 WHERE [s].[FolderScope] = {sent}
-                    AND ([s].[Subject] LIKE {pattern} ESCAPE N'\'
-                        OR [s].[SenderAddress] LIKE {pattern} ESCAPE N'\'
-                        OR [s].[BodyPlainText] LIKE {pattern} ESCAPE N'\')
+                    AND (LOWER([s].[Subject]) COLLATE Latin1_General_100_BIN2 LIKE LOWER({pattern}) ESCAPE N'\'
+                        OR LOWER([s].[SenderAddress]) COLLATE Latin1_General_100_BIN2 LIKE LOWER({pattern}) ESCAPE N'\'
+                        OR LOWER([s].[BodyPlainText]) COLLATE Latin1_General_100_BIN2 LIKE LOWER({pattern}) ESCAPE N'\')
                 """).ToListAsync(cancellationToken);
             hits.AddRange(sentHits);
         }
@@ -738,10 +742,6 @@ internal sealed class EfRetainedMailboxMessageStore(
                 entity.IsRead,
                 entity.Attachments.Count,
                 entity.ExternalReceiptToken,
-                searchTerm is not null
-                    && receipt?.BodySearchText?.Contains(
-                        searchTerm,
-                        StringComparison.OrdinalIgnoreCase) == true,
                 entity.BodyPlainText,
                 null,
                 entity.DismissedAtUtc,
@@ -755,11 +755,16 @@ internal sealed class EfRetainedMailboxMessageStore(
         };
         if (searchTerm is not null)
         {
-            summaryRows = await AddSearchMatchesAsync(
+            // The list's own statement over the one message, so the opened
+            // record names what the list that found it names. A Sent item's
+            // own subject, sender and text are never named as a match
+            // (AddSearchMatches), so they are not read here.
+            var hits = await FindMessageSearchHitsAsync(
                 context,
-                summaryRows,
-                searchTerm,
+                [new(receipt?.Id ?? Guid.Empty, entity.Id, IsSent: false)],
+                ContainsPattern(searchTerm),
                 cancellationToken);
+            summaryRows = AddSearchMatches(summaryRows, new(searchTerm, hits));
         }
         // The summary is built from the receipt read above, not a second read of it.
         var summary = (await MapSummariesAsync(
@@ -1086,7 +1091,6 @@ internal sealed class EfRetainedMailboxMessageStore(
                         entity.IsRead,
                         entity.Attachments.Count,
                         entity.ExternalReceiptToken,
-                        false,
                         entity.BodyPlainText,
                         null,
                         entity.DismissedAtUtc,
@@ -2646,8 +2650,6 @@ internal sealed class EfRetainedMailboxMessageStore(
             item.IsRead,
             item.Attachments.Count,
             item.ExternalReceiptToken,
-            // A searched row's body match is among the search's own matches.
-            false,
             item.BodyPlainText == null
                 ? null
                 : item.BodyPlainText.Substring(0, 600),
@@ -2673,7 +2675,6 @@ internal sealed class EfRetainedMailboxMessageStore(
         bool IsRead,
         int AttachmentCount,
         string ExternalReceiptToken,
-        bool BodyMatched,
         // Enough retained body, blank lines intact, to read the forwarded
         // header block from. BodyExcerpt drops blank lines, so it cannot
         // answer this question (MAIL-009).
@@ -2717,61 +2718,6 @@ internal sealed class EfRetainedMailboxMessageStore(
                     hit.AttachmentOrdinal))
                 .Distinct()
                 .ToArray()
-        }).ToList();
-    }
-
-    /// <summary>One message's matches, for the record opened from a search.</summary>
-    private static async Task<List<SummaryRow>> AddSearchMatchesAsync(
-        PegasusDbContext context,
-        IReadOnlyList<SummaryRow> rows,
-        string searchTerm,
-        CancellationToken cancellationToken)
-    {
-        var messageIds = rows.Select(item => item.Id).ToArray();
-        var tokens = rows.Select(item => item.ExternalReceiptToken).ToArray();
-        var fileNameMatches = await context.RetainedMailboxAttachments
-            .AsNoTracking()
-            .Where(item => messageIds.Contains(item.RetainedMailboxMessageId)
-                && item.FileName.Contains(searchTerm))
-            .Select(item => new { item.RetainedMailboxMessageId, item.FileName, item.Ordinal })
-            .ToListAsync(cancellationToken);
-        var contentMatches = await context.IntakeReceipts
-            .AsNoTracking()
-            .Where(item => item.SourceChannel == "mailbox"
-                && tokens.Contains(item.ExternalReceiptToken))
-            .SelectMany(
-                receipt => receipt.SearchDocuments
-                    .Where(document => document.AttachmentFileName != null
-                        && document.Text != null
-                        && document.Text.Contains(searchTerm)),
-                (receipt, document) => new
-                {
-                    receipt.ExternalReceiptToken,
-                    document.AttachmentFileName,
-                    document.AttachmentOrdinal
-                })
-            .ToListAsync(cancellationToken);
-
-        return rows.Select(row =>
-        {
-            var found = new List<RetainedMailSearchMatch>();
-            if (row.BodyMatched)
-            {
-                found.Add(new(MailSearchMatchKind.MessageBody));
-            }
-            found.AddRange(fileNameMatches
-                .Where(item => item.RetainedMailboxMessageId == row.Id)
-                .Select(item => new RetainedMailSearchMatch(
-                    MailSearchMatchKind.AttachmentFileName,
-                    item.FileName,
-                    item.Ordinal)));
-            found.AddRange(contentMatches
-                .Where(item => item.ExternalReceiptToken == row.ExternalReceiptToken)
-                .Select(item => new RetainedMailSearchMatch(
-                    MailSearchMatchKind.AttachmentContent,
-                    item.AttachmentFileName,
-                    item.AttachmentOrdinal)));
-            return row with { SearchMatches = found.Distinct().ToArray() };
         }).ToList();
     }
 }

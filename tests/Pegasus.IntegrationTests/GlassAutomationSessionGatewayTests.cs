@@ -229,27 +229,36 @@ public sealed partial class GlassRepairEstimateGatewayTests
 
     /// <summary>
     /// When the Case moved on, or a member of staff holds it, the return is
-    /// held, as for staff; a later finish lands it under the authority that
-    /// call proves, and sends nothing more to the editor.
+    /// held, as for staff; a later finish, with the same key or a new one,
+    /// lands it under the authority that call proves, and sends nothing more to
+    /// the editor. The landing call's fingerprint replaces the held one's, so
+    /// its repeat is known for a finished act.
     /// </summary>
-    [Fact]
-    public async Task AHeldFinishIsLandedByTheNextFinish()
+    [Theory]
+    [InlineData("mcp:finish-1")]
+    [InlineData("mcp:finish-2")]
+    public async Task AHeldFinishIsLandedByTheNextFinish(string landingKey)
     {
+        var (heldHash, landingHash) = (new string('a', 64), new string('b', 64));
         var harness = Harness.Create();
         var session = await AutomationStartAsync(harness);
         harness.Mva.Respond("GET /ere/aco/selected.php", _ => EditorPage("selected.html", null));
         harness.Import.Refusal = new CaseEditLeaseExpiredException(harness.CaseId, Harness.CaseVersion);
 
-        var held = await AutomationFinishAsync(harness, session);
+        var held = await AutomationFinishAsync(harness, session, callerRequestHash: heldHash);
 
         Assert.Equal(GlassRepairEstimateSessionState.AwaitingImport, held.State);
         Assert.Null(held.Automation?.DraftSpecificationId);
+        Assert.Equal(heldHash, held.Automation?.RequestHashOf("mcp:finish-1"));
+        Assert.False(GlassRepairEstimateSessionPolicy.AutomationActDone(held, "mcp:finish-1"));
         harness.Import.Refusal = null;
         var saves = harness.Mva.Count("GET /ere/aco/service.php");
 
-        var landed = await AutomationFinishAsync(harness, held, "mcp:finish-2");
+        var landed = await AutomationFinishAsync(harness, held, landingKey, landingHash);
 
         Assert.Equal(GlassRepairEstimateSessionState.Completed, landed.State);
+        Assert.Equal(landingHash, landed.Automation?.RequestHashOf(landingKey));
+        Assert.True(GlassRepairEstimateSessionPolicy.AutomationActDone(landed, landingKey));
         Assert.Equal(harness.Import.EstimateId, landed.Automation?.DraftSpecificationId);
         Assert.Equal(saves, harness.Mva.Count("GET /ere/aco/service.php"));
         Assert.Equal(2, harness.Import.Requests.Count);
@@ -373,6 +382,43 @@ public sealed partial class GlassRepairEstimateGatewayTests
         Harness harness, GlassRepairEstimateSession session, string operationKey) =>
         new(harness.Connector, session.Id, session.Version, Harness.CaseVersion, Harness.LeaseToken, operationKey);
 
+    /// <summary>
+    /// A start's fingerprint is on the session from its claim, and the start
+    /// counts as done only once its estimate is open: one stopped on the way
+    /// is still to be answered as the call it is. A finish keeps its own.
+    /// </summary>
+    [Fact]
+    public async Task AStartsFingerprintIsKeptAndIsDoneOnlyOnceItsEstimateIsOpen()
+    {
+        var harness = Harness.Create();
+        var (firstHash, secondHash, finishHash) = (new string('a', 64), new string('b', 64), new string('c', 64));
+
+        var step = await harness.Gateway.PrepareAutomationLaunchAsync(
+            StartRequest(harness, "mcp:start-1") with { CallerRequestHash = firstHash }, CancellationToken.None);
+        Assert.Equal(new GlassAutomationStart("mcp:start-1", firstHash, Opened: false),
+            Assert.Single(step.Session.Automation!.Starts));
+        Assert.False(GlassRepairEstimateSessionPolicy.AutomationActDone(step.Session, "mcp:start-1"));
+
+        var opened = await harness.ContinueAsync(harness.Connector, step, CancellationToken.None);
+        Assert.True(Assert.Single(opened.Automation!.Starts).Opened);
+        Assert.True(GlassRepairEstimateSessionPolicy.AutomationActDone(opened, "mcp:start-1"));
+
+        var again = await harness.Gateway.PrepareAutomationLaunchAsync(
+            StartRequest(harness, "mcp:start-2") with { CallerRequestHash = secondHash }, CancellationToken.None);
+        Assert.False(GlassRepairEstimateSessionPolicy.AutomationActDone(again.Session, "mcp:start-2"));
+        var continued = await harness.ContinueAsync(harness.Connector, again, CancellationToken.None);
+        Assert.Equal(
+            [new("mcp:start-1", firstHash, Opened: true), new GlassAutomationStart("mcp:start-2", secondHash, Opened: true)],
+            continued.Automation!.Starts);
+
+        var finishing = await harness.Gateway.PrepareAutomationFinishAsync(
+            FinishRequest(harness, continued, "mcp:finish-1") with { CallerRequestHash = finishHash },
+            CancellationToken.None);
+        Assert.Equal(finishHash, finishing.Session.Automation!.RequestHashOf("mcp:finish-1"));
+        Assert.Equal(firstHash, finishing.Session.Automation.RequestHashOf("mcp:start-1"));
+        Assert.False(GlassRepairEstimateSessionPolicy.AutomationActDone(finishing.Session, "mcp:finish-1"));
+    }
+
     /// <summary>The id a start's new session takes, from its key, as the tool derives it.</summary>
     private static Guid AutomationSessionId(string operationKey) =>
         new(System.Security.Cryptography.SHA256.HashData(
@@ -389,10 +435,12 @@ public sealed partial class GlassRepairEstimateGatewayTests
 
     /// <summary>The Automation's finish of the session as last read: the prepare half, then its work inline.</summary>
     private static async Task<GlassRepairEstimateSession> AutomationFinishAsync(
-        Harness harness, GlassRepairEstimateSession session, string operationKey = "mcp:finish-1")
+        Harness harness, GlassRepairEstimateSession session, string operationKey = "mcp:finish-1",
+        string? callerRequestHash = null)
     {
         var step = await harness.Gateway.PrepareAutomationFinishAsync(
-            FinishRequest(harness, session, operationKey), CancellationToken.None);
+            FinishRequest(harness, session, operationKey) with { CallerRequestHash = callerRequestHash },
+            CancellationToken.None);
         return await harness.ContinueAsync(harness.Connector, step, CancellationToken.None);
     }
 }

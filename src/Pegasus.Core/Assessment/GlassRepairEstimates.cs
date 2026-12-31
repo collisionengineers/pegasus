@@ -10,6 +10,20 @@ public enum GlassRepairEstimateSessionState
 
 public static class GlassRepairEstimateSessionPolicy
 {
+    /// <summary>
+    /// Whether the start or finish recorded under the key has done what it was
+    /// asked: a start that opened its estimate, or any act of a session that
+    /// has ended. One stopped on the way is not done, and a repeat of it is
+    /// answered as the call it is.
+    /// </summary>
+    public static bool AutomationActDone(GlassRepairEstimateSession session, string operationKey)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        return !OccupiesAccount(session.State)
+            || session.Automation?.Starts.Any(start => start.Opened
+                && string.Equals(start.OperationKey, operationKey, StringComparison.Ordinal)) == true;
+    }
+
     public const string ResumeRefused = "The Glass's session was not resumed. Retry the operation.";
 
     public const string IdentityRegistrationFailureCode = "glass.identity.registration";
@@ -495,6 +509,9 @@ public sealed record GlassRepairEstimateLaunchRequest(
 
     /// <summary>The page explicitly chose New repair spec rather than no spec.</summary>
     public bool NewRepairSpec { get; init; }
+
+    /// <summary>The fingerprint of a connector's original start; null for a launch in the Glass's window.</summary>
+    public string? CallerRequestHash { get; init; }
 }
 public sealed record GlassRepairEstimateResumeRequest(
     ActionActor Actor, Guid SessionId, long ExpectedVersion,
@@ -541,7 +558,11 @@ public sealed record GlassRepairEstimateStep(
 /// </summary>
 public sealed record GlassAutomationFinishRequest(
     ActionActor Actor, Guid SessionId, long ExpectedVersion,
-    long ExpectedCaseVersion, string LeaseToken, string OperationKey);
+    long ExpectedCaseVersion, string LeaseToken, string OperationKey)
+{
+    /// <summary>The fingerprint of the connector's original finish.</summary>
+    public string? CallerRequestHash { get; init; }
+}
 
 /// <summary>
 /// The provider work a step left owed, run for the staff member who asked for
@@ -805,6 +826,17 @@ public interface IGlassRepairEstimateSessionStore
     /// </summary>
     Task<GlassRepairEstimateSession?> FindAutomationActSessionAsync(
         Guid caseId, Guid pegasusUserId, string operationKey, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The member of staff's connector session on the Case whose start or
+    /// finish an identical call already made, as it stands, or null when none
+    /// recorded that key's fingerprint; a different request under the key is
+    /// refused with <see cref="GlassRepairEstimateSessionConflict.OperationKey"/>.
+    /// </summary>
+    Task<GlassRepairEstimateSession?> FindAutomationReplayAsync(
+        Guid caseId, Guid pegasusUserId, string operationKey, string callerRequestHash,
+        CancellationToken cancellationToken) =>
+        Task.FromResult<GlassRepairEstimateSession?>(null);
 
     /// <summary>
     /// Ends every other staff member's live session on a stock vehicle of

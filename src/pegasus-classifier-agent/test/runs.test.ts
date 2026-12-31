@@ -216,3 +216,19 @@ describe("production's runs table", () => {
       [["run record failed", "open", "storage"], ["run record failed", "close", "storage"]]);
   });
 });
+
+it("mirrors the WhatsApp source, chat and marked count on a close without an open", async () => {
+  const { table, writes } = fakeTable();
+  const store = new TableRunStore(table);
+  const item = { messageId: "message", action: "marked", subject: "Chat" } as const;
+  await store.close({
+    runId: randomUUID(), startedAt: new Date(), facts: { ...facts, source: "whatsapp" },
+  }, new Date(), {
+    ...emptyRun("success"), durationMs: 10,
+    items: [item],
+  }, new Map());
+  const row = writes[0]!.entity;
+  assert.equal(row.source, "whatsapp");
+  assert.equal(row.acted, 1);
+  assert.equal(JSON.parse(String(row.items))[0].subject, "Chat");
+});

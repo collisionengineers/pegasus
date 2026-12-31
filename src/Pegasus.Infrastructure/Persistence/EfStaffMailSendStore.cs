@@ -21,13 +21,7 @@ internal sealed class EfStaffMailSendStore(
         Guid mailboxId, CancellationToken cancellationToken)
     {
         await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
-        return await db.ApprovedMailboxes.AsNoTracking()
-            .Where(value => value.Id == mailboxId
-                && value.AllowOutgoing
-                && value.ActivatedAtUtc != null
-                && value.MailboxIdentity != null
-                && value.SentFolderIdentity != null
-                && value.MailboxGeneration > 0)
+        return await SendableMailboxes(db, mailboxId)
             .Select(value => new ApprovedStaffSendMailbox(
                 value.Id,
                 value.MailboxIdentity!,
@@ -35,6 +29,40 @@ internal sealed class EfStaffMailSendStore(
                 ApprovedStaffSendMailbox.OutgoingEncodedMessageSizeLimit))
             .SingleOrDefaultAsync(cancellationToken);
     }
+
+    public async Task<ApprovedStaffSendMailbox?> GetForCurrentStaffAsync(
+        string actorSubjectId, Guid mailboxId, CancellationToken cancellationToken)
+    {
+        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var sendable = SendableMailboxes(db, mailboxId);
+        var current = await CurrentStaff(db, actorSubjectId)
+            .Select(user => new
+            {
+                user.Id,
+                Mailbox = sendable
+                    .Select(value => new { value.Id, value.MailboxIdentity, value.MailboxGeneration })
+                    .FirstOrDefault()
+            })
+            .SingleOrDefaultAsync(cancellationToken)
+            ?? throw StaffNotCurrent();
+        return current.Mailbox is { } mailbox
+            ? new(
+                mailbox.Id,
+                mailbox.MailboxIdentity!,
+                mailbox.MailboxGeneration,
+                ApprovedStaffSendMailbox.OutgoingEncodedMessageSizeLimit)
+            : null;
+    }
+
+    /// <summary>The approved mailbox, when it can send staff mail.</summary>
+    private static IQueryable<ApprovedMailboxEntity> SendableMailboxes(PegasusDbContext db, Guid mailboxId) =>
+        db.ApprovedMailboxes.AsNoTracking()
+            .Where(value => value.Id == mailboxId
+                && value.AllowOutgoing
+                && value.ActivatedAtUtc != null
+                && value.MailboxIdentity != null
+                && value.SentFolderIdentity != null
+                && value.MailboxGeneration > 0);
 
     public async Task<StaffMailOperation> PrepareAsync(
         StaffMailSendCommand command, string payloadHash, DateTimeOffset nowUtc,
@@ -79,9 +107,28 @@ internal sealed class EfStaffMailSendStore(
             && value.MailboxId == command.ApprovedMailboxId
             && value.OperationKey == command.OperationKey,
             cancellationToken);
+        if (existing is null && command.CallerRequestHash is not null)
+        {
+            // A connector's report send is one send whichever mailbox it leaves
+            // from: a repeat after the default mailbox changed finds the first
+            // and is refused as different content, never prepared a second time.
+            existing = await rows.FirstOrDefaultAsync(value =>
+                value.ActorSubjectId == command.Actor.SubjectId
+                && value.OperationKey == command.OperationKey
+                && value.CallerRequestHash != null,
+                cancellationToken);
+        }
         if (existing is not null)
         {
-            if (!string.Equals(existing.PayloadHash, payloadHash, StringComparison.Ordinal))
+            // Two connector calls can ask for different things and resolve to the
+            // same e-mail, one naming the generation the other left out, so a
+            // call that carries its fingerprint is compared by it and by its
+            // exact key too. A row that holds none is compared by its content.
+            var changedCall = command.CallerRequestHash is { } callerRequestHash
+                && existing.CallerRequestHash is { } recordedRequestHash
+                && (!string.Equals(recordedRequestHash, callerRequestHash, StringComparison.Ordinal)
+                    || !string.Equals(existing.OperationKey, command.OperationKey, StringComparison.Ordinal));
+            if (changedCall || !string.Equals(existing.PayloadHash, payloadHash, StringComparison.Ordinal))
             {
                 throw new InvalidOperationException(
                     "The staff mail operation key was already used for different content.");
@@ -107,7 +154,8 @@ internal sealed class EfStaffMailSendStore(
             {
                 throw new InvalidOperationException("The case report generation is unavailable.");
             }
-            await EfScheduledReportGuard.CheckAsync(db, command, null, false, cancellationToken);
+            // The count above holds every report of the command to this Case.
+            await EfScheduledReportGuard.CheckAsync(db, command, caseId, booking: false, cancellationToken);
         }
         // The marker names the durable operation, not a separate random identity.
         var operationId = Guid.NewGuid();
@@ -121,6 +169,7 @@ internal sealed class EfStaffMailSendStore(
             MailboxGeneration = command.ExpectedMailboxGeneration,
             OperationKey = command.OperationKey,
             PayloadHash = payloadHash,
+            CallerRequestHash = command.CallerRequestHash,
             Purpose = command.Purpose,
             ContextId = command.ContextId,
             ContextVersion = command.ExpectedContextVersion,
@@ -287,32 +336,39 @@ internal sealed class EfStaffMailSendStore(
     public async Task RequireCurrentStaffAsync(
         string actorSubjectId, CancellationToken cancellationToken)
     {
+        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
+        if (!await CurrentStaff(db, actorSubjectId).AnyAsync(cancellationToken))
+        {
+            throw StaffNotCurrent();
+        }
+    }
+
+    private static UnauthorizedAccessException StaffNotCurrent() =>
+        new("The staff account is no longer enabled or authorized for casework.");
+
+    /// <summary>The staff account, while it is enabled and holds a casework role.</summary>
+    private static IQueryable<PegasusIdentityUser> CurrentStaff(PegasusDbContext db, string actorSubjectId)
+    {
         if (!Guid.TryParse(actorSubjectId, out var staffId)
             || staffId == Guid.Empty)
         {
             throw new UnauthorizedAccessException("The staff account identity is invalid.");
         }
-        await using var db = await contextFactory.CreateDbContextAsync(cancellationToken);
         var authorizedRoleNames = new[]
         {
             StaffRoleNames.User.ToUpperInvariant(),
             StaffRoleNames.Engineer.ToUpperInvariant(),
             StaffRoleNames.Administrator.ToUpperInvariant()
         };
-        var authorized = await db.Users.AsNoTracking()
+        return db.Users.AsNoTracking()
             .Where(value => value.Id == staffId && value.IsEnabled)
-            .AnyAsync(user => db.UserRoles
+            .Where(user => db.UserRoles
                 .Where(userRole => userRole.UserId == user.Id)
                 .Join(db.Roles,
                     userRole => userRole.RoleId,
                     role => role.Id,
                     (_, role) => role.NormalizedName)
-                .Any(roleName => authorizedRoleNames.Contains(roleName!)), cancellationToken);
-        if (!authorized)
-        {
-            throw new UnauthorizedAccessException(
-                "The staff account is no longer enabled or authorized for casework.");
-        }
+                .Any(roleName => authorizedRoleNames.Contains(roleName!)));
     }
 
     public async Task<StaffMailOperation> TransitionAsync(
@@ -339,9 +395,26 @@ internal sealed class EfStaffMailSendStore(
             ? null : await db.Database.BeginReadCommittedAsync(cancellationToken);
         if (schedule is not null)
             await AcquireTransactionLockAsync(db, transaction!, "staff-mail-prepare", cancellationToken);
-        var entity = await db.Set<StaffMailSendOperationEntity>().SingleOrDefaultAsync(
-            value => value.Id == operationId && value.ActorSubjectId == actorSubjectId,
-            cancellationToken) ?? throw new KeyNotFoundException("The staff mail operation was not found.");
+        // One read: the operation, the Case of the report it carries, and its
+        // sender's current roles.
+        var senderId = Guid.TryParse(actorSubjectId, out var staffId) ? staffId : Guid.Empty;
+        var read = await db.Set<StaffMailSendOperationEntity>()
+            .Where(value => value.Id == operationId && value.ActorSubjectId == actorSubjectId)
+            .Select(value => new
+            {
+                Operation = value,
+                ReportCaseId = db.Set<CaseReportGenerationEntity>()
+                    .Where(item => value.Purpose == StaffMailPurpose.CaseReport && item.Id == value.ContextId)
+                    .Select(item => (Guid?)item.CaseId)
+                    .FirstOrDefault(),
+                SenderRoles = db.UserRoles.Where(role => role.UserId == senderId)
+                    .Join(db.Roles, role => role.RoleId, role => role.Id,
+                        (_, role) => role.Name ?? role.NormalizedName ?? string.Empty)
+                    .ToList()
+            })
+            .SingleOrDefaultAsync(cancellationToken)
+            ?? throw new KeyNotFoundException("The staff mail operation was not found.");
+        var entity = read.Operation;
         if (schedule is not null && (state != StaffMailState.Sending ||
             !await db.Set<ScheduledMailEntity>().AnyAsync(row => row.Id == schedule.Id
                 && row.Version == schedule.Version && row.State == ScheduledMailState.Dispatching
@@ -357,17 +430,13 @@ internal sealed class EfStaffMailSendStore(
         if (state == StaffMailState.Failed && entity.State == StaffMailState.Sending
             && entity.Purpose == StaffMailPurpose.CaseReport)
         {
-            failedReportCaseId = await db.Set<CaseReportGenerationEntity>().AsNoTracking()
-                .Where(item => item.Id == entity.ContextId).Select(item => (Guid?)item.CaseId)
-                .SingleOrDefaultAsync(cancellationToken);
+            failedReportCaseId = read.ReportCaseId;
             if (failedReportCaseId is { } failedCase)
                 await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(db, failedCase, cancellationToken);
         }
         if (state == StaffMailState.Sending && entity.Purpose == StaffMailPurpose.CaseReport)
         {
-            var caseId = await db.Set<CaseReportGenerationEntity>().AsNoTracking()
-                .Where(item => item.Id == entity.ContextId).Select(item => (Guid?)item.CaseId)
-                .SingleOrDefaultAsync(cancellationToken)
+            var caseId = read.ReportCaseId
                 ?? throw new ReportSendNotReadyException($"Case report generation '{entity.ContextId}' is unavailable.");
             await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(db, caseId, cancellationToken);
             await RequireCurrentReportAsync(db, caseId, entity.ContextId, cancellationToken);
@@ -394,11 +463,11 @@ internal sealed class EfStaffMailSendStore(
         entity.LastError = failureCode;
         entity.Version = checked(entity.Version + 1);
         entity.ConcurrencyToken = Guid.NewGuid();
-        // The sender recorded at preparation: a member of staff, whose current
-        // roles are read, or the Automation Actor, which holds none.
-        var currentRoles = entity.ActorKind == ActorKind.Staff
-            ? await CurrentRoleNamesAsync(db, actorSubjectId, cancellationToken)
-            : Array.Empty<string>();
+        // The sender recorded at preparation: a member of staff, with their
+        // current roles, or the Automation Actor, which holds none.
+        IEnumerable<string> currentRoles = entity.ActorKind == ActorKind.Staff
+            ? read.SenderRoles.Where(role => role.Length > 0)
+            : [];
         db.ActionHistory.Add(History(entity, entity.ActorKind, actorSubjectId, currentRoles,
             $"staff-mail-{state.ToString().ToLowerInvariant()}", occurredAtUtc,
             entity.OperationKey, failureCode, before, Map(entity)));
@@ -458,17 +527,21 @@ internal sealed class EfStaffMailSendStore(
     {
         var generation = await db.Set<CaseReportGenerationEntity>().AsNoTracking()
             .Where(item => item.CaseId == caseId && item.Id == generationId)
-            .Select(item => new { item.State, item.SupersededById }).SingleOrDefaultAsync(cancellationToken);
-        var reports = await (from artifact in db.Set<GeneratedCaseArtifactEntity>().AsNoTracking()
-            where artifact.GenerationId == generationId && artifact.Kind == nameof(CaseReportArtifactKind.AssessmentReport)
-            join version in db.Set<DocumentVersionEntity>().AsNoTracking() on artifact.VersionId equals version.Id into versions
-            from version in versions.DefaultIfEmpty()
-            select new { artifact.Id, artifact.State, artifact.VersionId, Sha256 = artifact.Sha256 ?? version.Sha256 })
-            .ToArrayAsync(cancellationToken);
+            .Select(item => new
+            {
+                item.State,
+                item.SupersededById,
+                Reports = (from artifact in db.Set<GeneratedCaseArtifactEntity>()
+                    where artifact.GenerationId == item.Id && artifact.Kind == nameof(CaseReportArtifactKind.AssessmentReport)
+                    join version in db.Set<DocumentVersionEntity>() on artifact.VersionId equals version.Id into versions
+                    from version in versions.DefaultIfEmpty()
+                    select new { artifact.Id, artifact.State, artifact.VersionId, Sha256 = artifact.Sha256 ?? version.Sha256 })
+                    .ToList()
+            }).SingleOrDefaultAsync(cancellationToken);
         if (generation is null || generation.SupersededById is not null
-            || generation.State == nameof(CaseReportGenerationState.Stale) || reports.Length != 1)
+            || generation.State == nameof(CaseReportGenerationState.Stale) || generation.Reports.Count != 1)
             throw new ReportSendNotReadyException($"Case report generation '{generationId}' is unavailable.");
-        var row = reports[0];
+        var row = generation.Reports[0];
         var artifactRecord = new CaseReportArtifactRecord(row.Id, generationId, CaseReportArtifactKind.AssessmentReport,
             Enum.Parse<CaseReportArtifactStatus>(row.State), string.Empty, null, row.VersionId, row.Sha256,
             null, null, null, null, null, null, null);
@@ -852,20 +925,6 @@ internal sealed class EfStaffMailSendStore(
         PolicyVersion = $"staff-mail/{entity.Id:D}/v{entity.Version}"
     };
 
-    private static async Task<string[]> CurrentRoleNamesAsync(
-        PegasusDbContext db, string actorSubjectId, CancellationToken cancellationToken)
-    {
-        if (!Guid.TryParse(actorSubjectId, out var staffId))
-        {
-            return [];
-        }
-        return await db.UserRoles.Where(value => value.UserId == staffId)
-            .Join(db.Roles, value => value.RoleId, value => value.Id,
-                (_, role) => role.Name ?? role.NormalizedName ?? string.Empty)
-            .Where(value => value != string.Empty)
-            .ToArrayAsync(cancellationToken);
-    }
-
     private static async Task<StaffMailExecution> MapExecutionAsync(
         PegasusDbContext db, StaffMailSendOperationEntity entity,
         IReadOnlyList<StaffMailAttachment> attachments,
@@ -889,7 +948,22 @@ internal sealed class EfStaffMailSendStore(
             var carriedIds = carried.Select(value => value.Id).ToArray();
             var generations = await db.Set<CaseReportGenerationEntity>().AsNoTracking()
                 .Where(value => carriedIds.Contains(value.Id))
-                .Select(value => new { value.Id, value.CaseId, value.Version, value.IsInitial })
+                .Select(value => new
+                {
+                    value.Id,
+                    value.CaseId,
+                    value.Version,
+                    value.IsInitial,
+                    // A document still on its way to Box carries its hash on its
+                    // version until the filing confirms the artifact's own.
+                    Files = (
+                        from artifact in db.Set<GeneratedCaseArtifactEntity>()
+                        join version in db.Set<DocumentVersionEntity>()
+                            on artifact.VersionId equals (Guid?)version.Id
+                        where artifact.GenerationId == value.Id
+                        select new { VersionId = version.Id, Sha256 = artifact.Sha256 ?? version.Sha256 })
+                        .ToList()
+                })
                 .ToArrayAsync(cancellationToken);
             // An initial report's send proves no report sent.
             initialReport = generations.Any(value => value.IsInitial);
@@ -901,21 +975,12 @@ internal sealed class EfStaffMailSendStore(
             caseId = cases is [{ } onlyCase] ? onlyCase : null;
             if (caseId is not null)
             {
-                // A document still on its way to Box carries its hash on its
-                // version until the filing confirms the artifact's own.
-                var generated = await (
-                        from artifact in db.Set<GeneratedCaseArtifactEntity>().AsNoTracking()
-                        join version in db.Set<DocumentVersionEntity>().AsNoTracking()
-                            on artifact.VersionId equals (Guid?)version.Id
-                        where carriedIds.Contains(artifact.GenerationId)
-                        select new { VersionId = version.Id, Sha256 = artifact.Sha256 ?? version.Sha256 })
-                    .ToArrayAsync(cancellationToken);
                 var frozen = attachments
                     .Select(value => (value.VersionId, value.Sha256))
                     .OrderBy(value => value.VersionId)
                     .ThenBy(value => value.Sha256, StringComparer.Ordinal)
                     .ToArray();
-                var remaining = generated
+                var remaining = generations.SelectMany(value => value.Files)
                     .Select(value => (VersionId: (Guid?)value.VersionId, value.Sha256))
                     .ToList();
                 // The Principal's rules may attach the Case's recognised filed

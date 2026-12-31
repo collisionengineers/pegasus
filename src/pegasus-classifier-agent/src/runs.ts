@@ -196,6 +196,7 @@ function openedRow(run: RunStart): TableEntity<Record<string, unknown>> {
     partitionKey: run.startedAt.toISOString().slice(0, 10),
     rowKey: run.runId,
     startedAt: run.startedAt.toISOString(),
+    ...(run.facts.source ? { source: run.facts.source } : {}),
     dryRun: run.facts.dryRun,
     model: run.facts.model,
     batch: run.facts.batch,

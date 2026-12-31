@@ -67,8 +67,10 @@ MP4 and MOV video without reading it.
   source that breaks a bound is [intake](intake.md)'s. An attachment the
   reader does not keep is named (below); it never stops the rest of the
   message being read. An image budget (image objects or extracted image bytes),
-  or a single picture over 100 million pixels, stops only the extraction of
-  further images: the embedded text is read in full, the receipt records the
+  a single picture over 100 million pixels, or strips still to be
+  [joined](image-intake.md#what-counts-as-a-photograph) after 20 of the 30
+  seconds a read has for its PDFs, stops only the extraction of further
+  images: the embedded text is read in full, the receipt records the
   limit's sentence as its failure, and the source is routed, its sender
   identified, classified and its instruction extracted, but held for sorting,
   allocating nothing and outside image automation.
@@ -79,7 +81,9 @@ MP4 and MOV video without reading it.
   material are told apart from scans.
 - Each attachment, file inside an attached archive, inline image, DOCX image,
   OpenDocument image and PDF image object is its own asset occurrence with its
-  hash and provenance. A collage is never split.
+  hash and provenance, except that strips of one photograph in a PDF are
+  [joined](image-intake.md#what-counts-as-a-photograph) into one. A collage is
+  never split.
 - The Word compound-file reader reports an unexpected header minor version
   instead of refusing the file, and does not read mini-stream allocation
   entries that point past the end of the mini stream.
@@ -367,8 +371,9 @@ screenshots, photo link paperwork and the documents photographs came from.
 
 Adding a confirmed JPEG or PNG as Image (through `pegasus_document_add`, a
 video snapshot or a type change) marks the Case's images complete, as its own
-Case change after the filing's. See [cases](cases.md) for what images
-complete moves.
+Case change after the filing's. A picture added with
+[Override on Upload](intake.md#duplicate-pictures-on-upload) does the same
+once it is confirmed. See [cases](cases.md) for what images complete moves.
 
 ## Original report
 
@@ -589,8 +594,13 @@ its asset.
   photographs the Case already holds stay in the record's folder with its
   Box binding. The other files move into the Case folder. Only an emptied
   folder is removed. A name the Case folder already holds takes the
-  record's reference in front. Removal is non-recursive, so unexpected
-  content makes the fold fail closed.
+  record's reference in front; when that name is held as well, the file
+  takes the next free name, a number after the reference, so every file
+  reaches the Case folder. A name is held when the folder's listing shows
+  it or Box refuses the move for it. A move Box asks for again later, or a
+  file whose move Box has refused under twenty names, fails the fold as a
+  dependency failure does and is retried on its schedule.
+  Removal is non-recursive, so unexpected content makes the fold fail closed.
 - Moved files keep their Box file and version ids. The fold records each
   photograph as a Case image and each other file the record came from (such
   as the source PDF) as a Case document. Nothing is uploaded again and a
@@ -679,8 +689,10 @@ below it. Nothing outside the root is written.
 
 ### Retries
 
-Only Box's 429 (rate limit) and 5xx answers are retried; any other failure
-is the answer at once.
+Within one call, Box's 429 (rate limit) and 5xx answers are sent again for
+the work the table names, and a series upload's 412 once; any other failure
+is the answer at once. What the queue offers again after that is in the
+table.
 
 | What | Retry |
 | --- | --- |
@@ -791,7 +803,9 @@ by its name where it arrived as `application/octet-stream`.
   rendering per run beside the photograph thumbnails, as the system worker
   through the viewer's own renderer: Box still making it is tried once more
   the next run and then left for a day, and a version it could not make one
-  for, or could not keep in the cache, is left to its first view. A rendering
+  for, or could not keep in the cache, is left to its first view. It looks
+  for a file with no rendering as it looks for an image with no thumbnail
+  ([Caches](#caches)). A rendering
   the sweep did not make in time is made at the first Preview, behind the busy
   state ("Loading…", then "Still loading…" after five seconds): a request
   waits up to 3 seconds for a rendering still being made, then answers that
@@ -835,7 +849,13 @@ whole and verified.
   these pictures unless it changes how a picture is prepared.
 - The Worker's minute sweep makes the plain thumbnail of each newly filed
   image, and of its saved rotation and crop, a few at a time. An image it
-  cannot render gets its thumbnail on first view.
+  cannot render gets its thumbnail on first view. Each minute it looks at the
+  images filed in the last 20 minutes. It looks at every image of the 30 days
+  when the Worker starts, each minute while it finds a thumbnail to make, and
+  otherwise every 15 minutes. That is how long an image filed more than 20
+  minutes ago can wait: one whose filing took that long to confirm, one that
+  lost its thumbnail, one given its first rotation or crop since, or one
+  added to the Case again with a rotation or crop.
 - The same sweep prepares up to 12 report print pictures for in-report images
   filed in the last 30 days, including the page-one picture for an Overview,
   after thumbnails and within their 20-second budget. Each minute it looks at

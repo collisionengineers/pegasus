@@ -122,9 +122,11 @@ Each app answers its running build anonymously: the Web App at
 `/diagnostics/version`, the Worker and the classifier at
 `/api/diagnostics/version`. The full smoke requires the released version and
 source SHA from the Web App, then the same two from the Worker and, when the
-app exists, the classifier. Each Function App has 300 seconds to report them
+app exists, the classifier. The classifier must also list both `classify`
+and `classifyWhatsApp` as indexed functions; a list that lacks one or cannot
+be read is read again. Each Function App has 300 seconds to report them
 (`-FunctionVersionTimeoutSeconds`); the failure names the app, the version and
-SHA expected and what was last seen, and `main` does not move.
+SHA or the function expected and what was last seen, and `main` does not move.
 
 Normal and Destructive deployment requires a shutdown
 countdown of 1–15
@@ -637,7 +639,7 @@ pull request.
 
 | Script | Run it after changing | What it shows |
 | --- | --- | --- |
-| `node scripts/Test-CasePageBrowser.mjs` | The Case page frame's jump, lazy-mount, scroll-spy or commit code, the Case alert check before Generate report and Send report, or pinned notes | Against a fixture Case page and scripted local answers, with the production `site.js` and `case-workspace.js`: where a section jump lands, which lazy sections it reads, which section link stays current, that report wording the Case refused is left out of later saves, and what the alert check does with its read: no alert, Go back, going on, a redraw, a failed or unanswered read, Tab inside it and a long alert's wrapping; and that a pin is said by its toast with Undo, where a keyboard press lands, that a double click unpins one note, Show more, that Record chase opens from Actions and posts in place, and that Look up DVLA & MOT pressed straight from a changed registration waits for the question's answer. Makes no request beyond its own local server; writes `artifacts/case-page/browser/` |
+| `node scripts/Test-CasePageBrowser.mjs` | The Case page frame's jump, lazy-mount, scroll-spy or commit code, the Case alert check before Generate report and Send report, or pinned notes | Against a fixture Case page and scripted local answers, with the production `site.js` and `case-workspace.js`: where a section jump lands, which lazy sections it reads, which section link stays current, that report wording the Case refused is left out of later saves, and what the alert check does with its read: no alert, Go back, going on, a redraw, a failed or unanswered read, Tab inside it and a long alert's wrapping; and that a pin is said by its toast with Undo, where a keyboard press lands, that a double click unpins one note, Show more, that Record chase opens from Actions and posts in place, that Look up DVLA & MOT pressed straight from a changed registration waits for the question's answer, and that Close case is a plain post while **E-mail the Principal** is ticked and is posted in place otherwise. Makes no request beyond its own local server; writes `artifacts/case-page/browser/` |
 | `node scripts/Test-CaptureUploadBrowser.mjs` | Photo capture's upload queue or its Extras step | Against scripted local answers, with the production `capture.js`, `capture.css` and `shell.html`: that a file over 4 MiB goes in parts with the digest the commit checks, that a file the phone can no longer read says so and frees Send while an unreachable server keeps the signal sentence, and what Record and Choose open. Writes `artifacts/capture/browser/` with screenshots |
 | `node scripts/Test-GlassBrowser.mjs` | The Glass's window or return scripts | With local scripted responses and no provider request, the production workspace, Glass's window and return scripts. Writes `artifacts/issue-861/browser/` |
 | `node scripts/Test-CaseRefreshBrowser.mjs <base-url> <case-id> <triage-case-id>` | The Case page Refresh | Against a live run (`PEGASUS_USER` and `PEGASUS_PASSWORD` sign in where needed): a press the workspace intercepts leaves the control idle, so later presses work. It commits one cell with its own value, so it leaves one save on the Case. Writes `artifacts/case-refresh/browser/` |
@@ -1424,7 +1426,30 @@ a `Key Vault Secrets User` assignment for the app identity at the secret's
 exact scope. After deploy and provision,
 `Invoke-ProductionSmoke.ps1` retries live references up to six reads ten
 seconds apart and requires every reference on Web, approved Worker and
-running classifier to be `Resolved`.
+running classifier to be `Resolved`. With classifier activation approved, the
+full smoke requires the WhatsApp client reference on both Web and classifier.
+
+Before preflight for an approved classifier deployment, the authorised release
+operator creates `whatsapp-classifier-client-secret` in
+`pegasusprodkv252ow37g` and names its version to azd, in PowerShell 7 in the
+primary checkout:
+
+```powershell
+$uri = az keyvault secret set --vault-name pegasusprodkv252ow37g `
+    --name whatsapp-classifier-client-secret `
+    --value ([Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))) `
+    --query id --output tsv
+if ($LASTEXITCODE -eq 0 -and $uri) { azd env set WHATSAPP_CLASSIFIER_CLIENT_SECRET_URI $uri -e pegasus-prod }
+```
+
+Use this command and never a value typed or copied by hand. Web does not start
+when the secret is under 32 characters or equals the Automation client's, and
+the preflight reads neither. The command makes 64 random characters and
+returns only the versioned URI, never the value. Grant
+`Key Vault Secrets User` at that secret’s scope to `pegasus-prod-web-id-252ow37gij`
+and separately to `pegasus-prod-classifier-id-252ow37gij`. Web registers the
+limited client. To rotate it, run the same command, which sets one new version
+for both sites, and provision the change.
 
 | Input | Value |
 | --- | --- |
@@ -1433,9 +1458,11 @@ running classifier to be `Resolved`.
 | `AZURE_LOCATION`, `PEGASUS_WEB_LOCATION` | The primary region (default `uksouth`) and the Web plan's region (default the primary). |
 | `PEGASUS_WEB_ACTIVATION`, `PEGASUS_WORKER_ACTIVATION` | Fail-closed activation: `approved` creates the Web App, `approved-live-worker` turns the Worker's functions on. Default `disabled`. |
 | `PEGASUS_CLASSIFIER_ACTIVATION` | `approved` creates the classifier Function App (`infra/modules/classifier.bicep`). Default `disabled`. |
+| `WHATSAPP_CLASSIFIER_CLIENT_SECRET_URI` | Versioned URI of `whatsapp-classifier-client-secret`, required only with classifier activation approved. The fixed client id is `whatsapp-classifier`. |
+| `WA_CLASSIFIER_TICK_CRON` | Bicep sets `0 7 * * * *` on the classifier. WhatsApp takes up to ten windows hourly, between scheduled mail starts. |
 | `ClassifierSweep__ContainerUri` | Derived by Bicep when the classifier is approved: the private request container in its storage account; it holds the request marker and the last-started scheduled sweep slot. The Web identity has Blob Data Contributor on the container; the classifier has Blob Data Owner on the account. |
-| `CLASSIFIER_TICK_CRON`, `CLASSIFIER_SWEEP_INTERVAL_MINUTES` | Classifier app settings derived by Bicep: `0 * * * * *` and `15`. Its timer checks for requests every minute and runs scheduled sweeps on quarter-hours. |
-| `PEGASUS_CLASSIFIER_DRY_RUN` | `true` makes every classifier tick log its proposals and change no mail; its run is still recorded. Default `false`. It changes only by a provision: `azd env set PEGASUS_CLASSIFIER_DRY_RUN true -e pegasus-prod`. |
+| `CLASSIFIER_TICK_CRON`, `CLASSIFIER_SWEEP_INTERVAL_MINUTES` | Classifier app settings derived by Bicep: `0 * * * * *` and `15`. The mail timer checks for requests every minute and runs scheduled sweeps on quarter-hours. |
+| `PEGASUS_CLASSIFIER_DRY_RUN` | `true` makes both classifiers record proposals without changing mail or WhatsApp messages. Default `false`. It changes only by a provision: `azd env set PEGASUS_CLASSIFIER_DRY_RUN true -e pegasus-prod`. |
 | `AZURE_PRINCIPAL_ID`, `AZURE_PRINCIPAL_NAME` | The object id, and the display name or UPN, of the Microsoft Entra administrator of the Azure SQL logical server. No default. |
 | `PEGASUS_ALERT_EMAIL` | The address alerts and budget notices go to. No default. |
 | `PEGASUS_ALERT_EMAIL_SECOND` | The second alert address, outside Exchange. Default empty, which adds no second receiver. |
@@ -1608,12 +1635,15 @@ read counts as lower bounds.
   while its results are read and then succeeds when the execution strategy
   retries it. Query:
   `AppTraces | where Message startswith "SQL deadlock victim" | project TimeGenerated, AppRoleName, Message`.
-- **Classifier runs.** Each run the mail classifier records of itself is on
-  Administration › Mail classifier: its outcome, cost, what it did with each
-  e-mail, and the Automation Actor's calls in its window in Action logs, kept
-  in the database rather than Application Insights' 31 days. A run that found
-  Pegasus unavailable records nothing and is in the traces alone; a record the
-  classifier could not write logs `run record failed`. Query:
+- **Classifier runs.** Administration › Mail classifier shows both sources,
+  outcomes, costs and actions. After deployment, check two successive hourly
+  WhatsApp starts and completions, the approved mode and continued mail runs.
+  Use `SELECT TOP (5) StartedAtUtc, FinishedAtUtc, DryRun, Batch, Outcome
+  FROM dbo.ClassifierRuns WHERE Source = 'whatsapp' ORDER BY StartedAtUtc DESC`.
+  A failed or unavailable WhatsApp sweep fails the `classifyWhatsApp`
+  invocation in Application Insights. A failure before connection can leave
+  no database row. A failed open or close logs `run record failed` with
+  stage and target, and the sweep continues. Check the traces with
   `AppTraces | where AppRoleName startswith "pegasus-prod-classifier" and (Message startswith "run complete" or Message startswith "run record failed" or Message startswith "pegasus unavailable") | project TimeGenerated, Message, Properties`.
 
 Readiness probes (`/health`), the version endpoint (`/diagnostics`), static

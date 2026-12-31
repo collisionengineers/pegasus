@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json.Serialization;
 using Pegasus.Core.Address;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Documents;
@@ -411,6 +412,9 @@ public sealed record SaveCaseWorkspaceRequest(
 {
     public CaseWorkSelector Work { get; init; } = CaseWorkSelector.Current;
 
+    [JsonIgnore]
+    public CaseValuationReplayTarget? CallerValuationTarget { get; init; }
+
     /// <summary>
     /// The save is a commit of the holder's open edit session: the
     /// lease it is made under is kept and renewed and its next token comes back
@@ -528,6 +532,21 @@ public sealed record CaseSessionLease(string Token, DateTimeOffset ExpiresAtUtc)
 /// <summary>Reads the committed version of a staff member's own Case save.</summary>
 public sealed class FindCaseWorkspaceSave(ICaseWorkspaceStore store)
 {
+    public Task<CaseValuationReplayTarget?> FindValuationReplayAsync(Guid caseId, string operationKey, ActionActor actor,
+        string callerRequestHash, CancellationToken cancellationToken)
+    {
+        StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
+        return store.FindValuationReplayAsync(caseId, operationKey.Trim(), callerRequestHash, cancellationToken);
+    }
+    public Task<bool> FindReplayAsync(Guid caseId, string operationKey, ActionActor actor, string callerRequestHash, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(actor);
+        ArgumentException.ThrowIfNullOrWhiteSpace(operationKey);
+        ArgumentException.ThrowIfNullOrWhiteSpace(callerRequestHash);
+        StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
+        return store.FindReplayAsync(caseId, operationKey.Trim(), callerRequestHash, cancellationToken);
+    }
+
     public Task<long?> ExecuteAsync(Guid caseId, string operationKey, ActionActor actor, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(actor);
@@ -540,6 +559,8 @@ public sealed class FindCaseWorkspaceSave(ICaseWorkspaceStore store)
 
 public interface ICaseWorkspaceStore
 {
+    Task<CaseValuationReplayTarget?> FindValuationReplayAsync(Guid caseId, string operationKey, string callerRequestHash,
+        CancellationToken cancellationToken) => Task.FromResult<CaseValuationReplayTarget?>(null);
     /// <summary>
     /// <paramref name="signOffProfiles"/> is the eligible sign-off list a caller
     /// has already read to validate the request; the store lists it itself when
@@ -551,7 +572,11 @@ public interface ICaseWorkspaceStore
         IReadOnlyList<SignOffEngineerProfile>? signOffProfiles = null);
 
     Task<long?> FindSaveAsync(Guid caseId, string operationKey, ActionActor actor, CancellationToken cancellationToken);
+
+    Task<bool> FindReplayAsync(Guid caseId, string operationKey, string callerRequestHash, CancellationToken cancellationToken);
 }
+
+public sealed record CaseValuationReplayTarget(ValuationSource Source, DateOnly GuideMonth);
 
 public interface ISaveCaseWorkspace
 {

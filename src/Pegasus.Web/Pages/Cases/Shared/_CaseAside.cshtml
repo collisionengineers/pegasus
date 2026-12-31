@@ -62,7 +62,6 @@
     }
     string FormatMoney(decimal value) => "£" + value.ToString("N2", CultureInfo.GetCultureInfo("en-GB"));
     string SectionLabel(string key) => OperatorLabels.CaseWorkspace.Sections.First(section => section.Key == key).Label;
-    var repairSpecLabel = SectionLabel("estimate");
     string RequirementSource(DetailsModel.CaseRequirement requirement) =>
         requirement.Why is { Length: > 0 } why ? $"{requirement.Source} · {why}" : requirement.Source;
     // The blockers under the section that clears each, in page order: the
@@ -337,7 +336,6 @@
                     else if (nextRow.Blocker is { } first)
                     {
                         var firstSection = Model.BlockerSectionKey(first);
-                        var firstFocus = Model.BlockerEditFocus(first);
                         <div class="next-step next-step--item" data-next-step data-report-blocker="@firstSection">
                             <strong data-next-label>@first.Requirement</strong>
                             <small>@first.Source · @first.WhyOutstanding</small>
@@ -360,10 +358,6 @@
                                         <button type="submit" class="@StepButton" data-busy-label="@OperatorLabels.Busy.Marking">@Frame.MarkGarageAuthorised</button>
                                     </form>
                                 }
-                            }
-                            else if (firstFocus is not null)
-                            {
-                                <partial name="Cases/Shared/_CaseBlockerEdit" model="new CaseBlockerEditView(Model, firstFocus, repairSpecLabel, StepButton)" />
                             }
                             else if (firstSection is not null && first.Field == AssessmentVocabulary.DamageMarkers && Model.HasReadableImage)
                             {
@@ -623,13 +617,8 @@
                                     @foreach (var reason in group.Items)
                                     {
                                         var blockerSection = Model.BlockerSectionKey(reason);
-                                        var blockerFocus = Model.BlockerEditFocus(reason);
                                         <li class="blocker" data-report-blocker="@blockerSection">
-                                            @if (blockerFocus is not null)
-                                            {
-                                                <partial name="Cases/Shared/_CaseBlockerEdit" model="new CaseBlockerEditView(Model, blockerFocus, reason.Requirement, BlockerLink)" />
-                                            }
-                                            else if (blockerSection is not null)
+                                            @if (blockerSection is not null)
                                             {
                                                 <a class="@BlockerLink" asp-page="/Cases/Details" asp-route-id="@workflow.CaseId"
                                                    asp-route-section="@blockerSection" asp-route-view="@Model.ViewRoute" asp-fragment="section-@blockerSection"

@@ -2,8 +2,9 @@
 // 1497), report wording the Case refused (issues 1814 and 2043), wording blocks left as drawn (issue
 // 2042), what the redraw after a save keeps (issue 2110), the Case alert check before Generate report
 // and Send report (v61), and pinned notes' pin, Undo and double-press guard with Record chase in Actions
-// (v60), a Mileage source pick made while a save is in flight (PR 2461), and Look up DVLA & MOT pressed
-// straight from a changed registration (issue 2951). Runs the production case-workspace.js against
+// (v60), a Mileage source pick made while a save is in flight (PR 2461), Look up DVLA & MOT pressed
+// straight from a changed registration (issue 2951), and how Close case posts with and without the
+// rejection e-mail tick (issue 3120). Runs the production case-workspace.js against
 // a fixture Case page and scripted local answers in an isolated headless Chrome, Chromium or Edge
 // profile. On demand, not in CI; it makes no request beyond its own local server.
 // Usage: node scripts/Test-CasePageBrowser.mjs [absolute-path-to-browser]
@@ -38,19 +39,22 @@ const wordingRefusal = /const string Unavailable =\s*"([^"]+)";/.exec(wordingOwn
     + /const string UnavailableOnPage = Unavailable \+ "([^"]+)";/.exec(wordingOwner)[1];
 
 // The page as the Case page draws it, as far as the frame's script reads it: the sticky block and its
-// section row (standing 19px lower at the top of the page than once it has stuck, as under the real
-// page's padding), the sections in their order with the deferred ones as placeholders (Vehicle and
-// Valuation while reading; Files and Notes always), the ribbon's Actions menu, the aside's blocker
+// section row with a phone's section button and the links (standing 19px lower at the top of the page
+// than once it has stuck, as under the real page's padding), the sections in their order with the
+// deferred ones as placeholders (Vehicle and Valuation while reading; Files and Notes always), the
+// ribbon's Actions menu, the aside's blocker
 // links and its scrolling Report not ready list and, while editing, the Save form, a guide card with
 // Get valuation and its notices, the valuation calculator's two Other rows and its preview, the Repair
 // Spec's More menu, tab strip and line grid with its Delete all dialog, the Report section's tabs and wording panel with two blocks, and an image tile in Files with
 // its rotate button and tag picker. The page scrolls smoothly, as site.css has it. ?editing=1 edits,
-// ?section= addresses a section, ?short=a,b gives those sections a short body.
+// ?section= addresses a section, ?short=a,b gives those sections a short body, ?close=1 offers Close
+// case with its dialog and draws the e-mail dialogue's mount.
 function fixture() {
     return `<!doctype html><html><head><meta charset="utf-8"><title>Case page fixture</title>
     <style>
     html{scroll-behavior:smooth}body{margin:0;padding-top:19px;font:13px sans-serif}
     [data-sticky-block]{position:sticky;top:0;height:96px;background:#fff;z-index:1}
+    .section-menu{display:none}
     .record-section{box-sizing:border-box;height:1200px;overflow:hidden;border-top:1px solid #999}
     .record-section.is-short{height:300px}.record-section.section-placeholder{height:120px}
     h2{margin:0;height:30px}.cell{height:40px}.cell--top{margin-top:30px}.cell--deep{margin-top:800px}
@@ -259,8 +263,39 @@ function fixture() {
             + '<form method="post" action="/case?handler=RecordManualChase"><input name="recipient" value="Claims team" data-dialog-initial-focus>'
             + '<button type="submit" id="record">Record chase</button></form></section></div>';
     }
+    // Close case as _CaseDialogs draws it: the outcome, the reason and the rejection's e-mail tick,
+    // which site.js shows for its outcome and marks the close form by.
+    var closing = params.get('close') === '1';
+    function closeCaseDialog() {
+        return '<div id="case-close-dialog" class="dialog-backdrop" data-dialog="case-close-dialog" hidden>'
+            + '<section class="dialog dialog--compact" role="dialog" aria-modal="true" aria-labelledby="case-close-dialog-title">'
+            + '<div class="dialog-head"><h2 id="case-close-dialog-title" tabindex="-1">Close case</h2>'
+            + '<button type="button" class="dialog-close" data-dialog-close aria-label="Close dialog">x</button></div>'
+            + '<form method="post" action="/closure?handler=Close"><input type="hidden" name="id" value="case">'
+            + '<input type="hidden" name="expectedVersion" value="' + state.version + '">'
+            + '<input type="hidden" name="operationKey" value="close-' + state.version + '">'
+            + '<input type="hidden" name="view" value=""><input type="hidden" name="section" value="overview">'
+            + '<div class="dialog-body stack"><div class="field"><label class="req" for="case-close-outcome">Outcome</label>'
+            + '<select id="case-close-outcome" name="outcome" required data-dialog-initial-focus><option value=""></option>'
+            + '<option value="PrincipalCancelled">Principal cancelled</option>'
+            + '<option value="CollisionEngineersRejected">Collision Engineers rejected</option></select></div>'
+            + '<div class="field"><label class="req" for="case-close-reason">Reason for action</label>'
+            + '<textarea id="case-close-reason" name="reason" rows="3" required maxlength="500"></textarea></div>'
+            + '<div data-close-email-principal="CollisionEngineersRejected"><label class="check">'
+            + '<input type="checkbox" name="emailPrincipal" value="true" checked /> E-mail the Principal</label></div></div>'
+            + '<div class="dialog-foot"><button type="button" class="btn" data-dialog-close>Cancel</button>'
+            + '<button type="submit" id="close-case" data-busy-label="Closing…" class="btn btn--danger btn--danger-solid">Close case</button></div>'
+            + '</form></section></div>';
+    }
+    // The outcome chosen and the reason written, as the dialog requires both.
+    function choose(outcome) {
+        var list = document.getElementById('case-close-outcome'); list.value = outcome;
+        list.dispatchEvent(new Event('change', { bubbles: true }));
+        document.getElementById('case-close-reason').value = 'Not for us.';
+    }
     // The check's empty shell (_CaseDialogs) and a composer with one field and Cancel.
     function caseDialogs() {
+        if (closing) { return closeCaseDialog(); }
         if (registering) { return registrationQuestion(); }
         if (!reportCheck) { return chaseDialog(); }
         return chaseDialog() + '<div class="dialog-backdrop" data-dialog="case-alert-check-dialog" hidden></div>'
@@ -411,7 +446,15 @@ function fixture() {
             + (urgency && urgencyAvailable ? urgencyForm() : '')
             + (urgency ? '<button type="button" data-case-alerts-menu-item>Alerts</button>' : '')
             + (chasing ? '<button type="button" data-dialog-open="case-chase-dialog" data-record-chase>Record chase</button>' : '')
+            + (closing ? '<button type="button" class="btn btn--danger" data-dialog-open="case-close-dialog">Close case</button>' : '')
             + '</div></details></div>';
+    }
+    // A phone's section button as Details.cshtml draws it: hidden until the script shows it, and not
+    // drawn at the widths these scenarios use.
+    function sectionButton(current) {
+        return '<button type="button" class="btn section-menu" aria-expanded="false" aria-controls="case-section-nav" data-section-menu hidden>'
+            + '<span class="sr-only">Case sections</span><span data-section-menu-name>' + current + '</span>'
+            + '<svg class="icon" aria-hidden="true"></svg></button>';
     }
     function aside() {
         return '<div data-case-aside>' + pinnedCard()
@@ -432,12 +475,13 @@ function fixture() {
             + '<template data-saved-not-refreshed><div class="notice notice--warning" role="status" data-not-refreshed>'
             + '<span>Your change was saved, but the page could not be refreshed. Reload the page to see it.</span></div></template>'
             + record()
-            + '<div data-sticky-block>' + ribbon() + '<nav data-section-nav>'
+            + '<div data-sticky-block>' + ribbon() + '<div class="section-row">' + sectionButton(current) + '<nav id="case-section-nav" data-section-nav>'
             + order.filter(function (key) { return !parentOf[key]; }).map(function (key) {
-                return '<a href="/case?section=' + key + '" data-section-link="' + key + '" aria-current="' + (key === current ? 'true' : 'false') + '">' + key + '</a>';
-            }).join(' ') + '</nav></div>'
+                return '<a href="/case?section=' + key + '" data-section-link="' + key + '" aria-current="' + (key === current ? 'true' : 'false') + '"><span>' + key + '</span></a>';
+            }).join(' ') + '</nav></div></div>'
             + '<div id="case-main">' + order.map(function (key) { return deferred(key) ? placeholder(key) : body(key); }).join('') + '</div>'
-            + aside() + '</article><div data-case-viewer-host>' + viewerFixture() + '</div><div data-case-dialogs>' + caseDialogs() + '</div><div class="toast-region" data-toast-region></div>';
+            + aside() + '</article><div data-case-viewer-host>' + viewerFixture() + '</div><div data-case-dialogs>' + caseDialogs() + '</div><div class="toast-region" data-toast-region></div>'
+            + (closing ? '<div data-mail-dialog-root data-mail-return-case="case"></div>' : '');
     }
     // What the server answers a commit with (_CaseCommitResult): the wrapper that confirms it,
     // the swap roots, the Save form and the Repair Spec's line identities the next commit carries
@@ -667,6 +711,14 @@ function fixture() {
             if (previewFails) { status = 500; text = ''; }
             else if (!calculable) { text = '<div class="notice notice--danger" role="alert" data-valuation-error>The deductions exceed the value.</div>'; }
             else { text = '<span hidden data-valuation-proposal="9100.00" data-valuation-vat-amount="" data-valuation-ptl-amount=""></span>'; }
+        } else if (url.indexOf('handler=Close') >= 0) {
+            // Close case answered in place: the server redirects to the Case.
+            key = 'close';
+            entry.close = options.body.get('outcome') + (options.body.has('emailPrincipal') ? ' e-mail' : '');
+            text = page(); answered = location.origin + '/case?section=overview';
+        } else if (url.indexOf('/Inbox/') >= 0) {
+            // The e-mail dialogue's read, which draws nothing here.
+            key = 'mail'; entry.mail = url; text = '';
         } else {
             entry.page = true;
             if (window.pageStatus) { status = window.pageStatus; }
@@ -820,7 +872,20 @@ function fixture() {
 }
 
 const served = { '/workspace.js': workspaceScript, '/site.js': siteScript, '/site.css': siteStyles, '/workspace.css': workspaceStyles };
+// A plain form post reaches this server, not the page's scripted fetch. Close case's is kept and
+// answered as ClosureModel does with the e-mail tick: a redirect to the Case naming the message.
+const plainPosts = [];
 const server = createServer((req, res) => {
+    if (req.method === 'POST' && req.url.startsWith('/closure')) {
+        let body = '';
+        req.on('data', chunk => { body += chunk; });
+        req.on('end', () => {
+            plainPosts.push(Object.fromEntries(new URLSearchParams(body)));
+            res.writeHead(303, { Location: '/case?close=1&landed=1&open=abc&compose=reply&template=CaseRejection' });
+            res.end();
+        });
+        return;
+    }
     res.setHeader('Content-Type', req.url.endsWith('.js') ? 'text/javascript' : req.url.endsWith('.css') ? 'text/css' : 'text/html');
     res.end(served[req.url] || fixture());
 });
@@ -2628,6 +2693,31 @@ try {
         assert.deepEqual(seen.keyboard, ['save CD34EFG confirmed', 'lookup CD34EFG']);
         assert.deepEqual(seen.unchanged, ['lookup AB12CDE']);
         return seen;
+    });
+
+    const openCloseCase = "activate('[data-dialog-open=\"case-close-dialog\"]'); ";
+
+    await scenario('Close case with the e-mail tick is a plain post, and the page it lands on asks for the e-mail dialogue (3120)', async () => {
+        await open('close=1');
+        await evaluate(openCloseCase + "choose('CollisionEngineersRejected'); press('#close-case')");
+        await waitFor("location.search.indexOf('landed=1') >= 0 && window.fixtureReady === true && trace.some(function (e) { return e.mail; })");
+        const asked = await evaluate("trace.filter(function (e) { return e.mail; })[0].mail");
+        assert.deepEqual(plainPosts.map(post => [post.outcome, post.emailPrincipal]), [['CollisionEngineersRejected', 'true']]);
+        assert.ok(asked.includes('/Inbox/abc?') && asked.includes('handler=Dialog'), asked);
+        return { posts: plainPosts, asked };
+    });
+
+    await scenario('Close case with the e-mail tick cleared, or another outcome, is posted in the background (3120)', async () => {
+        await open('close=1');
+        const plainBefore = plainPosts.length;
+        const posted = () => evaluate("trace.filter(function (e) { return e.close; }).map(function (e) { return e.close; })");
+        await evaluate(openCloseCase + "choose('CollisionEngineersRejected'); press('[name=\"emailPrincipal\"]'); mark('#case-close-dialog'); press('#close-case')");
+        await waitFor("drawn('#case-close-dialog')");
+        await evaluate(openCloseCase + "choose('PrincipalCancelled'); mark('#case-close-dialog'); press('#close-case')");
+        await waitFor("drawn('#case-close-dialog')");
+        assert.deepEqual(await posted(), ['CollisionEngineersRejected', 'PrincipalCancelled']);
+        assert.equal(plainPosts.length, plainBefore, 'Neither is a plain post');
+        return posted();
     });
 
     await scenario('No browser runtime exception', async () => { assert.deepEqual(errors, []); });

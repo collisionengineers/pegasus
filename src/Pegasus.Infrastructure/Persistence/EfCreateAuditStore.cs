@@ -216,7 +216,7 @@ public sealed partial class EfCreateAuditStore(
             }),
             "create-audit-v1",
             now,
-            resultJson: primaryReport.ResultJson());
+            resultJson: primaryReport.ResultJson(request.CallerRequestHash));
 
         await context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
@@ -224,6 +224,55 @@ public sealed partial class EfCreateAuditStore(
             new CreateAuditResult(identity with { AuditReference = auditReference }, auditWork.Id, auditReference, IsReplay: false)
                 { Intent = primaryReport.Intent, IssuedSessionToken = issuedToken, CommittedVersion = workflow.Version },
             custodyWork.Id, PublishCustody: newCustody);
+    }
+
+    async Task<CreateAuditResult?> ICreateAuditStore.FindCallerReplayAsync(
+        Guid caseId, string operationKey, string callerRequestHash, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        if (!await CaseOperationReplay.FindCallerReplayAsync(
+                context, caseId, operationKey, null, callerRequestHash, cancellationToken))
+        {
+            return null;
+        }
+
+        var committedVersion = await context.CaseWorkflowEvents.AsNoTracking()
+            .Where(item => item.CaseId == caseId && item.OperationKey == operationKey)
+            .Select(item => item.AfterVersion)
+            .SingleAsync(cancellationToken);
+        return await ReadCreatedAsync(
+            context, await IdentityAsync(context, caseId, cancellationToken), operationKey, committedVersion, cancellationToken);
+    }
+
+    private static Task<CaseIdentity> IdentityAsync(
+        PegasusDbContext context, Guid caseId, CancellationToken cancellationToken) =>
+        context.Cases.AsNoTracking().Where(item => item.Id == caseId)
+            .Select(item => new CaseIdentity(
+                item.Id, item.Principal.Code, item.Year, item.Sequence, item.Reference, item.AuditReference))
+            .SingleAsync(cancellationToken);
+
+    /// <summary>
+    /// The Audit an act created and what it did to the primary report. The
+    /// Case may no longer have an Audit, or have a different one: the
+    /// original action already records exactly which work it created.
+    /// </summary>
+    private static async Task<CreateAuditResult> ReadCreatedAsync(
+        PegasusDbContext context, CaseIdentity identity, string operationKey, long committedVersion,
+        CancellationToken cancellationToken)
+    {
+        var json = await History(context, identity.CaseId, EventKind, operationKey)
+            .Select(item => item.AfterJson).SingleAsync(cancellationToken);
+        var created = JsonSerializer.Deserialize<CreatedWork>(json!)
+            ?? throw new InvalidDataException("Missing committed Audit work.");
+        var intent = created.PrimaryReportIntent is { } recorded
+            ? Enum.Parse<AuditPrimaryReportIntent>(recorded)
+            : AuditPrimaryReportIntent.None;
+        var (observed, documents) = await ReadReplacementAsync(
+            context, identity.CaseId, intent, kind => AuditReplacementKeys.For(created.AuditWorkId, kind), cancellationToken);
+        return new(identity with { AuditReference = created.AuditReference }, created.AuditWorkId, created.AuditReference, IsReplay: true)
+        {
+            Intent = intent, Observed = observed, ReplacementDocuments = documents, CommittedVersion = committedVersion
+        };
     }
 
     private static async Task<CaseWorkflowEventEntity?> FindEventAsync(
@@ -254,39 +303,22 @@ public sealed partial class EfCreateAuditStore(
         CancellationToken cancellationToken)
     {
         var caseId = request.CaseId;
-        var identity = await context.Cases.AsNoTracking().Where(item => item.Id == caseId)
-            .Select(item => new CaseIdentity(
-                item.Id, item.Principal.Code, item.Year, item.Sequence, item.Reference, item.AuditReference))
-            .SingleAsync(cancellationToken);
+        var identity = await IdentityAsync(context, caseId, cancellationToken);
         if (replay.EventType != EventKind || !CaseOperationReplay.FixedTimeEquals(
                 replay.RequestHash, Fingerprint(request, CaseReferenceFormat.AuditReport(identity.Reference))))
         {
             throw new CaseOperationConflictException(caseId, request.OperationKey);
         }
 
-        // The Case may no longer have an Audit, or have a different one.
-        // The original action already records exactly which work it created.
-        var json = await History(context, caseId, EventKind, request.OperationKey)
-            .Select(item => item.AfterJson).SingleAsync(cancellationToken);
-        var created = JsonSerializer.Deserialize<CreatedWork>(json!)
-            ?? throw new InvalidDataException("Missing committed Audit work.");
+        var created = await ReadCreatedAsync(
+            context, identity, request.OperationKey, replay.AfterVersion, cancellationToken);
         var operationKey = CustodyOperationKey(caseId);
         var custodyWorkId = await context.ExternalWorkItems.AsNoTracking()
             .Where(item => item.OperationKey == operationKey)
             .Select(item => item.Id)
             .SingleAsync(cancellationToken);
-        var intent = created.PrimaryReportIntent is { } recorded
-            ? Enum.Parse<AuditPrimaryReportIntent>(recorded)
-            : AuditPrimaryReportIntent.None;
-        var (observed, documents) = await ReadReplacementAsync(
-            context, caseId, intent, kind => AuditReplacementKeys.For(created.AuditWorkId, kind), cancellationToken);
-        var retainedToken = await RetainedTokenAsync(context, request, cancellationToken);
         return new(
-            new CreateAuditResult(identity with { AuditReference = created.AuditReference }, created.AuditWorkId, created.AuditReference, IsReplay: true)
-                {
-                    Intent = intent, Observed = observed, ReplacementDocuments = documents,
-                    RetainedSessionToken = retainedToken, CommittedVersion = replay.AfterVersion
-                },
+            created with { RetainedSessionToken = await RetainedTokenAsync(context, request, cancellationToken) },
             custodyWorkId);
     }
 

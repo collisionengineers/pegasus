@@ -299,6 +299,101 @@ public sealed class InstructionEvidenceImagesTests
     }
 
     /// <summary>
+    /// a.PCH26253-p (30 December 2026), "EHR112670_Engineers Repair
+    /// Images_09903999.pdf", at its measured sizes and with the text it
+    /// prints: a two-page photo sheet whose sender's file held each of six
+    /// photographs twice, so both pages print the same six, the second in
+    /// another order, beside a 1990x437 banner on the first. The every-page
+    /// test removed all six. Operator, 31 December 2026: a photo sheet is not
+    /// subject to it. Every placement is kept, and the banner is still no
+    /// photograph.
+    /// </summary>
+    [Fact]
+    public void APhotoSheetKeepsThePhotographsItPrintsOnEveryPage()
+    {
+        const string pdfLabel =
+            "uploaded mail.eml, attachment 4: EHR112670_Engineers Repair Images_09903999.pdf";
+        const string firstPage = """
+            Our Ref: Your Ref: EHR112670 Page 1
+            FY14 KNX - IMAGE 1.jpg FY14 KNX - IMAGE 2.jpg
+            FY14 KNX - IMAGE 6.jpg FY14 KNX - IMAGE 3.jpg
+            FY14 KNX - IMAGE 4.jpg FY14 KNX - IMAGE 5.jpg
+            """;
+        const string secondPage = """
+            Our Ref: Your Ref: EHR112670 Page 2
+            FY14 KNX - IMAGE 3(1).jpg FY14 KNX - IMAGE 1(1).jpg
+            FY14 KNX - IMAGE 2(1).jpg FY14 KNX - IMAGE 4(1).jpg
+            FY14 KNX - IMAGE 6(1).jpg FY14 KNX - IMAGE 5(1).jpg
+            """;
+        (int Bytes, int Height)[] measured =
+            [(155_000, 608), (137_000, 641), (122_000, 650), (99_800, 650), (109_000, 650), (113_000, 650)];
+        int[] secondPageOrder = [3, 0, 1, 4, 2, 5];
+        var contents = measured.Select(photograph => new byte[photograph.Bytes]).ToArray();
+        IntakeAssetCandidate[] photographs =
+        [
+            .. measured.Select((photograph, index) =>
+                PdfImage(pdfLabel, 1, index + 2, contents[index], 709, photograph.Height)),
+            .. secondPageOrder.Select((photograph, index) =>
+                PdfImage(pdfLabel, 2, index + 1, contents[photograph], 709, measured[photograph].Height))
+        ];
+        var read = new IntakeSourceReadResult(
+            IntakeSourceReadStatus.Readable,
+            [PdfPage(pdfLabel, 1, firstPage), PdfPage(pdfLabel, 2, secondPage)],
+            [],
+            [],
+            false,
+            Assets: [PdfImage(pdfLabel, 1, 1, new byte[74_100], 1990, 437), .. photographs],
+            Pdfs: [new(pdfLabel, IsRoot: false, 2, HasTextLayer: true)]);
+
+        Assert.Equal(photographs, RetentionCandidates(read));
+    }
+
+    /// <summary>
+    /// Only a photo sheet is spared the every-page test. Laird's own sheet
+    /// ("1_Images-V1.pdf") lists no file names and prints its 320x214 logo on
+    /// every page; a report that lists its appended photographs by file name
+    /// is claimed by its report signature. Each still loses the picture it
+    /// repeats and keeps the photograph it prints once.
+    /// </summary>
+    [Theory]
+    [InlineData("laird-sheet")]
+    [InlineData("report-listing-file-names")]
+    public void APdfThatIsNoPhotoSheetStillLosesThePictureOnEveryPage(string document)
+    {
+        const string pdfLabel = "uploaded mail.eml, attachment 1: 1_Images-V1.pdf";
+        var text = document switch
+        {
+            "laird-sheet" => """
+                Vehicle Images
+                Email: enquiries@laird-assessors.com Web: www.laird-assessors.com Page 1 of 2
+                """,
+            _ => """
+                Exclusive Vehicle Assessors
+                Engineer Repairable Report
+                Your Ref: EHR112670
+                IMG_0001.jpg
+                """
+        };
+        var logo = new byte[10_000];
+        var photograph = PdfImage(pdfLabel, 1, 2, new byte[29_131], 576, 768);
+        var read = new IntakeSourceReadResult(
+            IntakeSourceReadStatus.Readable,
+            [PdfPage(pdfLabel, 1, text), PdfPage(pdfLabel, 2, text)],
+            [],
+            [],
+            false,
+            Assets:
+            [
+                PdfImage(pdfLabel, 1, 1, logo, 320, 214),
+                photograph,
+                PdfImage(pdfLabel, 2, 1, logo, 320, 214)
+            ],
+            Pdfs: [new(pdfLabel, IsRoot: false, 2, HasTextLayer: true)]);
+
+        Assert.Same(photograph, Assert.Single(RetentionCandidates(read)));
+    }
+
+    /// <summary>
     /// U76 on the hosted test instance: an
     /// instruction letter sent as a .docx whose header lays a 1112x1414
     /// letterhead behind the text. The size rule keeps that shape, so where
@@ -857,6 +952,9 @@ public sealed class InstructionEvidenceImagesTests
         WidthPixels: width,
         HeightPixels: height,
         InHeaderOrFooter: inHeaderOrFooter);
+
+    private static IntakeContentFragment PdfPage(string pdfLabel, int page, string text) =>
+        new(IntakeEvidenceSource.PdfContent, $"{pdfLabel}, page {page}", text, IntakeSourceLocator.ForPage(page));
 
     private static IntakeAssetCandidate PdfImage(
         string pdfLabel,

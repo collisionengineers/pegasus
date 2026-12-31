@@ -330,7 +330,10 @@ past retention with it and the system never links it again.
   and reported:
   `decided`, `stands_linked`, `was_unlinked`, `revoked`, `changed`,
   `hidden_chat`, `rule_points_elsewhere`, `burst_pending` or
-  `ineligible_type`. Such a link asks for no follow-on. Ordinary automatic
+  `ineligible_type`. Such a link asks for no follow-on. Once the batch
+  links a message, an identical retry makes no further links. It reports
+  standing and ended links as they stand now and the original reason for
+  skipping a message that still has no link. Ordinary automatic
   matching checks for a mark again under the message lock. Only a completed
   Vehicle images merge supplies an automatic link regardless of the mark.
 
@@ -343,10 +346,32 @@ linking a message to one open Case, marking it `NoCaseNeeded` or
 is limited by the server to its reads, run record and guarded link and mark
 ([automation](automation.md#the-automation-actor)).
 
+The production classifier Function App starts a WhatsApp sweep at seven
+minutes past each hour, taking up to ten eligible windows. The mail timer and
+its Administrator requests run separately. Both timers use the same dry-run
+setting. A dry run records the proposals and leaves the messages and the
+next write sweep’s progress alone.
+
+Administration › Mail classifier shows the runs of both classifiers. If
+recording the start or finish fails, the agent logs the failure and carries
+on. A failed WhatsApp sweep also fails its Functions invocation, including
+when Pegasus is unavailable ([runbook](../runbook.md#release-deployment-inputs)).
+
+- **Time limit.** A sweep has 12 minutes from its start, reading included.
+  After six it takes no further windows and decides the ones it has; the next
+  sweep goes on from the first window not taken. A sweep with under a minute
+  left before the model is called, or that reached no eligible window in its
+  six minutes, ends as failed.
 - **A request refused for rate.** A sweep reads more than the Automation's
   requests a minute allow. A request refused with 429 is sent again after the
   wait the refusal names, at most three times and never more than a minute
   each; the refusal came before any tool ran, so no link or mark is repeated.
+  The mail classifier shares that allowance and does the same.
+- **A chat or PDF that could not be read.** When the read of a message's chat,
+  or of a PDF in its window, fails, the message is tried again on a later
+  sweep; after three failed attempts it is set aside until it changes. A chat's
+  details that arrive unreadable, or a PDF Pegasus answers it cannot read for
+  text, leave the message for staff.
 - **Conflicting Case evidence in a PDF file name.** When a PDF attachment's
   file name names one Case's reference and a vehicle registration that belongs
   to a different Case, the two signals disagree and the classifier leaves the
@@ -605,7 +630,10 @@ setting, **Automatic image intake**, under Administration › Configuration
 ## Work from a message
 
 Staff work from a message that stands linked to a Case, and its link keeps
-what they made.
+what they made. When Automation links a message to file it or record a
+chase, Pegasus checks the Case version and edit lease before recording the
+link. If the filing or chase fails after that, the same request can complete
+it under a lease at the current Case version.
 
 - **File to Case**: the file Pegasus holds for the message (not revoked) is
   added to the Case as an image or as a document, through the Case's own way

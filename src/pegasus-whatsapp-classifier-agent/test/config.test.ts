@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  assertSameTestOrigin,
-  assertTestEndpointUrl,
+  assertSameOrigin,
+  readTimerConfig,
   AuthorizedHostedTestOrigin,
   DefaultReviewedFile,
   DefaultRunLogDir,
@@ -20,14 +20,45 @@ function baseEnv(overrides: Record<string, string | undefined> = {}): Record<str
   };
 }
 
-describe("test-instance-only config guardrails", () => {
+describe("classifier config guardrails", () => {
+  function checkEndpoint(url: string) {
+    assertSameOrigin(url, url);
+  }
+  it("binds the timer to its configured origin and dedicated client, with only the shared switch", () => {
+    const env = baseEnv({
+      PEGASUS_MCP_URL: "https://web.example/mcp",
+      PEGASUS_TOKEN_URL: "https://web.example/connect/token",
+      WA_CLASSIFIER_CLIENT_ID: "limited",
+      WA_CLASSIFIER_CLIENT_SECRET: "separate",
+      CLASSIFIER_DRY_RUN: "false",
+      WA_CLASSIFIER_DRY_RUN: "true",
+    });
+    const timer = readTimerConfig(env);
+    assert.equal(timer.clientId, "limited");
+    assert.equal(timer.clientSecret, "separate");
+    assert.equal(timer.batch, 10);
+    assert.equal(timer.dryRun, false);
+    assert.equal(timer.reviewedFile, undefined);
+    assert.equal(timer.runLogDir, undefined);
+    assert.equal(readTimerConfig({ ...env, CLASSIFIER_DRY_RUN: "true" }).dryRun, true);
+    assert.throws(() => readWhatsAppConfig(env), /forbidden/);
+    for (const key of ["WA_CLASSIFIER_CLIENT_ID", "WA_CLASSIFIER_CLIENT_SECRET", "CLASSIFIER_DRY_RUN"]) {
+      assert.throws(() => readTimerConfig({ ...env, [key]: undefined }), new RegExp(key));
+    }
+    assert.throws(() => readTimerConfig({ ...env, WA_CLASSIFIER_CLIENT_ID: env.PEGASUS_CLIENT_ID }), /own Automation/);
+    assert.throws(() => readTimerConfig({ ...env, PEGASUS_TOKEN_URL: "https://elsewhere.example/connect/token" }), /provisioned/);
+    for (const host of ["http://web.example", "https://web.example:8443", "https://user:pass@web.example"]) {
+      assert.throws(() => readTimerConfig({ ...env, PEGASUS_MCP_URL: host + "/mcp", PEGASUS_TOKEN_URL: host + "/connect/token" }));
+    }
+  });
+
   it("accepts only the sole authorized hosted test origin and local loopback, rejecting all other hosted origins", () => {
-    assert.doesNotThrow(() => assertTestEndpointUrl(`${AuthorizedHostedTestOrigin}/mcp`, "PEGASUS_MCP_URL"));
-    assert.doesNotThrow(() => assertTestEndpointUrl(`${AuthorizedHostedTestOrigin}/connect/token`, "PEGASUS_TOKEN_URL"));
-    assert.doesNotThrow(() => assertTestEndpointUrl("http://localhost:7139/mcp", "PEGASUS_MCP_URL"));
-    assert.doesNotThrow(() => assertTestEndpointUrl("https://localhost:7139/mcp", "PEGASUS_MCP_URL"));
-    assert.doesNotThrow(() => assertTestEndpointUrl("http://127.0.0.1:7139/mcp", "PEGASUS_MCP_URL"));
-    assert.doesNotThrow(() => assertTestEndpointUrl("http://[::1]:7139/mcp", "PEGASUS_MCP_URL"));
+    assert.doesNotThrow(() => checkEndpoint(`${AuthorizedHostedTestOrigin}/mcp`));
+    assert.doesNotThrow(() => checkEndpoint(`${AuthorizedHostedTestOrigin}/connect/token`));
+    assert.doesNotThrow(() => checkEndpoint("http://localhost:7139/mcp"));
+    assert.doesNotThrow(() => checkEndpoint("https://localhost:7139/mcp"));
+    assert.doesNotThrow(() => checkEndpoint("http://127.0.0.1:7139/mcp"));
+    assert.doesNotThrow(() => checkEndpoint("http://[::1]:7139/mcp"));
 
     for (const forbidden of [
       "https://pegasus.collisionengineers.co.uk/mcp",
@@ -43,7 +74,7 @@ describe("test-instance-only config guardrails", () => {
       "https://unknown-public-host.example.org/mcp",
     ]) {
       assert.throws(
-        () => assertTestEndpointUrl(forbidden, "PEGASUS_MCP_URL"),
+        () => checkEndpoint(forbidden),
         /forbidden|credentials/i,
         `Expected ${forbidden} to be rejected`,
       );
@@ -51,7 +82,7 @@ describe("test-instance-only config guardrails", () => {
 
     // Mismatched origins between MCP and token URL are rejected.
     assert.throws(
-      () => assertSameTestOrigin(`${AuthorizedHostedTestOrigin}/mcp`, "http://localhost:7139/connect/token"),
+      () => assertSameOrigin(`${AuthorizedHostedTestOrigin}/mcp`, "http://localhost:7139/connect/token"),
       /same authorized test origin/i,
     );
   });

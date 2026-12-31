@@ -32,7 +32,7 @@ internal sealed class TableProductionClassifierRuns(HttpClient httpClient, Token
     /// <summary>The columns the list reads: never a run's messages or its summary.</summary>
     private const string ListColumns =
         "PartitionKey,RowKey,startedAt,finishedAt,dryRun,outcome,eligible,awaitingDecision,"
-        + "candidatesHidden,hiddenRuns,costUsd,durationMs,counts";
+        + "candidatesHidden,hiddenRuns,costUsd,durationMs,counts,source";
 
     public async Task<IReadOnlyList<ClassifierRunSummary>> ListAsync(
         DateTimeOffset fromUtc,

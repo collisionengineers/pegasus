@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Pegasus.Core.Identity;
 using Pegasus.Core.ImageIntake;
 using Pegasus.Core.Intake;
@@ -21,6 +23,12 @@ internal sealed class EfWhatsAppCaseAssociationStore(
     private const string DefaultManualReason = "staff";
     private const string PolicyVersion = "whatsapp-case-association/v5";
     private static readonly ActionActor SystemActor = ActionActor.SystemWorker(SystemActorId);
+
+    // A receipt keeps each skipped message's outcome as the word the tool answers.
+    private static readonly JsonSerializerOptions ReceiptJson = new()
+    {
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseLower, allowIntegerValues: false) }
+    };
 
     // A mark still excludes ordinary association. It cannot exclude a message
     // from a completed merge's correspondence, so both passes see it first.
@@ -526,6 +534,66 @@ internal sealed class EfWhatsAppCaseAssociationStore(
             token => LinkOnceAsync(request, nowUtc, token),
             cancellationToken);
 
+    public async Task<WhatsAppCaseLinkReplay?> FindLinkReplayAsync(
+        Guid caseId, string operationKey, string requestHash, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var receipt = await context.Set<WhatsAppCaseLinkReplayEntity>().AsNoTracking()
+            .SingleOrDefaultAsync(item => item.CaseId == caseId && item.OperationKey == operationKey, cancellationToken);
+        if (receipt is null) return null;
+        RequireLinkReplay(receipt, operationKey, requestHash);
+        return new(receipt.ResultJson is null ? null : JsonSerializer.Deserialize<WhatsAppCaseLinkCompletion>(receipt.ResultJson, ReceiptJson));
+    }
+
+    public async Task CompleteLinkReplayAsync(
+        Guid caseId, string operationKey, string requestHash, WhatsAppCaseLinkCompletion completion, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var receipt = await context.Set<WhatsAppCaseLinkReplayEntity>()
+            .SingleAsync(item => item.CaseId == caseId && item.OperationKey == operationKey, cancellationToken);
+        RequireLinkReplay(receipt, operationKey, requestHash);
+        receipt.ResultJson ??= JsonSerializer.Serialize(completion, ReceiptJson);
+        await context.SaveChangesAsync(cancellationToken);
+    }
+
+    private static void RequireLinkReplay(WhatsAppCaseLinkReplayEntity receipt, string operationKey, string requestHash)
+    {
+        if (!string.Equals(receipt.OperationKey, operationKey, StringComparison.Ordinal)
+            || !CaseOperationReplay.FixedTimeEquals(receipt.RequestHash, requestHash))
+        {
+            throw new CaseOperationConflictException(receipt.CaseId, operationKey);
+        }
+    }
+
+    // A completed batch only reports what stands now and why the first call skipped
+    // an unlinked message. Eligibility can change without the message version moving.
+    private static async Task<WhatsAppLinkMessagesResult> ReadEligibleReplayAsync(
+        PegasusDbContext context, Guid caseId, Guid[] messageIds, WhatsAppCaseLinkReplayEntity receipt,
+        CancellationToken cancellationToken)
+    {
+        var skipped = JsonSerializer.Deserialize<WhatsAppCaseLinkCompletion>(receipt.ResultJson ?? throw new JsonException(), ReceiptJson)
+            ?.Skipped ?? throw new JsonException();
+        var links = await context.Set<WhatsAppMessageCaseLinkEntity>().AsNoTracking()
+            .Where(link => messageIds.Contains(link.MessageId))
+            .Select(link => new { link.MessageId, link.CaseId, link.UnlinkedAtUtc })
+            .ToListAsync(cancellationToken);
+        var byMessage = links.ToLookup(link => link.MessageId);
+        var outcomes = new List<WhatsAppLinkMessageResult>(messageIds.Length);
+        foreach (var id in messageIds)
+        {
+            var history = byMessage[id].ToArray();
+            var outcome = history.Length == 0 ? skipped.GetValueOrDefault(id, WhatsAppLinkMessageOutcome.NotFound)
+                : history.Any(link => link.CaseId == caseId && link.UnlinkedAtUtc == null) ? WhatsAppLinkMessageOutcome.AlreadyLinked
+                : history.Any(link => link.UnlinkedAtUtc == null) ? WhatsAppLinkMessageOutcome.StandsLinked
+                : WhatsAppLinkMessageOutcome.WasUnlinked;
+            outcomes.Add(new(id, outcome));
+        }
+        return new(0, outcomes.Count(item => item.Outcome == WhatsAppLinkMessageOutcome.AlreadyLinked), outcomes)
+        {
+            IsReplay = true
+        };
+    }
+
     private async Task<WhatsAppLinkMessagesResult> LinkOnceAsync(
         WhatsAppManualCaseLink request,
         DateTimeOffset nowUtc,
@@ -538,6 +606,34 @@ internal sealed class EfWhatsAppCaseAssociationStore(
         // Every link holds its messages from here, as a mark and the rule's
         // own link do, so the writers of one message stand in order.
         var messages = await WhatsAppMessageEligibility.LockAsync(context, messageIds, track: false, cancellationToken);
+
+        if (request.CallerRequestHash is not null || request.FollowOnLease is not null)
+        {
+            await EfCaseWorkflowStore.AcquireWorkflowMutationLockAsync(context, request.CaseId, cancellationToken);
+        }
+
+        WhatsAppCaseLinkReplayEntity? receipt = null;
+        if (request.CallerRequestHash is { } hash)
+        {
+            receipt = await context.Set<WhatsAppCaseLinkReplayEntity>().AsNoTracking()
+                .SingleOrDefaultAsync(item => item.CaseId == request.CaseId && item.OperationKey == request.OperationKey, cancellationToken);
+            if (receipt is not null)
+            {
+                RequireLinkReplay(receipt, request.OperationKey, hash);
+                if (request.EligibleOnly)
+                    return await ReadEligibleReplayAsync(context, request.CaseId, messageIds, receipt, cancellationToken);
+            }
+        }
+
+        // A supplied token has not been proved by a fresh claim. Only an accepted link
+        // can leave a receipt that lets a later call recover the filing or chase.
+        if (request.FollowOnLease is { } lease)
+        {
+            var workflow = await context.CaseWorkflows.AsNoTracking()
+                .SingleOrDefaultAsync(item => item.CaseId == request.CaseId, cancellationToken)
+                ?? throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.CaseNotFound);
+            CaseMutationGuard.Require(workflow, request.Actor, lease.ExpectedVersion, lease.Token, nowUtc);
+        }
 
         if (request.EligibleOnly)
         {
@@ -692,6 +788,22 @@ internal sealed class EfWhatsAppCaseAssociationStore(
             throw new WhatsAppCaseLinkException(WhatsAppCaseLinkError.ActionNotApplicable);
         }
 
+        if (request.CallerRequestHash is { } callerHash && receipt is null && (!request.EligibleOnly || written.Count > 0))
+        {
+            context.Set<WhatsAppCaseLinkReplayEntity>().Add(new()
+            {
+                CaseId = request.CaseId,
+                OperationKey = request.OperationKey,
+                RequestHash = callerHash,
+                LinkedAtUtc = nowUtc,
+                ResultJson = request.EligibleOnly ? JsonSerializer.Serialize(new WhatsAppCaseLinkCompletion(false)
+                {
+                    Skipped = outcomes.Where(item => item.Outcome is not (WhatsAppLinkMessageOutcome.Linked or WhatsAppLinkMessageOutcome.AlreadyLinked))
+                        .ToDictionary(item => item.MessageId, item => item.Outcome)
+                }, ReceiptJson) : null
+            });
+        }
+
         if (written.Count > 0)
         {
             EfOrganizationAdministration.AddHistory(
@@ -706,8 +818,10 @@ internal sealed class EfWhatsAppCaseAssociationStore(
                 null,
                 new LinkHistory(written, request.Reason ?? DefaultManualReason),
                 PolicyVersion);
-            await context.SaveChangesAsync(cancellationToken);
         }
+
+        if (written.Count > 0 || request.CallerRequestHash is not null)
+            await context.SaveChangesAsync(cancellationToken);
 
         await transaction.CommitAsync(cancellationToken);
         // Already linked is only that: a message the guard left (changed, decided, not found…) is neither.

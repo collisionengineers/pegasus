@@ -30,7 +30,8 @@ internal sealed record ReportWordingToolResult(
     IReadOnlyList<ReportWordingToolBlock> Blocks,
     IReadOnlyList<CodeMeaningItem> StandardBlocks,
     string? OperationKey,
-    string CorrelationId);
+    string CorrelationId,
+    bool IsReplay = false);
 
 internal sealed record ReportWordingBlockToolInput(
     [property: Description("The block's key: a standard block's key (nature, comments, supplementary, commentary, unrelated, history, condition, settlement, salvage) or a paragraph the Engineer wrote, keyed 'manual:' followed by a name of your choosing.")] string Key,
@@ -77,7 +78,8 @@ internal sealed record ImagePreparationToolResult(
     long CaseVersion,
     IReadOnlyList<ImagePreparationToolItem> Images,
     string? OperationKey,
-    string CorrelationId);
+    string CorrelationId,
+    bool IsReplay = false);
 
 /// <summary>
 /// How the report prints, for the Automation Actor: the
@@ -94,6 +96,7 @@ internal sealed class ReportPreparationMcpTools(
     ICaseReportSnapshotSource reportSnapshotSource,
     ICaseAssetPreparationQueries preparations,
     ISaveCaseWorkspace saveCaseWorkspace,
+    FindCaseWorkspaceSave findWorkspaceSave,
     TimeProvider timeProvider,
     AutomationMcpAuditor auditor,
     OneCommandEdit leases)
@@ -161,7 +164,10 @@ internal sealed class ReportPreparationMcpTools(
                 var (selector, workName) = await AutomationCaseWork.ReadWorkAsync(
                     getCaseHeader, caseId, context.Actor, work, cancellationToken);
                 var changes = RequireWordingChanges(blocks);
-                var saved = await leases.RunCaseAsync(
+                var callerRequestHash = AutomationReplayHash.For("pegasus_report_wording_save", context.Actor,
+                    new { expectedVersion, blocks, work, reason });
+                var replayed = await findWorkspaceSave.FindReplayAsync(caseId, key, context.Actor, callerRequestHash, cancellationToken);
+                var savedVersion = replayed ? await CaseVersionAsync(caseId, context.Actor, cancellationToken) : (await leases.RunCaseAsync(
                     caseId,
                     expectedVersion,
                     editLeaseToken,
@@ -175,15 +181,16 @@ internal sealed class ReportPreparationMcpTools(
                         return await saveCaseWorkspace.ExecuteAsync(
                             new(caseId, expectedVersion, context.Actor, key, reason, token)
                             {
+                                CallerRequestHash = callerRequestHash,
                                 Work = selector,
                                 ReportWording = new(Merge(state, changes)),
                             },
                             cancellationToken);
                     },
-                    cancellationToken);
+                    cancellationToken)).Version;
                 return await WordingResultAsync(
-                    caseId, selector, workName, saved.Version, context.Actor, key,
-                    AutomationMcpAuditor.CorrelationId(context, key), cancellationToken);
+                    caseId, selector, workName, savedVersion, context.Actor, key,
+                    AutomationMcpAuditor.CorrelationId(context, key), cancellationToken, replayed);
             },
             cancellationToken);
     }
@@ -254,6 +261,15 @@ internal sealed class ReportPreparationMcpTools(
                 {
                     throw new McpException("Each image may be named once.");
                 }
+                var callerRequestHash = AutomationReplayHash.For("pegasus_image_prepare", context.Actor,
+                    new { expectedVersion, images, reason, work });
+                if (await findWorkspaceSave.FindReplayAsync(caseId, key, context.Actor, callerRequestHash, cancellationToken))
+                {
+                    return new ImagePreparationToolResult(caseId,
+                        await CaseVersionAsync(caseId, context.Actor, cancellationToken),
+                        Map(await preparations.ListForCaseAsync(caseId, cancellationToken)), key,
+                        AutomationMcpAuditor.CorrelationId(context, key), IsReplay: true);
+                }
                 // Every input is checked before the lease is claimed, so a
                 // malformed call claims nothing.
                 var current = (await preparations.ListForCaseAsync(caseId, cancellationToken))
@@ -268,6 +284,7 @@ internal sealed class ReportPreparationMcpTools(
                     token => saveCaseWorkspace.ExecuteAsync(
                         new(caseId, expectedVersion, context.Actor, key, reason, token)
                         {
+                            CallerRequestHash = callerRequestHash,
                             Work = selector,
                             ImagePreparation = new(edits),
                         },
@@ -295,7 +312,8 @@ internal sealed class ReportPreparationMcpTools(
         ActionActor actor,
         string? operationKey,
         string correlationId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool isReplay = false)
     {
         var inputs = await reportSnapshotSource.GetAsync(caseId, actor, selector, reuse: null, cancellationToken);
         AssessmentReportSnapshot? snapshot = null;
@@ -328,7 +346,8 @@ internal sealed class ReportPreparationMcpTools(
             ],
             StandardBlocks,
             operationKey,
-            correlationId);
+            correlationId,
+            isReplay);
     }
 
     /// <summary>

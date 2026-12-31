@@ -133,13 +133,24 @@
     @* Bound under its route name, so the send carries the job the composer opened on. *@
     hidden.Add(new("aiJob", Model.AiJobId?.ToString("D")));
     var forward = correspondenceMode == "forward";
+    var backdropAttributes = new Dictionary<string, string?>
+    {
+        ["data-mail-message"] = summary.Id.ToString("D")
+    };
+    if (Model.IsRejectionInstructionReply)
+    {
+        backdropAttributes["data-rejection-not-sent"] = Url.Page(
+            "/Cases/Closure",
+            "RejectionEmailNotSent",
+            new { id = Model.CorrespondenceCase!.Summary.CaseId });
+    }
     var composer = new MailComposerView
     {
         OffersScheduling = !Model.IsRejectionInstructionReply,
         ImmediateOnly = Model.IsRejectionInstructionReply,
         Id = "mailMessageDialog",
         InDialog = Model.InDialog,
-        BackdropAttributes = new Dictionary<string, string?> { ["data-mail-message"] = summary.Id.ToString("D") },
+        BackdropAttributes = backdropAttributes,
         Title = $"{composeLabel} · {Pegasus.Web.Pages.Mail.IndexModel.SubjectLine(summary)}",
         BackHref = Url.Page("/Mail/Message", routeValues),
         CancelAttributes = new Dictionary<string, string?> { ["data-mail-dialog-link"] = null },

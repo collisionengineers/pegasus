@@ -1,4 +1,4 @@
-// The only entry point for a sweep is this Functions timer; it never overlaps itself.
+// The mail sweep runs on this Functions timer; it never overlaps itself.
 // The one HTTP function answers the running build and nothing else.
 import { app } from "@azure/functions";
 import { answerBuildVersion } from "./build-version.js";

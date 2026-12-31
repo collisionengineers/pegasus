@@ -9,25 +9,10 @@ namespace Pegasus.Infrastructure.Custody;
 internal sealed class EfReportPrintPictureCandidates(
     IDbContextFactory<PegasusDbContext> factory, TimeProvider timeProvider) : IListReportPrintPictureCandidates
 {
-    /// <summary>
-    /// How long a look at every in-report image of the 30 days stands when it
-    /// found no picture to prepare. That look reads each of those images and
-    /// its kept pictures, so the looks until then read the recent ones alone.
-    /// </summary>
-    internal static readonly TimeSpan WholeLookInterval = TimeSpan.FromMinutes(15);
-
-    /// <summary>
-    /// How far back a look between two whole looks goes: the interval, and
-    /// five minutes for a run that starts late and for the clock of the
-    /// process that stamped the filing or the edit.
-    /// </summary>
-    internal static readonly TimeSpan RecentWindow = WholeLookInterval + TimeSpan.FromMinutes(5);
-
     private readonly DeferredVersionSet deferred = new(timeProvider, TimeSpan.FromDays(1));
-    private readonly Lock gate = new();
 
-    /// <summary>Until when the last whole look stands; null when the next look is a whole one.</summary>
-    private DateTimeOffset? wholeLookStandsUntilUtc;
+    /// <summary>When every in-report image of the 30 days is looked at with its kept pictures.</summary>
+    private readonly WholeLook wholeLook = new();
 
     private enum Look { Whole, Filed, Edited, MarkedOverview }
 
@@ -37,13 +22,9 @@ internal sealed class EfReportPrintPictureCandidates(
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumItems);
         var now = timeProvider.GetUtcNow();
-        bool whole;
-        lock (gate)
-        {
-            whole = wholeLookStandsUntilUtc is not { } until || now >= until;
-        }
+        var whole = wholeLook.IsDue(now);
         var filedAfter = now - DocumentThumbnailCache.PlainIdleLifetime;
-        var recentAfter = now - RecentWindow;
+        var recentAfter = now - WholeLook.RecentWindow;
         var skipped = deferred.Current(now);
         var skippedIds = skipped.ToArray();
         var idleHours = CachedDocumentContentStore.IdleLifetime.TotalHours;
@@ -78,14 +59,11 @@ internal sealed class EfReportPrintPictureCandidates(
                 .Select(entry => new { entry.DocumentVersionId, entry.Variant }).ToListAsync(cancellationToken);
             result = Missing(rows, held.ToLookup(row => row.DocumentVersionId, row => row.Variant), skipped, maximumItems);
         }
-        if (whole)
+        if (whole && result.Count == 0)
         {
-            lock (gate)
-            {
-                // Work found: the next look is a whole one too, until a whole
-                // look finds none.
-                wholeLookStandsUntilUtc = result.Count == 0 ? now + WholeLookInterval : null;
-            }
+            // Work found: the next look is a whole one too, until a whole
+            // look finds none.
+            wholeLook.Stand(now);
         }
         return result;
 
@@ -93,11 +71,10 @@ internal sealed class EfReportPrintPictureCandidates(
         {
             IQueryable<DocumentVersionEntity> versions = db.Set<DocumentVersionEntity>().AsNoTracking();
             IQueryable<DocumentOccurrenceEntity> occurrences = db.Set<DocumentOccurrenceEntity>().AsNoTracking();
-            if (look == Look.Filed)
-            {
-                versions = versions.Where(version => version.CreatedAtUtc > recentAfter);
-            }
-            else if (look == Look.Edited)
+            // One lower bound on the filing time: given two, SQL Server seeks
+            // on the earlier and reads every row between them.
+            var after = look == Look.Filed ? recentAfter : filedAfter;
+            if (look == Look.Edited)
             {
                 // A rotation, a crop, and an image put in the report that has
                 // no picture, stamp it.
@@ -115,7 +92,7 @@ internal sealed class EfReportPrintPictureCandidates(
                 where occurrence.SemanticRole == DocumentSemanticRole.Image && occurrence.InReport
                     && c.Principal.ReportImages
                     && version.CustodyStatus == DocumentCustodyStatus.Confirmed && version.IsCurrent && !version.IsLogicallyRemoved
-                    && version.CreatedAtUtc > filedAfter && !EF.Parameter(skippedIds).Contains(version.Id)
+                    && version.CreatedAtUtc > after && !EF.Parameter(skippedIds).Contains(version.Id)
                     && (version.MediaType == ReportImageEvidence.JpegContentType || version.MediaType == ReportImageEvidence.PngContentType
                         || version.MediaType == ReportImageEvidence.WebpContentType)
                 let overview = db.Set<DocumentOccurrenceTagEntity>().Any(tag => tag.OccurrenceId == occurrence.Id && tag.TagId == ImageTagVocabulary.OverviewId)

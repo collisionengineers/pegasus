@@ -1,3 +1,5 @@
+using Pegasus.Core.Identity;
+
 namespace Pegasus.Core.Assessment;
 
 public sealed class GetCaseAssessment(ICaseAssessmentStore store) : IGetCaseAssessment
@@ -26,6 +28,12 @@ public sealed class SaveAssessment(ICaseAssessmentStore store)
 {
     private readonly ICaseAssessmentStore _store =
         store ?? throw new ArgumentNullException(nameof(store));
+
+    public Task<bool> FindReplayAsync(Guid caseId, string operationKey, ActionActor actor, string callerRequestHash, CancellationToken cancellationToken)
+    {
+        StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
+        return _store.FindReplayAsync(caseId, operationKey, callerRequestHash, cancellationToken);
+    }
 
     public async Task<CaseAssessmentProjection> ExecuteAsync(
         SaveAssessmentRequest request,

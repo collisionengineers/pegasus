@@ -2996,7 +2996,7 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
 
             // The next whole look lists the older image, and so does the look
             // after it, because a whole look that found work is not left to stand.
-            estate.Clock.Advance(EfReportPrintPictureCandidates.WholeLookInterval);
+            estate.Clock.Advance(WholeLook.Interval);
             Assert.Equal(lost, Assert.Single(await candidates.ListAsync(5, CancellationToken.None)).VersionId);
             Assert.Equal(lost, Assert.Single(await candidates.ListAsync(5, CancellationToken.None)).VersionId);
         }
@@ -3646,6 +3646,7 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
                 occurrence.PreparedAtUtc = now;
                 await db.SaveChangesAsync();
             }
+            estate.Clock.Advance(WholeLook.Interval);
             Assert.Empty(await candidates.ListAsync(5, CancellationToken.None));
 
             // Saved longer ago than a prepared thumbnail lives unviewed: left to
@@ -3793,6 +3794,7 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
                 (await db.Set<DocumentVersionEntity>().SingleAsync()).MediaType = "image/png";
                 await db.SaveChangesAsync();
             }
+            estate.Clock.Advance(WholeLook.Interval);
             var listed = Assert.Single(await candidates.ListAsync(5, CancellationToken.None));
             Assert.Equal(versionId, listed.VersionId);
             Assert.Equal(CaseAssetRotation.None, listed.Rotation);
@@ -3867,6 +3869,7 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
                 (await db.Set<DocumentVersionEntity>().SingleAsync()).CreatedAtUtc = now.AddHours(-1);
                 await db.SaveChangesAsync();
             }
+            estate.Clock.Advance(WholeLook.Interval);
             commands.Reset();
             Assert.Equal(2, (await candidates.ListAsync(5, CancellationToken.None)).Count);
             Assert.True(commands.Count <= 4, commands.Describe());
@@ -3961,9 +3964,117 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
             Assert.True(commands.Count <= 1, commands.Describe());
             Assert.All(commands.Reads, read => Assert.Equal(0, read.Rows));
 
+            estate.Clock.Advance(WholeLook.Interval);
             commands.Reset();
             Assert.Empty(await candidates.ListAsync(50, CancellationToken.None));
             Assert.True(commands.Count <= 1, commands.Describe());
+        }
+    }
+
+    /// <summary>
+    /// When a look at every image of the 30 days finds no thumbnail to make,
+    /// the looks of the next 15 minutes read only the images filed in the last
+    /// 20 minutes: an older image that has lost its thumbnail waits for the
+    /// next whole look, a newly filed one does not, and a whole look that
+    /// finds work is followed by another.
+    /// </summary>
+    [Fact]
+    public async Task ThumbnailCandidatesLookAtEveryImageWhenDueAndAtNewOnesEachTime()
+    {
+        var image = TransparentPng(width: 960, height: 480);
+        var estate = await Estate.CreateDocumentAsync(image, "image/png");
+        await using (estate)
+        {
+            var now = estate.Clock.GetUtcNow();
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                (await db.Set<DocumentVersionEntity>().SingleAsync()).CreatedAtUtc = now.AddHours(-1);
+                db.Add(LiveThumbnail(estate, estate.Request.VersionId!.Value, DocumentThumbnailCache.Variant));
+                await db.SaveChangesAsync();
+            }
+            var older = await AddImageVersionAsync(estate, 10, now.AddHours(-2), withPlainThumbnail: true);
+            var commands = new SqlStatementCounter();
+            var candidates = new EfDocumentThumbnailCandidates(
+                new PooledDbContextFactory<PegasusDbContext>(
+                    new DbContextOptionsBuilder<PegasusDbContext>()
+                        .UseSqlServer(estate.Database.ConnectionString)
+                        .AddInterceptors(commands)
+                        .Options),
+                estate.Clock);
+            Assert.Empty(await candidates.ListAsync(5, CancellationToken.None));
+
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                await db.Set<DocumentContentCacheEntryEntity>()
+                    .Where(entry => entry.DocumentVersionId == older)
+                    .ExecuteDeleteAsync();
+            }
+            commands.Reset();
+            Assert.Empty(await candidates.ListAsync(5, CancellationToken.None));
+            Assert.True(commands.Count <= 1, commands.Describe());
+            Assert.All(commands.Reads, read => Assert.Equal(0, read.Rows));
+
+            var filed = await AddImageVersionAsync(estate, 11, now, withPlainThumbnail: false);
+            Assert.Equal(filed, Assert.Single(await candidates.ListAsync(5, CancellationToken.None)).VersionId);
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                db.Add(LiveThumbnail(estate, filed, DocumentThumbnailCache.Variant));
+                await db.SaveChangesAsync();
+            }
+            Assert.Empty(await candidates.ListAsync(5, CancellationToken.None));
+
+            estate.Clock.Advance(WholeLook.Interval);
+            Assert.Equal(older, Assert.Single(await candidates.ListAsync(5, CancellationToken.None)).VersionId);
+            Assert.Equal(older, Assert.Single(await candidates.ListAsync(5, CancellationToken.None)).VersionId);
+        }
+    }
+
+    /// <summary>
+    /// The Word files are looked at in the same way: between two whole looks
+    /// an older file with no rendering waits, and a newly filed one is listed
+    /// by the next look.
+    /// </summary>
+    [Fact]
+    public async Task WordCandidatesLookAtEveryFileWhenDueAndAtNewOnesEachTime()
+    {
+        var estate = await Estate.CreateDocumentAsync(
+            "a Word letter as filed"u8.ToArray(), IntakeUploadFilePolicy.DocxMediaType);
+        await using (estate)
+        {
+            var filed = estate.Request.VersionId!.Value;
+            await SeedWordOccurrenceAsync(estate);
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                db.Add(LiveThumbnail(estate, filed, CaseDocumentPreviews.RenditionVariant));
+                await db.SaveChangesAsync();
+            }
+            await using var scope = estate.Database.CreateAsyncScope();
+            var candidates = new EfDocumentThumbnailCandidates(
+                scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
+                estate.Clock);
+            Assert.Null(await candidates.ListWordAsync(CancellationToken.None));
+
+            var older = await AddWordVersionAsync(estate);
+            Assert.Null(await candidates.ListWordAsync(CancellationToken.None));
+
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                await db.Set<DocumentContentCacheEntryEntity>().ExecuteDeleteAsync();
+                (await db.Set<DocumentVersionEntity>().SingleAsync(version => version.Id == filed)).CreatedAtUtc =
+                    estate.Clock.GetUtcNow();
+                await db.SaveChangesAsync();
+            }
+            Assert.Equal(filed, (await candidates.ListWordAsync(CancellationToken.None))!.VersionId);
+            await using (var db = await estate.Database.CreateContextAsync())
+            {
+                db.Add(LiveThumbnail(estate, filed, CaseDocumentPreviews.RenditionVariant));
+                await db.SaveChangesAsync();
+            }
+            Assert.Null(await candidates.ListWordAsync(CancellationToken.None));
+
+            estate.Clock.Advance(WholeLook.Interval);
+            Assert.Equal(older, (await candidates.ListWordAsync(CancellationToken.None))!.VersionId);
+            Assert.Equal(older, (await candidates.ListWordAsync(CancellationToken.None))!.VersionId);
         }
     }
 

@@ -4,6 +4,7 @@ using ModelContextProtocol.Server;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Custody;
 using Pegasus.Core.Documents;
+using Pegasus.Core.Triage;
 using Pegasus.Core.Workflow;
 
 namespace Pegasus.Web.Mcp;
@@ -16,7 +17,8 @@ internal sealed record DocumentActionToolResult(
     Guid? TagId,
     string? Outcome,
     string? Message,
-    string OperationKey);
+    string OperationKey,
+    bool IsReplay = false);
 
 /// <summary>
 /// Automation Actor document acts: what a member of staff
@@ -38,6 +40,8 @@ internal sealed class DocumentActionMcpTools(
     IRetryCaseCustody retryCustody,
     ICaseWorkflowQueries workflowQueries,
     IGetCaseKind getCaseKind,
+    IGetTriage getTriage,
+    FindDocumentActionReplay findReplay,
     AutomationMcpAuditor auditor,
     Pegasus.Web.Presentation.OneCommandEdit leases)
 {
@@ -108,7 +112,7 @@ internal sealed class DocumentActionMcpTools(
                     }
                     return new DocumentActionToolResult(
                         caseId, verb, null, null, created.Tag.Id, created.IsReplay ? "Replay" : "Created", null,
-                        key);
+                        key, IsReplay: created.IsReplay);
                 }
 
                 var version = expectedVersion
@@ -159,34 +163,58 @@ internal sealed class DocumentActionMcpTools(
                     }
                     : CustodyTargetKind.CaseSource;
 
+                var callerRequestHash = AutomationReplayHash.For("pegasus_document_action", actor, new
+                {
+                    action, expectedVersion, occurrenceId, versionId, tagId, inReport, reason, semanticRole,
+                    retryTarget, tagName, tagColour
+                });
+                if (await findReplay.ExecuteAsync(caseId, key, actor, callerRequestHash, cancellationToken))
+                {
+                    var current = await workflowQueries.GetAsync(caseId, cancellationToken);
+                    return new DocumentActionToolResult(caseId, verb, current?.Version,
+                        occurrence == Guid.Empty ? null : occurrence, tag == Guid.Empty ? null : tag,
+                        "Recorded", null, key, IsReplay: true);
+                }
+                if (verb == "retry_custody" && await retryCustody.FindReplayAsync(
+                        new(caseId, version, actor, key, reasonText, string.Empty, target), cancellationToken) is { } retryReplay)
+                {
+                    var current = await workflowQueries.GetAsync(caseId, cancellationToken);
+                    var currentVersion = current?.Version;
+                    if (retryReplay.Outcome == RetryCaseCustodyOutcome.Replay && currentVersion is null)
+                        currentVersion = (await getTriage.ExecuteAsync(new(caseId, actor), cancellationToken))?.Record.Version;
+                    return new DocumentActionToolResult(caseId, verb, currentVersion ?? retryReplay.CaseVersion,
+                        null, null, retryReplay.Outcome.ToString(), retryReplay.Message, key,
+                        IsReplay: retryReplay.Outcome == RetryCaseCustodyOutcome.Replay);
+                }
+
                 Func<string, Task<RetryCaseCustodyResult?>> run = async token =>
                 {
                     switch (verb)
                     {
                         case "tag":
                             await tagImage.ExecuteAsync(
-                                new(caseId, occurrence, tag, actor, key, version, token), cancellationToken);
+                                new(caseId, occurrence, tag, actor, key, version, token) { CallerRequestHash = callerRequestHash }, cancellationToken);
                             return null;
                         case "untag":
                             await untagImage.ExecuteAsync(
-                                new(caseId, occurrence, tag, actor, key, version, token), cancellationToken);
+                                new(caseId, occurrence, tag, actor, key, version, token) { CallerRequestHash = callerRequestHash }, cancellationToken);
                             return null;
                         case "set_in_report":
                             await setImageInReport.ExecuteAsync(
-                                new(caseId, occurrence, putInReport, actor, key, version, token), cancellationToken);
+                                new(caseId, occurrence, putInReport, actor, key, version, token) { CallerRequestHash = callerRequestHash }, cancellationToken);
                             return null;
                         case "mark_original_report":
                             await markAsOriginalReport.ExecuteAsync(
-                                new(caseId, version, actor, key, token, occurrence, documentVersion), cancellationToken);
+                                new(caseId, version, actor, key, token, occurrence, documentVersion) { CallerRequestHash = callerRequestHash }, cancellationToken);
                             return null;
                         case "set_type":
                             await setDocumentType.ExecuteAsync(
-                                new(caseId, occurrence, documentVersion, newRole, actor, reasonText, key, version, token),
+                                new(caseId, occurrence, documentVersion, newRole, actor, reasonText, key, version, token) { CallerRequestHash = callerRequestHash },
                                 cancellationToken);
                             return null;
                         case "remove":
                             await removeDocument.ExecuteAsync(
-                                new(caseId, occurrence, actor, reasonText, key, version, token), cancellationToken);
+                                new(caseId, occurrence, actor, reasonText, key, version, token) { CallerRequestHash = callerRequestHash }, cancellationToken);
                             return null;
                         default:
                             return await retryCustody.ExecuteAsync(
@@ -210,7 +238,7 @@ internal sealed class DocumentActionMcpTools(
                     tag == Guid.Empty ? null : tag,
                     retry?.Outcome.ToString() ?? "Recorded",
                     retry?.Message,
-                    key);
+                    key, IsReplay: retry?.Outcome == RetryCaseCustodyOutcome.Replay);
             },
             cancellationToken);
     }

@@ -46,10 +46,33 @@ file (whether named `.odt` or `.doc`). Pictures inside an old-format Word
 - An image inline in an e-mail body must reach a shortest side of at least
   400 pixels and a ratio below 2.5, because signature art is sent inline.
 - File size plays no part. An image whose size cannot be read is kept.
+- A photograph that a PDF stores as a stack of strips, as "Microsoft: Print To
+  PDF" does, is put back together before any of these rules judges it, and is
+  one image. Images on one page are strips of one picture only when each one's
+  bottom edge lies on the next one's top edge from corner to corner, with no
+  gap, and they have the same width in pixels, colour space and bit depth. A
+  row of pixels two strips share is counted once. The joined picture is kept
+  as a JPEG at quality 85 and meets the scanned page rule and the reader's
+  limits as one image, except that the limit of 512 image objects counts its
+  strips. Images that do not fit together, or a stack with a
+  strip that cannot be read, are each judged alone. A stack in which any one
+  image passes the size and ratio above by itself is joined only when the
+  joined picture passes them too and stays within the reader's limits on one
+  picture and on extracted image bytes; otherwise its images are each judged
+  alone. Whole photographs of one width placed flush under each other follow
+  the same rule: three landscape ones of 1025 × 769 become one image of
+  1025 × 2307, and three portrait ones of 210 × 297 stay three, because
+  210 × 891 is over the ratio.
 - Letterhead art is never a photograph: an image placed on every page of a
   PDF of two or more pages, and a picture placed in a `.docx` or OpenDocument
   document's header or footer. A picture in the body of a `.docx` or
   OpenDocument document is judged by its size.
+- The every-page test does not apply inside a photo sheet
+  ([documents](documents.md)), which Pegasus knows by the photograph file
+  names it lists and by no report signature claiming it. A sender's file can
+  hold each photograph twice, and the sheet then prints the same photographs
+  on every page. Its pictures are judged by size, shape and the known
+  graphics, and a repeated one is shown once.
 - Graphics that recur across many senders' documents but pass the size rule
   (logos, a seal, report charts, signatures, a rates guide pasted into an
   e-mail's body) are named in a fixed list of known graphics and matched by

@@ -4,7 +4,7 @@
   "private": true,
   "description": "Classifies and links Pegasus mail that is Unclassified or has no Case, through the Automation MCP server.",
   "type": "module",
-  "main": "dist/function.js",
+  "main": "functions.mjs",
   "engines": {
     "node": ">=22"
   },

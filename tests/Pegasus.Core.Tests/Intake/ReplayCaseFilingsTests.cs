@@ -22,7 +22,7 @@ public sealed class ReplayCaseFilingsTests
     [InlineData("transient-5", 4, nameof(TimeoutException), CaseFilingReplayEvent.Exhausted, "intake_processing_failure")]
     [InlineData("terminal", 0, nameof(InvalidOperationException), CaseFilingReplayEvent.Exhausted, "unexpected_intake_processing_failure")]
     [InlineData("relinked", 0, nameof(IntakeOperationConflictException), CaseFilingReplayEvent.Failed, "intake_processing_failure")]
-    [InlineData("removed-version", 0, nameof(FileNotFoundException), CaseFilingReplayEvent.Failed, "intake_processing_failure")]
+    [InlineData("missing-file", 0, nameof(FileNotFoundException), CaseFilingReplayEvent.Failed, "intake_processing_failure")]
     [InlineData("bad-input", 0, nameof(InvalidDataException), CaseFilingReplayEvent.Exhausted, "invalid_intake_data")]
     public async Task AFailedAttemptIsRecordedAndBoundedByTheLivePathsAttempts(
         string row,
@@ -39,7 +39,7 @@ public sealed class ReplayCaseFilingsTests
         {
             nameof(TimeoutException) => new TimeoutException("The filing connection timed out."),
             nameof(IntakeOperationConflictException) => new IntakeOperationConflictException(),
-            nameof(FileNotFoundException) => new FileNotFoundException("The Case artifact version was removed."),
+            nameof(FileNotFoundException) => new FileNotFoundException("The retained file is unavailable."),
             nameof(InvalidDataException) => new InvalidDataException("The automatic Case evidence plan is invalid."),
             _ => new InvalidOperationException("The promotion plan cannot be read.")
         };
@@ -182,6 +182,39 @@ public sealed class ReplayCaseFilingsTests
         Assert.Single(harness.Promotion.Prepared);
         Assert.Equal(new ReplayCaseFilingsResult(1, 0, 0, 0), result);
         Assert.Empty(harness.Store.Records);
+    }
+
+    /// <summary>
+    /// A file removed from the Case is nothing left to file (operator,
+    /// 31 December 2026, #3145). The filer leaves out a file its plan names
+    /// as removed without handing it to custody, and one custody refuses as
+    /// removed since the plan was read; the replay records no failure for
+    /// either.
+    /// </summary>
+    [Theory]
+    [InlineData("named-by-the-plan")]
+    [InlineData("refused-by-custody")]
+    public async Task AFileRemovedFromTheCaseIsLeftOutWithoutAFailure(string scenario)
+    {
+        var harness = new Harness();
+        harness.Add();
+        harness.Promotion.Disposition = AutomaticCaseEvidencePromotionPreparationDisposition.Ready;
+        var named = scenario == "named-by-the-plan";
+        harness.Promotion.NamesEveryFileRemoved = named;
+        harness.Custody.RefusesAsRemoved = !named;
+
+        var result = await harness.Sweep.ExecuteAsync(5);
+
+        Assert.Equal(named ? 0 : 1, harness.Custody.Calls);
+        Assert.Equal(0, result.Failures);
+        Assert.Equal(0, result.Exhausted);
+        Assert.Empty(harness.Store.Records);
+        Assert.Empty(harness.Store.FileFailures);
+        Assert.Empty(harness.Events);
+        if (named)
+        {
+            Assert.Equal(new ReplayCaseFilingsResult(1, 0, 0, 0), result);
+        }
     }
 
     [Fact]
@@ -553,6 +586,9 @@ public sealed class ReplayCaseFilingsTests
             AutomaticCaseEvidencePromotionPreparationDisposition.NotApplicable;
         public List<Guid> Prepared { get; } = [];
 
+        /// <summary>When set, the plan names every file as removed from the Case.</summary>
+        public bool NamesEveryFileRemoved { get; set; }
+
         /// <summary>When set, the sweep is cancelled while the plan is asked for.</summary>
         public CancellationTokenSource? Cancel { get; set; }
 
@@ -569,7 +605,8 @@ public sealed class ReplayCaseFilingsTests
             return Fault is { } fault
                 ? Task.FromException<AutomaticCaseEvidencePromotionPreparation>(fault)
                 : Task.FromResult(new AutomaticCaseEvidencePromotionPreparation(
-                    Disposition, request.CaseId, 3));
+                    Disposition, request.CaseId, 3,
+                    RemovedAssetIds: NamesEveryFileRemoved ? request.AssetIds : null));
         }
     }
 
@@ -595,17 +632,27 @@ public sealed class ReplayCaseFilingsTests
             Task.FromResult(Missing.Contains(storageKey) ? (ReadOnlyMemory<byte>?)null : Content);
     }
 
-    /// <summary>Case custody that answers every file with one disposition.</summary>
+    /// <summary>
+    /// Case custody that answers every file with one disposition, or refuses
+    /// every file as removed from the Case.
+    /// </summary>
     private sealed class FakeCustody : ICaseArtifactCustody
     {
         public CaseArtifactCustodyDisposition Disposition { get; set; } = CaseArtifactCustodyDisposition.Pending;
+        public bool RefusesAsRemoved { get; set; }
+        public int Calls { get; private set; }
 
         public Task<CaseArtifactCustodyResult> RetainAsync(
             CaseArtifactCustodyRequest request,
-            CancellationToken cancellationToken) =>
-            Task.FromResult(new CaseArtifactCustodyResult(
-                Disposition, null, null, null, null, null, null, null, null,
-                Disposition == CaseArtifactCustodyDisposition.Failed ? "case_custody_failed" : null, null));
+            CancellationToken cancellationToken)
+        {
+            Calls++;
+            return RefusesAsRemoved
+                ? Task.FromException<CaseArtifactCustodyResult>(new CaseArtifactRemovedException())
+                : Task.FromResult(new CaseArtifactCustodyResult(
+                    Disposition, null, null, null, null, null, null, null, null,
+                    Disposition == CaseArtifactCustodyDisposition.Failed ? "case_custody_failed" : null, null));
+        }
     }
 
     private sealed record LoggedCaseFiling(

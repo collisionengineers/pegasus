@@ -111,6 +111,9 @@ public sealed class EstimateImportCheck
 
 public interface IImportRawEstimate
 {
+    Task<EstimateImportResult?> FindReplayAsync(Guid caseId, CaseWorkSelector work, ActionActor actor,
+        string operationKey, string sourceSha256, string callerRequestHash, CancellationToken cancellationToken) =>
+        Task.FromResult<EstimateImportResult?>(null);
     Task<EstimateImportResult> ExecuteAsync(ImportRawEstimateRequest request, CancellationToken cancellationToken);
 
     /// <summary>
@@ -337,6 +340,12 @@ public sealed class ImportRawEstimate(
     IRepairSpecificationStore store,
     ILabourRateCardStore rateCards) : IImportRawEstimate
 {
+    public Task<EstimateImportResult?> FindReplayAsync(Guid caseId, CaseWorkSelector work, ActionActor actor,
+        string operationKey, string sourceSha256, string callerRequestHash, CancellationToken cancellationToken)
+    {
+        EstimatePolicy.RequireImportActor(actor);
+        return store.FindImportedCallerReplayAsync(caseId, work, operationKey, NormalizeSha256(sourceSha256), callerRequestHash, cancellationToken);
+    }
     /// <summary>The reason recorded against every imported Draft.</summary>
     public const string ImportReason = "Imported an estimate from its retained source document.";
 
@@ -405,13 +414,14 @@ public sealed class ImportRawEstimate(
                 : string.Equals(target.Source.Sha256, sha256, StringComparison.Ordinal) ? target : null)
             is { } replayed)
         {
-            return await store.BindSourceHashReplayAsync(
+            return await store.BindSourceHashReplayWithCallerAsync(
                 request.CaseId,
                 request.Work,
                 request.OperationKey,
                 sha256,
                 replayed.SpecificationId,
                 request.Actor,
+                request.CallerRequestHash,
                 cancellationToken);
         }
 
@@ -444,6 +454,7 @@ public sealed class ImportRawEstimate(
                         line, index + 1, artifactIdentity, request.DocumentVersionId, sha256))],
                     new(parsed.Route, artifactIdentity, parsed.SourceVersion, sha256))
                 {
+                    CallerRequestHash = request.CallerRequestHash,
                     Work = request.Work,
                     AwaitsUse = request.AwaitsUse,
                     KeepsLease = request.KeepsLease,
@@ -481,6 +492,7 @@ public sealed class ImportRawEstimate(
                     line, index + 1, artifactIdentity, request.DocumentVersionId, sha256))],
                 new(parsed.Route, artifactIdentity, parsed.SourceVersion, sha256))
             {
+                CallerRequestHash = request.CallerRequestHash,
                 SelectedRateCardId = rate.Card?.Id,
                 SelectedRateCardVersion = rate.Card?.Version,
                 Work = request.Work,

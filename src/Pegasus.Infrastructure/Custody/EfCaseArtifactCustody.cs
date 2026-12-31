@@ -397,14 +397,16 @@ internal sealed partial class EfCaseArtifactCustody(
 
     /// <summary>
     /// What a filing needs of its request once its version is recorded: the
-    /// bytes' length and, for an automatic intake promotion, the receipt and
-    /// Case version the confirmation checks again.
+    /// bytes' length, for an automatic intake promotion the receipt and
+    /// Case version the confirmation checks again, and for an Upload
+    /// Override the member of staff who made it.
     /// </summary>
     private sealed record Filing(
         long ContentLength,
         Guid? AutomaticPromotionReceiptId,
         long ExpectedCaseVersion,
-        long? AssociationVersion)
+        long? AssociationVersion,
+        ActionActor? OverriddenBy = null)
     {
         public bool IsAutomaticPromotion => AutomaticPromotionReceiptId is not null;
 
@@ -412,7 +414,8 @@ internal sealed partial class EfCaseArtifactCustody(
             request.ContentLength,
             request.IsAutomaticIntakeEvidencePromotion ? request.IntakeReceiptId : null,
             request.ExpectedCaseVersion ?? 0,
-            request.ExpectedAssociationVersion);
+            request.ExpectedAssociationVersion,
+            request.Override is null ? null : request.Actor);
     }
 
     /// <summary>
@@ -595,7 +598,7 @@ internal sealed partial class EfCaseArtifactCustody(
         {
             if (existing.Version.IsLogicallyRemoved)
             {
-                throw new FileNotFoundException("The Case artifact version was removed.");
+                throw new CaseArtifactRemovedException();
             }
             RequireReplay(existing.Occurrence, existing.Version, request);
             if (request.ExpectedAssociationVersion is not null
@@ -1161,6 +1164,22 @@ internal sealed partial class EfCaseArtifactCustody(
                     filing.ExpectedCaseVersion, timeProvider.GetUtcNow(), cancellationToken);
             }
         }
+        else if (filing.OverriddenBy is { } overriddenBy
+            && await CaseGarage.Kept(db).AnyAsync(
+                item => item.Id == occurrence.Id
+                    && item.VersionId == version.Id
+                    && item.CaseId == caseId
+                    && item.SemanticRole == DocumentSemanticRole.Image,
+                cancellationToken))
+        {
+            // An Upload Override is a picture a member of staff added by
+            // hand: confirmed here it completes the Case's images for them,
+            // as reconciliation's confirmation of the same file does for the
+            // system. The file can be removed or retyped during the Box
+            // write, so the kept occurrence decides, under the Case's lock.
+            await EfDocumentCustodyStore.CompleteReconciledImageIfNeededAsync(
+                db, caseId, overriddenBy, occurrence.OperationKey, timeProvider.GetUtcNow(), cancellationToken);
+        }
         // A garage Audit's External estimate or Repair invoice, an upload's
         // declared type say, moves the Case as it is filed.
         if (EfDocumentCustodyStore.EndsGarageWait(occurrence.SemanticRole))
@@ -1435,6 +1454,39 @@ internal sealed partial class EfCaseArtifactCustody(
             && Guid.TryParseExact(parts[3], "N", out _);
     }
 
+    /// <summary>
+    /// The planned files of a receipt's filing that were recorded on the Case
+    /// and have since been removed from it. Nothing is left to file for one:
+    /// the filer leaves it out and the plan completes without it.
+    /// </summary>
+    internal static async Task<Guid[]> RemovedPlannedAssetsAsync(
+        PegasusDbContext db,
+        Guid caseId,
+        Guid receiptId,
+        IReadOnlyCollection<Guid> assetIds,
+        CancellationToken cancellationToken)
+    {
+        if (assetIds.Count == 0)
+        {
+            return [];
+        }
+
+        var planned = assetIds.Distinct().ToDictionary(
+            assetId => AutomaticCaseEvidencePromotionOperationKey.For(caseId, receiptId, assetId),
+            StringComparer.OrdinalIgnoreCase);
+        var keys = planned.Keys.ToArray();
+        var removed = await (
+            from occurrence in db.Set<DocumentOccurrenceEntity>().AsNoTracking()
+            join version in db.Set<DocumentVersionEntity>().AsNoTracking()
+                on occurrence.VersionId equals version.Id
+            where occurrence.CaseId == caseId
+                && keys.Contains(occurrence.OperationKey)
+                && version.IsLogicallyRemoved
+            select occurrence.OperationKey)
+            .ToArrayAsync(cancellationToken);
+        return [.. removed.Where(planned.ContainsKey).Select(key => planned[key]).Distinct()];
+    }
+
     internal static async Task<bool> CompleteAutomaticPromotionIfReadyAsync(
         PegasusDbContext db,
         Guid caseId,
@@ -1555,6 +1607,23 @@ internal sealed partial class EfCaseArtifactCustody(
                 promotionPlan = promotionPlan with { HasSelectedPhotographs = true };
             }
         }
+        // A file removed from the Case is nothing left to file (operator,
+        // 31 December 2026). An open plan neither files it again nor waits
+        // for it: it completes on the files that are left, and its
+        // photographs count only while one of them is. A picture reopened
+        // under a completed plan and then removed holds back no other.
+        var removed = await RemovedPlannedAssetsAsync(db, caseId, receiptId, assetIds, cancellationToken);
+        if (removed.Length != 0)
+        {
+            assetIds = [.. assetIds.Except(removed)];
+            var kept = await db.IntakeAssets.Where(asset => assetIds.Contains(asset.Id))
+                .Select(asset => asset.MediaType).ToArrayAsync(cancellationToken);
+            promotionPlan = promotionPlan with
+            {
+                HasSelectedPhotographs = promotionPlan.HasSelectedPhotographs
+                    && kept.Any(InstructionEvidenceImages.IsImage)
+            };
+        }
         var keys = assetIds.Select(assetId =>
             AutomaticCaseEvidencePromotionOperationKey.For(caseId, receiptId, assetId)).ToArray();
         var confirmed = await (
@@ -1605,7 +1674,9 @@ internal sealed partial class EfCaseArtifactCustody(
                     && !version.IsLogicallyRemoved
                 select new { Occurrence = occurrence, Version = version, Document = document })
                 .ToArrayAsync(cancellationToken);
-            var fileProofs = proofs ?? [];
+            // The proof of a file since removed from the Case proves nothing
+            // that is left.
+            var fileProofs = (proofs ?? []).Where(proof => !removed.Contains(proof.AssetId)).ToArray();
             var caseEntity = await db.Cases.AsNoTracking().SingleAsync(item => item.Id == caseId, cancellationToken);
             if (assets.Length != assetIds.Length || versions.Length != assetIds.Length
                 || fileProofs.Length != assetIds.Length
@@ -1645,7 +1716,9 @@ internal sealed partial class EfCaseArtifactCustody(
                 ActorSubjectId = "intake-processing",
                 ActorRolesJson = "[]",
                 Reason = assetIds.Length == 0
-                    ? CaseImageFiling.DuplicateEvent
+                    ? removed.Length != 0
+                        ? "Nothing was left to file: the planned retained receipt evidence was removed from the Case."
+                        : CaseImageFiling.DuplicateEvent
                     : workflow is null
                     ? "All planned retained receipt evidence has confirmed Case custody; a Triage Case records no image completeness."
                     : associationVersion is not null && workflow.Case.ImagesComplete

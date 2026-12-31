@@ -57,6 +57,7 @@ internal static class V1FoundationModelConfiguration
             e.Property(x => x.ViaConnector).HasDefaultValue(false);
             e.Property(x => x.ActorSubjectId).HasMaxLength(200); e.Property(x => x.OperationKey).HasMaxLength(100);
             e.Property(x => x.PayloadHash).HasMaxLength(64).IsFixedLength(); e.Property(x => x.CorrelationMarker).HasMaxLength(100);
+            e.Property(x => x.CallerRequestHash).HasMaxLength(64).IsFixedLength();
             e.Property(x => x.ObservedSentImmutableMessageId).HasMaxLength(500).UseCollation(PegasusDbContext.BinaryCollation);
             e.Property(x => x.Purpose).HasConversion<string>().HasMaxLength(40); e.Property(x => x.ComposeMode).HasConversion<string>().HasMaxLength(20);
             e.Property(x => x.State).HasConversion<string>().HasMaxLength(40); e.Property(x => x.AttemptStage).HasConversion<string>().HasMaxLength(40);

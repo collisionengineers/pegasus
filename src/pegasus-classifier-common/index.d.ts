@@ -6,3 +6,11 @@ export function replaceJson(path: string, value: unknown, options: {
   suffix: string;
 }): Promise<void>;
 export function cachedToken(token: { value: string; expiresAt: number } | undefined, now: number): string | undefined;
+export const MaxRateLimitWaits: number;
+export const RateLimitedRequestTimeoutMs: number;
+export function retryAfterMs(response: Response): number;
+export function sendWaitingOutRateLimit(
+  send: () => Promise<Response>,
+  body: RequestInit["body"],
+  wait?: (milliseconds: number) => Promise<void>,
+): Promise<Response>;

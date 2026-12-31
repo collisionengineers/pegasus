@@ -242,14 +242,15 @@ public sealed class CaseReportGenerationTests
     }
 
     /// <summary>
-    /// The template words VAT on every cost and VAT on parts and paint only.
-    /// Any other hand-picked set has no accepted wording, whatever the
-    /// status, so it blocks generation and the preview too.
+    /// Every set of costs has a VAT row, so a hand-picked set, no cost at all
+    /// among them, blocks neither generation nor the preview (operator, 31
+    /// December 2026).
     /// </summary>
     [Theory]
     [InlineData(RepairerVatStatus.Registered, EstimateVatCategories.Labour)]
     [InlineData(RepairerVatStatus.NotRegistered, EstimateVatCategories.Parts | EstimateVatCategories.Specialist)]
-    public void AVatTreatmentTheTemplateCannotWordBlocksGenerationAndThePreviewAlike(
+    [InlineData(RepairerVatStatus.Registered, EstimateVatCategories.None)]
+    public void AHandPickedSetOfVatCostsBlocksNeitherGenerationNorThePreview(
         RepairerVatStatus status, EstimateVatCategories categories)
     {
         var estimate = Estimate();
@@ -267,10 +268,8 @@ public sealed class CaseReportGenerationTests
             handPicked,
             new ReportSignatory("Ed Mawdsley", "ATA VDA AQP", [1, 2, 3], "image/png"));
 
-        var reason = AssertBlocked(generation, CaseReportReadiness.RepairerVatRequirement);
-        Assert.Equal(CaseReportReadiness.RepairerVatHandPicked, reason);
-        Assert.Equal(reason, Assert.Single(preview.Reasons));
-        Assert.Contains("on the Repair Spec section", reason.HowToResolve, StringComparison.Ordinal);
+        Assert.True(generation.IsReady, string.Join("; ", generation.Reasons.Select(reason => reason.Requirement)));
+        Assert.Empty(preview.Reasons);
     }
 
     [Theory]

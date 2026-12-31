@@ -122,6 +122,79 @@ public sealed class StructuredIntakeSourceReaderTests
     }
 
     /// <summary>
+    /// #3142: a photo sheet whose sender's file held each photograph twice
+    /// prints the same photographs on both of its pages, in another order.
+    /// Read by the real reader, the sheet that lists its photographs by file
+    /// name keeps every placement; the same PDF listing none is no photo
+    /// sheet, and the every-page test keeps none. Both hold as well when the
+    /// PDF stores each picture as two strips, neither of them a photograph by
+    /// itself: the pictures are joined before the every-page test, so a sheet's
+    /// photographs are kept and art repeated on every page of another document
+    /// is still letterhead art.
+    /// </summary>
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task APhotoSheetKeepsThePhotographsItPrintsOnBothPages(bool listsFileNames, bool asStrips)
+    {
+        const int left = 60;
+        const int right = 320;
+        var first = PhotographPixels(41);
+        var second = PhotographPixels(42);
+        var result = await ReadAsync(new TestEmail(
+            "repair-images.pdf",
+            "application/pdf",
+            BuildPdf(
+                new PdfFixturePage(
+                    PhotoSheetPage(1, listsFileNames),
+                    [.. SheetPhotograph(first, left, asStrips), .. SheetPhotograph(second, right, asStrips)]),
+                new PdfFixturePage(
+                    PhotoSheetPage(2, listsFileNames),
+                    [.. SheetPhotograph(second, left, asStrips), .. SheetPhotograph(first, right, asStrips)]))));
+
+        var retained = InstructionEvidenceImages
+            .RetentionCandidates(result, VehicleCaptureImages.Designate(result))
+            .Where(candidate => candidate.Kind == IntakeAssetKind.EmbeddedImage)
+            .ToArray();
+
+        var pictures = result.AssetCandidates.Where(asset => asset.Kind == IntakeAssetKind.EmbeddedImage).ToArray();
+        Assert.Equal(4, pictures.Length);
+        Assert.All(pictures, picture => Assert.Equal(PhotoHeight, picture.HeightPixels));
+        if (listsFileNames)
+        {
+            Assert.Equal(4, retained.Length);
+        }
+        else
+        {
+            Assert.Empty(retained);
+        }
+    }
+
+    /// <summary>One photograph of a sheet, stored whole or as two strips of its rows.</summary>
+    private static PdfFixtureImage[] SheetPhotograph(byte[] rgb, int x, bool asStrips)
+    {
+        const string samples = "/ColorSpace /DeviceRGB /BitsPerComponent 8";
+        if (!asStrips)
+        {
+            return [new(PhotoWidth, PhotoHeight, $"{samples} /Filter /DCTDecode", Jpeg(rgb), $"100 0 0 141 {x} 500")];
+        }
+
+        const int upperRows = 150;
+        const int upperBytes = upperRows * PhotoWidth * 3;
+        return
+        [
+            new(PhotoWidth, upperRows, samples, rgb[..upperBytes], $"100 0 0 71 {x} 570"),
+            new(PhotoWidth, PhotoHeight - upperRows, samples, rgb[upperBytes..], $"100 0 0 70 {x} 500")
+        ];
+    }
+
+    private static string PhotoSheetPage(int page, bool listsFileNames) => listsFileNames
+        ? $"Our Ref: Your Ref: EHR000001 Page {page} AB12 CDE - IMAGE 1.jpg AB12 CDE - IMAGE 2.jpg AB12 CDE - IMAGE 3.jpg AB12 CDE - IMAGE 4.jpg"
+        : $"Our Ref: Your Ref: EHR000001 Page {page} of the repair images sent with the inspection request for this vehicle today";
+
+    /// <summary>
     /// #1493: an e-mail's PDF attachment is stated whatever its media
     /// type says, the reader's own test, and a PDF of photographs alone states
     /// no text layer.
@@ -654,6 +727,489 @@ public sealed class StructuredIntakeSourceReaderTests
         Assert.Empty(result.AssetCandidates);
         Assert.Single(result.Issues, issue => issue.Code == "scan-page-document");
         Assert.DoesNotContain(result.Issues, issue => issue.Code == "scan-page-photograph");
+    }
+
+    /// <summary>
+    /// #3151: "Microsoft: Print To PDF" stores one photograph as a stack of
+    /// strips, none of them a photograph by itself. Strips that tile one
+    /// rectangle become one picture at its full size, their rows in the order
+    /// they stand on the page and not the order the PDF draws them in, on an
+    /// upright page and a turned one, stored as samples or as JPEGs.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task APhotographStoredAsStripsIsReadAsOnePicture(bool jpeg, bool turned)
+    {
+        string[] placements = turned
+            ? ["0 100 -47 0 147 300", "0 100 -47 0 194 300", "0 100 -47 0 241 300"]
+            : ["100 0 0 47 60 594", "100 0 0 47 60 547", "100 0 0 47 60 500"];
+        var result = await ReadAsync(new TestEmail(
+            "images.pdf",
+            "application/pdf",
+            BuildPdf(new PdfFixturePage(
+                null,
+                Strip(SKColors.Blue, placements[2], jpeg),
+                Strip(SKColors.Red, placements[0], jpeg),
+                Strip(SKColors.Lime, placements[1], jpeg)))));
+
+        var picture = Assert.Single(result.AssetCandidates);
+        Assert.Equal(PhotoWidth, picture.WidthPixels);
+        Assert.Equal(PhotoHeight, picture.HeightPixels);
+        Assert.Equal("page-1-image-1.jpg", picture.FileName);
+        Assert.True(InstructionEvidenceImages.IsRetentionCandidate(picture));
+        using var decoded = SKBitmap.Decode(picture.Content.ToArray());
+        Assert.Equal(PhotoWidth, decoded.Width);
+        Assert.Equal(PhotoHeight, decoded.Height);
+        var top = decoded.GetPixel(PhotoWidth / 2, StripHeight / 2);
+        var middle = decoded.GetPixel(PhotoWidth / 2, StripHeight + (StripHeight / 2));
+        var bottom = decoded.GetPixel(PhotoWidth / 2, (2 * StripHeight) + (StripHeight / 2));
+        Assert.InRange(top.Red, 200, 255);
+        Assert.InRange(top.Blue, 0, 55);
+        Assert.InRange(middle.Green, 200, 255);
+        Assert.InRange(middle.Red, 0, 55);
+        Assert.InRange(bottom.Blue, 200, 255);
+        Assert.InRange(bottom.Red, 0, 55);
+    }
+
+    /// <summary>
+    /// Images that do not certainly make one picture are each judged alone:
+    /// a gap between them (0.96 points, as "Microsoft: Print To PDF" left
+    /// between three separate photographs stacked in one column), another
+    /// width on the page or in pixels, or another colour space.
+    /// </summary>
+    [Theory]
+    [InlineData("gap")]
+    [InlineData("width-on-the-page")]
+    [InlineData("width-in-pixels")]
+    [InlineData("colour-space")]
+    public async Task ImagesThatDoNotTileOneRectangleStayApart(string difference)
+    {
+        const string below = "100 0 0 47 60 547";
+        var second = difference switch
+        {
+            "gap" => Strip(SKColors.Lime, "100 0 0 47 60 546.04"),
+            "width-on-the-page" => Strip(SKColors.Lime, "90 0 0 47 60 547"),
+            "width-in-pixels" => new PdfFixtureImage(
+                PhotoWidth - 10,
+                StripHeight,
+                "/ColorSpace /DeviceRGB /BitsPerComponent 8",
+                new byte[(PhotoWidth - 10) * StripHeight * 3],
+                below),
+            _ => new PdfFixtureImage(
+                PhotoWidth,
+                StripHeight,
+                "/ColorSpace /DeviceGray /BitsPerComponent 8",
+                new byte[PhotoWidth * StripHeight],
+                below)
+        };
+        var result = await ReadAsync(new TestEmail(
+            "images.pdf",
+            "application/pdf",
+            BuildPdf(new PdfFixturePage(null, Strip(SKColors.Red, "100 0 0 47 60 594"), second))));
+
+        Assert.Equal(2, result.AssetCandidates.Count);
+        Assert.All(result.AssetCandidates, candidate => Assert.Equal(StripHeight, candidate.HeightPixels));
+        Assert.DoesNotContain(
+            result.AssetCandidates,
+            candidate => InstructionEvidenceImages.IsRetentionCandidate(candidate));
+    }
+
+    /// <summary>
+    /// The printer writes the row two strips share into both and lays one over
+    /// the other on the page. The joined picture holds that row once.
+    /// </summary>
+    [Fact]
+    public async Task ARowTwoStripsShareIsCountedOnce()
+    {
+        var result = await ReadAsync(new TestEmail(
+            "images.pdf",
+            "application/pdf",
+            BuildPdf(new PdfFixturePage(
+                null,
+                Strip(SKColors.Red, "210 0 0 99 60 594"),
+                Strip(SKColors.Lime, "210 0 0 99 60 496"),
+                Strip(SKColors.Blue, "210 0 0 99 60 398")))));
+
+        var picture = Assert.Single(result.AssetCandidates);
+        Assert.Equal(PhotoWidth, picture.WidthPixels);
+        Assert.Equal(PhotoHeight - 2, picture.HeightPixels);
+    }
+
+    /// <summary>
+    /// The printer rounds each strip's place, here by up to half a row. The
+    /// same photograph placed twice is still the same picture, because its
+    /// strips share a row at every joint or at none.
+    /// </summary>
+    [Fact]
+    public async Task APhotographPlacedTwiceIsTheSamePictureHoweverItsStripsAreRounded()
+    {
+        var result = await ReadAsync(new TestEmail(
+            "images.pdf",
+            "application/pdf",
+            BuildPdf(
+                new PdfFixturePage(
+                    null,
+                    Strip(SKColors.Red, "50.4 0 0 23.76 60 600"),
+                    Strip(SKColors.Lime, "50.4 0 0 23.76 60 576.48"),
+                    Strip(SKColors.Blue, "50.4 0 0 23.76 60 552.96")),
+                new PdfFixturePage(
+                    null,
+                    Strip(SKColors.Red, "50.4 0 0 23.76 60 600"),
+                    Strip(SKColors.Lime, "50.4 0 0 23.76 60 576.59"),
+                    Strip(SKColors.Blue, "50.4 0 0 23.76 60 552.94")))));
+
+        Assert.Equal(2, result.AssetCandidates.Count);
+        Assert.All(result.AssetCandidates, candidate => Assert.Equal(PhotoHeight - 2, candidate.HeightPixels));
+        Assert.Equal(
+            result.AssetCandidates[0].Content.ToArray(),
+            result.AssetCandidates[1].Content.ToArray());
+    }
+
+    /// <summary>Strips on two pages are never one picture, wherever they stand.</summary>
+    [Fact]
+    public async Task StripsOnTwoPagesStayApart()
+    {
+        var result = await ReadAsync(new TestEmail(
+            "images.pdf",
+            "application/pdf",
+            BuildPdf(
+                new PdfFixturePage(null, Strip(SKColors.Red, "100 0 0 47 60 594")),
+                new PdfFixturePage(null, Strip(SKColors.Lime, "100 0 0 47 60 547")))));
+
+        Assert.Equal([1, 2], result.AssetCandidates.Select(candidate => candidate.PageNumber!.Value));
+        Assert.All(result.AssetCandidates, candidate => Assert.Equal(StripHeight, candidate.HeightPixels));
+    }
+
+    /// <summary>
+    /// A stack holding a strip nothing reads is not joined: the strips that
+    /// can be read stand alone and the other is named in its own issue.
+    /// </summary>
+    [Fact]
+    public async Task AStackWithAnUnreadableStripIsLeftAsItIs()
+    {
+        var result = await ReadAsync(new TestEmail(
+            "images.pdf",
+            "application/pdf",
+            BuildPdf(new PdfFixturePage(
+                null,
+                Strip(SKColors.Red, "100 0 0 47 60 594"),
+                new PdfFixtureImage(
+                    PhotoWidth,
+                    StripHeight,
+                    "/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /JPXDecode",
+                    new byte[64],
+                    "100 0 0 47 60 547"),
+                Strip(SKColors.Blue, "100 0 0 47 60 500")))));
+
+        Assert.Equal(
+            ["page-1-image-1.png", "page-1-image-3.png"],
+            result.AssetCandidates.Select(candidate => candidate.FileName));
+        var failure = Assert.Single(result.Issues, issue => issue.Code == "pdf-image-decode-failure");
+        Assert.Equal(
+            "uploaded images.pdf, page 1, image 2 could not be converted to a reviewable image stream.",
+            failure.Reason);
+    }
+
+    /// <summary>
+    /// Whole photographs stacked with no gap fit together as strips do. They
+    /// stay apart only when the joined picture would be no photograph: here
+    /// three portrait ones of 210 by 297 would make one of 210 by 891, a ratio
+    /// over 3. <see cref="LandscapePhotographsStackedWithNoGapAreJoinedWhenThePictureIsPhotographShaped"/>
+    /// is the other case.
+    /// </summary>
+    [Fact]
+    public async Task PortraitPhotographsStackedWithNoGapStayApartWhenThePictureWouldBeTooLong()
+    {
+        var result = await ReadAsync(new TestEmail(
+            "images.pdf",
+            "application/pdf",
+            BuildPdf(new PdfFixturePage(
+                null,
+                Strip(SKColors.Red, "100 0 0 141 60 594", height: PhotoHeight),
+                Strip(SKColors.Lime, "100 0 0 141 60 453", height: PhotoHeight),
+                Strip(SKColors.Blue, "100 0 0 141 60 312", height: PhotoHeight)))));
+
+        Assert.Equal(
+            ["page-1-image-1.png", "page-1-image-2.png", "page-1-image-3.png"],
+            result.AssetCandidates.Select(candidate => candidate.FileName));
+        Assert.All(result.AssetCandidates, candidate =>
+        {
+            Assert.Equal(PhotoHeight, candidate.HeightPixels);
+            Assert.True(InstructionEvidenceImages.IsRetentionCandidate(candidate));
+        });
+    }
+
+    /// <summary>
+    /// Whole landscape photographs stacked with no gap are joined, because
+    /// nothing tells them from strips and the joined picture is
+    /// photograph-shaped: three of 1025 by 769 make one of 1025 by 2307, a
+    /// ratio of 2.25.
+    /// </summary>
+    [Fact]
+    public async Task LandscapePhotographsStackedWithNoGapAreJoinedWhenThePictureIsPhotographShaped()
+    {
+        var result = await ReadAsync(new TestEmail(
+            "images.pdf",
+            "application/pdf",
+            BuildPdf(new PdfFixturePage(
+                null,
+                Strip(SKColors.Red, "205 0 0 154 60 594", jpeg: true, height: 769, width: 1025),
+                Strip(SKColors.Lime, "205 0 0 154 60 440", jpeg: true, height: 769, width: 1025),
+                Strip(SKColors.Blue, "205 0 0 154 60 286", jpeg: true, height: 769, width: 1025)))));
+
+        var picture = Assert.Single(result.AssetCandidates);
+        Assert.Equal(1025, picture.WidthPixels);
+        Assert.Equal(2307, picture.HeightPixels);
+        Assert.True(InstructionEvidenceImages.IsRetentionCandidate(picture));
+    }
+
+    /// <summary>
+    /// The rule asks whether any image of the stack is a photograph, not
+    /// whether all are: three whole portrait ones with a thin image of the same
+    /// width under them would join into a picture that is too long, so all four
+    /// stay apart, and the thin one is no Image itself.
+    /// </summary>
+    [Fact]
+    public async Task PortraitPhotographsWithAThinImageUnderThemStayApartWhenThePictureWouldBeTooLong()
+    {
+        var result = await ReadAsync(new TestEmail(
+            "images.pdf",
+            "application/pdf",
+            BuildPdf(new PdfFixturePage(
+                null,
+                Strip(SKColors.Red, "100 0 0 141 60 594", height: PhotoHeight),
+                Strip(SKColors.Lime, "100 0 0 141 60 453", height: PhotoHeight),
+                Strip(SKColors.Blue, "100 0 0 141 60 312", height: PhotoHeight),
+                Strip(SKColors.Black, "100 0 0 10 60 302", height: 20)))));
+
+        Assert.Equal(
+            [PhotoHeight, PhotoHeight, PhotoHeight, 20],
+            result.AssetCandidates.Select(candidate => candidate.HeightPixels!.Value));
+        Assert.Equal(
+            [true, true, true, false],
+            result.AssetCandidates.Select(InstructionEvidenceImages.IsRetentionCandidate));
+    }
+
+    /// <summary>
+    /// Two photographs whose own bytes just fit what is left of the 25 MB stay
+    /// apart, because joined and encoded again they would not fit.
+    /// </summary>
+    [Fact]
+    public async Task StackedPhotographsThatWouldNotFitTheImageBytesOnceJoinedStayApart()
+    {
+        PdfFixtureImage Photograph(byte[] jpeg, string placement) => new(
+            PhotoWidth,
+            PhotoHeight,
+            "/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode",
+            jpeg,
+            placement);
+        var first = Jpeg(PhotographPixels(1), quality: 10);
+        var second = Jpeg(PhotographPixels(2), quality: 10);
+        var earlier = Jpeg(PhotographPixels(3));
+        Array.Resize(ref earlier, (25 * 1024 * 1024) - first.Length - second.Length);
+        var result = await ReadAsync(new TestEmail(
+            "images.pdf",
+            "application/pdf",
+            BuildPdf(
+                new PdfFixturePage(null, Photograph(earlier, "100 0 0 141 60 500")),
+                new PdfFixturePage(
+                    null,
+                    Photograph(first, "100 0 0 141 60 594"),
+                    Photograph(second, "100 0 0 141 60 453")))));
+
+        Assert.False(result.ImageBudgetStopped);
+        Assert.Equal([1, 2, 2], result.AssetCandidates.Select(candidate => candidate.PageNumber!.Value));
+        Assert.All(result.AssetCandidates, candidate => Assert.Equal(PhotoHeight, candidate.HeightPixels));
+    }
+
+    /// <summary>
+    /// Two photographs that together pass the bound on one picture stay
+    /// apart too, so the bound stops nothing.
+    /// </summary>
+    [Fact]
+    public async Task StackedPhotographsOverOneHundredMillionPixelsTogetherStayApart()
+    {
+        PdfFixtureImage Photograph(int seed, string placement) => new(
+            10_000,
+            5_001,
+            "/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode",
+            Jpeg(PhotographPixels(seed)),
+            placement);
+        var result = await ReadAsync(new TestEmail(
+            "images.pdf",
+            "application/pdf",
+            BuildPdf(new PdfFixturePage(
+                "Two photographs of the vehicle",
+                Photograph(1, "100 0 0 50 60 550"),
+                Photograph(2, "100 0 0 50 60 500")))));
+
+        Assert.False(result.ImageBudgetStopped);
+        Assert.Equal(2, result.AssetCandidates.Count);
+    }
+
+    /// <summary>
+    /// A band of a mid-sized photograph can be photograph-shaped by itself.
+    /// The bands are still one picture, because that picture is one too.
+    /// </summary>
+    [Fact]
+    public async Task PhotographShapedBandsOfOnePhotographAreJoined()
+    {
+        var result = await ReadAsync(new TestEmail(
+            "images.pdf",
+            "application/pdf",
+            BuildPdf(new PdfFixturePage(
+                null,
+                Strip(SKColors.Red, "100 0 0 125 60 500", height: 250),
+                Strip(SKColors.Blue, "100 0 0 120 60 380", height: 240)))));
+
+        var picture = Assert.Single(result.AssetCandidates);
+        Assert.Equal(PhotoWidth, picture.WidthPixels);
+        Assert.Equal(490, picture.HeightPixels);
+        Assert.True(InstructionEvidenceImages.IsRetentionCandidate(picture));
+    }
+
+    /// <summary>
+    /// The bound on one picture is read on the joined size: four strips of
+    /// 25,010,000 pixels are one picture over 100 million, refused as such.
+    /// </summary>
+    [Fact]
+    public async Task AJoinedPictureOverOneHundredMillionPixelsIsNotTakenOut()
+    {
+        PdfFixtureImage QuarterOfThePicture(string placement) => new(
+            10_000,
+            2_501,
+            "/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode",
+            Jpeg(PhotographPixels(1)),
+            placement);
+        var result = await ReadAsync(new TestEmail(
+            "images.pdf",
+            "application/pdf",
+            BuildPdf(new PdfFixturePage(
+                "One photograph of the vehicle",
+                QuarterOfThePicture("100 0 0 25 60 575"),
+                QuarterOfThePicture("100 0 0 25 60 550"),
+                QuarterOfThePicture("100 0 0 25 60 525"),
+                QuarterOfThePicture("100 0 0 25 60 500")))));
+
+        Assert.True(result.ImageBudgetStopped);
+        var limit = Assert.Single(result.Issues, issue => issue.Code == "intake_limit_exceeded");
+        Assert.Equal("uploaded images.pdf expands beyond the safe decoded-image pixel limit.", limit.Reason);
+        Assert.Empty(result.AssetCandidates);
+    }
+
+    /// <summary>
+    /// Joining stops before the PDF's 30 seconds are up, so it never costs the
+    /// text. The clock shows 21 seconds gone from about the middle of six
+    /// photographs' joining on. Which of them it reaches is not the point, so a
+    /// check added to or taken from the reader does not fail this test: the
+    /// ones joined by then stay joined and the rest stand as strips.
+    /// </summary>
+    [Fact]
+    public async Task JoiningThatRunsShortOfTimeKeepsTheTextAndThePicturesAlreadyJoined()
+    {
+        const int photographs = 6;
+        var result = await ReadAsync(
+            new TestEmail(
+                "images.pdf",
+                "application/pdf",
+                BuildPdf(
+                    new PdfFixturePage(
+                        "First page of the report",
+                        [
+                            .. Enumerable.Range(0, photographs).SelectMany(index => new[]
+                            {
+                                Strip(SKColors.Red, $"80 0 0 40 {20 + (index * 95)} 594"),
+                                Strip(SKColors.Lime, $"80 0 0 40 {20 + (index * 95)} 554"),
+                                Strip(SKColors.Blue, $"80 0 0 40 {20 + (index * 95)} 514")
+                            })
+                        ]),
+                    new PdfFixturePage(
+                        "Second page of the report",
+                        Strip(SKColors.Red, "100 0 0 141 60 500", height: PhotoHeight)))),
+            new ClockThatJumps(readingsBefore: 16, TimeSpan.FromSeconds(21)));
+
+        Assert.False(result.IsIncomplete);
+        Assert.True(result.ImageBudgetStopped);
+        var limit = Assert.Single(result.Issues, issue => issue.Code == "intake_limit_exceeded");
+        Assert.Equal("uploaded images.pdf exceeds the safe PDF processing time limit.", limit.Reason);
+        Assert.Contains(result.Content, fragment =>
+            fragment.SourceLabel == "uploaded images.pdf, page 1"
+            && fragment.Text.Contains("First page of the report", StringComparison.Ordinal));
+        Assert.Contains(result.Content, fragment =>
+            fragment.SourceLabel == "uploaded images.pdf, page 2"
+            && fragment.Text.Contains("Second page of the report", StringComparison.Ordinal));
+        Assert.All(result.AssetCandidates, candidate => Assert.Equal(1, candidate.PageNumber));
+        var heights = result.AssetCandidates.Select(candidate => candidate.HeightPixels!.Value).ToArray();
+        var joined = heights.Count(height => height == PhotoHeight);
+        Assert.InRange(joined, 1, photographs - 1);
+        Assert.Equal(
+            [
+                .. Enumerable.Repeat(PhotoHeight, joined),
+                .. Enumerable.Repeat(StripHeight, 3 * (photographs - joined))
+            ],
+            heights);
+    }
+
+    /// <summary>
+    /// Strips that fill the page together are the page's one raster: paper
+    /// white is a scanned page that goes to OCR and keeps no image, and a
+    /// photograph is kept.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StripsThatFillThePageAreJudgedAsItsOneRaster(bool paperWhite)
+    {
+        var colour = paperWhite ? SKColors.White : SKColors.Maroon;
+        var result = await ReadAsync(new TestEmail(
+            "images.pdf",
+            "application/pdf",
+            BuildPdf(new PdfFixturePage(
+                null,
+                Strip(colour, "612 0 0 264 0 528"),
+                Strip(colour, "612 0 0 264 0 264"),
+                Strip(colour, "612 0 0 264 0 0")))));
+
+        if (paperWhite)
+        {
+            Assert.Equal(1, Assert.Single(result.ScannedPdfPages).PageNumber);
+            Assert.Empty(result.AssetCandidates);
+        }
+        else
+        {
+            Assert.Empty(result.ScannedPdfPages);
+            Assert.Equal(PhotoHeight, Assert.Single(result.AssetCandidates).HeightPixels);
+        }
+    }
+
+    private const int StripHeight = PhotoHeight / 3;
+
+    /// <summary>A band of a photograph's rows, a third of them unless told, in one colour, as raw samples or as a JPEG.</summary>
+    private static PdfFixtureImage Strip(
+        SKColor colour,
+        string placement,
+        bool jpeg = false,
+        int height = StripHeight,
+        int width = PhotoWidth)
+    {
+        const string samples = "/ColorSpace /DeviceRGB /BitsPerComponent 8";
+        if (!jpeg)
+        {
+            byte[] pixel = [colour.Red, colour.Green, colour.Blue];
+            return new(
+                width,
+                height,
+                samples,
+                [.. Enumerable.Repeat(pixel, width * height).SelectMany(bytes => bytes)],
+                placement);
+        }
+
+        using var bitmap = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Opaque);
+        bitmap.Erase(colour);
+        using var encoded = bitmap.Encode(SKEncodedImageFormat.Jpeg, 90);
+        return new(width, height, $"{samples} /Filter /DCTDecode", encoded.ToArray(), placement);
     }
 
     /// <summary>
@@ -2200,8 +2756,18 @@ public sealed class StructuredIntakeSourceReaderTests
         return output.ToArray();
     }
 
-    private static Task<IntakeSourceReadResult> ReadAsync(TestEmail source) =>
-        new MimeKitPdfPigOpenXmlIntakeSourceReader(TimeProvider.System).ReadAsync(
+    /// <summary>A clock that stands still for a number of readings and shows one later time from then on.</summary>
+    private sealed class ClockThatJumps(int readingsBefore, TimeSpan jump) : TimeProvider
+    {
+        private int readings;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => ++readings <= readingsBefore ? 0 : jump.Ticks;
+    }
+
+    private static Task<IntakeSourceReadResult> ReadAsync(TestEmail source, TimeProvider? clock = null) =>
+        new MimeKitPdfPigOpenXmlIntakeSourceReader(clock ?? TimeProvider.System).ReadAsync(
             new(
                 source.FileName,
                 source.MediaType,
@@ -2318,7 +2884,7 @@ public sealed class StructuredIntakeSourceReaderTests
 
     private static byte[] PaperWhitePixels() => Enumerable.Repeat((byte)0xff, PhotoWidth * PhotoHeight * 3).ToArray();
 
-    private static byte[] Jpeg(byte[] rgb)
+    private static byte[] Jpeg(byte[] rgb, int quality = 90)
     {
         using var bitmap = new SKBitmap(PhotoWidth, PhotoHeight, SKColorType.Rgba8888, SKAlphaType.Opaque);
         for (var pixel = 0; pixel < PhotoWidth * PhotoHeight; pixel++)
@@ -2329,7 +2895,7 @@ public sealed class StructuredIntakeSourceReaderTests
                 new SKColor(rgb[pixel * 3], rgb[(pixel * 3) + 1], rgb[(pixel * 3) + 2]));
         }
 
-        using var jpeg = bitmap.Encode(SKEncodedImageFormat.Jpeg, 90);
+        using var jpeg = bitmap.Encode(SKEncodedImageFormat.Jpeg, quality);
         return jpeg.ToArray();
     }
 

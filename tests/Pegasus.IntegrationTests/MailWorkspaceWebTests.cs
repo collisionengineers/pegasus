@@ -2214,7 +2214,7 @@ public sealed class MailWorkspaceWebTests
         Assert.Contains("Message 0 from", html, StringComparison.Ordinal);
         Assert.DoesNotContain("Message 1 from", html, StringComparison.Ordinal);
         Assert.True(
-            counter.CountMatching(sql => sql.Contains("[Text] LIKE", StringComparison.Ordinal)) == 1,
+            counter.CountMatching(sql => sql.Contains("LOWER([d].[Text])", StringComparison.Ordinal)) == 1,
             counter.Describe());
         Assert.True(counter.CountContaining("[NoCaseFoundCount]") == 1, counter.Describe());
         Assert.True(counter.CountContaining("UNION ALL", "[DismissedAtUtc]") == 0, counter.Describe());
@@ -2228,7 +2228,7 @@ public sealed class MailWorkspaceWebTests
             counter.CountContaining("[RetainedMailboxMessages]", "[Principals]") == 1,
             counter.Describe());
         Assert.True(
-            counter.CountMatching(sql => sql.Contains("[Text] LIKE", StringComparison.Ordinal)) == 0,
+            counter.CountMatching(sql => sql.Contains("LOWER([d].[Text])", StringComparison.Ordinal)) == 0,
             counter.Describe());
 
         // A matching Principal resolves its messages once and seeks only their search text once.
@@ -2241,10 +2241,10 @@ public sealed class MailWorkspaceWebTests
             counter.CountContaining("[RetainedMailboxMessages]", "[Principals]") == 1,
             counter.Describe());
         Assert.True(
-            counter.CountContaining("[Text] LIKE", "FORCESEEK") == 1,
+            counter.CountContaining("LOWER([d].[Text])", "FORCESEEK") == 1,
             counter.Describe());
         Assert.True(
-            counter.CountMatching(sql => sql.Contains("[Text] LIKE", StringComparison.Ordinal)) == 1,
+            counter.CountMatching(sql => sql.Contains("LOWER([d].[Text])", StringComparison.Ordinal)) == 1,
             counter.Describe());
         Assert.True(counter.CountContaining("[NoCaseFoundCount]") == 1, counter.Describe());
         Assert.True(counter.CountContaining("UNION ALL", "[DismissedAtUtc]") == 0, counter.Describe());

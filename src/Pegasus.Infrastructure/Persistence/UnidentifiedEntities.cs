@@ -51,6 +51,7 @@ internal sealed class UnidentifiedHistoryEntity
     public DateTimeOffset OccurredAtUtc { get; set; }
     public required string Reason { get; set; }
     public required string OperationKey { get; set; }
+    public string? RequestHash { get; set; }
     public string? TargetKind { get; set; }
     public string? TargetId { get; set; }
     public string? TargetReference { get; set; }

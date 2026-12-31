@@ -165,6 +165,64 @@ public sealed class AutomationSendIngressTests
             """));
     }
 
+    /// <summary>
+    /// The same report send again answers the recorded send with no Case lease and asks the
+    /// send for nothing; the key with anything changed is refused.
+    /// </summary>
+    [Fact]
+    public async Task ARepeatedReportSendAnswersTheRecordedSendAndNeverSendsAgain()
+    {
+        var generationId = Guid.NewGuid();
+        var sends = new RecordingReportSend();
+        var mailbox = OutgoingMailbox();
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory).WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<ISendCaseReport>();
+                services.AddSingleton<ISendCaseReport>(sends);
+                services.RemoveAll<IApprovedMailboxStore>();
+                services.AddSingleton<IApprovedMailboxStore>(new FixedMailboxes(mailbox));
+                WithCurrentGeneration(services, generationId);
+            }));
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, SendScopes);
+        await EnsureInReviewAsync(mcpFactory, client, token, caseId);
+        var version = await GetWorkflowVersionAsync(mcpFactory, caseId);
+        Task<HttpResponseMessage> SendAsync(int rpcId, string message) =>
+            PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_report_send", new
+            {
+                caseId, expectedVersion = version, operationKey = "mcp:report-send-repeat",
+                coveringMessage = message, to = Handler, fromMailbox = mailbox.Address,
+            }));
+        async Task<long> ClaimsAsync() => await (await factory.DatabaseAsync).ScalarAsync<long>(
+            $"SELECT EditLeaseGeneration FROM CaseWorkflows WHERE CaseId = '{caseId:D}'");
+
+        JsonElement first;
+        using (var response = await SendAsync(31, "Please find our report attached."))
+        {
+            first = await ReadStructuredContentAsync(response);
+        }
+        Assert.False(first.GetProperty("isReplay").GetBoolean());
+        var claims = await ClaimsAsync();
+        using (var response = await SendAsync(32, "Please find our report attached."))
+        {
+            var repeat = await ReadStructuredContentAsync(response);
+            Assert.True(repeat.GetProperty("isReplay").GetBoolean());
+            Assert.Equal(first.GetProperty("operationId").GetGuid(), repeat.GetProperty("operationId").GetGuid());
+            Assert.Equal(generationId, repeat.GetProperty("generationId").GetGuid());
+            Assert.Equal(first.GetProperty("state").GetString(), repeat.GetProperty("state").GetString());
+        }
+        using (var response = await SendAsync(33, "Another message."))
+        {
+            Assert.Contains("with different inputs", await ReadErrorTextAsync(response), StringComparison.Ordinal);
+        }
+
+        Assert.Single(sends.Requests);
+        Assert.Equal(claims, await ClaimsAsync());
+    }
+
     [Fact]
     public async Task ReportSendReturnsTheScheduledReportRefusalToAutomation()
     {
@@ -1336,6 +1394,7 @@ public sealed class AutomationSendIngressTests
     private sealed class RecordingReportSend : ISendCaseReport
     {
         private readonly List<SendCaseReportRequest> requests = [];
+        private StaffMailOperation? recorded;
 
         public IReadOnlyList<SendCaseReportRequest> Requests
         {
@@ -1371,10 +1430,25 @@ public sealed class AutomationSendIngressTests
                     },
                     fault);
             }
-            return Task.FromResult(Submitted(StaffMailPurpose.CaseReport, request.GenerationId, Guid.NewGuid()) with
+            recorded = Submitted(StaffMailPurpose.CaseReport, request.GenerationId, Guid.NewGuid()) with
             {
                 AttachmentFileNames = SentFileNames
-            });
+            };
+            return Task.FromResult(recorded);
+        }
+
+        /// <summary>The recorded send for the request that made it, as the real store answers it.</summary>
+        public Task<RecordedReportSend?> FindReplayAsync(
+            ActionActor actor, Guid caseId, string operationKey, string callerRequestHash,
+            CancellationToken cancellationToken)
+        {
+            if (recorded is null || Requests.LastOrDefault(item => item.OperationKey == operationKey) is not { } sent)
+            {
+                return Task.FromResult<RecordedReportSend?>(null);
+            }
+            return sent.CallerRequestHash == callerRequestHash
+                ? Task.FromResult<RecordedReportSend?>(new(recorded, CaseWorkKind.Primary, null))
+                : throw new CaseOperationConflictException(caseId, operationKey);
         }
     }
 

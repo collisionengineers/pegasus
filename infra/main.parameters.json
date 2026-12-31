@@ -59,6 +59,9 @@
     "automationMcpClientSecretUri": {
       "value": "${AUTOMATION_MCP_CLIENT_SECRET_URI}"
     },
+    "whatsAppClassifierClientSecretUri": {
+      "value": "${WHATSAPP_CLASSIFIER_CLIENT_SECRET_URI=}"
+    },
     "automationMcpSigningCertificateSecretUris": {
       "value": "${AUTOMATION_MCP_SIGNING_CERTIFICATE_SECRET_URIS}"
     },

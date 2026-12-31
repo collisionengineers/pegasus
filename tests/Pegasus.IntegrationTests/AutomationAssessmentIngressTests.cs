@@ -30,6 +30,36 @@ namespace Pegasus.IntegrationTests;
 public sealed class AutomationAssessmentIngressTests
 {
     [Fact]
+    public async Task AssessmentReplayWithoutAClaimRejectsChangedFields()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var version = await GetWorkflowVersionAsync(mcpFactory, caseId);
+        var request = new
+        {
+            caseId, expectedVersion = version, operationKey = "mcp:assessment-replay", reason = "Record recovery charge.",
+            fields = new Dictionary<string, string?> { [AssessmentVocabulary.CostRecoveryCharge] = "120" }
+        };
+        using var first = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_assessment_update", request));
+        var saved = await ReadStructuredContentAsync(first);
+        Assert.False(saved.GetProperty("isReplay").GetBoolean());
+        using var repeat = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_assessment_update", request));
+        var replay = await ReadStructuredContentAsync(repeat);
+        Assert.True(replay.GetProperty("isReplay").GetBoolean());
+        Assert.Equal(saved.GetProperty("caseVersion").GetInt64(), replay.GetProperty("caseVersion").GetInt64());
+        using var changed = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_assessment_update", new
+        {
+            caseId, expectedVersion = version, operationKey = "mcp:assessment-replay", reason = "Record recovery charge.",
+            fields = new Dictionary<string, string?> { [AssessmentVocabulary.CostRecoveryCharge] = "121" }
+        }));
+        Assert.NotEmpty(await ReadErrorTextAsync(changed));
+        Assert.Equal(saved.GetProperty("caseVersion").GetInt64(), await GetWorkflowVersionAsync(mcpFactory, caseId));
+    }
+
+    [Fact]
     public async Task CanonicalEstimateImportThroughMcpPersistsSourceBackedRowsAndRejectsForeignOrStaleAuthority()
     {
         using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
@@ -161,6 +191,23 @@ public sealed class AutomationAssessmentIngressTests
             Assert.Equal("Glass's 1", result.GetProperty("name").GetString());
         }
         Assert.Equal(1, content.Reads);
+        using (var repeatedImport = await PostMcpAsync(client, token, ToolCallPayload(183, "pegasus_estimate_import", new
+        {
+            caseId, expectedVersion = 1, occurrenceId, documentVersionId = versionId,
+            sha256 = hash.ToUpperInvariant(), name = "", operationKey = "mcp:canonical-import"
+        })))
+        {
+            var replay = await ReadStructuredContentAsync(repeatedImport);
+            Assert.True(replay.GetProperty("isReplay").GetBoolean());
+            Assert.Equal(importedId, replay.GetProperty("estimateId").GetGuid());
+        }
+        using (var changedImport = await PostMcpAsync(client, token, ToolCallPayload(184, "pegasus_estimate_import", new
+        {
+            caseId, expectedVersion = 1, occurrenceId, documentVersionId = versionId,
+            sha256 = hash, name = "Changed", operationKey = "mcp:canonical-import"
+        })))
+            Assert.NotEmpty(await ReadErrorTextAsync(changedImport));
+        Assert.Equal(1, content.Reads);
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(85, "pegasus_estimate_import", new
         {
             caseId, expectedVersion = 2, editLeaseToken = lease.LeaseToken, occurrenceId,
@@ -170,6 +217,16 @@ public sealed class AutomationAssessmentIngressTests
             var replay = await ReadStructuredContentAsync(response);
             Assert.Equal(importedId, replay.GetProperty("estimateId").GetGuid());
             Assert.Equal("Glass's 1", replay.GetProperty("name").GetString());
+        }
+        using (var repeatedBinding = await PostMcpAsync(client, token, ToolCallPayload(185, "pegasus_estimate_import", new
+        {
+            caseId, expectedVersion = 2, occurrenceId, documentVersionId = versionId,
+            sha256 = hash, name = "Another name", operationKey = "mcp:canonical-import-replay"
+        })))
+        {
+            var replay = await ReadStructuredContentAsync(repeatedBinding);
+            Assert.True(replay.GetProperty("isReplay").GetBoolean());
+            Assert.Equal(importedId, replay.GetProperty("estimateId").GetGuid());
         }
         Assert.Equal(1, content.Reads);
         await using var readScope = mcpFactory.Services.CreateAsyncScope();
@@ -2451,6 +2508,7 @@ public sealed class AutomationAssessmentIngressTests
             version = (await ReadStructuredContentAsync(response)).GetProperty("caseVersion").GetInt64();
         }
 
+        var valuationVersion = version;
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_valuation_get", new
         {
             caseId,
@@ -2520,6 +2578,24 @@ public sealed class AutomationAssessmentIngressTests
         }
         Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
             $"SELECT COUNT(*) FROM CaseWorkflows WHERE CaseId = '{caseId:D}' AND EditLeaseHolderKind IS NULL"));
+
+        using (var repeated = await PostMcpAsync(client, token, ToolCallPayload(60, "pegasus_valuation_get", new
+        {
+            caseId, expectedVersion = valuationVersion, operationKey = "mcp:one-lease-valuation",
+            source = "Glasses", guideMonth = "2031-05", reason = "Automation fetched the Glass's valuation."
+        })))
+        {
+            var replay = await ReadStructuredContentAsync(repeated);
+            Assert.True(replay.GetProperty("isReplay").GetBoolean());
+            Assert.Equal(12_500m, replay.GetProperty("retailValue").GetDecimal());
+        }
+        using (var changed = await PostMcpAsync(client, token, ToolCallPayload(61, "pegasus_valuation_get", new
+        {
+            caseId, expectedVersion = valuationVersion, operationKey = "mcp:one-lease-valuation",
+            source = "Glasses", guideMonth = "2031-04", reason = "Automation fetched the Glass's valuation."
+        })))
+            Assert.NotEmpty(await ReadErrorTextAsync(changed));
+        Assert.Single(provider.Requests);
 
         using (var response = await PostMcpAsync(client, token, ToolCallPayload(7, "pegasus_edit_end", new
         {

@@ -64,7 +64,7 @@ public sealed partial class OverviewModel(
             Waiting = new(
                 await readChats.ListSuggestedLinksAsync(actor, Query(WhatsAppChatScope.SuggestedLinks, WaitingRows), cancellationToken),
                 await readChats.ListAsync(actor, Query(WhatsAppChatScope.NeedsCase, WaitingRows), cancellationToken),
-                (await readChats.ListAsync(actor, Query(WhatsAppChatScope.Unread, 1), cancellationToken)).Total);
+                await readChats.CountChatsAsync(actor, Query(WhatsAppChatScope.Unread, 1), cancellationToken));
         }
         catch (StaffAuthorizationException)
         {

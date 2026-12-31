@@ -31,6 +31,8 @@ public sealed class EfReportRecipientSuggestionQueries(
     internal static async Task<ReportDispatchFacts?> GetAsync(PegasusDbContext context,
         Guid caseId, CaseWorkSelector work, CancellationToken cancellationToken)
     {
+        // The Case's own facts are those of the work being delivered.
+        var workIds = CaseWorkScope.SelectedIds(context, caseId, work);
         var row = await (from @case in context.Cases.AsNoTracking()
                          join principal in context.Principals.AsNoTracking() on @case.PrincipalId equals principal.Id
                          join receipt in context.Set<IntakeReceiptEntity>().AsNoTracking() on @case.OriginIntakeReceiptId equals receipt.Id into receipts
@@ -71,7 +73,11 @@ public sealed class EfReportRecipientSuggestionQueries(
                              // sender adds no address, as the chaser reads it.
                              EffectiveSender = route == null
                                  ? null
-                                 : route.EffectiveSenderAddress
+                                 : route.EffectiveSenderAddress,
+                             Outcome = context.CaseAssessmentFields
+                                 .Where(field => workIds.Contains(field.WorkId) && field.FieldPath == AssessmentVocabulary.Outcome)
+                                 .Select(field => field.Value)
+                                 .FirstOrDefault()
                          })
             .SingleOrDefaultAsync(cancellationToken);
         if (row is null)
@@ -128,9 +134,8 @@ public sealed class EfReportRecipientSuggestionQueries(
             }
         }
 
-        // The Case's own facts, for the work being delivered: each is the
-        // accepted value, confirmed or else the intake fact.
-        var workIds = CaseWorkScope.SelectedIds(context, caseId, work);
+        // The Case's own facts: each is the accepted value, confirmed or else
+        // the intake fact.
         var fields = await context.CaseDataFields.AsNoTracking()
             .Where(field => workIds.Contains(field.WorkId)
                 && (field.FieldName == CaseDataFieldNames.ClaimSourceId
@@ -147,10 +152,6 @@ public sealed class EfReportRecipientSuggestionQueries(
             "false" => false,
             _ => (bool?)null
         };
-        var outcome = await context.CaseAssessmentFields.AsNoTracking()
-            .Where(field => workIds.Contains(field.WorkId) && field.FieldPath == AssessmentVocabulary.Outcome)
-            .Select(field => field.Value)
-            .FirstOrDefaultAsync(cancellationToken);
 
         // "Previous job" is read only when a rule names it.
         var previousJob = rules.Names(ReportSendingFact.PreviousJob)
@@ -196,7 +197,7 @@ public sealed class EfReportRecipientSuggestionQueries(
             claimSourceId is { } claimSource && names.TryGetValue(claimSource, out var claimSourceName) ? claimSourceName : null,
             repairerId,
             repairerId is { } repairer && names.TryGetValue(repairer, out var repairerName) ? repairerName : null,
-            outcome)
+            row.Outcome)
         {
             OriginalSender = row.EffectiveSender,
             CaseType = CaseTypeCodes.Parse(row.Type),

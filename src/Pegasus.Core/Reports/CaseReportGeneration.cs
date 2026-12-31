@@ -21,7 +21,11 @@ public sealed record GenerateCaseReportRequest(
     string OperationKey, CaseReportArtifactKind Kind, string Reason,
     Guid? TargetGenerationId = null,
     CaseWorkSelector Work = CaseWorkSelector.Current,
-    string? FeeNoteOperationKey = null);
+    string? FeeNoteOperationKey = null)
+{
+    /// <summary>The fingerprint of a connector's original request, retained separately from the command's replay identity.</summary>
+    public string? CallerRequestHash { get; init; }
+}
 public interface IGenerateCaseReport
 {
     Task<CaseReportGenerationResult> ExecuteAsync(
@@ -438,7 +442,11 @@ public sealed record FreezeCaseReportGenerationRequest(
     Guid? TargetGenerationId = null,
     CaseWorkSelector Work = CaseWorkSelector.Current,
     string? FeeNoteOperationKey = null,
-    string? FeeNoteReason = null);
+    string? FeeNoteReason = null)
+{
+    /// <summary>The fingerprint of a connector's original request, retained separately from the command's replay identity.</summary>
+    public string? CallerRequestHash { get; init; }
+}
 
 public sealed record ConfirmCaseReportArtifactRequest(
     ActionActor Actor,
@@ -490,6 +498,25 @@ public interface ICaseReportGenerationStore
     /// </summary>
     Task<CaseReportFreezeResult> FreezeAsync(
         FreezeCaseReportGenerationRequest request, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The generation, as it is now, whose artifact the connector call with this fingerprint froze,
+    /// or null when none is recorded; a different request under the key is a conflict. Whether that
+    /// call finished is <see cref="CaseReportActs.IsCompleteAsync"/>'s to say.
+    /// </summary>
+    Task<CaseReportGenerationRecord?> FindCallerReplayAsync(
+        ActionActor actor, Guid caseId, string operationKey, string callerRequestHash,
+        CancellationToken cancellationToken) =>
+        Task.FromResult<CaseReportGenerationRecord?>(null);
+
+    /// <summary>
+    /// Waits until no other connector call is generating on this Case under this operation key,
+    /// and holds that until disposed, so of two in flight the second reads what the first made.
+    /// A call that ends part way, its process included, holds nothing. A fake holds nothing.
+    /// </summary>
+    Task<IAsyncDisposable?> HoldCallAsync(
+        Guid caseId, string operationKey, CancellationToken cancellationToken) =>
+        Task.FromResult<IAsyncDisposable?>(null);
 
     Task<CaseReportGenerationRecord> ConfirmArtifactAsync(
         ConfirmCaseReportArtifactRequest request, CancellationToken cancellationToken);
@@ -763,7 +790,6 @@ public static class CaseReportReadiness
     public const string SignatoryRequirement = "Sign-off Engineer";
     public const string CurrentEstimateRequirement = "Current repair spec";
     public const string LabourRateRequirement = "Repair spec labour rate";
-    public const string RepairerVatRequirement = "Repairer VAT status";
     public const string OverviewImageRequirement = "Overview image";
     public const string ImageSourceRequirement = "Report image sources";
     public const string ValuationCommentaryRequirement = "PAV commentary";
@@ -839,26 +865,6 @@ public static class CaseReportReadiness
         "The Current repair spec has no labour rate, and the report prints the hourly rate.",
         "Record the labour rate on the Repair Spec section.");
 
-    // Public so the Case page can open the control it names (issue 898).
-    public static readonly AssessmentReadinessItem RepairerVatHandPicked = new(
-        RepairerVatRequirement, "Estimates",
-        "The Current repair spec charges VAT on a hand-picked set of costs, and the report has no wording for that set.",
-        "Use Reset to repairer status beside VAT charged on, on the Repair Spec section.");
-
-    /// <summary>
-    /// The repairer VAT blocker, or none when the report has wording for what
-    /// the Current repair spec charges VAT on. The preview and generation
-    /// both name it, so neither prints a VAT row the template cannot word.
-    /// </summary>
-    internal static AssessmentReadinessItem? RepairerVatBlocker(RepairSpecificationVersion currentEstimate)
-    {
-        ArgumentNullException.ThrowIfNull(currentEstimate);
-        var details = currentEstimate.Details;
-        return ReportRepairCosts.VatLabelOf(details.VatPolicy, details.VatPercent) is null
-            ? RepairerVatHandPicked
-            : null;
-    }
-
     public static CaseReportReadinessResult Evaluate(CaseReportReadinessInput input)
     {
         ArgumentNullException.ThrowIfNull(input);
@@ -900,10 +906,6 @@ public static class CaseReportReadiness
         Require(
             input.CurrentEstimate is null || input.CurrentEstimate.Details.HourlyRate > 0m,
             LabourRateMissing);
-        if (input.CurrentEstimate is { } estimate && RepairerVatBlocker(estimate) is { } repairerVat)
-        {
-            reasons.Add(repairerVat);
-        }
 
         // The image tag decides how an image in the report prints (operator,
         // 26 September 2026). The one image a report needs is its Overview;
@@ -1165,7 +1167,10 @@ public sealed class GenerateCaseReport(
                         request.TargetGenerationId,
                         request.Work,
                         request.FeeNoteOperationKey,
-                        request.FeeNoteOperationKey is null ? null : CaseReportActs.ReasonFor(CaseReportArtifactKind.FeeNote)),
+                        request.FeeNoteOperationKey is null ? null : CaseReportActs.ReasonFor(CaseReportArtifactKind.FeeNote))
+                    {
+                        CallerRequestHash = request.CallerRequestHash,
+                    },
                     cancellationToken).ConfigureAwait(false);
             }
             catch { freezeTiming?.SetStatus(System.Diagnostics.ActivityStatusCode.Error); throw; }
