@@ -131,30 +131,35 @@ AppRequests | where TimeGenerated > ago(7d)
 
 **1.5.1** runs from 1.5.1's smoke (16:03:22Z, 9 November 2026) to 1.6.0's Web
 stop (14:43:18Z, 11 November), the only span that ran the slowness changes.
-**Week** is the seven days to 13:00Z on 30 November 2026, on 1.11.0 to 1.12.0.
+**Week** is the seven days to 17:00Z on 30 December 2026, on 1.31.0 to 1.32.0.
+**30 Nov** is the seven days to 13:00Z on 30 November 2026, on 1.11.0 to 1.12.0.
 Each cell gives rows / p50 / p95 in ms.
 
-| Page | 1.5.1 | Week | 9 Nov p95 | 5 Nov p95 | Budget |
-| --- | --- | --- | --- | --- | --- |
-| `GET /Index` | 55 / 143 / 812 | 38 / 307 / 2,057 | 1,422 | 3,035 | 500 |
-| `GET /Mail/Index` | 49 / 49 / 595 | 31 / 113 / 946 | 459 | 990 | 500 |
-| `GET /Cases/Index` | 46 / 32 / 563 | 51 / 71 / 811 | 334 | 2,290 | 500 |
-| `GET /Cases/Details` | 124 / 131 / 543 | 428 / 156 / 735 | 448 | 1,157 | 500 |
-| `POST /Cases/Details` (all handlers) | 102 / 184 / 1,540 | 223 / 307 / 5,541 | 8,901 | 14,211 | 300 |
-| `GET /Mail/Message` | 5 / 114 / 1,684 | 2 / 694 / 2,202 | 2,998 | 3,158 | 300 |
-| `GET /Search/Index` | 10 / 52 / 737 | 18 / 101 / 1,663 | 822 | 2,139 | 1,000 |
+| Page | 1.5.1 | Week | 30 Nov | 9 Nov p95 | 5 Nov p95 | Budget |
+| --- | --- | --- | --- | --- | --- | --- |
+| `GET /Index` | 55 / 143 / 812 | 135 / 344 / 1,086 | 38 / 307 / 2,057 | 1,422 | 3,035 | 500 |
+| `GET /Mail/Index` | 49 / 49 / 595 | 189 / 123 / 931 | 31 / 113 / 946 | 459 | 990 | 500 |
+| `GET /Cases/Index` | 46 / 32 / 563 | 489 / 51 / 341 | 51 / 71 / 811 | 334 | 2,290 | 500 |
+| `GET /Cases/Details` | 124 / 131 / 543 | 1,929 / 124 / 622 | 428 / 156 / 735 | 448 | 1,157 | 500 |
+| `POST /Cases/Details` (all handlers) | 102 / 184 / 1,540 | 689 / 305 / 2,762 | 223 / 307 / 5,541 | 8,901 | 14,211 | 300 |
+| `GET /Mail/Message` | 5 / 114 / 1,684 | 43 / 197 / 898 | 2 / 694 / 2,202 | 2,998 | 3,158 | 300 |
+| `GET /Search/Index` | 10 / 52 / 737 | 92 / 73 / 570 | 18 / 101 / 1,663 | 822 | 2,139 | 1,000 |
 
 Handlers: the 1.5.1 column is from the unsampled `AppServiceHTTPLogs`
-(`TimeTaken`), which is off since 1.6.0; the week is sampled `AppRequests`.
+(`TimeTaken`), which is off since 1.6.0; the weeks are sampled `AppRequests`.
 
-| Handler | 1.5.1 (unsampled) | Week (sampled rows) | 9 Nov p95 | 5 Nov p95 | Budget |
-| --- | --- | --- | --- | --- | --- |
-| `Save` | 110 / 0.21 s / 0.58 s | 119 / 0.28 s / 0.78 s | 1.0 s | 3.4 s | 0.3 s |
-| `GenerateReport` | 6 / 9.1 s / 12.1 s | 11 / 6.7 s / 15.8 s | 11.4 s | 42 s | 2 s |
-| `SendReport` | 3 / 2.0 s / 5.5 s | 8 / 1.7 s / 3.7 s | 7.3 s | 22 s | 3 s |
+| Handler | 1.5.1 (unsampled) | Week (sampled rows) | 30 Nov (sampled rows) | 9 Nov p95 | 5 Nov p95 | Budget |
+| --- | --- | --- | --- | --- | --- | --- |
+| `Save` | 110 / 0.21 s / 0.58 s | 320 / 0.34 s / 1.30 s | 119 / 0.28 s / 0.78 s | 1.0 s | 3.4 s | 0.3 s |
+| `GenerateReport` | 6 / 9.1 s / 12.1 s | 27 / 0.99 s / 4.5 s | 11 / 6.7 s / 15.8 s | 11.4 s | 42 s | 2 s |
+| `SendReport` | 3 / 2.0 s / 5.5 s | 21 / 2.1 s / 4.4 s | 8 / 1.7 s / 3.7 s | 7.3 s | 22 s | 3 s |
 
-In the week every page and handler above is over its budget. The reading's
-per-request statement counts and Query Store comparison are in its history row.
+In the week the Cases list and Search are within budget; every other page and
+handler above is over its budget. `GET /Mail/Index` counts text searches with
+list opens: without them the list's p95 is 702 ms over the working hours of
+23 to 30 December, and a search takes 2 to 7 seconds. The 30 November
+reading's per-request statement counts and Query Store comparison are in its
+history row.
 
 ## Release 1.32.0 - 24 December 2026 (deployment live)
 
