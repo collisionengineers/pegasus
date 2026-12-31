@@ -194,7 +194,7 @@ public sealed class AutomationAssessmentIngressTests
         using (var repeatedImport = await PostMcpAsync(client, token, ToolCallPayload(183, "pegasus_estimate_import", new
         {
             caseId, expectedVersion = 1, occurrenceId, documentVersionId = versionId,
-            sha256 = hash, name = "", operationKey = "mcp:canonical-import"
+            sha256 = hash.ToUpperInvariant(), name = "", operationKey = "mcp:canonical-import"
         })))
         {
             var replay = await ReadStructuredContentAsync(repeatedImport);

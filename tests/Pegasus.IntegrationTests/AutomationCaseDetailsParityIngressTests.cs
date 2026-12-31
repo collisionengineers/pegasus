@@ -51,6 +51,11 @@ public sealed class AutomationCaseDetailsParityIngressTests
         }));
         Assert.NotEmpty(await ReadErrorTextAsync(changed));
         Assert.Equal(saved.GetProperty("caseVersion").GetInt64(), await GetWorkflowVersionAsync(mcpFactory, caseId));
+
+        await (await factory.DatabaseAsync).ExecuteAsync(
+            $"UPDATE CaseWorkflowEvents SET ResultJson = NULL WHERE CaseId = '{caseId:D}' AND OperationKey = N'mcp:details-replay'");
+        using var legacyRepeat = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_case_update_details", request));
+        Assert.NotEmpty(await ReadErrorTextAsync(legacyRepeat));
     }
 
     [Fact]

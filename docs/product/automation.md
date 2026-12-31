@@ -350,11 +350,15 @@ and other Case work.
   so, and the page, its handler and the tool all follow it: a new act the
   page would not offer is refused. A repeat of an act already recorded (the
   same operation key, or Leave on an upload already left) gets the first
-  answer again, except Triage note, finding, response-evidence and state
+  answer again, except Triage assignment, Case link, note, finding, response-evidence and state
   replays return the current Triage detail, a repeated pre-Case image act
   returns the photograph as it stands now, and a repeated link, unlink or
   change of a message's linked Case, correction of its e-mail type, estimate
-  save, or set Principal, registration correction or Close on a Vehicle images
+  save and acts, Case details, assessment, valuation save and completed fetch,
+  report wording and image preparation, the hold, release hold, return to review,
+  assign engineer, return to engineer, close, reopen and garage authorisation
+  Case acts, document acts, custody retry, Unidentified close, WhatsApp links,
+  or set Principal, registration correction or Close on a Vehicle images
   record returns the record as it stands now with `isReplay` true. Read tools say what is offered (`canDismiss` on an
   Unidentified reading, `canLeave` on an upload, a photo link's acts).
 - `pegasus_unidentified_action` `link_case` is **Link to Case** on an
@@ -528,13 +532,16 @@ cause.
   nothing runs the same check under a lease. The other one-command writes (the other Case
   actions, Glass's, report generation and sending, and the other acts on an
   Unidentified item) need their lease before their own replay check. A new
-  write with a stale version is refused and nothing is written. Records made
-  before caller fingerprints were added follow the earlier replay rules.
+  write with a stale version is refused and nothing is written. A record that
+  holds no caller fingerprint is checked under the lease. A repeated Case close
+  is refused once the Case was reopened to Report sent; a repeated reopen to
+  Report sent is refused when the sent evidence or mark has gone; a repeated
+  Unidentified reopen returns the state the reopen left.
 - A report generation or Glass's finish interrupted part way follows its
   ordinary lease and recovery rules on another call.
 - If a WhatsApp link was accepted but its filing or chase did not finish, a
   repeat completes the pending action under a Case lease at the current
-  version; a colleague's lease still refuses it until that lease is released.
+  version; a live lease still refuses it until that lease ends.
 - A valuation fetch that stopped after a paid answer but before its card was
   saved follows the ordinary lease rules on another call; the ledger reuses
   the paid answer when the source, guide month, registration and mileage still

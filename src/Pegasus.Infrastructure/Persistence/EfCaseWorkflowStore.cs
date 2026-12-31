@@ -26,6 +26,23 @@ public sealed partial class EfCaseWorkflowStore(
     internal const string ClaimLeaseOperationKind = "claim";
     internal const string ReleaseLeaseOperationKind = "release";
 
+    public async Task<bool> IsLiveLeaseAsync(Guid caseId, ActionActor actor, string token, CancellationToken cancellationToken)
+    {
+        StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var workflow = await context.CaseWorkflows.AsNoTracking().SingleOrDefaultAsync(
+            item => item.CaseId == caseId, cancellationToken);
+        var now = timeProvider.GetUtcNow();
+        if (workflow is null || !CaseEditAuthority.IsHeld(workflow.EditLeaseExpiresAtUtc, now)) return false;
+        try
+        {
+            CaseMutationGuard.RequireLease(workflow, actor, token, now);
+            return true;
+        }
+        catch (CaseEditLeaseExpiredException) { return false; }
+        catch (CaseEditLeaseConflictException) { return false; }
+    }
+
     public async Task<bool> FindCallerReplayAsync(Guid caseId, string operationKey, string callerRequestHash,
         string action, CaseReopenDestination? destination, CancellationToken cancellationToken)
     {

@@ -14,5 +14,6 @@
       "outcome": "linked"
     }
   ],
-  "imageAlreadyHeld": false
+  "imageAlreadyHeld": false,
+  "isReplay": false
 }

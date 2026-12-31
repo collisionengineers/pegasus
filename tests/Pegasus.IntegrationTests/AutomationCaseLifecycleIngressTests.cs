@@ -364,6 +364,12 @@ public sealed class AutomationCaseLifecycleIngressTests
         };
         using (var repeated = await PostMcpAsync(client, token, ToolCallPayload(42, "pegasus_case_action", closeRequest)))
             Assert.True((await ReadStructuredContentAsync(repeated)).GetProperty("isReplay").GetBoolean());
+        using (var changed = await PostMcpAsync(client, token, ToolCallPayload(44, "pegasus_case_action", new
+        {
+            caseId, expectedVersion = version, operationKey = "mcp:close", action = "close",
+            outcome = nameof(CaseClosureOutcome.PrincipalCancelled), reason = "Changed reason."
+        })))
+            Assert.NotEmpty(await ReadErrorTextAsync(changed));
 
         await using var scope = mcpFactory.Services.CreateAsyncScope();
         await using var db = await scope.ServiceProvider
@@ -375,6 +381,15 @@ public sealed class AutomationCaseLifecycleIngressTests
         Assert.Equal(ClientId, closure.ActorSubjectId);
         var workflow = await db.CaseWorkflows.AsNoTracking().SingleAsync(row => row.CaseId == caseId);
         Assert.Equal(nameof(CaseClosureOutcome.PrincipalCancelled), workflow.ClosureOutcome);
+        var reopenRequest = new
+        {
+            caseId, expectedVersion = closedResult.GetProperty("caseVersion").GetInt64(),
+            operationKey = "mcp:case-reopen", action = "reopen", destination = "Review", reason = "Reopen the case."
+        };
+        using (var firstReopen = await PostMcpAsync(client, token, ToolCallPayload(45, "pegasus_case_action", reopenRequest)))
+            Assert.False((await ReadStructuredContentAsync(firstReopen)).GetProperty("isReplay").GetBoolean());
+        using (var reopenReplay = await PostMcpAsync(client, token, ToolCallPayload(46, "pegasus_case_action", reopenRequest)))
+            Assert.True((await ReadStructuredContentAsync(reopenReplay)).GetProperty("isReplay").GetBoolean());
         await db.Database.ExecuteSqlInterpolatedAsync(
             $"UPDATE CaseWorkflows SET State = {nameof(CaseLifecycleState.ReportSent)} WHERE CaseId = {caseId}");
         using (var changedState = await PostMcpAsync(client, token, ToolCallPayload(43, "pegasus_case_action", closeRequest)))
@@ -1491,6 +1506,35 @@ public sealed class AutomationCaseLifecycleIngressTests
             .Where(item => item.Id == further).Select(item => item.State).SingleAsync());
         Assert.Equal(nameof(CaseReportGenerationState.Confirmed), await db.Set<CaseReportGenerationEntity>()
             .Where(item => item.Id == primary).Select(item => item.State).SingleAsync());
+    }
+
+    [Fact]
+    public async Task ReportWordingReplaysWithoutLeaseAndRejectsChangedInput()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var automation = WithAutomationMcp(factory);
+        using var host = automation.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.RemoveAll<ICaseReportSnapshotSource>();
+            services.AddScoped<ICaseReportSnapshotSource>(provider => new ReadyWithStoredWording(
+                provider.GetRequiredService<EfAssessmentReportProjectionSource>()));
+        }));
+        var caseId = await SeedAcceptedCaseAsync(host);
+        using var client = host.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var version = await GetWorkflowVersionAsync(host, caseId);
+        var request = new { caseId, expectedVersion = version, operationKey = "mcp:wording-replay",
+            blocks = new[] { new { key = "nature", text = "The vehicle was struck." } } };
+        using (var first = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_report_wording_save", request)))
+            Assert.False((await ReadStructuredContentAsync(first)).GetProperty("isReplay").GetBoolean());
+        using (var repeat = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_report_wording_save", request)))
+            Assert.True((await ReadStructuredContentAsync(repeat)).GetProperty("isReplay").GetBoolean());
+        using var changed = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_report_wording_save", new
+        {
+            caseId, expectedVersion = version, operationKey = "mcp:wording-replay",
+            blocks = new[] { new { key = "nature", text = "Changed wording." } }
+        }));
+        Assert.NotEmpty(await ReadErrorTextAsync(changed));
     }
 
     private static CaseReportWordingEntity Paragraph(Guid workId, string text) => new()

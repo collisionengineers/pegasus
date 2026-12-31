@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Pegasus.Core.WhatsApp;
 using Pegasus.Core.Identity;
+using Pegasus.Core.Tasks;
 using Pegasus.Infrastructure.Persistence;
 using Pegasus.Web.Authentication;
 using Pegasus.Web.Mcp;
@@ -644,14 +645,30 @@ public sealed class AutomationWhatsAppIngressTests
 
         using (var replay = await PostMcpAsync(client, token, ToolCallPayload(6, "pegasus_whatsapp_link_case", new
         {
-            caseId, messageIds = new[] { first }, operationKey = "mcp:wa-link-e4", eligibleOnly = true,
-            expectedVersions = new[] { new { messageId = first, version = 1 } }
+            caseId, messageIds = new[] { first, second, third, missing }, operationKey = "mcp:wa-link-e4", reason = "Repairer's photos.",
+            eligibleOnly = true,
+            expectedVersions = new[]
+            {
+                new { messageId = first, version = 1 }, new { messageId = second, version = 5 },
+                new { messageId = third, version = 2 }, new { messageId = missing, version = 1 }
+            }
         })))
         {
             var structured = await ReadStructuredContentAsync(replay);
             Assert.Equal(0, structured.GetProperty("linked").GetInt32());
-            Assert.Equal("already_linked", structured.GetProperty("messages")[0].GetProperty("outcome").GetString());
+            Assert.True(structured.GetProperty("isReplay").GetBoolean());
+            Assert.Collection(structured.GetProperty("messages").EnumerateArray(),
+                item => Assert.Equal("already_linked", item.GetProperty("outcome").GetString()),
+                item => Assert.Equal("changed", item.GetProperty("outcome").GetString()),
+                item => Assert.Equal("decided", item.GetProperty("outcome").GetString()),
+                item => Assert.Equal("not_found", item.GetProperty("outcome").GetString()));
         }
+        using (var changedLink = await PostMcpAsync(client, token, ToolCallPayload(61, "pegasus_whatsapp_link_case", new
+        {
+            caseId, messageIds = new[] { first }, operationKey = "mcp:wa-link-e4", eligibleOnly = true,
+            expectedVersions = new[] { new { messageId = first, version = 1 } }
+        })))
+            Assert.NotEmpty(await RefusalAsync(changedLink));
 
         // Marking acting only on what was read leaves a message not at the version read, and takes one that is.
         using (var stale = await PostMcpAsync(client, token, ToolCallPayload(7, "pegasus_whatsapp_mark_no_case", new
@@ -1083,11 +1100,18 @@ public sealed class AutomationWhatsAppIngressTests
         }
 
         using var client = mcpFactory.CreateClient();
-        var token = await RequestTokenAsync(client, AutomationMcp.WhatsAppScope);
+        var token = await RequestTokenAsync(client, AllScopes);
         var version = await GetWorkflowVersionAsync(mcpFactory, caseId);
-        var request = new { caseId, messageIds = new[] { messageId }, operationKey = "mcp:wa-partial", fileAs = "document", expectedVersion = version };
+        var lease = await BeginEditAsync(client, token, caseId, version, rpcId: 80);
+        var request = new { caseId, messageIds = new[] { messageId }, operationKey = "mcp:wa-partial", fileAs = "document", expectedVersion = version, editLeaseToken = lease.LeaseToken };
         using (var first = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_whatsapp_link_case", request)))
             Assert.NotEmpty(await RefusalAsync(first));
+
+        using (var end = await PostMcpAsync(client, token, ToolCallPayload(81, "pegasus_edit_end", new
+        {
+            recordKind = "Case", recordId = caseId, operationKey = "mcp:wa-partial-end", editLeaseToken = lease.LeaseToken
+        })))
+            _ = await ReadStructuredContentAsync(end);
 
         await using (var scope = mcpFactory.Services.CreateAsyncScope())
         await using (var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
@@ -1108,6 +1132,78 @@ public sealed class AutomationWhatsAppIngressTests
         }
         using (var replay = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_whatsapp_link_case", request)))
             Assert.True((await ReadStructuredContentAsync(replay)).GetProperty("isReplay").GetBoolean());
+    }
+
+    [Fact]
+    public async Task PlainLinkReplayDistinguishesRevokedFromUnlinked()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var host = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(host);
+        await SeedMessagesAsync(host);
+        var linkedId = await MessageIdAsync(factory, "m-1");
+        var revokedId = await MessageIdAsync(factory, "m-2");
+        await using (var scope = host.Services.CreateAsyncScope())
+        await using (var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
+        {
+            var message = await db.Set<RetainedWhatsAppMessageEntity>().SingleAsync(item => item.Id == revokedId);
+            message.RevokedAtUtc = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync();
+        }
+        using var client = host.CreateClient();
+        var token = await RequestTokenAsync(client, AutomationMcp.WhatsAppScope);
+        var request = new { caseId, messageIds = new[] { linkedId, revokedId }, operationKey = "mcp:wa-revoked-replay" };
+        using (var first = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_whatsapp_link_case", request)))
+        {
+            var answer = await ReadStructuredContentAsync(first);
+            Assert.Equal("revoked", answer.GetProperty("messages")[1].GetProperty("outcome").GetString());
+        }
+        using (var repeat = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_whatsapp_link_case", request)))
+        {
+            var answer = await ReadStructuredContentAsync(repeat);
+            Assert.Equal("already_linked", answer.GetProperty("messages")[0].GetProperty("outcome").GetString());
+            Assert.Equal("revoked", answer.GetProperty("messages")[1].GetProperty("outcome").GetString());
+        }
+        using (var unlink = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_whatsapp_unlink_case", new
+        {
+            caseId, messageId = linkedId, operationKey = "mcp:wa-revoked-unlink", reason = "Wrong Case."
+        })))
+            _ = await ReadStructuredContentAsync(unlink);
+        using var afterUnlink = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_whatsapp_link_case", request));
+        var replay = await ReadStructuredContentAsync(afterUnlink);
+        Assert.Equal("was_unlinked", replay.GetProperty("messages")[0].GetProperty("outcome").GetString());
+        Assert.Equal("revoked", replay.GetProperty("messages")[1].GetProperty("outcome").GetString());
+    }
+
+    [Fact]
+    public async Task WhatsAppChaseRepeatDoesNotRecordAnotherChase()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var host = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(host);
+        await SeedMessagesAsync(host);
+        var messageId = await MessageIdAsync(factory, "m-1");
+        await using (var scope = host.Services.CreateAsyncScope())
+        await using (var db = await scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
+        {
+            var message = await db.Set<RetainedWhatsAppMessageEntity>().SingleAsync(item => item.Id == messageId);
+            message.FromMe = true;
+            var workflow = await db.CaseWorkflows.SingleAsync(item => item.CaseId == caseId);
+            db.CaseDueWork.Add(new CaseDueWorkEntity { CaseId = caseId, Workflow = workflow,
+                MissingMaterialReason = "Waiting for images", State = nameof(CaseDueWorkState.Scheduled), Version = 0 });
+            await db.SaveChangesAsync();
+        }
+        using var client = host.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var version = await GetWorkflowVersionAsync(host, caseId);
+        var request = new { caseId, messageIds = new[] { messageId }, operationKey = "mcp:wa-chase-replay",
+            recordChase = true, chaseRecipient = "Garage", chaseOutcome = "Spoke to the garage", expectedVersion = version };
+        using (var first = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_whatsapp_link_case", request)))
+            Assert.False((await ReadStructuredContentAsync(first)).GetProperty("isReplay").GetBoolean());
+        using (var repeat = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_whatsapp_link_case", request)))
+            Assert.True((await ReadStructuredContentAsync(repeat)).GetProperty("isReplay").GetBoolean());
+        Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseManualChases WHERE CaseId = '{caseId:D}'"));
     }
 
     private static async Task SeedMessagesAsync(WebApplicationFactory<Program> factory)

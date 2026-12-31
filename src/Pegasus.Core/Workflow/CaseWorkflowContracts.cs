@@ -770,6 +770,9 @@ public sealed record AssignCaseQueryRequest(
 
 public interface ICaseWorkflowQueries
 {
+    Task<bool> IsLiveLeaseAsync(Guid caseId, ActionActor actor, string token, CancellationToken cancellationToken) =>
+        Task.FromResult(false);
+
     Task<bool> FindCallerReplayAsync(Guid caseId, string operationKey, string callerRequestHash,
         string action, CaseReopenDestination? destination, CancellationToken cancellationToken) =>
         throw new NotSupportedException();

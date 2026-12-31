@@ -45,6 +45,9 @@ public interface IWhatsAppCaseActionLinks
     /// <summary>The message's standing link to the Case, or null when it has none.</summary>
     Task<WhatsAppLinkedMessage?> ReadAsync(Guid caseId, Guid messageId, CancellationToken cancellationToken);
 
+    Task<IReadOnlyDictionary<Guid, bool>> ReadLinkStandingAsync(Guid caseId, IReadOnlyList<Guid> messageIds, CancellationToken cancellationToken) =>
+        throw new NotSupportedException();
+
     Task RecordFiledAsync(
         ActionActor actor,
         Guid caseId,

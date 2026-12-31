@@ -63,7 +63,9 @@ internal sealed partial class EfDocumentCustodyStore(
         await using var context = await dbContextFactory.CreateDbContextAsync(cancellationToken);
         if (await CaseOperationReplay.FindCallerReplayAsync(context, caseId, operationKey, null, callerRequestHash, cancellationToken))
             return true;
-        var history = await FindDocumentHistoryAsync(context, operationKey, cancellationToken);
+        var history = await context.ActionHistory.AsNoTracking().SingleOrDefaultAsync(
+            value => value.AggregateType == "case_document" && value.AggregateId == caseId.ToString("D")
+                && value.CorrelationId == operationKey, cancellationToken);
         if (history?.BeforeJson is null) return false;
         using var before = JsonDocument.Parse(history.BeforeJson);
         if (before.RootElement.ValueKind != JsonValueKind.Object

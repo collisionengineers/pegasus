@@ -270,7 +270,7 @@ internal sealed class AssessmentMcpTools(
                 AutomationMcpErrors.RequireId(occurrenceId, "document occurrence identifier");
                 AutomationMcpErrors.RequireId(documentVersionId, "document version identifier");
                 var callerRequestHash = AutomationReplayHash.For("pegasus_estimate_import", context.Actor,
-                    new { expectedVersion, name, occurrenceId, documentVersionId, sha256, work, context.EstimateAwaitsUse });
+                    new { expectedVersion, name, occurrenceId, documentVersionId, sha256 = ImportRawEstimate.NormalizeSha256(sha256), work, context.EstimateAwaitsUse });
                 var replayed = await importRawEstimate.FindReplayAsync(caseId, selector, context.Actor, key, sha256,
                     callerRequestHash, cancellationToken);
                 var imported = replayed ?? await leases.RunCaseAsync(
@@ -705,7 +705,7 @@ internal sealed class AssessmentMcpTools(
                 }
 
                 var callerRequestHash = AutomationReplayHash.For("pegasus_assessment_update", context.Actor,
-                    new { expectedVersion, reason, fields, saveUnroadworthyReasonToBank, work });
+                    new { expectedVersion, reason, fields = fields?.OrderBy(pair => pair.Key, StringComparer.Ordinal).ToArray(), saveUnroadworthyReasonToBank, work });
                 var replayed = await saveAssessment.FindReplayAsync(caseId, normalizedKey, context.Actor, callerRequestHash, cancellationToken);
                 var projection = replayed
                     ? await getAssessment.ExecuteAsync(caseId, selector, cancellationToken)

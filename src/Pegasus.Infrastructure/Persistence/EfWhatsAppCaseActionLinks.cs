@@ -46,6 +46,17 @@ internal sealed class EfWhatsAppCaseActionLinks(IDbContextFactory<PegasusDbConte
             .SingleOrDefaultAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyDictionary<Guid, bool>> ReadLinkStandingAsync(
+        Guid caseId, IReadOnlyList<Guid> messageIds, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var links = await context.Set<WhatsAppMessageCaseLinkEntity>().AsNoTracking()
+            .Where(link => link.CaseId == caseId && messageIds.Contains(link.MessageId))
+            .Select(link => new { link.MessageId, link.UnlinkedAtUtc }).ToListAsync(cancellationToken);
+        return links.GroupBy(link => link.MessageId)
+            .ToDictionary(group => group.Key, group => group.Any(link => link.UnlinkedAtUtc == null));
+    }
+
     public Task RecordFiledAsync(
         ActionActor actor,
         Guid caseId,

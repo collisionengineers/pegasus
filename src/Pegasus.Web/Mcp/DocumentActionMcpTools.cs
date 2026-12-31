@@ -112,7 +112,7 @@ internal sealed class DocumentActionMcpTools(
                     }
                     return new DocumentActionToolResult(
                         caseId, verb, null, null, created.Tag.Id, created.IsReplay ? "Replay" : "Created", null,
-                        key);
+                        key, IsReplay: created.IsReplay);
                 }
 
                 var version = expectedVersion
@@ -238,7 +238,7 @@ internal sealed class DocumentActionMcpTools(
                     tag == Guid.Empty ? null : tag,
                     retry?.Outcome.ToString() ?? "Recorded",
                     retry?.Message,
-                    key);
+                    key, IsReplay: retry?.Outcome == RetryCaseCustodyOutcome.Replay);
             },
             cancellationToken);
     }
