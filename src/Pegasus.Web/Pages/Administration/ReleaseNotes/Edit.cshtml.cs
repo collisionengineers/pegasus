@@ -73,7 +73,7 @@ public sealed class EditModel(ReleaseNoteAdministration administration) : Admini
         }
         catch (ArgumentException exception)
         {
-            ModelState.AddModelError(string.Empty, exception.Message);
+            ModelState.AddModelError(string.Empty, RefusalText.WithoutParameterTail(exception));
             return await ReloadAsync(actor, cancellationToken);
         }
         catch (ReleaseNoteConflictException)
@@ -115,7 +115,7 @@ public sealed class EditModel(ReleaseNoteAdministration administration) : Admini
         }
         catch (ArgumentException exception)
         {
-            ModelState.AddModelError(string.Empty, exception.Message);
+            ModelState.AddModelError(string.Empty, RefusalText.WithoutParameterTail(exception));
         }
         catch (ReleaseNoteConflictException)
         {

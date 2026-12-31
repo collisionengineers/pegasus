@@ -68,7 +68,7 @@ public sealed class ProblemReportsModel(
         }
         catch (ArgumentException exception)
         {
-            TempData["ProblemReportError"] = exception.Message;
+            TempData["ProblemReportError"] = RefusalText.WithoutParameterTail(exception);
             return LocalRedirect(back);
         }
         catch (ProblemReportOperationConflictException exception)

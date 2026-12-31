@@ -6,6 +6,7 @@ using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Workflow;
+using Pegasus.Web.Presentation;
 using Pegasus.Web.WhatsApp;
 using Labels = Pegasus.Web.Presentation.OperatorLabels.WorkflowConfiguration;
 
@@ -221,7 +222,7 @@ public sealed class ConfigurationModel(
         }
         catch (ArgumentException exception)
         {
-            ModelState.AddModelError(string.Empty, exception.Message);
+            ModelState.AddModelError(string.Empty, RefusalText.WithoutParameterTail(exception));
         }
 
         return Page();
@@ -285,7 +286,7 @@ public sealed class ConfigurationModel(
         }
         catch (ArgumentException exception)
         {
-            ModelState.AddModelError(string.Empty, exception.Message);
+            ModelState.AddModelError(string.Empty, RefusalText.WithoutParameterTail(exception));
         }
 
         // A card saved before the refusal shows as stored; the rest as typed.

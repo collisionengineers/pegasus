@@ -692,7 +692,7 @@ public sealed partial class DetailsModel(
             LogCommandFailed(logger, commandName, id, exception);
             ErrorMessage = exception switch
             {
-                ArgumentException argument => argument.Message,
+                ArgumentException argument => RefusalText.WithoutParameterTail(argument),
                 SendToAiRefusedException refused => refused.Message,
                 _ => await EditSession.RefusalAsync(EditKind, id, actor, exception, cancellationToken)
                     ?? OperatorLabels.ActionNotApplied

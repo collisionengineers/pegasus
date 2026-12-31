@@ -1186,7 +1186,7 @@ public sealed partial class DetailsModel
             or KeyNotFoundException)
         {
             TempData["CaseError"] = exception is ArgumentException && Request.Form["sendTiming"] == "later"
-                ? exception.Message
+                ? RefusalText.WithoutParameterTail(exception)
                 : MutationRefusalMessage(exception, "The report was not sent. Retry the operation.");
             return RedirectToReport(id, reopenSend: true);
         }

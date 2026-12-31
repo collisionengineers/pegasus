@@ -504,7 +504,7 @@ public sealed partial class CreateModel(
         }
         catch (PrincipalSubmissionNotSortableException exception)
         {
-            ModelState.AddModelError(string.Empty, WithoutParameterTail(exception));
+            ModelState.AddModelError(string.Empty, RefusalText.WithoutParameterTail(exception));
         }
         catch (EditScopeConflictException held)
         {
@@ -654,11 +654,11 @@ public sealed partial class CreateModel(
         }
         catch (ArgumentException exception)
         {
-            ModelState.AddModelError(string.Empty, WithoutParameterTail(exception));
+            ModelState.AddModelError(string.Empty, RefusalText.WithoutParameterTail(exception));
         }
         catch (InvalidOperationException exception)
         {
-            ModelState.AddModelError(string.Empty, WithoutParameterTail(exception));
+            ModelState.AddModelError(string.Empty, RefusalText.WithoutParameterTail(exception));
         }
 
         // The chosen files pass the Upload sheet's own checks before the Case
@@ -719,7 +719,7 @@ public sealed partial class CreateModel(
         }
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
         {
-            ModelState.AddModelError(string.Empty, WithoutParameterTail(exception));
+            ModelState.AddModelError(string.Empty, RefusalText.WithoutParameterTail(exception));
             return Page();
         }
 
@@ -1008,18 +1008,6 @@ public sealed partial class CreateModel(
     {
         var normalized = value?.Trim();
         return string.IsNullOrEmpty(normalized) ? null : normalized;
-    }
-
-    /// <summary>
-    /// The refusal's own sentence: an <see cref="ArgumentException"/> made with
-    /// a parameter name carries .NET's " (Parameter '...')" trailer on its
-    /// message, which is program text and not shown to staff.
-    /// </summary>
-    private static string WithoutParameterTail(Exception exception)
-    {
-        var message = exception.Message;
-        var parameterTail = message.IndexOf(" (Parameter '", StringComparison.Ordinal);
-        return parameterTail < 0 ? message : message[..parameterTail];
     }
 
     /// <summary>
