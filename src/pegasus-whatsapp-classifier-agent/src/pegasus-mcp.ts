@@ -437,7 +437,10 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
       try {
         header = await this.loadChatHeader(row.chatId);
       } catch (error) {
-        headerError = error instanceof Error ? error.message : String(error);
+        // A failed read is left for getWindow, which reads the header again.
+        if (error instanceof EvidenceUnavailableError) {
+          headerError = error.message;
+        }
       }
 
       if (header && isExcludedAuditCategory(header.auditSeedCategory)) {
@@ -858,23 +861,22 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
 
   /**
    * Loads the chat header via pegasus_whatsapp_chat_get (`result.chat`, a
-   * WhatsAppChatHeader). Fails closed (throws EvidenceUnavailableError) if the
-   * server fails or returns a malformed header.
+   * WhatsAppChatHeader). A header that arrived malformed is unreadable evidence
+   * (EvidenceUnavailableError). A read that failed is a plain error, so its
+   * message is tried again: a request that threw, and an error answer too, which
+   * is how Pegasus reports its own faults and a stopped Automation client.
    */
   private async loadChatHeader(chatId: string): Promise<WireChatHeader> {
     const cached = this.chatCache.get(chatId.toLowerCase());
     if (cached) {
       return cached;
     }
-    let result: WireChatToolResult;
-    try {
-      result = await this.call<WireChatToolResult>("pegasus_whatsapp_chat_get", { chatId, take: 1 });
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      throw new EvidenceUnavailableError(`pegasus_whatsapp_chat_get failed for chat ${chatId}: ${message}`);
+    const result = await this.invoker.callTool("pegasus_whatsapp_chat_get", { chatId, take: 1 });
+    if (result.isError) {
+      throw new Error(`pegasus_whatsapp_chat_get failed for chat ${chatId}: ${errorTextOf(result, "pegasus_whatsapp_chat_get")}`);
     }
 
-    const header = result.chat;
+    const header = (result.structuredContent as WireChatToolResult | null | undefined)?.chat;
     if (
       typeof header !== "object"
       || header === null
