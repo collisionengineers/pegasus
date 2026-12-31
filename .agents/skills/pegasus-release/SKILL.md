@@ -102,9 +102,12 @@ the retained folder `release-<version>-<sha8>`.
 With `PEGASUS_CLASSIFIER_ACTIVATION=approved`, a deployable release requires
 the limited WhatsApp client. Before preflight, on the operator’s authority,
 follow the [deployment inputs](../../../docs/runbook.md#release-deployment-inputs)
-to create `whatsapp-classifier-client-secret`, grant `Key Vault Secrets User`
-at its scope to the Web and classifier identities separately and set
-`WHATSAPP_CLASSIFIER_CLIENT_SECRET_URI` to the versioned URI. Confirm
+to create `whatsapp-classifier-client-secret` and set
+`WHATSAPP_CLASSIFIER_CLIENT_SECRET_URI` to its versioned URI, both with the
+command given there and never with a value typed or copied by hand (a short or
+reused one passes the preflight and stops Web at start-up), and grant
+`Key Vault Secrets User` at its scope to the Web and classifier identities
+separately. Confirm
 `PEGASUS_CLASSIFIER_DRY_RUN` for both timers. Provision the first release
 carrying these settings and name the Web stop in its approval.
 

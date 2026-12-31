@@ -1430,13 +1430,26 @@ running classifier to be `Resolved`. With classifier activation approved, the
 full smoke requires the WhatsApp client reference on both Web and classifier.
 
 Before preflight for an approved classifier deployment, the authorised release
-operator creates a distinct random secret of at least 32 characters named
-`whatsapp-classifier-client-secret` in `pegasusprodkv252ow37g`. Grant
+operator creates `whatsapp-classifier-client-secret` in
+`pegasusprodkv252ow37g` and names its version to azd, in PowerShell 7 in the
+primary checkout:
+
+```powershell
+$uri = az keyvault secret set --vault-name pegasusprodkv252ow37g `
+    --name whatsapp-classifier-client-secret `
+    --value ([Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))) `
+    --query id --output tsv
+if ($LASTEXITCODE -eq 0 -and $uri) { azd env set WHATSAPP_CLASSIFIER_CLIENT_SECRET_URI $uri -e pegasus-prod }
+```
+
+Use this command and never a value typed or copied by hand. Web does not start
+when the secret is under 32 characters or equals the Automation client's, and
+the preflight reads neither. The command makes 64 random characters and
+returns only the versioned URI, never the value. Grant
 `Key Vault Secrets User` at that secret’s scope to `pegasus-prod-web-id-252ow37gij`
-and separately to `pegasus-prod-classifier-id-252ow37gij`. Set
-`azd env set WHATSAPP_CLASSIFIER_CLIENT_SECRET_URI <versioned-uri> -e pegasus-prod`
-in the primary checkout. Web registers the limited client. Reuse the same
-version for both sites on rotation and provision the change.
+and separately to `pegasus-prod-classifier-id-252ow37gij`. Web registers the
+limited client. To rotate it, run the same command, which sets one new version
+for both sites, and provision the change.
 
 | Input | Value |
 | --- | --- |
