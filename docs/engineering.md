@@ -191,8 +191,13 @@ Application Insights with one query a week and recorded in
 | Save, handler fetches, dialog loads, refresh | 300 ms |
 | Everything else (administration, reports, logs) | 1 second |
 | Generate report | 2 seconds, behind a busy state |
-| Send report | 3 seconds |
+| Send report | 3 seconds; 5 seconds when an attachment is over 3 MB, which Outlook takes in pieces |
 | Report PDF render, exports, first Preview of a Word document | 3 seconds, behind a busy state |
+
+A send with an attachment over 3 MB is the one whose request holds Outlook's
+`createUploadSession` call; the reading splits Send report on it. The first
+sends after a release are accepted as they are: each statement's first use
+in a newly started Web App costs more, and nothing is built for them.
 
 A page within budget gets no efficiency work. A change is built only when it
 brings a page under its budget or saves at least 100 ms at p95 on one, and
