@@ -308,6 +308,106 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         Assert.Equal(6, await verify.Set<CaseDocumentEntity>().CountAsync(value => value.CaseId == caseId));
     }
 
+    /// <summary>
+    /// A file removed from the Case is nothing left to file (operator,
+    /// 31 December 2026, #3145). Removed while it still waits for Box, it is
+    /// not filed again and the replay records no failure; the receipt's
+    /// filing completes on the files that are left, whose photographs
+    /// complete the Case's images.
+    /// </summary>
+    [Fact]
+    public async Task AFileRemovedWhileItWaitsForBoxIsNotFiledAgainAndTheRestCompletes()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var caseId = await SeedCaseAsync(factory, hasCustodyRoot: false);
+        var receiptId = await MailboxIntakeTestData.SubmitAndProcessAsync(factory.Services, FollowUp());
+        await AssertFiledAsync(factory, caseId, DocumentCustodyStatus.Pending);
+        await using (var db = await (await factory.DatabaseAsync).CreateContextAsync())
+        {
+            var photograph = await db.Set<DocumentOccurrenceEntity>()
+                .Where(value => value.CaseId == caseId && value.SemanticRole == DocumentSemanticRole.Image)
+                .OrderBy(value => value.Ordinal)
+                .Select(value => value.VersionId)
+                .FirstAsync();
+            await db.Set<DocumentVersionEntity>().Where(value => value.Id == photograph)
+                .ExecuteUpdateAsync(update => update
+                    .SetProperty(value => value.IsLogicallyRemoved, true)
+                    .SetProperty(value => value.IsCurrent, false));
+            await db.Cases.Where(value => value.Id == caseId).ExecuteUpdateAsync(update => update
+                .SetProperty(value => value.CustodyRootRemoteId, "case-root"));
+            await AgePastInlineFilingGraceAsync(db);
+        }
+        await using var scope = factory.Services.CreateAsyncScope();
+        var replay = ActivatorUtilities.CreateInstance<ReplayCaseFilings>(scope.ServiceProvider);
+        // Every planned file is recorded and Box still owes each its copy:
+        // the set is custody reconciliation's, the removed file included.
+        Assert.Equal(new ReplayCaseFilingsResult(0, 0, 0, 0), await replay.ExecuteAsync(50));
+        var reconciliation = await scope.ServiceProvider.GetRequiredService<ReconcilePendingArtifactCustody>()
+            .ExecuteAsync(20, default);
+        Assert.Equal(6, reconciliation.Confirmed);
+        Assert.Equal(0, reconciliation.Failures);
+        Assert.Equal(new ReplayCaseFilingsResult(0, 0, 0, 0), await replay.ExecuteAsync(50));
+
+        await using var verify = await (await factory.DatabaseAsync).CreateContextAsync();
+        Assert.Equal("intake_case_evidence_promotion_completed",
+            Assert.Single(await FilingOutcomeRowsAsync(verify, receiptId)));
+        Assert.True(await verify.Cases.Where(value => value.Id == caseId).Select(value => value.ImagesComplete).SingleAsync());
+    }
+
+    /// <summary>
+    /// A receipt whose every filed file was removed from the Case has nothing
+    /// left to file (operator, 31 December 2026, #3145): the replay settles
+    /// it in one pass, files nothing, records no failure and does not list
+    /// it again. Thirteen receipts of production's CS26005-p stood like this.
+    /// </summary>
+    [Fact]
+    public async Task AReceiptWhoseFiledFilesWereAllRemovedHasNothingLeftToFile()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var caseId = await SeedCaseAsync(factory, hasCustodyRoot: false);
+        var receiptId = await MailboxIntakeTestData.SubmitAndProcessAsync(factory.Services, FollowUp());
+        await AssertFiledAsync(factory, caseId, DocumentCustodyStatus.Pending);
+        await using (var db = await (await factory.DatabaseAsync).CreateContextAsync())
+        {
+            // Every file was removed, and Box has taken each one since.
+            await db.Set<DocumentVersionEntity>()
+                .Where(value => db.Set<CaseDocumentEntity>().Any(document =>
+                    document.Id == value.DocumentId && document.CaseId == caseId))
+                .ExecuteUpdateAsync(update => update
+                    .SetProperty(value => value.IsLogicallyRemoved, true)
+                    .SetProperty(value => value.IsCurrent, false)
+                    .SetProperty(value => value.CustodyStatus, DocumentCustodyStatus.Confirmed)
+                    .SetProperty(value => value.PendingContentStorageKey, (string?)null));
+        }
+        await using var scope = factory.Services.CreateAsyncScope();
+        var replay = ActivatorUtilities.CreateInstance<ReplayCaseFilings>(scope.ServiceProvider);
+        Assert.Equal(new ReplayCaseFilingsResult(1, 0, 0, 0), await replay.ExecuteAsync(50));
+        Assert.Equal(new ReplayCaseFilingsResult(0, 0, 0, 0), await replay.ExecuteAsync(50));
+
+        await using var verify = await (await factory.DatabaseAsync).CreateContextAsync();
+        Assert.Equal("intake_case_evidence_promotion_completed",
+            Assert.Single(await FilingOutcomeRowsAsync(verify, receiptId)));
+        Assert.StartsWith(
+            "Nothing was left to file",
+            await verify.IntakeMutationHistory
+                .Where(item => item.IntakeReceiptId == receiptId
+                    && item.EventType == "intake_case_evidence_promotion_completed")
+                .Select(item => item.Reason).SingleAsync(),
+            StringComparison.Ordinal);
+        Assert.False(await verify.Cases.Where(value => value.Id == caseId).Select(value => value.ImagesComplete).SingleAsync());
+    }
+
+    /// <summary>A receipt's filing completion and replay failure rows, by event type.</summary>
+    private static Task<string[]> FilingOutcomeRowsAsync(PegasusDbContext db, Guid receiptId) =>
+        db.IntakeMutationHistory
+            .Where(item => item.IntakeReceiptId == receiptId
+                && (item.EventType == "intake_case_evidence_promotion_completed"
+                    || item.EventType == "replay_failed"
+                    || item.EventType == "replay_exhausted"))
+            .OrderBy(item => item.EventType)
+            .Select(item => item.EventType)
+            .ToArrayAsync();
+
     [Theory]
     [InlineData("unlink")]
     [InlineData("report-sent-state")]
@@ -1969,8 +2069,14 @@ public sealed class AssociatedMailEvidenceIntegrationTests
             && item.EventType == "intake_case_evidence_promotion_completed"));
     }
 
+    /// <summary>
+    /// A file removed from the Case is nothing left to file (operator,
+    /// 31 December 2026, #3145): removed during the last proof, it is left
+    /// out, the rest of the set completes on its own proofs and no failure
+    /// is recorded.
+    /// </summary>
     [Fact]
-    public async Task RemovingAnEarlierFileDuringTheLastProofLeavesTheSetIncompleteAndRetryable()
+    public async Task AFileRemovedDuringTheLastProofIsLeftOutAndTheRestCompletes()
     {
         using var factory = new IntakeWebApplicationFactory();
         var (receiptId, _) = await SeedTerminalMailAsync(factory, includePhotos: false);
@@ -1992,18 +2098,15 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
         var store = BoxStore(box);
         var first = await ReplayWithBox(services, store, new FixedTestClock(now)).ExecuteAsync(50);
-        Assert.Equal(1, first.Failures);
-        Assert.Equal(0, first.Filed);
+        Assert.Equal(new ReplayCaseFilingsResult(1, 1, 0, 0), first);
         box.OnContentRead = null;
         var second = await ReplayWithBox(services, store, new FixedTestClock(now.AddMinutes(1))).ExecuteAsync(50);
-        Assert.Equal(1, second.Failures);
+        Assert.Equal(new ReplayCaseFilingsResult(0, 0, 0, 0), second);
         await using var verify = await factory.Database.CreateContextAsync();
         Assert.True(await verify.Set<DocumentVersionEntity>().AnyAsync(item => item.BoxFileId == "file-2"
             && item.CustodyStatus == DocumentCustodyStatus.Confirmed));
-        Assert.False(await verify.IntakeMutationHistory.AnyAsync(item => item.IntakeReceiptId == receiptId
-            && item.EventType == "intake_case_evidence_promotion_completed"));
-        Assert.True(await verify.IntakeMutationHistory.AnyAsync(item => item.IntakeReceiptId == receiptId
-            && item.EventType == "replay_failed"));
+        Assert.Equal("intake_case_evidence_promotion_completed",
+            Assert.Single(await FilingOutcomeRowsAsync(verify, receiptId)));
     }
 
     [Fact]

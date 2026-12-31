@@ -598,7 +598,7 @@ internal sealed partial class EfCaseArtifactCustody(
         {
             if (existing.Version.IsLogicallyRemoved)
             {
-                throw new FileNotFoundException("The Case artifact version was removed.");
+                throw new CaseArtifactRemovedException();
             }
             RequireReplay(existing.Occurrence, existing.Version, request);
             if (request.ExpectedAssociationVersion is not null
@@ -1454,6 +1454,39 @@ internal sealed partial class EfCaseArtifactCustody(
             && Guid.TryParseExact(parts[3], "N", out _);
     }
 
+    /// <summary>
+    /// The planned files of a receipt's filing that were recorded on the Case
+    /// and have since been removed from it. Nothing is left to file for one:
+    /// the filer leaves it out and the plan completes without it.
+    /// </summary>
+    internal static async Task<Guid[]> RemovedPlannedAssetsAsync(
+        PegasusDbContext db,
+        Guid caseId,
+        Guid receiptId,
+        IReadOnlyCollection<Guid> assetIds,
+        CancellationToken cancellationToken)
+    {
+        if (assetIds.Count == 0)
+        {
+            return [];
+        }
+
+        var planned = assetIds.Distinct().ToDictionary(
+            assetId => AutomaticCaseEvidencePromotionOperationKey.For(caseId, receiptId, assetId),
+            StringComparer.OrdinalIgnoreCase);
+        var keys = planned.Keys.ToArray();
+        var removed = await (
+            from occurrence in db.Set<DocumentOccurrenceEntity>().AsNoTracking()
+            join version in db.Set<DocumentVersionEntity>().AsNoTracking()
+                on occurrence.VersionId equals version.Id
+            where occurrence.CaseId == caseId
+                && keys.Contains(occurrence.OperationKey)
+                && version.IsLogicallyRemoved
+            select occurrence.OperationKey)
+            .ToArrayAsync(cancellationToken);
+        return [.. removed.Where(planned.ContainsKey).Select(key => planned[key]).Distinct()];
+    }
+
     internal static async Task<bool> CompleteAutomaticPromotionIfReadyAsync(
         PegasusDbContext db,
         Guid caseId,
@@ -1574,6 +1607,26 @@ internal sealed partial class EfCaseArtifactCustody(
                 promotionPlan = promotionPlan with { HasSelectedPhotographs = true };
             }
         }
+        // A file removed from the Case is nothing left to file (operator,
+        // 31 December 2026). An open plan neither files it again nor waits
+        // for it: it completes on the files that are left, and its
+        // photographs count only while one of them is.
+        Guid[] removed = [];
+        if (!completed)
+        {
+            removed = await RemovedPlannedAssetsAsync(db, caseId, receiptId, assetIds, cancellationToken);
+            if (removed.Length != 0)
+            {
+                assetIds = [.. assetIds.Except(removed)];
+                var kept = await db.IntakeAssets.Where(asset => assetIds.Contains(asset.Id))
+                    .Select(asset => asset.MediaType).ToArrayAsync(cancellationToken);
+                promotionPlan = promotionPlan with
+                {
+                    HasSelectedPhotographs = promotionPlan.HasSelectedPhotographs
+                        && kept.Any(InstructionEvidenceImages.IsImage)
+                };
+            }
+        }
         var keys = assetIds.Select(assetId =>
             AutomaticCaseEvidencePromotionOperationKey.For(caseId, receiptId, assetId)).ToArray();
         var confirmed = await (
@@ -1624,7 +1677,9 @@ internal sealed partial class EfCaseArtifactCustody(
                     && !version.IsLogicallyRemoved
                 select new { Occurrence = occurrence, Version = version, Document = document })
                 .ToArrayAsync(cancellationToken);
-            var fileProofs = proofs ?? [];
+            // The proof of a file since removed from the Case proves nothing
+            // that is left.
+            var fileProofs = (proofs ?? []).Where(proof => !removed.Contains(proof.AssetId)).ToArray();
             var caseEntity = await db.Cases.AsNoTracking().SingleAsync(item => item.Id == caseId, cancellationToken);
             if (assets.Length != assetIds.Length || versions.Length != assetIds.Length
                 || fileProofs.Length != assetIds.Length
@@ -1664,7 +1719,9 @@ internal sealed partial class EfCaseArtifactCustody(
                 ActorSubjectId = "intake-processing",
                 ActorRolesJson = "[]",
                 Reason = assetIds.Length == 0
-                    ? CaseImageFiling.DuplicateEvent
+                    ? removed.Length != 0
+                        ? "Nothing was left to file: the planned retained receipt evidence was removed from the Case."
+                        : CaseImageFiling.DuplicateEvent
                     : workflow is null
                     ? "All planned retained receipt evidence has confirmed Case custody; a Triage Case records no image completeness."
                     : associationVersion is not null && workflow.Case.ImagesComplete
