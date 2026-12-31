@@ -1643,7 +1643,17 @@ internal sealed partial class EfCaseArtifactCustody(
         }
         if (completed)
         {
-            if (reopenedImageKey is not null && keys.Contains(reopenedImageKey) && !promotionPlan.DefersCaseImageCompletion)
+            // Box confirmed a reopened picture, or staff removed one Box
+            // still owed: either can leave every picture of the set confirmed
+            // (operator, 31 December 2026). A set with none left completes
+            // nothing.
+            if (reopenedImageKey is not null && !promotionPlan.DefersCaseImageCompletion
+                && keys.Concat(removed.Select(assetId =>
+                    AutomaticCaseEvidencePromotionOperationKey.For(caseId, receiptId, assetId))).Contains(reopenedImageKey)
+                && await CaseGarage.Kept(db).AnyAsync(
+                    item => item.CaseId == caseId && keys.Contains(item.OperationKey)
+                        && item.SemanticRole == DocumentSemanticRole.Image,
+                    cancellationToken))
             {
                 await EfDocumentCustodyStore.CompleteReconciledImageIfNeededAsync(db, caseId,
                     ActionActor.SystemWorker("intake-processing"), reopenedImageKey, nowUtc, cancellationToken);
@@ -2738,7 +2748,7 @@ public sealed partial class ReconcilePendingArtifactCustody
         return [.. leftAlone];
     }
 
-    private static async Task<AutomaticPromotionTarget?> AutomaticPromotionTargetAsync(
+    internal static async Task<AutomaticPromotionTarget?> AutomaticPromotionTargetAsync(
         PegasusDbContext db,
         Guid caseId,
         string operationKey,
@@ -2814,7 +2824,7 @@ public sealed partial class ReconcilePendingArtifactCustody
             plan.OperationKey == currentPlanKey ? target.AssociationVersion : null, reopened);
     }
 
-    private sealed record AutomaticPromotionTarget(
+    internal sealed record AutomaticPromotionTarget(
         Guid ReceiptId,
         long ExpectedCaseVersion,
         bool IsCurrent,

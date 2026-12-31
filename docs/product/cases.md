@@ -308,6 +308,11 @@ does not count as a newly filed photograph or complete images on its own.
 - Follow-up photographs matched to a Case: once the selected photographs and
   required source files are confirmed in custody. Pending or failed filing
   never counts.
+- Photographs left out as duplicates and filed after all, because the copy
+  that held them left the Case: once every one still on the Case is confirmed
+  in Box custody. Staff removing the last one Box still owed completes the
+  images as Box's confirmation does, and the line is recorded for the system.
+  With none left, nothing is completed.
 - A merged Vehicle images record: when the merge files its photographs
   ([image-intake](image-intake.md)).
 - A photo link: once per capture, when it settles
