@@ -28,6 +28,10 @@ namespace Pegasus.Infrastructure.Custody;
 /// unviewed, so it is made once ahead of its first view and not again for
 /// nobody. The plain thumbnails are listed first and
 /// fill the run before any saved variant does.
+/// Every image, or every Word version, of the lifetime is looked at when a
+/// <see cref="WholeLook"/> is due; the looks between read only the versions
+/// filed within <see cref="WholeLook.RecentWindow"/>. A whole look that lists
+/// something is followed by another.
 /// </remarks>
 internal sealed class EfDocumentThumbnailCandidates(
     IDbContextFactory<PegasusDbContext> dbContextFactory,
@@ -36,6 +40,8 @@ internal sealed class EfDocumentThumbnailCandidates(
     private static readonly TimeSpan DeferInterval = TimeSpan.FromDays(1);
 
     private readonly DeferredVersionSet deferred = new(timeProvider, DeferInterval);
+    private readonly WholeLook wholeImageLook = new();
+    private readonly WholeLook wholeWordLook = new();
 
     /// <summary>The Word versions Box was still making the rendering of, tried once more.</summary>
     private readonly Lock retryGate = new();
@@ -74,8 +80,24 @@ internal sealed class EfDocumentThumbnailCandidates(
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumItems);
         var now = timeProvider.GetUtcNow();
+        var whole = wholeImageLook.IsDue(now);
+        var listed = await ListAsync(whole, maximumItems, now, cancellationToken);
+        if (whole && listed.Count == 0)
+        {
+            wholeImageLook.Stand(now);
+        }
+        return listed;
+    }
+
+    private async Task<List<DocumentThumbnailCandidate>> ListAsync(
+        bool whole,
+        int maximumItems,
+        DateTimeOffset now,
+        CancellationToken cancellationToken)
+    {
         var skipped = deferred.Current(now);
         var filedAfter = now - DocumentThumbnailCache.PlainIdleLifetime;
+        var recentAfter = now - WholeLook.RecentWindow;
         var savedAfter = now - DocumentThumbnailCache.PreparedIdleLifetime;
         var preparedIdleHours = DocumentThumbnailCache.PreparedIdleLifetime.TotalHours;
         var plainVariant = DocumentThumbnailCache.Variant;
@@ -100,8 +122,14 @@ internal sealed class EfDocumentThumbnailCandidates(
                     && !entry.Variant.StartsWith(printPrefix)
                     && entry.ExpiresAtUtc > occurrence.RecordedAtUtc.AddHours(preparedIdleHours))
             select occurrence;
+        // Between two whole looks, the versions filed since the last one alone.
+        var versions = db.Set<DocumentVersionEntity>().AsNoTracking();
+        if (!whole)
+        {
+            versions = versions.Where(version => version.CreatedAtUtc > recentAfter);
+        }
         var images =
-            from version in db.Set<DocumentVersionEntity>().AsNoTracking()
+            from version in versions
             where version.CustodyStatus == DocumentCustodyStatus.Confirmed
                 && version.IsCurrent
                 && !version.IsLogicallyRemoved
@@ -343,7 +371,9 @@ internal sealed class EfDocumentThumbnailCandidates(
     public async Task<DocumentWordCandidate?> ListWordAsync(CancellationToken cancellationToken)
     {
         var now = timeProvider.GetUtcNow();
+        var whole = wholeWordLook.IsDue(now);
         var filedAfter = now - DocumentThumbnailCache.PlainIdleLifetime;
+        var recentAfter = now - WholeLook.RecentWindow;
         var renditionVariant = CaseDocumentPreviews.RenditionVariant;
         const long maximumLength = IntakeEnvelopeLimits.MaximumContentLength;
 
@@ -383,7 +413,8 @@ internal sealed class EfDocumentThumbnailCandidates(
                 version.FileName,
                 version.MediaType,
                 version.Sha256,
-                version.ContentLength
+                version.ContentLength,
+                version.CreatedAtUtc
             };
 
         Guid? retry;
@@ -409,6 +440,7 @@ internal sealed class EfDocumentThumbnailCandidates(
 
         // Deferred versions are skipped here rather than sent to SQL: each
         // page asks for enough rows to reach past every one of them.
+        var looked = whole ? query : query.Where(row => row.CreatedAtUtc > recentAfter);
         var skipped = deferred.Current(now);
         var seen = new HashSet<Guid>();
         const int fresh = 20;
@@ -416,7 +448,7 @@ internal sealed class EfDocumentThumbnailCandidates(
         while (true)
         {
             var take = fresh + skipped.Count;
-            var page = await query.Skip(offset).Take(take).ToArrayAsync(cancellationToken);
+            var page = await looked.Skip(offset).Take(take).ToArrayAsync(cancellationToken);
             offset += page.Length;
             foreach (var row in page)
             {
@@ -431,6 +463,10 @@ internal sealed class EfDocumentThumbnailCandidates(
             }
             if (page.Length < take)
             {
+                if (whole)
+                {
+                    wholeWordLook.Stand(now);
+                }
                 return null;
             }
         }

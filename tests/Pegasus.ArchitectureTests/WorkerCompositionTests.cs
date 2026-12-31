@@ -92,6 +92,10 @@ public sealed class WorkerCompositionTests
             Assert.NotNull(scopedServices.GetRequiredService<PrepareReportPrintPictures>());
             Assert.Equal("Pegasus.Infrastructure.Custody.EfReportPrintPictureCandidates",
                 provider.GetRequiredService<IListReportPrintPictureCandidates>().GetType().FullName);
+            // The Case-filing replay's memory of its last whole look outlives one run.
+            Assert.Same(
+                provider.GetRequiredService<CaseFilingReplayLook>(),
+                scopedServices.GetRequiredService<CaseFilingReplayLook>());
             // The sweep reads each filed version once for whether it is an estimate.
             Assert.NotNull(scopedServices.GetRequiredService<Pegasus.Core.Assessment.RecogniseFiledEstimates>());
             Assert.Equal(

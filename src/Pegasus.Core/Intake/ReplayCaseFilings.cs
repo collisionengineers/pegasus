@@ -76,7 +76,10 @@ public interface ICaseFilingReplayStore
     /// neither a completed filing on that Case nor a <c>replay_exhausted</c>
     /// row since the association was made. A pipeline association made at or
     /// before <paramref name="systemAssociationCutoff"/> is not listed; a
-    /// member of staff's is listed until it files. Each candidate carries its
+    /// member of staff's is listed until it files. The store may leave one
+    /// that became due without a new link to a later sweep, up to 15 minutes
+    /// on; one already listed, one newly linked and a pipeline association
+    /// inside its window are always listed. Each candidate carries its
     /// plan's counts, read for the whole page at once. The store reads no
     /// clock of its own.
     /// </summary>
