@@ -597,8 +597,9 @@ breaks one does not merge.
 - **Filters are dropdowns; tables sort newest first.** Filters are labelled
   `select` controls that submit on change with a no-script fallback, not
   rows of pill tabs. Column headers are server-side sort links. The
-  Contacts list is the exception: one panel per contact type, sorted by
-  name, with no sort control.
+  exceptions are the Case queues, which open earliest Created date first
+  ([work centre](../product/work-centre.md#cases-queues)), and the Contacts
+  list: one panel per contact type, sorted by name, with no sort control.
 
 ### Words operators never see
 

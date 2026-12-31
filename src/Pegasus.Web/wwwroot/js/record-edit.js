@@ -343,7 +343,7 @@
     document.addEventListener('click', function (event) {
         var link = event.target instanceof Element ? event.target.closest('a[href]') : null;
         if (!releaseForm || !link || event.defaultPrevented || event.button !== 0
-            || event.ctrlKey || event.metaKey || event.shiftKey
+            || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey
             || link.hasAttribute('target') || link.hasAttribute('download')
             || link.hasAttribute('data-evidence-item') || link.hasAttribute('data-mail-compose-open')
             || link.getAttribute('href').startsWith('#')

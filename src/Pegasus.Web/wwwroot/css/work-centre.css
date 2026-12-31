@@ -159,8 +159,8 @@
 @media (max-width: 599px) {
     .wc-queues, .wc-activity-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
-    /* Activity is drawn last by order alone: read aloud and by keyboard it
-       still follows Office queues, as in the markup. */
+    /* Activity is drawn last. work-centre.js also moves it there, so reading
+       and tab order follow; with script off, order alone draws it last. */
     .work-centre { display: flex; flex-direction: column; }
     .work-centre .page-header { flex-direction: row; gap: 10px; margin-bottom: 8px; }
     .work-centre .page-header .page-title { flex: none; }
@@ -260,6 +260,12 @@
     .wc-jobs-table tbody tr > td.wc-col-state { grid-area: 1 / 2 / 2 / 4; padding-right: 6px; }
     .wc-scheduled-table tbody tr > td:nth-child(2) { font-size: 14.5px; font-weight: 600; }
     .wc-scheduled-table td[data-label]::before { content: attr(data-label) " "; color: var(--muted); font-size: 12px; }
+}
+
+/* With script off nothing scrolls the strip to the open tab, so the strip
+   wraps and every tab shows. */
+@media (max-width: 599px) and (scripting: none) {
+    .wc-panel-head .wc-tabs { flex-wrap: wrap; }
 }
 
 @media (prefers-reduced-motion: reduce) {

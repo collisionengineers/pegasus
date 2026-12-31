@@ -854,36 +854,93 @@ finally {
     if ([System.IO.Directory]::Exists($classifierFixture)) { [System.IO.Directory]::Delete($classifierFixture, $true) }
 }
 
-# A common-package-only revision invalidates the installed classifier just as
-# a mail-source revision does; unrelated revisions leave the stamp alone.
+# #3114: both agents the test instance runs are rebuilt and reported by the
+# one list, and every path it names is in this repository.
+$classifierAgents = @{}
+foreach ($agent in Get-PegasusClassifierAgents) {
+    $classifierAgents[$agent.Name] = $agent
+    foreach ($path in @($agent.RelativePath) + @($agent.SourcePaths)) {
+        if (-not (Test-Path -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) $path))) {
+            throw "The classifier agent '$($agent.Name)' names a path that does not exist: $path."
+        }
+    }
+}
+if ($classifierAgents['Classifier'].Unit -cne 'pegasus-classifier.service' -or
+    $classifierAgents['WhatsAppClassifier'].Unit -cne 'pegasus-wa-classifier.service') {
+    throw 'Each classifier agent must name its own timer unit.'
+}
+
+# A common-package-only revision invalidates both installed classifiers just as
+# a revision of an agent's own source does; the file the WhatsApp build copies
+# invalidates only that agent; unrelated revisions leave the stamps alone.
 $classifierRepository = Join-Path ([System.IO.Path]::GetTempPath()) "pegasus-classifier-tree-$([guid]::NewGuid().ToString('N'))"
 try {
     [System.IO.Directory]::CreateDirectory((Join-Path $classifierRepository 'src/pegasus-classifier-agent')) | Out-Null
     [System.IO.Directory]::CreateDirectory((Join-Path $classifierRepository 'src/pegasus-classifier-common')) | Out-Null
+    [System.IO.Directory]::CreateDirectory((Join-Path $classifierRepository 'src/pegasus-whatsapp-classifier-agent')) | Out-Null
+    [System.IO.Directory]::CreateDirectory((Join-Path $classifierRepository 'src/Pegasus.Core/WhatsApp')) | Out-Null
     & git -C $classifierRepository init --quiet
     if ($LASTEXITCODE -ne 0) { throw 'Could not initialize the classifier stamp fixture.' }
+    $commitClassifierFixture = {
+        param([string]$File, [string]$Content)
+        [System.IO.File]::WriteAllText((Join-Path $classifierRepository $File), $Content)
+        & git -C $classifierRepository add -A
+        & git -C $classifierRepository -c user.name=fixture -c user.email=fixture@example.test -c commit.gpgsign=false commit --quiet -m $Content
+        if ($LASTEXITCODE -ne 0) { throw "Could not commit the classifier stamp fixture ($File)." }
+    }
+    $classifierTree = {
+        param([string]$Name)
+        Get-PegasusClassifierSourceTree -Git 'git' -RepositoryRoot $classifierRepository -SourcePaths $classifierAgents[$Name].SourcePaths
+    }
     [System.IO.File]::WriteAllText((Join-Path $classifierRepository 'src/pegasus-classifier-agent/index.js'), 'mail 1')
     [System.IO.File]::WriteAllText((Join-Path $classifierRepository 'src/pegasus-classifier-common/index.js'), 'common 1')
-    & git -C $classifierRepository add -A
-    & git -C $classifierRepository -c user.name=fixture -c user.email=fixture@example.test -c commit.gpgsign=false commit --quiet -m 'initial'
-    if ($LASTEXITCODE -ne 0) { throw 'Could not commit the classifier stamp fixture.' }
-    $initial = Get-PegasusClassifierSourceTree -Git 'git' -RepositoryRoot $classifierRepository
-    [System.IO.File]::WriteAllText((Join-Path $classifierRepository 'src/pegasus-classifier-common/index.js'), 'common 2')
-    & git -C $classifierRepository add -A
-    & git -C $classifierRepository -c user.name=fixture -c user.email=fixture@example.test -c commit.gpgsign=false commit --quiet -m 'common'
-    if ($LASTEXITCODE -ne 0) { throw 'Could not commit the common-package fixture.' }
-    $commonChanged = Get-PegasusClassifierSourceTree -Git 'git' -RepositoryRoot $classifierRepository
-    if ($initial -ceq $commonChanged) { throw 'A common-package change must invalidate the classifier stamp.' }
-    [System.IO.File]::WriteAllText((Join-Path $classifierRepository 'unrelated.txt'), 'unrelated')
-    & git -C $classifierRepository add -A
-    & git -C $classifierRepository -c user.name=fixture -c user.email=fixture@example.test -c commit.gpgsign=false commit --quiet -m 'unrelated'
-    if ($LASTEXITCODE -ne 0) { throw 'Could not commit the unrelated fixture.' }
-    if ((Get-PegasusClassifierSourceTree -Git 'git' -RepositoryRoot $classifierRepository) -cne $commonChanged) {
-        throw 'An unrelated change must not invalidate the classifier stamp.'
+    [System.IO.File]::WriteAllText((Join-Path $classifierRepository 'src/pegasus-whatsapp-classifier-agent/index.js'), 'whatsapp 1')
+    & $commitClassifierFixture 'src/Pegasus.Core/WhatsApp/non-content-types.json' 'types 1'
+    $mailBefore = & $classifierTree 'Classifier'
+    $whatsAppBefore = & $classifierTree 'WhatsAppClassifier'
+
+    & $commitClassifierFixture 'src/pegasus-classifier-common/index.js' 'common 2'
+    $mailCommon = & $classifierTree 'Classifier'
+    $whatsAppCommon = & $classifierTree 'WhatsAppClassifier'
+    if ($mailBefore -ceq $mailCommon -or $whatsAppBefore -ceq $whatsAppCommon) {
+        throw 'A common-package change must invalidate both classifier stamps.'
+    }
+
+    & $commitClassifierFixture 'unrelated.txt' 'unrelated'
+    if ((& $classifierTree 'Classifier') -cne $mailCommon -or (& $classifierTree 'WhatsAppClassifier') -cne $whatsAppCommon) {
+        throw 'An unrelated change must not invalidate a classifier stamp.'
+    }
+
+    & $commitClassifierFixture 'src/Pegasus.Core/WhatsApp/non-content-types.json' 'types 2'
+    if ((& $classifierTree 'WhatsAppClassifier') -ceq $whatsAppCommon) {
+        throw 'A change to the non-content types must invalidate the WhatsApp classifier stamp.'
+    }
+    if ((& $classifierTree 'Classifier') -cne $mailCommon) {
+        throw 'A change to the non-content types must not invalidate the mail classifier stamp.'
     }
 }
 finally {
     if ([System.IO.Directory]::Exists($classifierRepository)) { [System.IO.Directory]::Delete($classifierRepository, $true) }
+}
+
+# #3114: Status says how each classifier timer's last run ended.
+$ranAt = 'Wed 2026-12-30 15:30:35 GMT'
+$lastRunCases = @(
+    @{ Case = 'no such unit'; Lines = @('LoadState=not-found', 'Result=success', 'ExecMainStatus=0', 'ExecMainExitTimestamp='); Expected = 'no unit' },
+    @{ Case = 'a run that succeeded'; Lines = @('LoadState=loaded', 'Result=success', 'ExecMainStatus=0', "ExecMainExitTimestamp=$ranAt"); Expected = "success at $ranAt" },
+    @{ Case = 'a run that failed'; Lines = @('LoadState=loaded', 'Result=exit-code', 'ExecMainStatus=1', "ExecMainExitTimestamp=$ranAt"); Expected = "failed (exit 1) at $ranAt" },
+    @{ Case = 'a unit with no finished run'; Lines = @('LoadState=loaded', 'Result=success', 'ExecMainStatus=0', 'ExecMainExitTimestamp='); Expected = 'no finished run' }
+)
+foreach ($case in $lastRunCases) {
+    $lastRun = Format-PegasusClassifierLastRun -Property $case.Lines
+    if ($lastRun -cne $case.Expected) {
+        throw "Classifier last run for '$($case.Case)' expected '$($case.Expected)'; got '$lastRun'."
+    }
+}
+# A host with no such unit, or no user service manager at all, never fails Status.
+$absent = Get-PegasusClassifierLastRun -Unit "pegasus-absent-$([guid]::NewGuid().ToString('N')).service"
+if ($absent -cne 'no unit' -and $absent -cnotlike 'unreadable: *') {
+    throw "An absent classifier unit must read as no unit or unreadable; got '$absent'."
 }
 
 $global:LASTEXITCODE = 0

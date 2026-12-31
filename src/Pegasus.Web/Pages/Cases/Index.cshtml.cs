@@ -64,9 +64,9 @@ public sealed class IndexModel(
     private const int PageSize = 25;
 
     /// <summary>
-    /// Not ready and Closed items are one read of the newest 100 — the bounded
-    /// exception-queue trade-off, not a second convention. The Identified and
-    /// Unidentified lists are paged at <see cref="PageSize"/>.
+    /// Not ready and Closed items are one read of 100 in the list's order — the
+    /// bounded exception-queue trade-off, not a second convention. The Identified
+    /// and Unidentified lists are paged at <see cref="PageSize"/>.
     /// </summary>
     private const int MergedPageSize = 100;
 
@@ -204,7 +204,7 @@ public sealed class IndexModel(
     [BindProperty(SupportsGet = true, Name = "urgent")]
     public bool UrgentOnly { get; set; }
 
-    /// <summary>The sorted column of a Case queue; unset is newest Created date first.</summary>
+    /// <summary>The sorted column of a Case queue; unset is earliest Created date first.</summary>
     [BindProperty(SupportsGet = true, Name = "sort")]
     public string? SortColumn { get; set; }
 
@@ -356,7 +356,7 @@ public sealed class IndexModel(
     public string? ActiveSort => ListsCases(Queue) ? SortColumn ?? CreatedSort : null;
 
     /// <summary>Whether a heading first sorts newest first.</summary>
-    public static bool StartsNewestFirst(string? sort) => sort is CreatedSort or LastUpdateSort;
+    public static bool StartsNewestFirst(string? sort) => sort is LastUpdateSort;
 
     /// <summary>The direction of the active heading.</summary>
     public bool SortsDescending => SortDirection is null ? StartsNewestFirst(ActiveSort) : SortDirection == Descending;
@@ -367,13 +367,13 @@ public sealed class IndexModel(
 
     /// <summary>
     /// A heading's address: the sorted column turns round; another column takes
-    /// its first press, the dates but Due newest first and the rest ascending. The
+    /// its first press, Last Update newest first and the rest ascending. The
     /// fragment names the heading, or the control given, so the keyboard returns to it.
     /// </summary>
     public string SortHref(Column column, string? returnTo = null)
     {
         var descending = column.Sort == ActiveSort ? !SortsDescending : StartsNewestFirst(column.Sort);
-        var isDefault = column.Sort == CreatedSort && descending;
+        var isDefault = column.Sort == CreatedSort && !descending;
         var fragment = returnTo ?? $"cases-sort-{column.Sort}";
         return Address(
             Queue,
@@ -764,7 +764,7 @@ public sealed class IndexModel(
         }
 
         // Missing is worked out after the read, so it orders the Cases that read
-        // returned: the newest 100.
+        // returned: the 100 earliest created.
         var missing = items.ToDictionary(item => item.CaseId, item => NotReadyCell(item).Text);
         var ordered = SortsDescending
             ? rows.OrderByDescending(row => missing[row.Id], StringComparer.Ordinal)
@@ -793,7 +793,7 @@ public sealed class IndexModel(
         (ClaimantSort, true) => CaseSearchOrder.ClaimantDesc,
         (PrincipalSort, false) => CaseSearchOrder.PrincipalAsc,
         (PrincipalSort, true) => CaseSearchOrder.PrincipalDesc,
-        (CreatedSort, false) => CaseSearchOrder.CreatedAsc,
+        (CreatedSort, true) => CaseSearchOrder.CreatedDesc,
         (LastUpdateSort, false) => CaseSearchOrder.LastUpdateAsc,
         (LastUpdateSort, true) => CaseSearchOrder.LastUpdateDesc,
         (DueSort, false) => CaseSearchOrder.DueAsc,
@@ -802,8 +802,8 @@ public sealed class IndexModel(
         (EngineerSort, true) => CaseSearchOrder.EngineerDesc,
         (StateSort, false) => Queue == "held" ? CaseSearchOrder.HoldReviewAsc : CaseSearchOrder.StageAsc,
         (StateSort, true) => Queue == "held" ? CaseSearchOrder.HoldReviewDesc : CaseSearchOrder.StageDesc,
-        // Created date newest first, and Missing, which is ordered after the read.
-        _ => CaseSearchOrder.CreatedDesc
+        // Created date earliest first, and Missing, which is ordered after the read.
+        _ => CaseSearchOrder.CreatedAsc
     };
 
     private async Task<IReadOnlyList<CaseEngineerChoice>> LoadEngineerOptionsAsync(

@@ -90,7 +90,13 @@ move of the checkout does not change it by itself: on this host
 mail classifier or common package Git tree differs from the pair whose
 identity was recorded in `dist/.source-tree` by the last build, and Status's `ClassifierBuild` reads
 `current`, `stale` or `not built`. A build by hand writes no record,
-so the next Initialize builds again.
+so the next Initialize builds again. The WhatsApp classifier agent
+(`src/pegasus-whatsapp-classifier-agent`, run by
+`pegasus-wa-classifier.timer`) is rebuilt and reported the same way, as
+`WhatsAppClassifierBuild`; its identity also takes in Core's
+`non-content-types.json`, which its build copies. Status's
+`ClassifierLastRun` and `WhatsAppClassifierLastRun` say how each unit's last
+run ended.
 
 The settings file carries `Box__OldSystemRootFolderId=3220448509`, so
 `pegasus_old_system_folder_search` answers `available` here as in production;
