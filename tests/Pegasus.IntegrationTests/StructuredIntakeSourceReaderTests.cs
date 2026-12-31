@@ -126,36 +126,42 @@ public sealed class StructuredIntakeSourceReaderTests
     /// prints the same photographs on both of its pages, in another order.
     /// Read by the real reader, the sheet that lists its photographs by file
     /// name keeps every placement; the same PDF listing none is no photo
-    /// sheet, and the every-page test keeps none.
+    /// sheet, and the every-page test keeps none. Both hold as well when the
+    /// PDF stores each picture as two strips, neither of them a photograph by
+    /// itself: the pictures are joined before the every-page test, so a sheet's
+    /// photographs are kept and art repeated on every page of another document
+    /// is still letterhead art.
     /// </summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task APhotoSheetKeepsThePhotographsItPrintsOnBothPages(bool listsFileNames)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task APhotoSheetKeepsThePhotographsItPrintsOnBothPages(bool listsFileNames, bool asStrips)
     {
-        const string left = "100 0 0 141 60 500";
-        const string right = "100 0 0 141 320 500";
-        var first = Jpeg(PhotographPixels(41));
-        var second = Jpeg(PhotographPixels(42));
+        const int left = 60;
+        const int right = 320;
+        var first = PhotographPixels(41);
+        var second = PhotographPixels(42);
         var result = await ReadAsync(new TestEmail(
             "repair-images.pdf",
             "application/pdf",
             BuildPdf(
                 new PdfFixturePage(
                     PhotoSheetPage(1, listsFileNames),
-                    SheetPhotograph(first, left),
-                    SheetPhotograph(second, right)),
+                    [.. SheetPhotograph(first, left, asStrips), .. SheetPhotograph(second, right, asStrips)]),
                 new PdfFixturePage(
                     PhotoSheetPage(2, listsFileNames),
-                    SheetPhotograph(second, left),
-                    SheetPhotograph(first, right)))));
+                    [.. SheetPhotograph(second, left, asStrips), .. SheetPhotograph(first, right, asStrips)]))));
 
         var retained = InstructionEvidenceImages
             .RetentionCandidates(result, VehicleCaptureImages.Designate(result))
             .Where(candidate => candidate.Kind == IntakeAssetKind.EmbeddedImage)
             .ToArray();
 
-        Assert.Equal(4, result.AssetCandidates.Count(asset => asset.Kind == IntakeAssetKind.EmbeddedImage));
+        var pictures = result.AssetCandidates.Where(asset => asset.Kind == IntakeAssetKind.EmbeddedImage).ToArray();
+        Assert.Equal(4, pictures.Length);
+        Assert.All(pictures, picture => Assert.Equal(PhotoHeight, picture.HeightPixels));
         if (listsFileNames)
         {
             Assert.Equal(4, retained.Length);
@@ -166,12 +172,23 @@ public sealed class StructuredIntakeSourceReaderTests
         }
     }
 
-    private static PdfFixtureImage SheetPhotograph(byte[] jpeg, string placement) => new(
-        PhotoWidth,
-        PhotoHeight,
-        "/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode",
-        jpeg,
-        placement);
+    /// <summary>One photograph of a sheet, stored whole or as two strips of its rows.</summary>
+    private static PdfFixtureImage[] SheetPhotograph(byte[] rgb, int x, bool asStrips)
+    {
+        const string samples = "/ColorSpace /DeviceRGB /BitsPerComponent 8";
+        if (!asStrips)
+        {
+            return [new(PhotoWidth, PhotoHeight, $"{samples} /Filter /DCTDecode", Jpeg(rgb), $"100 0 0 141 {x} 500")];
+        }
+
+        const int upperRows = 150;
+        const int upperBytes = upperRows * PhotoWidth * 3;
+        return
+        [
+            new(PhotoWidth, upperRows, samples, rgb[..upperBytes], $"100 0 0 71 {x} 570"),
+            new(PhotoWidth, PhotoHeight - upperRows, samples, rgb[upperBytes..], $"100 0 0 70 {x} 500")
+        ];
+    }
 
     private static string PhotoSheetPage(int page, bool listsFileNames) => listsFileNames
         ? $"Our Ref: Your Ref: EHR000001 Page {page} AB12 CDE - IMAGE 1.jpg AB12 CDE - IMAGE 2.jpg AB12 CDE - IMAGE 3.jpg AB12 CDE - IMAGE 4.jpg"
@@ -897,11 +914,13 @@ public sealed class StructuredIntakeSourceReaderTests
 
     /// <summary>
     /// Whole photographs stacked with no gap fit together as strips do. They
-    /// stay apart when the joined picture would be no photograph: here three
-    /// of 210 by 297 would make one of 210 by 891.
+    /// stay apart only when the joined picture would be no photograph: here
+    /// three portrait ones of 210 by 297 would make one of 210 by 891, a ratio
+    /// over 3. <see cref="LandscapePhotographsStackedWithNoGapAreJoinedWhenThePictureIsPhotographShaped"/>
+    /// is the other case.
     /// </summary>
     [Fact]
-    public async Task WholePhotographsStackedWithNoGapStayApart()
+    public async Task PortraitPhotographsStackedWithNoGapStayApartWhenThePictureWouldBeTooLong()
     {
         var result = await ReadAsync(new TestEmail(
             "images.pdf",
@@ -923,12 +942,37 @@ public sealed class StructuredIntakeSourceReaderTests
     }
 
     /// <summary>
-    /// One photograph in the stack is enough to keep it apart: a thin image
-    /// of the same width under three whole ones does not cost them, and is no
-    /// Image itself.
+    /// Whole landscape photographs stacked with no gap are joined, because
+    /// nothing tells them from strips and the joined picture is
+    /// photograph-shaped: three of 1025 by 769 make one of 1025 by 2307, a
+    /// ratio of 2.25.
     /// </summary>
     [Fact]
-    public async Task WholePhotographsWithAThinImageUnderThemStayApart()
+    public async Task LandscapePhotographsStackedWithNoGapAreJoinedWhenThePictureIsPhotographShaped()
+    {
+        var result = await ReadAsync(new TestEmail(
+            "images.pdf",
+            "application/pdf",
+            BuildPdf(new PdfFixturePage(
+                null,
+                Strip(SKColors.Red, "205 0 0 154 60 594", jpeg: true, height: 769, width: 1025),
+                Strip(SKColors.Lime, "205 0 0 154 60 440", jpeg: true, height: 769, width: 1025),
+                Strip(SKColors.Blue, "205 0 0 154 60 286", jpeg: true, height: 769, width: 1025)))));
+
+        var picture = Assert.Single(result.AssetCandidates);
+        Assert.Equal(1025, picture.WidthPixels);
+        Assert.Equal(2307, picture.HeightPixels);
+        Assert.True(InstructionEvidenceImages.IsRetentionCandidate(picture));
+    }
+
+    /// <summary>
+    /// The rule asks whether any image of the stack is a photograph, not
+    /// whether all are: three whole portrait ones with a thin image of the same
+    /// width under them would join into a picture that is too long, so all four
+    /// stay apart, and the thin one is no Image itself.
+    /// </summary>
+    [Fact]
+    public async Task PortraitPhotographsWithAThinImageUnderThemStayApartWhenThePictureWouldBeTooLong()
     {
         var result = await ReadAsync(new TestEmail(
             "images.pdf",
@@ -1057,13 +1101,15 @@ public sealed class StructuredIntakeSourceReaderTests
 
     /// <summary>
     /// Joining stops before the PDF's 30 seconds are up, so it never costs the
-    /// text. The clock stands still for the page's four checks, the three
-    /// strips and the encoding of the first photograph and the first strip of
-    /// the second, then has 21 seconds gone.
+    /// text. The clock shows 21 seconds gone from about the middle of six
+    /// photographs' joining on. Which of them it reaches is not the point, so a
+    /// check added to or taken from the reader does not fail this test: the
+    /// ones joined by then stay joined and the rest stand as strips.
     /// </summary>
     [Fact]
     public async Task JoiningThatRunsShortOfTimeKeepsTheTextAndThePicturesAlreadyJoined()
     {
+        const int photographs = 6;
         var result = await ReadAsync(
             new TestEmail(
                 "images.pdf",
@@ -1071,16 +1117,18 @@ public sealed class StructuredIntakeSourceReaderTests
                 BuildPdf(
                     new PdfFixturePage(
                         "First page of the report",
-                        Strip(SKColors.Red, "100 0 0 47 60 594"),
-                        Strip(SKColors.Lime, "100 0 0 47 60 547"),
-                        Strip(SKColors.Blue, "100 0 0 47 60 500"),
-                        Strip(SKColors.Red, "100 0 0 47 260 594"),
-                        Strip(SKColors.Lime, "100 0 0 47 260 547"),
-                        Strip(SKColors.Blue, "100 0 0 47 260 500")),
+                        [
+                            .. Enumerable.Range(0, photographs).SelectMany(index => new[]
+                            {
+                                Strip(SKColors.Red, $"80 0 0 40 {20 + (index * 95)} 594"),
+                                Strip(SKColors.Lime, $"80 0 0 40 {20 + (index * 95)} 554"),
+                                Strip(SKColors.Blue, $"80 0 0 40 {20 + (index * 95)} 514")
+                            })
+                        ]),
                     new PdfFixturePage(
                         "Second page of the report",
                         Strip(SKColors.Red, "100 0 0 141 60 500", height: PhotoHeight)))),
-            new ClockThatJumps(readingsBefore: 9, TimeSpan.FromSeconds(21)));
+            new ClockThatJumps(readingsBefore: 16, TimeSpan.FromSeconds(21)));
 
         Assert.False(result.IsIncomplete);
         Assert.True(result.ImageBudgetStopped);
@@ -1093,9 +1141,15 @@ public sealed class StructuredIntakeSourceReaderTests
             fragment.SourceLabel == "uploaded images.pdf, page 2"
             && fragment.Text.Contains("Second page of the report", StringComparison.Ordinal));
         Assert.All(result.AssetCandidates, candidate => Assert.Equal(1, candidate.PageNumber));
+        var heights = result.AssetCandidates.Select(candidate => candidate.HeightPixels!.Value).ToArray();
+        var joined = heights.Count(height => height == PhotoHeight);
+        Assert.InRange(joined, 1, photographs - 1);
         Assert.Equal(
-            [PhotoHeight, StripHeight, StripHeight, StripHeight],
-            result.AssetCandidates.Select(candidate => candidate.HeightPixels!.Value));
+            [
+                .. Enumerable.Repeat(PhotoHeight, joined),
+                .. Enumerable.Repeat(StripHeight, 3 * (photographs - joined))
+            ],
+            heights);
     }
 
     /// <summary>
@@ -1133,24 +1187,29 @@ public sealed class StructuredIntakeSourceReaderTests
     private const int StripHeight = PhotoHeight / 3;
 
     /// <summary>A band of a photograph's rows, a third of them unless told, in one colour, as raw samples or as a JPEG.</summary>
-    private static PdfFixtureImage Strip(SKColor colour, string placement, bool jpeg = false, int height = StripHeight)
+    private static PdfFixtureImage Strip(
+        SKColor colour,
+        string placement,
+        bool jpeg = false,
+        int height = StripHeight,
+        int width = PhotoWidth)
     {
         const string samples = "/ColorSpace /DeviceRGB /BitsPerComponent 8";
         if (!jpeg)
         {
             byte[] pixel = [colour.Red, colour.Green, colour.Blue];
             return new(
-                PhotoWidth,
+                width,
                 height,
                 samples,
-                [.. Enumerable.Repeat(pixel, PhotoWidth * height).SelectMany(bytes => bytes)],
+                [.. Enumerable.Repeat(pixel, width * height).SelectMany(bytes => bytes)],
                 placement);
         }
 
-        using var bitmap = new SKBitmap(PhotoWidth, height, SKColorType.Rgba8888, SKAlphaType.Opaque);
+        using var bitmap = new SKBitmap(width, height, SKColorType.Rgba8888, SKAlphaType.Opaque);
         bitmap.Erase(colour);
         using var encoded = bitmap.Encode(SKEncodedImageFormat.Jpeg, 90);
-        return new(PhotoWidth, height, $"{samples} /Filter /DCTDecode", encoded.ToArray(), placement);
+        return new(width, height, $"{samples} /Filter /DCTDecode", encoded.ToArray(), placement);
     }
 
     /// <summary>

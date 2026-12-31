@@ -55,11 +55,14 @@ file (whether named `.odt` or `.doc`). Pictures inside an old-format Word
   as a JPEG at quality 85 and meets the scanned page rule and the reader's
   limits as one image, except that the limit of 512 image objects counts its
   strips. Images that do not fit together, or a stack with a
-  strip that cannot be read, are each judged alone. So are the images of
-  a stack in which any one passes the size and ratio above by itself, when the
-  joined picture would fail them or go over the reader's limit on one picture
-  or on extracted image bytes: three whole photographs stacked with no gap stay
-  three.
+  strip that cannot be read, are each judged alone. A stack in which any one
+  image passes the size and ratio above by itself is joined only when the
+  joined picture passes them too and stays within the reader's limits on one
+  picture and on extracted image bytes; otherwise its images are each judged
+  alone. Whole photographs of one width placed flush under each other follow
+  the same rule: three landscape ones of 1025 × 769 become one image of
+  1025 × 2307, and three portrait ones of 210 × 297 stay three, because
+  210 × 891 is over the ratio.
 - Letterhead art is never a photograph: an image placed on every page of a
   PDF of two or more pages, and a picture placed in a `.docx` or OpenDocument
   document's header or footer. A picture in the body of a `.docx` or
