@@ -151,8 +151,9 @@ names: the run is green, and no second run is asked for.
 ## 2. The one approval
 
 One message from the operator names the release SHA, the manifest SHA-256,
-the version, the route, the targets, whether provision runs and, for a
-destructive route, the old Web source SHA and the window. That message grants the Azure writes for exactly those values
+the version, the route, the targets, whether provision runs (a destructive
+route always provisions) and, for a destructive route, the old Web source SHA
+and the window. That message grants the Azure writes for exactly those values
 and the promotion and tag of `main` that follow the smoke;
 nothing else is a grant. The script refuses if `origin/dev` moved
 after the message, and a moved head needs a fresh message; a resumed run
@@ -225,7 +226,9 @@ full smoke. An additive migration runs before the packages.
 
 The destructive route reads the Web App at the approved old SHA, sets every
 Disabled setting `true`, proves the disabled census, stages the approved
-`worker.zip` (staging is not activation), stops the classifier, the Worker and
+`worker.zip` (staging is not activation; a Worker an earlier run left
+`Stopped` is started first, its functions disabled, because the publish fails
+on a stopped app), stops the classifier, the Worker and
 the Web App with a bounded read-back of each (`Stopped`, and `/health/live` not
 2xx), takes one fresh read-back immediately before the gate, records the
 restore point, runs the migration, the runtime grants and the head check,
@@ -251,6 +254,8 @@ release is abandoned after confirming the site is healthy, run
 clear it and read the table back empty. After SQL began, recovery is forward only: the same
 `-Execute` line is run again and the script resumes from where the estate is
 (Web `Stopped` before or after the migration, or already serving the release).
+A migration's release, on either route, runs the database bootstrap again on a
+resume before `web.zip` deploys, until the record shows it passed.
 It never contains twice, never starts a package before the new `web.zip` is on
 the stopped site and never starts the packages from before the release. A resume
 with a new build runs the earlier run's Worker until `worker.zip` is published.
