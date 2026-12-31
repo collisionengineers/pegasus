@@ -820,6 +820,36 @@ public sealed class StructuredIntakeSourceReaderTests
         Assert.Equal(PhotoHeight - 2, picture.HeightPixels);
     }
 
+    /// <summary>
+    /// The printer rounds each strip's place, here by up to half a row. The
+    /// same photograph placed twice is still the same picture, because its
+    /// strips share a row at every joint or at none.
+    /// </summary>
+    [Fact]
+    public async Task APhotographPlacedTwiceIsTheSamePictureHoweverItsStripsAreRounded()
+    {
+        var result = await ReadAsync(new TestEmail(
+            "images.pdf",
+            "application/pdf",
+            BuildPdf(
+                new PdfFixturePage(
+                    null,
+                    Strip(SKColors.Red, "50.4 0 0 23.76 60 600"),
+                    Strip(SKColors.Lime, "50.4 0 0 23.76 60 576.48"),
+                    Strip(SKColors.Blue, "50.4 0 0 23.76 60 552.96")),
+                new PdfFixturePage(
+                    null,
+                    Strip(SKColors.Red, "50.4 0 0 23.76 60 600"),
+                    Strip(SKColors.Lime, "50.4 0 0 23.76 60 576.59"),
+                    Strip(SKColors.Blue, "50.4 0 0 23.76 60 552.94")))));
+
+        Assert.Equal(2, result.AssetCandidates.Count);
+        Assert.All(result.AssetCandidates, candidate => Assert.Equal(PhotoHeight - 2, candidate.HeightPixels));
+        Assert.Equal(
+            result.AssetCandidates[0].Content.ToArray(),
+            result.AssetCandidates[1].Content.ToArray());
+    }
+
     /// <summary>Strips on two pages are never one picture, wherever they stand.</summary>
     [Fact]
     public async Task StripsOnTwoPagesStayApart()

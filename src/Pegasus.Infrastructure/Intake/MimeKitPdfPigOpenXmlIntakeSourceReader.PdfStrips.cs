@@ -155,19 +155,29 @@ public sealed partial class MimeKitPdfPigOpenXmlIntakeSourceReader
     }
 
     /// <summary>
-    /// The row of the joined picture each strip starts at. Rows the page lays
-    /// over the strip above are the same rows written twice, and count once.
+    /// The row of the joined picture each strip starts at. A row the page lays
+    /// over the strip above is the same row written twice, and counts once.
+    /// The printer repeats a row at every joint or at none, so the whole stack
+    /// answers together: the rounding of one joint can be half a row, and
+    /// would give the same photograph another height at another place.
     /// </summary>
     private static long[] FirstRows(IPdfImage[] strips)
     {
-        var firstRows = new long[strips.Length];
+        var over = 0d;
+        var rowHeights = 0d;
         for (var index = 1; index < strips.Length; index++)
         {
             var above = strips[index - 1];
             var upper = above.BoundingBox;
-            var over = -Offset(upper, upper.BottomLeft, strips[index].BoundingBox.TopLeft).Down;
-            var repeated = Math.Clamp((int)Math.Round(over / RowHeight(above)), 0, above.HeightInSamples);
-            firstRows[index] = firstRows[index - 1] + above.HeightInSamples - repeated;
+            over -= Offset(upper, upper.BottomLeft, strips[index].BoundingBox.TopLeft).Down;
+            rowHeights += RowHeight(above);
+        }
+
+        var repeated = over > rowHeights / 2 ? 1 : 0;
+        var firstRows = new long[strips.Length];
+        for (var index = 1; index < strips.Length; index++)
+        {
+            firstRows[index] = firstRows[index - 1] + strips[index - 1].HeightInSamples - repeated;
         }
 
         return firstRows;
