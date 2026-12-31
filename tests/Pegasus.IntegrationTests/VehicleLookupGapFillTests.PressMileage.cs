@@ -259,7 +259,11 @@ public sealed partial class VehicleLookupGapFillTests
         Assert.Equal(0, await StaleRowCountAsync(database, caseId));
         await using (var context = await database.CreateContextAsync())
         {
-            Assert.Empty(await PressEventsAsync(context, caseId));
+            // The automatic answer's event alone: the press wrote none.
+            var events = await PressEventsAsync(context, caseId);
+            var automatic = Assert.Single(events);
+            Assert.Equal(nameof(ActorKind.SystemWorker), automatic.ActorKind);
+            Assert.DoesNotContain(events, item => item.OperationKey == "held-press");
             // The held figure's verdict moved from Failed to Passed on the press's
             // answer, and it stays held.
             var verdict = await LatestDecisionAsync(context, caseId);
