@@ -307,7 +307,10 @@ does not count as a newly filed photograph or complete images on its own.
 
 - Follow-up photographs matched to a Case: once the selected photographs and
   required source files are confirmed in custody. Pending or failed filing
-  never counts.
+  never counts. A removed file is
+  [nothing left to file](intake.md#filing-what-is-associated): staff removing
+  the last file Box still owed completes the images on the photographs that
+  are left, and the line is recorded for the system.
 - Photographs left out as duplicates and filed after all, because the copy
   that held them left the Case: once every one still on the Case is confirmed
   in Box custody. Staff removing the last one Box still owed completes the
