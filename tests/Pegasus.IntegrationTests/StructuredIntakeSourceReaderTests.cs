@@ -126,36 +126,42 @@ public sealed class StructuredIntakeSourceReaderTests
     /// prints the same photographs on both of its pages, in another order.
     /// Read by the real reader, the sheet that lists its photographs by file
     /// name keeps every placement; the same PDF listing none is no photo
-    /// sheet, and the every-page test keeps none.
+    /// sheet, and the every-page test keeps none. Both hold as well when the
+    /// PDF stores each picture as two strips, neither of them a photograph by
+    /// itself: the pictures are joined before the every-page test, so a sheet's
+    /// photographs are kept and art repeated on every page of another document
+    /// is still letterhead art.
     /// </summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task APhotoSheetKeepsThePhotographsItPrintsOnBothPages(bool listsFileNames)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task APhotoSheetKeepsThePhotographsItPrintsOnBothPages(bool listsFileNames, bool asStrips)
     {
-        const string left = "100 0 0 141 60 500";
-        const string right = "100 0 0 141 320 500";
-        var first = Jpeg(PhotographPixels(41));
-        var second = Jpeg(PhotographPixels(42));
+        const int left = 60;
+        const int right = 320;
+        var first = PhotographPixels(41);
+        var second = PhotographPixels(42);
         var result = await ReadAsync(new TestEmail(
             "repair-images.pdf",
             "application/pdf",
             BuildPdf(
                 new PdfFixturePage(
                     PhotoSheetPage(1, listsFileNames),
-                    SheetPhotograph(first, left),
-                    SheetPhotograph(second, right)),
+                    [.. SheetPhotograph(first, left, asStrips), .. SheetPhotograph(second, right, asStrips)]),
                 new PdfFixturePage(
                     PhotoSheetPage(2, listsFileNames),
-                    SheetPhotograph(second, left),
-                    SheetPhotograph(first, right)))));
+                    [.. SheetPhotograph(second, left, asStrips), .. SheetPhotograph(first, right, asStrips)]))));
 
         var retained = InstructionEvidenceImages
             .RetentionCandidates(result, VehicleCaptureImages.Designate(result))
             .Where(candidate => candidate.Kind == IntakeAssetKind.EmbeddedImage)
             .ToArray();
 
-        Assert.Equal(4, result.AssetCandidates.Count(asset => asset.Kind == IntakeAssetKind.EmbeddedImage));
+        var pictures = result.AssetCandidates.Where(asset => asset.Kind == IntakeAssetKind.EmbeddedImage).ToArray();
+        Assert.Equal(4, pictures.Length);
+        Assert.All(pictures, picture => Assert.Equal(PhotoHeight, picture.HeightPixels));
         if (listsFileNames)
         {
             Assert.Equal(4, retained.Length);
@@ -166,12 +172,23 @@ public sealed class StructuredIntakeSourceReaderTests
         }
     }
 
-    private static PdfFixtureImage SheetPhotograph(byte[] jpeg, string placement) => new(
-        PhotoWidth,
-        PhotoHeight,
-        "/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode",
-        jpeg,
-        placement);
+    /// <summary>One photograph of a sheet, stored whole or as two strips of its rows.</summary>
+    private static PdfFixtureImage[] SheetPhotograph(byte[] rgb, int x, bool asStrips)
+    {
+        const string samples = "/ColorSpace /DeviceRGB /BitsPerComponent 8";
+        if (!asStrips)
+        {
+            return [new(PhotoWidth, PhotoHeight, $"{samples} /Filter /DCTDecode", Jpeg(rgb), $"100 0 0 141 {x} 500")];
+        }
+
+        const int upperRows = 150;
+        const int upperBytes = upperRows * PhotoWidth * 3;
+        return
+        [
+            new(PhotoWidth, upperRows, samples, rgb[..upperBytes], $"100 0 0 71 {x} 570"),
+            new(PhotoWidth, PhotoHeight - upperRows, samples, rgb[upperBytes..], $"100 0 0 70 {x} 500")
+        ];
+    }
 
     private static string PhotoSheetPage(int page, bool listsFileNames) => listsFileNames
         ? $"Our Ref: Your Ref: EHR000001 Page {page} AB12 CDE - IMAGE 1.jpg AB12 CDE - IMAGE 2.jpg AB12 CDE - IMAGE 3.jpg AB12 CDE - IMAGE 4.jpg"
