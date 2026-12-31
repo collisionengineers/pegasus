@@ -354,6 +354,42 @@ public sealed class AutomationCaseLifecycleIngressTests
     }
 
     /// <summary>
+    /// A rejected close through the Automation MCP writes no "Rejection e-mail
+    /// not sent" line: no tick or dialogue exists there (operator, 10 December
+    /// 2026, staff routes only).
+    /// </summary>
+    [Fact]
+    public async Task CloseAsRejectedThroughCaseActionRecordsNoNotSentLine()
+    {
+        const string reason = "The Principal withdrew the instruction.";
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var version = await GetWorkflowVersionAsync(mcpFactory, caseId);
+
+        using var closed = await PostMcpAsync(client, token, ToolCallPayload(42, "pegasus_case_action", new
+        {
+            caseId,
+            expectedVersion = version,
+            operationKey = "mcp:close-rejected",
+            action = "close",
+            outcome = nameof(CaseClosureOutcome.CollisionEngineersRejected),
+            reason,
+        }));
+        var closedResult = await ReadStructuredContentAsync(closed);
+        Assert.Equal(nameof(CaseLifecycleState.CollisionEngineersRejected), closedResult.GetProperty("state").GetString());
+
+        await using var scope = mcpFactory.Services.CreateAsyncScope();
+        await using var db = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync();
+        Assert.False(await db.CaseWorkflowEvents.AsNoTracking()
+            .AnyAsync(row => row.CaseId == caseId
+                && row.EventType == CaseRejectionEmailPolicy.NotSentEventType));
+    }
+
+    /// <summary>
     /// pegasus_case_query (operator, 27 October 2026): Automation opens a query
     /// on a Report sent Case with the channel it came by and its details, and
     /// marks that query done, each through the same Core command as staff and

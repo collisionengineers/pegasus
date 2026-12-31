@@ -570,6 +570,7 @@ public static class DependencyInjection
             provider => provider.GetRequiredService<EfCaseWorkflowStore>());
         services.AddScoped<ICaseWorkflowQueries>(provider => provider.GetRequiredService<EfCaseWorkflowStore>());
         services.AddScoped<ICaseClosureReasonQueries>(provider => provider.GetRequiredService<EfCaseWorkflowStore>());
+        services.AddScoped<ICaseRejectionEmailStore>(provider => provider.GetRequiredService<EfCaseWorkflowStore>());
         services.AddScoped<IStaffNotificationStore, EfStaffNotificationStore>();
         // The WhatsApp tables for the reader's endpoints and the hourly purge. Nothing
         // reads them where WhatsApp is not composed.
@@ -800,6 +801,7 @@ public static class DependencyInjection
         services.AddScoped<IAutoLinkReportEvidence, AutoLinkReportEvidence>();
         services.AddScoped<IUnlinkReportEvidence, UnlinkReportEvidence>();
         services.AddScoped<ICloseCase, CloseCase>();
+        services.AddScoped<RecordRejectionEmailNotSent>();
         services.AddScoped<IReopenCase, ReopenCase>();
         services.AddScoped<ReturnCaseToEngineer>();
         services.AddScoped<IOpenCaseQuery, OpenCaseQuery>();

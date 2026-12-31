@@ -2011,7 +2011,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
     }
 
     /// <summary>
-    /// A rejected close that does not open the rejection e-mail records
+    /// A rejected close with the rejection e-mail tick declined records
     /// "Rejection e-mail not sent" in the Case history (operator, 10 December
     /// 2026), after the close line; a replay writes it once.
     /// </summary>
@@ -2030,7 +2030,8 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
             "close-not-sent",
             "Outside the area we cover.",
             lease.Token,
-            CaseClosureOutcome.CollisionEngineersRejected);
+            CaseClosureOutcome.CollisionEngineersRejected,
+            RejectionEmailDeclined: true);
 
         var closed = await close.ExecuteAsync(request, default);
         var replay = await close.ExecuteAsync(request, default);
@@ -2054,8 +2055,9 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
     }
 
     /// <summary>
-    /// A rejected close that opens the rejection e-mail dialogue, and a
-    /// Principal cancelled close, record no "Rejection e-mail not sent" line.
+    /// A rejected close that does not decline the rejection e-mail (a ticked
+    /// staff close or the Automation MCP), and a Principal cancelled close,
+    /// record no "Rejection e-mail not sent" line.
     /// </summary>
     [Fact]
     public async Task ARejectedCloseOpeningTheEmailAndACancelledCloseRecordNoNotSentLine()
@@ -2073,8 +2075,7 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
                 "close-ticked",
                 "Outside the area we cover.",
                 tickedLease.Token,
-                CaseClosureOutcome.CollisionEngineersRejected,
-                OpensRejectionEmail: true),
+                CaseClosureOutcome.CollisionEngineersRejected),
             default);
         var cancelledLease = await harness.Store.ClaimAsync(
             new(harness.SecondCaseId, 0, actor, "claim-close-cancelled"), default);
@@ -2095,6 +2096,249 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         Assert.Equal(
             0L,
             await harness.WorkflowEventTypeCountAsync(harness.SecondCaseId, CaseRejectionEmailPolicy.NotSentEventType));
+    }
+
+    /// <summary>
+    /// The rejection e-mail dialogue closed without a send records the line
+    /// once when no send was made since the close: one event under the actor
+    /// dismissing it, the version moved by one, and a repeat writes nothing.
+    /// </summary>
+    [Fact]
+    public async Task ARejectedCloseWithTheTickRecordsNotSentWhenItsDialogueIsDismissed()
+    {
+        await using var harness = await WorkflowHarness.CreateAsync(database);
+        var closer = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        var dismisser = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+        var lease = await harness.Store.ClaimAsync(
+            new(harness.CaseId, 0, closer, "claim-close-dismissed"), default);
+        var closed = await new CloseCase(harness.Store).ExecuteAsync(
+            new(
+                harness.CaseId,
+                0,
+                closer,
+                "close-dismissed",
+                "Outside the area we cover.",
+                lease.Token,
+                CaseClosureOutcome.CollisionEngineersRejected),
+            default);
+        Assert.Equal(1L, closed.Version);
+        Assert.Equal(
+            0L,
+            await harness.WorkflowEventTypeCountAsync(harness.CaseId, CaseRejectionEmailPolicy.NotSentEventType));
+
+        var record = new RecordRejectionEmailNotSent(harness.Store);
+        await record.ExecuteAsync(harness.CaseId, dismisser, default);
+
+        var recorded = Assert.IsType<CaseWorkflowRecord>(await harness.Store.GetAsync(harness.CaseId, default));
+        Assert.Equal(2L, recorded.Version);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var notSent = await context.CaseWorkflowEvents.AsNoTracking()
+                .SingleAsync(row => row.CaseId == harness.CaseId
+                    && row.EventType == CaseRejectionEmailPolicy.NotSentEventType);
+            Assert.Equal(CaseRejectionEmailPolicy.NotSentHistory, notSent.Reason);
+            Assert.Equal(nameof(ActorKind.Staff), notSent.ActorKind);
+            Assert.Equal(dismisser.SubjectId, notSent.ActorSubjectId);
+            Assert.Equal(2L, notSent.AfterVersion);
+            Assert.Equal(1L, notSent.BeforeVersion);
+        }
+
+        await record.ExecuteAsync(harness.CaseId, dismisser, default);
+        Assert.Equal(
+            2L,
+            (await harness.Store.GetAsync(harness.CaseId, default))!.Version);
+        Assert.Equal(
+            1L,
+            await harness.WorkflowEventTypeCountAsync(harness.CaseId, CaseRejectionEmailPolicy.NotSentEventType));
+    }
+
+    /// <summary>
+    /// A rejected close with the tick declined already recorded the line; the
+    /// dialogue dismissal post writes no second one.
+    /// </summary>
+    [Fact]
+    public async Task ADeclinedRejectedCloseRecordsOneNotSentLineWhateverTheDialoguePostDoes()
+    {
+        await using var harness = await WorkflowHarness.CreateAsync(database);
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        var lease = await harness.Store.ClaimAsync(
+            new(harness.CaseId, 0, actor, "claim-close-declined-dismissed"), default);
+        var closed = await new CloseCase(harness.Store).ExecuteAsync(
+            new(
+                harness.CaseId,
+                0,
+                actor,
+                "close-declined-dismissed",
+                "Outside the area we cover.",
+                lease.Token,
+                CaseClosureOutcome.CollisionEngineersRejected,
+                RejectionEmailDeclined: true),
+            default);
+        Assert.Equal(2L, closed.Version);
+        Assert.Equal(
+            1L,
+            await harness.WorkflowEventTypeCountAsync(harness.CaseId, CaseRejectionEmailPolicy.NotSentEventType));
+
+        await new RecordRejectionEmailNotSent(harness.Store).ExecuteAsync(harness.CaseId, actor, default);
+
+        Assert.Equal(
+            2L,
+            (await harness.Store.GetAsync(harness.CaseId, default))!.Version);
+        Assert.Equal(
+            1L,
+            await harness.WorkflowEventTypeCountAsync(harness.CaseId, CaseRejectionEmailPolicy.NotSentEventType));
+    }
+
+    /// <summary>
+    /// A Principal cancelled close and a rejected Case returned to work write
+    /// no "Rejection e-mail not sent" line when the dialogue post arrives.
+    /// </summary>
+    [Fact]
+    public async Task RecordingARejectionEmailNotSentAfterACancelledCloseOrReturnToWorkWritesNothing()
+    {
+        await using var harness = await WorkflowHarness.CreateAsync(database);
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        var close = new CloseCase(harness.Store);
+        var cancelledLease = await harness.Store.ClaimAsync(
+            new(harness.CaseId, 0, actor, "claim-close-cancelled-dismissed"), default);
+        await close.ExecuteAsync(
+            new(
+                harness.CaseId,
+                0,
+                actor,
+                "close-cancelled-dismissed",
+                "Cancelled by the Principal.",
+                cancelledLease.Token,
+                CaseClosureOutcome.PrincipalCancelled),
+            default);
+        var rejectedLease = await harness.Store.ClaimAsync(
+            new(harness.SecondCaseId, 0, actor, "claim-close-returned-dismissed"), default);
+        var rejected = await close.ExecuteAsync(
+            new(
+                harness.SecondCaseId,
+                0,
+                actor,
+                "close-returned-dismissed",
+                "Outside the area we cover.",
+                rejectedLease.Token,
+                CaseClosureOutcome.CollisionEngineersRejected),
+            default);
+        var reopenLease = await harness.Store.ClaimAsync(
+            new(harness.SecondCaseId, rejected.Version, actor, "claim-reopen-returned"), default);
+        await new ReopenCase(harness.Store).ExecuteAsync(
+            new(
+                harness.SecondCaseId,
+                rejected.Version,
+                actor,
+                "reopen-returned",
+                "Return the Case to work.",
+                reopenLease.Token,
+                CaseReopenDestination.Review),
+            default);
+
+        var record = new RecordRejectionEmailNotSent(harness.Store);
+        await record.ExecuteAsync(harness.CaseId, actor, default);
+        await record.ExecuteAsync(harness.SecondCaseId, actor, default);
+
+        Assert.Equal(
+            0L,
+            await harness.WorkflowEventTypeCountAsync(harness.CaseId, CaseRejectionEmailPolicy.NotSentEventType));
+        Assert.Equal(
+            0L,
+            await harness.WorkflowEventTypeCountAsync(harness.SecondCaseId, CaseRejectionEmailPolicy.NotSentEventType));
+    }
+
+    /// <summary>
+    /// A Case rejected a second time after Return to work takes one new
+    /// "Rejection e-mail not sent" line for the new close.
+    /// </summary>
+    [Fact]
+    public async Task ARejectedCloseAgainAfterReturnToWorkRecordsASecondNotSentLine()
+    {
+        await using var harness = await WorkflowHarness.CreateAsync(database);
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        var close = new CloseCase(harness.Store);
+        var record = new RecordRejectionEmailNotSent(harness.Store);
+        var firstLease = await harness.Store.ClaimAsync(
+            new(harness.CaseId, 0, actor, "claim-close-first-rejection"), default);
+        var first = await close.ExecuteAsync(
+            new(
+                harness.CaseId,
+                0,
+                actor,
+                "close-first-rejection",
+                "Outside the area we cover.",
+                firstLease.Token,
+                CaseClosureOutcome.CollisionEngineersRejected),
+            default);
+        await record.ExecuteAsync(harness.CaseId, actor, default);
+        var reopenLease = await harness.Store.ClaimAsync(
+            new(harness.CaseId, first.Version + 1, actor, "claim-reopen-rejected"), default);
+        var reopened = await new ReopenCase(harness.Store).ExecuteAsync(
+            new(
+                harness.CaseId,
+                first.Version + 1,
+                actor,
+                "reopen-rejected",
+                "Return the Case to work.",
+                reopenLease.Token,
+                CaseReopenDestination.Review),
+            default);
+        var secondLease = await harness.Store.ClaimAsync(
+            new(harness.CaseId, reopened.Version, actor, "claim-close-second-rejection"), default);
+        await close.ExecuteAsync(
+            new(
+                harness.CaseId,
+                reopened.Version,
+                actor,
+                "close-second-rejection",
+                "Outside the area once more.",
+                secondLease.Token,
+                CaseClosureOutcome.CollisionEngineersRejected),
+            default);
+        await record.ExecuteAsync(harness.CaseId, actor, default);
+
+        Assert.Equal(
+            2L,
+            await harness.WorkflowEventTypeCountAsync(harness.CaseId, CaseRejectionEmailPolicy.NotSentEventType));
+    }
+
+    /// <summary>
+    /// A correspondence send created at or after the close keeps the dismissal
+    /// post from writing the line unless the send failed or was cancelled.
+    /// </summary>
+    [Theory]
+    [InlineData(StaffMailState.Prepared, 0L)]
+    [InlineData(StaffMailState.Submitted, 0L)]
+    [InlineData(StaffMailState.Sent, 0L)]
+    [InlineData(StaffMailState.Unknown, 0L)]
+    [InlineData(StaffMailState.Cancelled, 0L)]
+    [InlineData(StaffMailState.Failed, 1L)]
+    public async Task ACorrespondenceSendSinceTheCloseSuppressesTheNotSentLineUnlessItFailed(
+        StaffMailState sendState,
+        long expected)
+    {
+        await using var harness = await WorkflowHarness.CreateAsync(database);
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        var lease = await harness.Store.ClaimAsync(
+            new(harness.CaseId, 0, actor, $"claim-close-send-{sendState}"), default);
+        await new CloseCase(harness.Store).ExecuteAsync(
+            new(
+                harness.CaseId,
+                0,
+                actor,
+                $"close-send-{sendState}",
+                "Outside the area we cover.",
+                lease.Token,
+                CaseClosureOutcome.CollisionEngineersRejected),
+            default);
+        await SeedGeneralCorrespondenceSendAsync(
+            harness, harness.CaseId, harness.TimeProvider.GetUtcNow(), sendState);
+        await new RecordRejectionEmailNotSent(harness.Store).ExecuteAsync(harness.CaseId, actor, default);
+
+        Assert.Equal(
+            expected,
+            await harness.WorkflowEventTypeCountAsync(harness.CaseId, CaseRejectionEmailPolicy.NotSentEventType));
     }
 
     /// <summary>
@@ -7239,6 +7483,41 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
         });
         await context.SaveChangesAsync();
         return (selectedGenerationId, operationId);
+    }
+
+    private static async Task SeedGeneralCorrespondenceSendAsync(
+        WorkflowHarness harness,
+        Guid caseId,
+        DateTimeOffset createdAtUtc,
+        StaffMailState state)
+    {
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        var id = Guid.NewGuid();
+        context.Set<StaffMailSendOperationEntity>().Add(new()
+        {
+            Id = id,
+            ActorKind = ActorKind.Staff,
+            ActorSubjectId = Guid.NewGuid().ToString("D"),
+            MailboxId = Guid.NewGuid(),
+            MailboxGeneration = 1,
+            OperationKey = $"correspondence-{id:N}",
+            PayloadHash = new string('7', 64),
+            Purpose = StaffMailPurpose.GeneralCorrespondence,
+            ContextId = caseId,
+            ContextVersion = 1,
+            ComposeMode = StaffMailComposeMode.New,
+            RecipientsJson = "[]",
+            Subject = "Rejection",
+            Body = "Body",
+            AttachmentsJson = "[]",
+            State = state,
+            CorrelationMarker = $"mail:{id:N}",
+            CreatedAtUtc = createdAtUtc,
+            RequestedAtUtc = createdAtUtc,
+            Version = 1,
+            ConcurrencyToken = Guid.NewGuid()
+        });
+        await context.SaveChangesAsync();
     }
 
     private static async Task<Guid> SeedAlternateReportMailboxAsync(WorkflowHarness harness)

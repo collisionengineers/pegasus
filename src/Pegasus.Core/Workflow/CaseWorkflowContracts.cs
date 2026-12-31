@@ -679,9 +679,9 @@ public sealed record UnlinkReportEvidenceRequest(
     : CaseMutationRequest(CaseId, ExpectedVersion, Actor, OperationKey, Reason, EditLeaseToken);
 
 /// <summary>
-/// A close. <c>OpensRejectionEmail</c> is true only when a close as Collision
-/// Engineers rejected opens the rejection e-mail dialogue for staff to send;
-/// every other rejected close records that no rejection e-mail was sent.
+/// A close. <c>RejectionEmailDeclined</c> is true when staff left the
+/// rejection e-mail tick unticked in Close case; only then does a rejected
+/// close record "Rejection e-mail not sent".
 /// </summary>
 public sealed record CloseCaseRequest(
     Guid CaseId,
@@ -691,7 +691,9 @@ public sealed record CloseCaseRequest(
     string Reason,
     string EditLeaseToken,
     CaseClosureOutcome Outcome,
-    bool OpensRejectionEmail = false)
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool RejectionEmailDeclined = false)
     : CaseMutationRequest(CaseId, ExpectedVersion, Actor, OperationKey, Reason, EditLeaseToken);
 
 public sealed record ReopenCaseRequest(

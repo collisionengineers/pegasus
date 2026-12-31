@@ -918,8 +918,14 @@ public sealed class StaffCorrespondenceWebTests
             Assert.Equal(CaseRejectionEmailPolicy.NotSentHistory, notSent.Reason);
             Assert.Equal(nameof(ActorKind.Staff), notSent.ActorKind);
         }
-        var history = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}?section=notes");
-        Assert.Contains(CaseRejectionEmailPolicy.NotSentHistory, history, StringComparison.Ordinal);
+        var historyPage = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}?section=notes");
+        var historyStart = historyPage.IndexOf("id=\"case-notes-history\"", StringComparison.Ordinal);
+        Assert.True(historyStart >= 0, "The Case page draws its History list.");
+        var historyEnd = historyPage.IndexOf("</section>", historyStart, StringComparison.Ordinal);
+        var history = historyPage[historyStart..historyEnd];
+        Assert.Contains("data-history-event=\"case_closed_CollisionEngineersRejected\"", history, StringComparison.Ordinal);
+        Assert.Contains(RejectionReason, history, StringComparison.Ordinal);
+        Assert.Equal(1, Regex.Matches(history, Regex.Escape(CaseRejectionEmailPolicy.NotSentHistory)).Count);
     }
 
     /// <summary>
@@ -948,6 +954,146 @@ public sealed class StaffCorrespondenceWebTests
         Assert.False(await db.CaseWorkflowEvents.AsNoTracking()
             .AnyAsync(row => row.CaseId == caseId
                 && row.EventType == CaseRejectionEmailPolicy.NotSentEventType));
+    }
+
+    /// <summary>
+    /// A rejected close while staff mail is unavailable is offered no tick, so
+    /// it records no "Rejection e-mail not sent" line.
+    /// </summary>
+    [Fact]
+    public async Task ClosingAsRejectedWithoutStaffMailRecordsNoNotSentLine()
+    {
+        using var factory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(factory, new(false, true));
+
+        using var closed = await CloseCaseAsync(
+            factory, client, caseId, CaseClosureOutcome.CollisionEngineersRejected, emailPrincipal: false);
+
+        Assert.Equal(HttpStatusCode.Redirect, closed.StatusCode);
+        Assert.Equal(
+            CaseLifecycleState.CollisionEngineersRejected,
+            (await CaseHeaderAsync(factory, caseId)).Workflow.State);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        await using var db = await dbFactory.CreateDbContextAsync();
+        Assert.False(await db.CaseWorkflowEvents.AsNoTracking()
+            .AnyAsync(row => row.CaseId == caseId
+                && row.EventType == CaseRejectionEmailPolicy.NotSentEventType));
+    }
+
+    /// <summary>
+    /// The rejection e-mail dialogue carries the address its closing script
+    /// posts to when it is dismissed without sending: on the rejection reply
+    /// to the instruction and the Case's new rejection message, not on Reply
+    /// all, Forward or a reply to another message.
+    /// </summary>
+    [Fact]
+    public async Task RejectionComposersCarryTheNotSentAddressOnlyOnTheRejectionDialogue()
+    {
+        var send = new RecordingStaffMailSend();
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(baseFactory, new(false, true));
+        var instruction = await SeedRetainedCorrespondenceAsync(baseFactory, caseId);
+        await MakeInstructionEmailAsync(baseFactory, caseId, instruction.ReceiptId);
+        var other = await SeedRetainedCorrespondenceAsync(baseFactory, caseId);
+        var newMessageCaseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(baseFactory, new(false, true));
+        using var factory = Configure(baseFactory, send);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        using var closed = await CloseCaseAsync(
+            factory, client, caseId, CaseClosureOutcome.CollisionEngineersRejected, emailPrincipal: true);
+        Assert.Equal(HttpStatusCode.Redirect, closed.StatusCode);
+        using var newMessageClosed = await CloseCaseAsync(
+            factory, client, newMessageCaseId, CaseClosureOutcome.CollisionEngineersRejected, emailPrincipal: true);
+        Assert.Equal(HttpStatusCode.Redirect, newMessageClosed.StatusCode);
+        var address = $"data-rejection-not-sent=\"/Cases/{caseId:D}/Closure?handler=RejectionEmailNotSent\"";
+
+        var reply = await IntakeWebDriver.GetHtmlAsync(
+            client,
+            $"/Inbox/{instruction.MessageId:D}?handler=Dialog&compose=reply&template=CaseRejection&returnCase={caseId:D}");
+        Assert.Contains(address, reply, StringComparison.Ordinal);
+        var newMessage = await IntakeWebDriver.GetHtmlAsync(
+            client, $"/Cases/{newMessageCaseId:D}/NewMessage?handler=Dialog&returnCase={newMessageCaseId:D}");
+        Assert.Contains(
+            $"data-rejection-not-sent=\"/Cases/{newMessageCaseId:D}/Closure?handler=RejectionEmailNotSent\"",
+            newMessage,
+            StringComparison.Ordinal);
+        foreach (var mode in new[] { "reply-all", "forward" })
+        {
+            var otherMode = await IntakeWebDriver.GetHtmlAsync(
+                client,
+                $"/Inbox/{instruction.MessageId:D}?handler=Dialog&compose={mode}&template=CaseRejection&returnCase={caseId:D}");
+            Assert.DoesNotContain("data-rejection-not-sent", otherMode, StringComparison.Ordinal);
+        }
+        var anotherReply = await IntakeWebDriver.GetHtmlAsync(
+            client,
+            $"/Inbox/{other.MessageId:D}?handler=Dialog&compose=reply&template=CaseRejection&returnCase={caseId:D}");
+        Assert.DoesNotContain("data-rejection-not-sent", anotherReply, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The background post when the rejection dialogue closes without sending
+    /// answers 204, writes one "Rejection e-mail not sent" event for the close
+    /// and shows it in History; a repeat writes no second line and a post
+    /// without its antiforgery token is refused.
+    /// </summary>
+    [Fact]
+    public async Task RejectionEmailNotSentPostRecordsOneLineAndAnswersNoContent()
+    {
+        var send = new RecordingStaffMailSend();
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(baseFactory, new(false, true));
+        var instruction = await SeedRetainedCorrespondenceAsync(baseFactory, caseId);
+        await MakeInstructionEmailAsync(baseFactory, caseId, instruction.ReceiptId);
+        using var factory = Configure(baseFactory, send);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        using var closed = await CloseCaseAsync(
+            factory, client, caseId, CaseClosureOutcome.CollisionEngineersRejected, emailPrincipal: true);
+        Assert.Equal(HttpStatusCode.Redirect, closed.StatusCode);
+
+        using var unprotected = await client.PostAsync(
+            $"/Cases/{caseId:D}/Closure?handler=RejectionEmailNotSent",
+            new FormUrlEncodedContent(new Dictionary<string, string>()));
+        Assert.Equal(HttpStatusCode.BadRequest, unprotected.StatusCode);
+
+        var token = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+        using var posted = await client.PostAsync(
+            $"/Cases/{caseId:D}/Closure?handler=RejectionEmailNotSent",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = token
+            }));
+        Assert.Equal(HttpStatusCode.NoContent, posted.StatusCode);
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var db = await dbFactory.CreateDbContextAsync();
+            var notSent = await db.CaseWorkflowEvents.AsNoTracking()
+                .SingleAsync(row => row.CaseId == caseId
+                    && row.EventType == CaseRejectionEmailPolicy.NotSentEventType);
+            Assert.Equal(CaseRejectionEmailPolicy.NotSentHistory, notSent.Reason);
+            Assert.Equal(nameof(ActorKind.Staff), notSent.ActorKind);
+        }
+        var history = await IntakeWebDriver.GetHtmlAsync(client, $"/Cases/{caseId:D}?section=notes");
+        Assert.Contains(CaseRejectionEmailPolicy.NotSentHistory, history, StringComparison.Ordinal);
+
+        using var repeated = await client.PostAsync(
+            $"/Cases/{caseId:D}/Closure?handler=RejectionEmailNotSent",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["__RequestVerificationToken"] = token
+            }));
+        Assert.Equal(HttpStatusCode.NoContent, repeated.StatusCode);
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var db = await dbFactory.CreateDbContextAsync();
+            Assert.Equal(
+                1,
+                await db.CaseWorkflowEvents.AsNoTracking().CountAsync(row =>
+                    row.CaseId == caseId && row.EventType == CaseRejectionEmailPolicy.NotSentEventType));
+        }
     }
 
     /// <summary>
