@@ -403,6 +403,30 @@ public sealed class AutomaticMailCaseAssociationTests
         Assert.Null(store.Request);
     }
 
+    /// <summary>
+    /// Dismiss is how an e-mail with no Case is refused: a message staff
+    /// dismissed is linked by no signal. The evidence read carries the
+    /// dismissal, so both callers abstain and no write is asked for, though
+    /// the thread names exactly one Case.
+    /// </summary>
+    [Fact]
+    public async Task ADismissedMessageIsNeverLinkedAutomatically()
+    {
+        var queries = new EvidenceQueries(
+            Evidence(null, [], null, [], "thread-1", [CaseA], [], []) with { IsDismissed = true });
+        var store = new RecordingStore();
+        var sut = new AssociateRetainedMailWithCase(queries, store, new FixedTimeProvider());
+
+        Assert.Null(await sut.ExecuteAsync(ReceiptId, IntakeDecision.NeedsSorting));
+        Assert.Null(await sut.ExecuteForReceiptAsync(
+            MailReceipt(IntakeDecision.NeedsSorting, null),
+            null,
+            CancellationToken.None));
+
+        Assert.Equal(2, queries.Calls);
+        Assert.Null(store.Request);
+    }
+
     private static AutomaticMailCaseAssociationEvidence Evidence(
         string? registration,
         Guid[] registrationCases,

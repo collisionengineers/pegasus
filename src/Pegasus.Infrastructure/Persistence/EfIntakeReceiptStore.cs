@@ -527,6 +527,29 @@ internal sealed class EfIntakeReceiptStore(IDbContextFactory<PegasusDbContext> c
         return entity is null ? null : MapAsset(entity);
     }
 
+    /// <summary>
+    /// The dismissal cell of the message retained for the source, read as the
+    /// check that a queued evaluation was superseded reads it.
+    /// </summary>
+    public async Task<bool> IsRetainedMailDismissedAsync(
+        IntakeSourceIdentity sourceIdentity,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(sourceIdentity);
+        if (sourceIdentity.Channel != IntakeSourceChannel.Mailbox)
+        {
+            return false;
+        }
+
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        return await context.RetainedMailboxMessages
+            .AsNoTracking()
+            .AnyAsync(
+                item => item.ExternalReceiptToken == sourceIdentity.ExternalReceiptToken
+                    && item.DismissedAtUtc != null,
+                cancellationToken);
+    }
+
     private async Task<IntakeReceipt> StoreOnceAsync(
         IntakeReceiptDraft draft,
         CancellationToken cancellationToken)

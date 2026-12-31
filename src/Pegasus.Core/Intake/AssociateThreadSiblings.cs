@@ -16,9 +16,9 @@ public interface IThreadSiblingAssociationCandidates
     /// association row of any kind (a staff unlink is never re-linked), no
     /// accepted link, no Case their allocation made and no Triage they
     /// opened, not decided a Pre-Pegasus case, not registered as image intake
-    /// or Unidentified, and not a discarded group's member. Each has another
-    /// message in its exact mailbox conversation that now stands linked to a
-    /// Case or opened a Triage.
+    /// or Unidentified, not a discarded group's member, and not a message
+    /// staff dismissed. Each has another message in its exact mailbox
+    /// conversation that now stands linked to a Case or opened a Triage.
     /// </summary>
     Task<IReadOnlyList<Guid>> ListAsync(
         DateTimeOffset completedAfterUtc,

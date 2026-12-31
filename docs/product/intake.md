@@ -248,7 +248,11 @@ Every signal with candidates contributes its whole set, and the message is
 linked only when the intersection is exactly one current Case.
 Pegasus abstains when nothing has a candidate, the signals disagree or leave
 several, the evidence changes before the write, the case match was
-Ambiguous, or the target is a Case the case match eliminated.
+Ambiguous, the target is a Case the case match eliminated, or staff dismissed
+the message. Dismiss is how an e-mail with no Case is refused
+([mailbox](mailbox.md#dismiss-and-restore)): while it stands dismissed, no
+automatic association links it, on a first pass, a retry, a queue redelivery
+or the thread sweep alike.
 
 An e-mail that is itself a new instruction with its own claim reference and
 registration creates its own Case, even when it replies to an e-mail on

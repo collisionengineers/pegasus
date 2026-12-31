@@ -2168,6 +2168,150 @@ public sealed class QdosAllocationRecoveryTests
         await AssertOwnCaseAsync(mail, first.Id, firstCaseId, firstRoot, firstMaterial, second.Id, secondCaseId);
     }
 
+    /// <summary>
+    /// Two messages of one conversation are processed before either holds a
+    /// Case, so the follow-up's own pass links nothing. Once the instruction's
+    /// Case stands in the thread, the follow-up's completed redelivery links
+    /// it, as the thread sweep would, unless staff dismissed the follow-up in
+    /// between: Dismiss is how an e-mail with no Case is refused, so neither
+    /// links it and the sweep is not offered it. Restored, the sweep links it.
+    /// </summary>
+    [Fact]
+    public async Task AFollowUpStaffDismissedIsNotLinkedByItsRedeliveryOrTheSweep()
+    {
+        using var factory = NewInstructionReplyFactory();
+        await AllocationTestData.SeedPrincipalAsync(factory.Services, "QDOS");
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var mail = new QueuedMail(services, factory.Services);
+        mail.WorkStore.ConversationIdentity = "conversation-dismissed-follow-up";
+        var instruction = await mail.ReceiveAsync(InstructionEmail("first-instruction.eml", FirstInstructionBody));
+        var followUp = await mail.ReceiveAsync(InstructionEmail("follow-up.eml", "Please find the photographs attached."));
+        var waiting = await mail.ProcessAsync(followUp);
+        Assert.Null(waiting.CurrentCaseId);
+
+        var firstCaseId = Assert.IsType<Guid>((await mail.ProcessAsync(instruction)).CurrentCaseId);
+        var messageId = await RetainedMessageIdAsync(services, waiting.SourceIdentity.ExternalReceiptToken);
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        await services.GetRequiredService<DismissRetainedMail>()
+            .ExecuteAsync(new(messageId, staff, $"dismiss:{messageId:N}"), CancellationToken.None);
+
+        // The completed work item delivered again, then the sweep.
+        Assert.Equal(QueuedIntakeProcessingOutcome.NoOp, await mail.Processor.ExecuteAsync(followUp, CancellationToken.None));
+        var sweep = new AssociateThreadSiblings(
+            services.GetRequiredService<IThreadSiblingAssociationCandidates>(),
+            services.GetRequiredService<IIntakeReceiptQueries>(),
+            services.GetRequiredService<AssociateRetainedMailWithCase>(),
+            services.GetRequiredService<IIntakeStoreClock>());
+        Assert.Equal(new AssociateThreadSiblingsResult(0, 0, 0), await sweep.ExecuteAsync(50));
+        var held = await mail.ReceiptAsync(waiting.Id);
+        Assert.Null(held.CurrentCaseId);
+        Assert.Null(held.ManualAssociationVersion);
+        await using (var context = await services
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync())
+        {
+            Assert.False(await context.IntakeManualAssociations.AnyAsync(item => item.IntakeReceiptId == waiting.Id));
+            Assert.False(await context.IntakeMutationHistory.AnyAsync(item => item.IntakeReceiptId == waiting.Id
+                && item.EventType == "intake_case_linked_automatic"));
+        }
+
+        // Restore brings the message back.
+        await services.GetRequiredService<RestoreRetainedMail>()
+            .ExecuteAsync(new(messageId, staff, $"restore:{messageId:N}"), CancellationToken.None);
+        Assert.Equal(new AssociateThreadSiblingsResult(1, 1, 0), await sweep.ExecuteAsync(50));
+        Assert.Equal(firstCaseId, (await mail.ReceiptAsync(waiting.Id)).CurrentCaseId);
+    }
+
+    /// <summary>
+    /// A message naming an existing Case's claim is linked by its recorded
+    /// unique match, on a completed redelivery as on a first pass. Once staff
+    /// dismissed it, the redelivery links nothing: the queued processor reads
+    /// the message's dismissal before it writes. Restored, the next
+    /// redelivery links it.
+    /// </summary>
+    [Fact]
+    public async Task AMessageStaffDismissedIsNotLinkedByItsRecordedMatchOnARedelivery()
+    {
+        using var factory = NewInstructionReplyFactory();
+        await AllocationTestData.SeedPrincipalAsync(factory.Services, "QDOS");
+        // The existing Case is the same claim the second message names.
+        var original = await AllocationTestData.StoreDefinitiveReceiptAsync(
+            factory.Services,
+            CaseType.Inspection,
+            "QDOS",
+            claimantName: "Dismissed Association",
+            claimNumber: "MAIL-31");
+        Guid existingCaseId;
+        await using (var allocationScope = factory.Services.CreateAsyncScope())
+        {
+            var result = await allocationScope.ServiceProvider.GetRequiredService<IAllocateIntake>()
+                .AttemptAutomaticAsync(allocationScope.ServiceProvider, original.Id, Guid.NewGuid());
+            existingCaseId = Assert.IsType<Guid>(result?.State.CaseId);
+        }
+
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var mail = new QueuedMail(services, factory.Services);
+        var staged = await mail.ReceiveAsync(InstructionEmail(
+            "mail-31-replay.eml",
+            "QDOS instruction\r\nClaimant Name: Dismissed Association\r\nClaim Number: MAIL-31\r\nVehicle Registration: AB12 CDE"));
+        // A first pass records the evaluation without writing the match, so
+        // the completed redelivery is the pass that decides.
+        Assert.Equal(QueuedIntakeProcessingOutcome.Completed, await CreateMailAssociationProcessor(
+            services,
+            mail.WorkStore,
+            services.GetRequiredService<IIntakeArtifactStore>(),
+            services.GetRequiredService<ProcessIntake>(),
+            new RecordingPrincipalAssociationStore(new List<string>()),
+            new NoOpAllocateIntake(),
+            services.GetRequiredService<TimeProvider>(),
+            automaticMailCaseAssociation: null).ExecuteAsync(staged, CancellationToken.None));
+        var evaluation = Assert.IsType<IntakeEvaluationRevision>(
+            await mail.WorkStore.GetCompletedEvaluationAsync(staged, CancellationToken.None));
+        var waiting = await mail.ReceiptAsync(evaluation.ProcessedReceiptId);
+        Assert.Equal(CaseMatchOutcome.UniqueMatch, waiting.CaseMatchDecision?.Outcome);
+        Assert.Equal((Guid?)existingCaseId, waiting.CaseMatchDecision?.MatchedCaseId);
+        Assert.Null(waiting.CurrentCaseId);
+
+        var messageId = await RetainedMessageIdAsync(services, waiting.SourceIdentity.ExternalReceiptToken);
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        await services.GetRequiredService<DismissRetainedMail>()
+            .ExecuteAsync(new(messageId, staff, $"dismiss:{messageId:N}"), CancellationToken.None);
+
+        // The completed work item delivered again.
+        Assert.Equal(QueuedIntakeProcessingOutcome.NoOp, await mail.Processor.ExecuteAsync(staged, CancellationToken.None));
+        var held = await mail.ReceiptAsync(waiting.Id);
+        Assert.Null(held.CurrentCaseId);
+        Assert.Null(held.ManualAssociationVersion);
+        await using (var context = await services
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync())
+        {
+            Assert.False(await context.IntakeManualAssociations.AnyAsync(item => item.IntakeReceiptId == waiting.Id));
+            Assert.False(await context.IntakeMutationHistory.AnyAsync(item => item.IntakeReceiptId == waiting.Id
+                && item.EventType == "intake_case_linked_automatic"));
+        }
+
+        // Restore brings the message back.
+        await services.GetRequiredService<RestoreRetainedMail>()
+            .ExecuteAsync(new(messageId, staff, $"restore:{messageId:N}"), CancellationToken.None);
+        Assert.Equal(QueuedIntakeProcessingOutcome.NoOp, await mail.Processor.ExecuteAsync(staged, CancellationToken.None));
+        Assert.Equal(existingCaseId, (await mail.ReceiptAsync(waiting.Id)).CurrentCaseId);
+    }
+
+    private static async Task<Guid> RetainedMessageIdAsync(IServiceProvider services, string externalReceiptToken)
+    {
+        await using var context = await services
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>()
+            .CreateDbContextAsync();
+        return await context.RetainedMailboxMessages
+            .AsNoTracking()
+            .Where(item => item.ExternalReceiptToken == externalReceiptToken)
+            .Select(item => item.Id)
+            .SingleAsync();
+    }
+
     private static readonly DateOnly IncidentDate = new(2031, 5, 1);
 
     private const string FirstInstructionBody =

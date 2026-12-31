@@ -689,6 +689,95 @@ public sealed class CaseMatchIntegrationTests
     }
 
     /// <summary>
+    /// Dismiss is how an e-mail with no Case is refused: once its conversation
+    /// holds the Case, a sibling staff dismissed is linked neither by its own
+    /// pass nor by the sweep, which is not offered it, and the evidence read
+    /// carries the dismissal. Restored, the sweep links it as any other.
+    /// </summary>
+    [Fact]
+    public async Task ASiblingStaffDismissedIsNotLinkedUntilRestored()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var caseId = (await harness.AcceptAsync("dismissed-sibling-accept")).Identity.CaseId;
+        var creating = await harness.SeedRetainedMailReceiptAsync("dismissed-sibling-creating", null, "thread-dismissed");
+        var sibling = await harness.SeedRetainedMailReceiptAsync("dismissed-sibling-early", null, "thread-dismissed");
+        await harness.CompleteWorkAsync(sibling, "dismissed-sibling-early", StartUtc);
+        var store = new EfIntakeMutationStore(harness.Factory);
+        var clock = new FixedClock(StartUtc.AddMinutes(10));
+        var association = new AssociateRetainedMailWithCase(store, store, clock);
+        var sweep = new AssociateThreadSiblings(
+            new EfThreadSiblingAssociationCandidates(harness.Factory),
+            new EfIntakeReceiptStore(harness.Factory),
+            association,
+            new FixedStoreClock(StartUtc.AddMinutes(10)));
+        var dismissal = new EfRetainedMailDismissalStore(harness.Factory, clock);
+        var messageId = await RetainedMessageIdAsync(harness, "dismissed-sibling-early");
+        await dismissal.DismissAsync(
+            new(messageId, harness.StaffActor, "dismiss:dismissed-sibling"), CancellationToken.None);
+        Assert.True(Assert.IsType<AutomaticMailCaseAssociationEvidence>(
+            await store.GetAsync(sibling, null, CancellationToken.None)).IsDismissed);
+
+        // The Case-creating message's link commits after the sibling's pass.
+        await AssociateAsync(store, creating, caseId);
+
+        Assert.Equal(
+            [caseId],
+            Assert.IsType<AutomaticMailCaseAssociationEvidence>(await store.GetAsync(sibling, null, CancellationToken.None))
+                .ThreadCaseIds);
+        Assert.Null(await association.ExecuteForReceiptAsync(
+            await harness.GetReceiptAsync(sibling), null, CancellationToken.None));
+        Assert.Equal(new AssociateThreadSiblingsResult(0, 0, 0), await sweep.ExecuteAsync(50));
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            Assert.False(await context.IntakeManualAssociations.AnyAsync(item => item.IntakeReceiptId == sibling));
+            Assert.False(await context.IntakeMutationHistory.AnyAsync(item => item.IntakeReceiptId == sibling
+                && item.EventType == "intake_case_linked_automatic"));
+        }
+
+        // Restore brings the message back.
+        await dismissal.RestoreAsync(
+            new(messageId, harness.StaffActor, "restore:dismissed-sibling"), CancellationToken.None);
+        Assert.Equal(new AssociateThreadSiblingsResult(1, 1, 0), await sweep.ExecuteAsync(50));
+        Assert.Equal(caseId, (await harness.GetReceiptAsync(sibling)).CurrentCaseId);
+    }
+
+    /// <summary>
+    /// The queued processor's own dismissal read: the retained message's cell
+    /// as it stands, so a restored message reads not dismissed, and a source
+    /// of another channel reads so without a message.
+    /// </summary>
+    [Fact]
+    public async Task TheReceiptReadAnswersAMessageDismissedOnlyWhileItStandsSo()
+    {
+        await using var harness = await Harness.CreateAsync();
+        const string token = "dismissed-read-token";
+        await harness.SeedRetainedMailReceiptAsync(token, null, "thread-dismissed-read");
+        var source = new IntakeSourceIdentity(IntakeSourceChannel.Mailbox, token);
+        var reads = new EfIntakeReceiptStore(harness.Factory);
+        Assert.False(await reads.IsRetainedMailDismissedAsync(source, CancellationToken.None));
+
+        var messageId = await RetainedMessageIdAsync(harness, token);
+        var dismissal = new EfRetainedMailDismissalStore(harness.Factory, TimeProvider.System);
+        await dismissal.DismissAsync(new(messageId, harness.StaffActor, "dismiss:dismissed-read"), CancellationToken.None);
+        Assert.True(await reads.IsRetainedMailDismissedAsync(source, CancellationToken.None));
+        Assert.False(await reads.IsRetainedMailDismissedAsync(
+            new IntakeSourceIdentity(IntakeSourceChannel.PrincipalApi, token), CancellationToken.None));
+
+        await dismissal.RestoreAsync(new(messageId, harness.StaffActor, "restore:dismissed-read"), CancellationToken.None);
+        Assert.False(await reads.IsRetainedMailDismissedAsync(source, CancellationToken.None));
+    }
+
+    private static async Task<Guid> RetainedMessageIdAsync(Harness harness, string externalToken)
+    {
+        await using var context = await harness.Factory.CreateDbContextAsync();
+        return await context.RetainedMailboxMessages
+            .AsNoTracking()
+            .Where(item => item.ExternalReceiptToken == externalToken)
+            .Select(item => item.Id)
+            .SingleAsync();
+    }
+
+    /// <summary>
     /// #2666: an e-mail that is itself a new instruction with its own claim
     /// reference and registration creates its own Case, even when it replies
     /// to an e-mail on another Case. The thread sibling sweep decides it on the

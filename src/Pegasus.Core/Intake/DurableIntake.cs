@@ -1742,6 +1742,9 @@ public sealed class ProcessQueuedIntake(
     /// <summary>
     /// Applies the recorded unique match. Persistence failures propagate to the
     /// durable processing retry owner, never to the new-case allocation branch.
+    /// A mailbox message staff dismissed is linked by no match: Dismiss is how
+    /// an e-mail with no Case is refused, on a first pass, a retry or a
+    /// redelivery alike.
     /// </summary>
     private async Task<bool> AssociateCaseIfUnambiguousAsync(
         IntakeReceipt receipt,
@@ -1764,6 +1767,12 @@ public sealed class ProcessQueuedIntake(
         }
 
         if (receipt.CurrentCaseId is not null)
+        {
+            return false;
+        }
+
+        if (receipt.SourceIdentity.Channel == IntakeSourceChannel.Mailbox
+            && await receiptQueries.IsRetainedMailDismissedAsync(receipt.SourceIdentity, cancellationToken))
         {
             return false;
         }

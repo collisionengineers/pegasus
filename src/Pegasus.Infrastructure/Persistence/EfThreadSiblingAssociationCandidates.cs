@@ -7,8 +7,10 @@ namespace Pegasus.Infrastructure.Persistence;
 /// <summary>
 /// The thread sibling sweep's page, read in one statement. A receipt holds no
 /// Case as the No Case Found scope reads it
-/// (<see cref="CurrentIntakeAssociations.ReceiptsHoldingNoCase"/>), with no
-/// association row at all. Its exact mailbox conversation has another message
+/// (<see cref="CurrentIntakeAssociations.ReceiptsHoldingNoCase"/>) with no
+/// association row at all, and, as that scope does, it leaves out a message
+/// staff dismissed: Dismiss is how an e-mail with no Case is refused, so the
+/// sweep is not offered it. Its exact mailbox conversation has another message
 /// that stands linked to a Case or opened a Triage, as the mail association
 /// evidence reads a thread (<see cref="CurrentIntakeAssociations.ThreadReceipts"/>).
 /// The window's start is the one Core passes in, so this adapter reads no
@@ -41,6 +43,7 @@ internal sealed class EfThreadSiblingAssociationCandidates(
                 && work.CompletedAtUtc > completedAfterUtc
                 && receipt.SourceChannel == Mailbox
                 && message.ConversationIdentity != null
+                && message.DismissedAtUtc == null
                 && holdingNoCase.Any(item => item.Id == receipt.Id)
                 && !context.IntakeManualAssociations.Any(item => item.IntakeReceiptId == receipt.Id)
                 && receipt.Decision != "image_intake_registered"

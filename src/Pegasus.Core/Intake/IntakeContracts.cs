@@ -1342,6 +1342,16 @@ public interface IIntakeReceiptQueries
         Guid assetId,
         CancellationToken cancellationToken) =>
         Task.FromResult<IntakeAssetRecord?>(null);
+
+    /// <summary>
+    /// Whether staff dismissed the retained message this source became, as
+    /// the Inbox scopes read it: true while the message stands dismissed, and
+    /// false for any other channel, for a message no row is retained for, and
+    /// once staff restore it.
+    /// </summary>
+    Task<bool> IsRetainedMailDismissedAsync(
+        IntakeSourceIdentity sourceIdentity,
+        CancellationToken cancellationToken) => Task.FromResult(false);
 }
 
 public sealed record GetIntakeQuery(Guid ReceiptId, ActionActor Actor);

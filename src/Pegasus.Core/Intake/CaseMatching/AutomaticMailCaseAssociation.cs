@@ -25,6 +25,11 @@ public sealed record MailAssociationRegistrationCandidate(Guid CaseId, DateOnly?
 /// message stands linked to; the claim reference and registration sets never
 /// name a Triage, which has no match index entry or Case data.
 /// </remarks>
+/// <param name="IsDismissed">
+/// Staff dismissed the message (Dismiss, mailbox.md): it is linked by no
+/// signal while it stands dismissed. Not part of the fingerprint, which reads
+/// the linking signals alone.
+/// </param>
 public sealed record AutomaticMailCaseAssociationEvidence(
     Guid IntakeReceiptId,
     long IntakeVersion,
@@ -35,7 +40,8 @@ public sealed record AutomaticMailCaseAssociationEvidence(
     IReadOnlyList<Guid> ThreadCaseIds,
     IReadOnlyList<Guid> ReplyCaseIds,
     IReadOnlyList<Guid> ClaimReferenceCaseIds,
-    IReadOnlyList<MailAssociationRegistrationCandidate> RegistrationCandidates)
+    IReadOnlyList<MailAssociationRegistrationCandidate> RegistrationCandidates,
+    bool IsDismissed = false)
 {
     public string Fingerprint => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
         JsonSerializer.Serialize(new
@@ -121,7 +127,9 @@ public sealed class AssociateRetainedMailWithCase(
     /// </summary>
     /// <returns>
     /// Null when the receipt is not retained mail, already holds a Case, or
-    /// has any association row: a staff unlink is never re-linked.
+    /// has any association row: a staff unlink is never re-linked. Null too
+    /// when staff dismissed the message: Dismiss is how an e-mail with no Case
+    /// is refused, so no signal links it on any pass while it stands dismissed.
     /// </returns>
     public async Task<AutomaticCaseAssociationOutcome?> ExecuteForReceiptAsync(
         IntakeReceipt receipt,
@@ -172,6 +180,7 @@ public sealed class AssociateRetainedMailWithCase(
 
         var evidence = await evidenceQueries.GetAsync(intakeReceiptId, photographRegistration, cancellationToken);
         if (evidence is null
+            || evidence.IsDismissed
             || SelectTarget(evidence, intakeDecision, caseMatchDecision) is not { } target)
         {
             return null;

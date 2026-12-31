@@ -2162,7 +2162,8 @@ internal sealed class EfIntakeMutationStore(
                 item.ConversationIdentity,
                 item.InReplyToIdentitiesJson,
                 item.Subject,
-                item.BodyPlainText
+                item.BodyPlainText,
+                item.DismissedAtUtc
             })
             .SingleOrDefaultAsync(cancellationToken);
         if (message is null)
@@ -2247,7 +2248,8 @@ internal sealed class EfIntakeMutationStore(
             threadCaseIds,
             replyCaseIds,
             claimReferenceCaseIds,
-            registrationCandidates);
+            registrationCandidates,
+            message.DismissedAtUtc is not null);
     }
 
     /// <summary>

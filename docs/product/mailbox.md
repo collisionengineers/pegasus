@@ -552,7 +552,10 @@ bell notifications' retention.
 - Both are always allowed to staff and the Automation Actor, even with an
   open Unidentified item, which stays open.
 - Dismiss is how an e-mail with no Case is refused: a non-image e-mail never
-  becomes an Unidentified item.
+  becomes an Unidentified item, and while the message stands dismissed no
+  automatic association links it, on a first pass, a retry, a queue redelivery
+  or the thread sweep alike
+  ([intake](intake.md#automatic-association-of-e-mail)).
 - Nothing changes in Outlook and no Graph call is made.
 - Each act writes only the message's dismissal and one history entry keyed
   by its operation; a retried post returns the committed state and writes
