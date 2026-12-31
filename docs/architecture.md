@@ -430,10 +430,15 @@ Where a change belongs:
   a render that finds it busy keeps nothing), and an unused picture goes
   14 days after its last use, as the cached original does. The Worker's minute
   sweep also prepares print pictures for in-report images filed in the last
-  30 days; a report prepares any picture it misses. **Why.** The cache
+  30 days: each minute for the images filed or edited in the last 20 minutes,
+  and for all of them when the Worker starts, each minute while one is still
+  to prepare, and otherwise every 15 minutes; a report prepares any picture it
+  misses. **Why.** The cache
   never fails or stalls a filing, a slice cannot be checked against the whole
-  file's hash, a repeat render need not decode the same photograph again, and a
-  release that leaves the preparation alone keeps the pictures.
+  file's hash, a repeat render need not decode the same photograph again, a
+  release that leaves the preparation alone keeps the pictures, and a look at
+  every image of the 30 days reads each one with its kept pictures, which a
+  minute sweep cannot afford on every run.
 - **Decision.** MimeKit, PdfPig, the Open XML SDK, an OpenDocument Text
   (`.odt` and OpenDocument-as-`.doc`) reader and an in-house
   `.doc`/`.msg` reader sit behind one Core reader contract with fixed bounds
