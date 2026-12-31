@@ -102,9 +102,12 @@ the retained folder `release-<version>-<sha8>`.
 With `PEGASUS_CLASSIFIER_ACTIVATION=approved`, a deployable release requires
 the limited WhatsApp client. Before preflight, on the operator’s authority,
 follow the [deployment inputs](../../../docs/runbook.md#release-deployment-inputs)
-to create `whatsapp-classifier-client-secret`, grant `Key Vault Secrets User`
-at its scope to the Web and classifier identities separately and set
-`WHATSAPP_CLASSIFIER_CLIENT_SECRET_URI` to the versioned URI. Confirm
+to create `whatsapp-classifier-client-secret` and set
+`WHATSAPP_CLASSIFIER_CLIENT_SECRET_URI` to its versioned URI, both with the
+command given there and never with a value typed or copied by hand (a short or
+reused one passes the preflight and stops Web at start-up), and grant
+`Key Vault Secrets User` at its scope to the Web and classifier identities
+separately. Confirm
 `PEGASUS_CLASSIFIER_DRY_RUN` for both timers. Provision the first release
 carrying these settings and name the Web stop in its approval.
 
@@ -230,8 +233,8 @@ the live package requires that the candidate drops or changes. A run resumed
 with Web stopped verifies it is unserved and does not stop it again; a site
 already serving the exact approved SHA and version is not deployed again.
 Provision still runs when the approval names it. The route then deploys
-`worker.zip`, deploys `classifier.zip` when the classifier exists, and runs the
-full smoke. An additive migration runs before the packages.
+`worker.zip`, deploys `classifier.zip` when classifier activation is approved
+(the first activation's provision creates the app), and runs the full smoke. An additive migration runs before the packages.
 
 The destructive route reads the Web App at the approved old SHA, sets every
 Disabled setting `true`, proves the disabled census, stages the approved
@@ -248,8 +251,8 @@ outside Bicep, so azd's stored state cannot see that it differs from the
 template), starts the Web App and waits for the exact
 read-back, starts the Worker and the classifier if they are still stopped,
 deploys `worker.zip` when this run did not stage it (a resumed run), deploys
-`classifier.zip`, and runs the full smoke with the classifier
-`Running`.
+`classifier.zip` when classifier activation is approved, and runs the full
+smoke, which then requires the classifier `Running`.
 
 A failure stops the script with the exact read-back; the estate is left as it
 is and reported as it is. A failure before the countdown ends clears the

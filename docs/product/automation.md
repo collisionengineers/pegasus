@@ -1513,10 +1513,10 @@ candidates hidden`, `error_max_turns`, `error_max_budget_usd` and
 `failed: …`; any other reads as a failure. The act `marked` is a WhatsApp message marked as needing no Case,
 with the decision as its category. A close with no open opens the run, a
 repeated stage changes nothing. Both classifiers log a failed open or close
-and carry on. Each tries Pegasus and the production storage table independently.
+and carry on. In production each also keeps its runs in the classifier app's
+own storage table, and tries Pegasus and that table independently.
 Only the Automation Actor writes runs, which change no mail,
-WhatsApp message, Case or classification. Production also keeps runs in the
-agent's own storage. Administration › Mail classifier shows the runs of both
+WhatsApp message, Case or classification. Administration › Mail classifier shows the runs of both
 classifiers ([administration](administration.md)).
 
 ## Vehicle images and Unidentified records
