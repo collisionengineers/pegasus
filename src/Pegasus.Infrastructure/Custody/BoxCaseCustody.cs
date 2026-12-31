@@ -407,7 +407,7 @@ internal sealed partial class BoxContentClient(
     /// nothing to compare and answers that nothing moved. This is the one place
     /// the code is named.
     /// </summary>
-    private const string NameInUseCode = "item_name_in_use";
+    internal const string NameInUseCode = "item_name_in_use";
 
     private readonly ILogger logger = logger ?? NullLogger<BoxContentClient>.Instance;
 
@@ -1270,7 +1270,7 @@ internal sealed partial class BoxContentClient(
     /// A Case document whose upload failed stays pending, and reconciliation
     /// files it later. A Vehicle images fold's move is answered the same way.
     /// </summary>
-    private static HttpRequestException ConflictFailure(string? errorCode, string operation = "upload") => new(
+    internal static HttpRequestException ConflictFailure(string? errorCode, string operation = "upload") => new(
         errorCode switch
         {
             "name_temporarily_reserved" =>
@@ -2517,6 +2517,14 @@ internal sealed partial class BoxCaseCustody(
     private const string CreationAlphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
     /// <summary>
+    /// How many names Box may refuse one file of a fold before the fold fails.
+    /// A safety bound, not a rule: the names the listing holds are never asked
+    /// for, so a refused name is one taken since, and this many are not
+    /// expected. It ends a fold that Box refuses for a reason no name cures.
+    /// </summary>
+    internal const int MaximumRefusedNames = 20;
+
+    /// <summary>
     /// The proof of each root this adapter has been handed, held for as long as
     /// the caller holds that <see cref="CaseCustodyRoot"/> object. A piece of
     /// work carries one root through all of its files, so it proves the Case
@@ -2870,9 +2878,10 @@ internal sealed partial class BoxCaseCustody(
     /// after the reference. A name the folder's listing holds is not asked of
     /// Box. A name Box refuses (<see cref="BoxContentClient.MoveFileAsync"/>'s
     /// null) is held though the listing did not show it, and the next name is
-    /// asked for, so every file reaches the Case. The caller checks the lease
-    /// before the first move; after a refusal the lease is checked again before
-    /// the next name is asked for.
+    /// asked for. After <see cref="MaximumRefusedNames"/> refusals the fold
+    /// fails as any other 409 on a move does, which the queue retries. The
+    /// caller checks the lease before the first move; after a refusal the lease
+    /// is checked again before the next name is asked for.
     /// </summary>
     private async Task MoveToFirstFreeNameAsync(
         BoxContentClient.BoxItem file,
@@ -2883,6 +2892,7 @@ internal sealed partial class BoxCaseCustody(
         CustodyEffectLeaseGuard? leaseGuard,
         CancellationToken cancellationToken)
     {
+        var refused = 0;
         for (var number = 0; ; number++)
         {
             var name = number == 0 ? file.Name
@@ -2896,6 +2906,11 @@ internal sealed partial class BoxCaseCustody(
             if (await client.MoveFileAsync(file.Id, imageProof, caseProof, name, cancellationToken) is not null)
             {
                 return;
+            }
+
+            if (++refused == MaximumRefusedNames)
+            {
+                throw BoxContentClient.ConflictFailure(BoxContentClient.NameInUseCode, "move");
             }
 
             await RequireLeaseAsync(leaseGuard, cancellationToken);

@@ -2369,6 +2369,34 @@ public sealed class ProductionBoxCustodyTests
         Assert.False(box.PathExists("QDOS31001/001 photo one.jpg"));
     }
 
+    /// <summary>
+    /// Box answering that every name is in use is not a name to find: after a
+    /// fixed number of refusals the fold raises the failure the queue retries,
+    /// with nothing moved, and a later fold completes once Box takes the move.
+    /// </summary>
+    [Fact]
+    public async Task AFoldBoxRefusesEveryNameForStopsAsTheFailureTheQueueRetries()
+    {
+        var box = new StatefulBox { AllowDeletes = true, RefuseEveryMoveName = true };
+        var custody = FoldCustody(box);
+        var (imageRoot, caseRoot) = await FoldRootsAsync(custody);
+
+        var failure = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            custody.MergeImageCaseContentsAsync(imageRoot, caseRoot, "fold", default));
+
+        Assert.Equal(HttpStatusCode.Conflict, failure.StatusCode);
+        Assert.Equal("custody_dependency_failure", EfQueuedCustodyProcessor.GetFailureCode(failure));
+        Assert.Equal(BoxCaseCustody.MaximumRefusedNames, box.MoveRequests);
+        Assert.Equal(0, box.MoveCount);
+        Assert.True(box.PathExists("AB12CDE-01/001 photo one.jpg"));
+
+        box.RefuseEveryMoveName = false;
+        await custody.MergeImageCaseContentsAsync(imageRoot, caseRoot, "fold", default);
+
+        Assert.True(box.PathExists("QDOS31001/001 photo one.jpg"));
+        Assert.False(box.PathExists("AB12CDE-01"));
+    }
+
     /// <summary>A Vehicle images folder of one photograph, and the Case folder it folds into.</summary>
     private static async Task<(CaseCustodyRoot ImageRoot, CaseCustodyRoot CaseRoot)> FoldRootsAsync(BoxCaseCustody custody)
     {
@@ -2879,6 +2907,9 @@ public sealed class ProductionBoxCustodyTests
         /// <summary>When set, the next file move is refused with a 409 carrying this Box error code.</summary>
         public string? NextMoveConflictCode { get; set; }
 
+        /// <summary>While set, every file move is refused as a name in use, whatever name it asks for.</summary>
+        public bool RefuseEveryMoveName { get; set; }
+
         /// <summary>How many file moves Box has been asked for, refused or taken.</summary>
         public int MoveRequests { get; private set; }
 
@@ -3179,6 +3210,10 @@ public sealed class ProductionBoxCustodyTests
                 {
                     NextMoveConflictCode = null;
                     return Conflict(moveConflictCode);
+                }
+                if (RefuseEveryMoveName)
+                {
+                    return Conflict("item_name_in_use");
                 }
                 var conflict = Find(parent, name);
                 if (conflict is not null && !string.Equals(conflict.Id, id, StringComparison.Ordinal))

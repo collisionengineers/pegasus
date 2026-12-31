@@ -597,8 +597,9 @@ its asset.
   record's reference in front; when that name is held as well, the file
   takes the next free name, a number after the reference, so every file
   reaches the Case folder. A name is held when the folder's listing shows
-  it or Box refuses the move for it. A move Box asks for again later fails
-  the fold as a dependency failure does and is retried on its schedule.
+  it or Box refuses the move for it. A move Box asks for again later, or a
+  file whose move Box has refused under twenty names, fails the fold as a
+  dependency failure does and is retried on its schedule.
   Removal is non-recursive, so unexpected content makes the fold fail closed.
 - Moved files keep their Box file and version ids. The fold records each
   photograph as a Case image and each other file the record came from (such
