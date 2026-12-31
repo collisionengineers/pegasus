@@ -469,6 +469,11 @@ if ($joined.StartsWith('functionapp deployment source config-zip')) {
     # error stream, not [Console]::Error, so the caller's 2>&1 sees it as it
     # sees a native command's stderr. The deployment ends with a health check
     # that a stopped app fails (#3128).
+    # An app that does not exist refuses the package.
+    if ($name -eq $classifier -and -not $state.classifier.present) {
+        Write-Error -Message "ERROR: $name was not found." -ErrorAction Continue
+        exit 1
+    }
     $appState = if ($name -eq $classifier) { $state.classifier.state } else { $state.worker.state }
     if ($appState -ceq 'Stopped') {
         Write-Error -Message "ERROR: the deployment health check failed: $name is Stopped." -ErrorAction Continue
@@ -494,11 +499,15 @@ if ($joined.StartsWith('env set')) {
 if ($joined.StartsWith('provision')) {
     # azd compares the template with its stored state and skips a provision
     # that shows no change; the census written outside Bicep is invisible to
-    # it, so only --no-state renders the census here (#1857).
-    if ($Arguments -notcontains '--no-state') { "  (-) Skipped: Didn't find new changes."; 'SUCCESS: There are no changes to provision for your application.'; exit 0 }
+    # it, so only --no-state renders the census here (#1857). An approved
+    # classifier the estate lacks is a change azd does see, and creates the app.
+    $state = Get-Content -Raw -LiteralPath $env:PEGASUS_TEST_RELEASE_STATE_PATH | ConvertFrom-Json
+    $createsClassifier = -not $state.classifier.present -and
+        @(Get-Content -LiteralPath $env:PEGASUS_TEST_AZD_VALUES_PATH) -ccontains 'PEGASUS_CLASSIFIER_ACTIVATION=approved'
+    if ($Arguments -notcontains '--no-state' -and -not $createsClassifier) { "  (-) Skipped: Didn't find new changes."; 'SUCCESS: There are no changes to provision for your application.'; exit 0 }
     # Provision renders the Worker Disabled census from PEGASUS_WORKER_ACTIVATION.
     $activation = @(Get-Content -LiteralPath $env:PEGASUS_TEST_AZD_VALUES_PATH | Where-Object { $_.StartsWith('PEGASUS_WORKER_ACTIVATION=') })
-    $state = Get-Content -Raw -LiteralPath $env:PEGASUS_TEST_RELEASE_STATE_PATH | ConvertFrom-Json
+    if ($createsClassifier) { $state.classifier.present = $true; $state.classifier.state = 'Running' }
     $state.worker.disabled = if ($activation.Count -eq 1 -and $activation[0].EndsWith('=approved-live-worker')) { 'false' } else { 'true' }
     $state | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $env:PEGASUS_TEST_RELEASE_STATE_PATH -Encoding ascii
     'provisioned'; exit 0
@@ -1674,6 +1683,30 @@ try {
     Assert-True ($result.Output.Contains('WEBSITE_RUN_FROM_PACKAGE')) $case 'did not reach the full smoke.' $result.Diagnostic
     Assert-NoCall -Result $result -Case $case -Patterns @('*--name pegasus-prod-classifier-252ow37gij*')
 
+    # First activation: approved, and no app until the provision makes it. The
+    # classifier package goes to that app, and the smoke requires it Running
+    # with its WhatsApp reference; the version read-back cases above prove the
+    # two functions the smoke then requires of an app that exists.
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeNormal + @('-Provision')) `
+        -Estate (New-Estate -NewSha $releaseSha -ClassifierPresent $false) -MigrationHead $identity
+    $case = 'Normal route on classifier first activation'
+    Assert-True ($result.ExitCode -ne 0) $case 'should stop at the full smoke run-from-package read.' $result.Diagnostic
+    Assert-True ($result.Output.Contains('WEBSITE_RUN_FROM_PACKAGE')) $case 'did not reach the full smoke.' $result.Diagnostic
+    Assert-Order -Result $result -Case $case -Patterns @(
+        'az webapp stop*',
+        'az webapp deploy*--restart false*',
+        'azd provision*',
+        'az webapp start*',
+        'az functionapp deployment source config-zip*--name pegasus-prod-worker-252ow37gij*',
+        'az functionapp deployment source config-zip*--name pegasus-prod-classifier-252ow37gij*',
+        'az resource show*--name pegasus-prod-classifier-252ow37gij*')
+    Assert-True ((Get-CallCount $result.Calls 'azd provision*') -eq 1) $case 'provisioned other than once.' $result.Diagnostic
+    Assert-True ([bool]$result.Estate.classifier.present) $case 'the provision did not create the classifier.' $result.Diagnostic
+    Assert-True ($result.Output.Contains('Classifier Function App state smoke passed (Running).')) $case 'did not require the classifier Running.' $result.Diagnostic
+    foreach ($app in 'classifier', 'web') {
+        Assert-True ($result.Output.Contains("Key Vault reference smoke passed (pegasus-prod-$app-252ow37gij: 1 resolved).")) $case "did not require the WhatsApp reference on $app." $result.Diagnostic
+    }
+
     # An additive migration runs before anything is provisioned or deployed;
     # the fixture bundle cannot run, so the run stops there.
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeNormal + @('-Provision')) -Estate (New-Estate -NewSha $releaseSha) -MigrationHead 'old'
@@ -2144,6 +2177,26 @@ try {
     Assert-True ($result.Output.Contains('pegasus-prod-classifier-252ow37gij') -and $result.Output.Contains('pegasus-prod-classifier-id-252ow37gij') -and $result.Output.Contains('ANTHROPIC_API_KEY') -and $result.Output.Contains('anthropic-api-key') -and $result.Output.Contains('Key Vault Secrets User')) $case 'did not name the missing classifier grant.' $result.Diagnostic
     Assert-True (-not $result.Output.Contains('Proposed:') -and -not $result.Output.Contains('Preflight only: the route is')) $case 'went on to the version and the approval request.' $result.Diagnostic
     Assert-NoCall -Result $result -Case $case -Patterns $writes
+
+    # The same first activation without one of the WhatsApp client's hand-made
+    # inputs: the azd key, the secret, or either app's grant.
+    $clientSecret = 'whatsapp-classifier-client-secret'
+    foreach ($gap in 'key', 'secret', 'web', 'classifier') {
+        $withoutKey = if ($gap -eq 'key') { 'WHATSAPP_CLASSIFIER_CLIENT_SECRET_URI' } else { '' }
+        $missingSecrets = @(if ($gap -eq 'secret') { $clientSecret })
+        $missingGrants = @(if ($gap -in 'web', 'classifier') { "pegasus-prod-$gap-id-252ow37gij/$clientSecret" })
+        $named = switch ($gap) {
+            'key' { 'azd environment is missing WHATSAPP_CLASSIFIER_CLIENT_SECRET_URI' }
+            'secret' { "secret '$clientSecret' is missing or unreadable" }
+            default { "pegasus-prod-$gap-id-252ow37gij" }
+        }
+        $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments @('-PreflightOnly') -MigrationHead $identity -EnvironmentWithout $withoutKey `
+            -Estate (New-Estate -NewSha $proposalSha -ClassifierPresent $false -MissingSecrets $missingSecrets -MissingSecretGrants $missingGrants)
+        $case = "Preflight on classifier first activation without the WhatsApp client's $gap input"
+        Assert-True ($result.ExitCode -ne 0) $case 'should fail before creating classifier.' $result.Diagnostic
+        Assert-True ($result.Output.Contains($named)) $case "did not name '$named'." $result.Diagnostic
+        Assert-NoCall -Result $result -Case $case -Patterns $writes
+    }
 
     # WhatsApp readers opt-in: when PEGASUS_WHATSAPP_READERS is set, preflight verifies
     # both hyphenated Key Vault secrets and exact-scope grants on the Web identity.
