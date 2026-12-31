@@ -4,6 +4,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Identity;
+using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
 using Pegasus.Core.Tasks;
 using Pegasus.Core.Vehicle;
@@ -140,7 +142,7 @@ public sealed class AutomationCallReplayIngressTests
         using var client = host.CreateClient();
         var token = await RequestTokenAsync(client, AllScopes);
         var caseId = await SeedAcceptedCaseAsync(host);
-        var engineerId = await SeedEngineerAsync(host, "report-replay");
+        var engineerId = await AutomationCaseLifecycleIngressTests.SeedEngineerAsync(host, "report-replay");
         var generationId = await AutomationCaseLifecycleIngressTests.SeedConfirmedAssessmentReportAsync(host, caseId);
         Guid artifactId;
         await using (var scope = host.Services.CreateAsyncScope())
@@ -155,45 +157,155 @@ public sealed class AutomationCallReplayIngressTests
         }
         var generator = (RecordingImagePacks)host.Services.GetRequiredService<IGenerateCaseReport>();
 
-        await RepeatsAsync(1, "Generated", new()
+        var made = await RepeatsAsync(host, client, token, caseId, 1, "Generated", new()
         {
             ["action"] = "generate_image_pack", ["operationKey"] = "mcp:pack-replay",
         });
-        await RepeatsAsync(4, "Recorded", new()
+        var approved = await RepeatsAsync(host, client, token, caseId, 4, "Recorded", new()
         {
             ["action"] = "record_approval", ["operationKey"] = "mcp:approval-replay",
             ["artifactId"] = artifactId, ["reason"] = "Reviewed the report.",
         });
+        Assert.Equal(generationId, made.GetProperty("generationId").GetGuid());
+        Assert.Equal(generationId, approved.GetProperty("generationId").GetGuid());
         Assert.Equal(1, generator.Calls);
+    }
 
-        async Task RepeatsAsync(int rpcId, string outcome, Dictionary<string, object?> arguments)
+    /// <summary>
+    /// Each repeat is read before the evidence is: the link is answered once the Case is Report
+    /// sent, and the unlink, which named no evidence, once the Case has none.
+    /// </summary>
+    [Fact]
+    public async Task ARepeatedLinkOrUnlinkOfSentEvidenceIsAnsweredFromItsRecord()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var host = WithAutomationMcp(factory);
+        using var client = host.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var caseId = await SeedAcceptedCaseAsync(host);
+        var generationId = await AutomationCaseLifecycleIngressTests.SeedConfirmedAssessmentReportAsync(host, caseId);
+        var evidenceId = await SeedDetectedReportEmailAsync(host, caseId, generationId);
+
+        var linked = await RepeatsAsync(host, client, token, caseId, 1, "Recorded", new()
         {
-            arguments["caseId"] = caseId;
-            arguments["expectedVersion"] = await GetWorkflowVersionAsync(host, caseId);
-            JsonElement first;
-            using (var response = await PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_report_action", arguments)))
-            {
-                first = await ReadStructuredContentAsync(response);
-            }
-            Assert.Equal(outcome, first.GetProperty("outcome").GetString());
-            Assert.False(first.GetProperty("isReplay").GetBoolean());
-            var claims = await LeaseClaimsAsync(host, caseId);
-            using (var response = await PostMcpAsync(
-                client, token, ToolCallPayload(rpcId + 1, "pegasus_report_action", arguments)))
-            {
-                var repeat = await ReadStructuredContentAsync(response);
-                Assert.True(repeat.GetProperty("isReplay").GetBoolean());
-                Assert.Equal(outcome, repeat.GetProperty("outcome").GetString());
-                Assert.Equal(generationId, repeat.GetProperty("generationId").GetGuid());
-            }
-            var changed = new Dictionary<string, object?>(arguments) { ["reason"] = "Another reason." };
-            using (var response = await PostMcpAsync(
-                client, token, ToolCallPayload(rpcId + 2, "pegasus_report_action", changed)))
-            {
-                Assert.Contains(DifferentInputs, await ReadErrorTextAsync(response), StringComparison.Ordinal);
-            }
-            Assert.Equal(claims, await LeaseClaimsAsync(host, caseId));
+            ["action"] = "link_sent_evidence", ["operationKey"] = "mcp:link-replay",
+            ["evidenceId"] = evidenceId, ["reason"] = "This e-mail carried the report.",
+        });
+        Assert.Equal(nameof(CaseLifecycleState.ReportSent), linked.GetProperty("state").GetString());
+        await using var scope = host.Services.CreateAsyncScope();
+        await using var db = await ContextAsync(scope);
+        // Evidence is unlinked only from With Engineer.
+        await db.CaseWorkflows.Where(item => item.CaseId == caseId).ExecuteUpdateAsync(update =>
+            update.SetProperty(item => item.State, nameof(CaseLifecycleState.ReportPreparation)));
+
+        await RepeatsAsync(host, client, token, caseId, 4, "Recorded", new()
+        {
+            ["action"] = "unlink_sent_evidence", ["operationKey"] = "mcp:unlink-replay",
+            ["reason"] = "It carried another report.",
+        });
+        Assert.Null(await db.CaseWorkflows.AsNoTracking().Where(item => item.CaseId == caseId)
+            .Select(item => item.ReportSentEvidenceId).SingleAsync());
+        foreach (var eventType in new[] { "report_evidence_linked", "report_evidence_unlinked" })
+        {
+            Assert.Equal(1, await db.CaseWorkflowEvents.CountAsync(item =>
+                item.CaseId == caseId && item.EventType == eventType));
         }
+    }
+
+    /// <summary>
+    /// Makes one report act, repeats it and sends its key with another reason: the repeat answers
+    /// the same outcome with no lease claimed, and the changed call is refused. Returns the repeat.
+    /// </summary>
+    private static async Task<JsonElement> RepeatsAsync(
+        WebApplicationFactory<Program> host, HttpClient client, string token, Guid caseId,
+        int rpcId, string outcome, Dictionary<string, object?> arguments)
+    {
+        arguments["caseId"] = caseId;
+        arguments["expectedVersion"] = await GetWorkflowVersionAsync(host, caseId);
+        JsonElement first;
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_report_action", arguments)))
+        {
+            first = await ReadStructuredContentAsync(response);
+        }
+        Assert.Equal(outcome, first.GetProperty("outcome").GetString());
+        Assert.False(first.GetProperty("isReplay").GetBoolean());
+        var claims = await LeaseClaimsAsync(host, caseId);
+
+        JsonElement repeat;
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(rpcId + 1, "pegasus_report_action", arguments)))
+        {
+            repeat = await ReadStructuredContentAsync(response);
+        }
+        Assert.Equal(outcome, repeat.GetProperty("outcome").GetString());
+        Assert.True(repeat.GetProperty("isReplay").GetBoolean());
+        Assert.Equal(first.GetProperty("caseVersion").GetInt64(), repeat.GetProperty("caseVersion").GetInt64());
+
+        var changed = new Dictionary<string, object?>(arguments) { ["reason"] = "Another reason." };
+        using (var response = await PostMcpAsync(client, token, ToolCallPayload(rpcId + 2, "pegasus_report_action", changed)))
+        {
+            Assert.Contains(DifferentInputs, await ReadErrorTextAsync(response), StringComparison.Ordinal);
+        }
+        Assert.Equal(claims, await LeaseClaimsAsync(host, caseId));
+        return repeat;
+    }
+
+    /// <summary>
+    /// The Case With Engineer, and a detected Sent e-mail that carried its report: the send, the
+    /// mailbox it left from and the evidence the Sent poll retained, linked to nothing.
+    /// </summary>
+    private static async Task<Guid> SeedDetectedReportEmailAsync(
+        WebApplicationFactory<Program> host, Guid caseId, Guid generationId)
+    {
+        const string Address = "replay-reports@collisionengineers.example";
+        const string SentItem = "replay-sent-item";
+        const string RetentionKey = "retain-replay-evidence";
+        var now = DateTimeOffset.UtcNow;
+        var evidenceId = Guid.NewGuid();
+        var mailboxId = Guid.NewGuid();
+        var poll = ActionActor.SystemWorker("approved-mailbox-evidence-ingestion");
+        await using var scope = host.Services.CreateAsyncScope();
+        await using var db = await ContextAsync(scope);
+        var workflow = await db.CaseWorkflows.SingleAsync(item => item.CaseId == caseId);
+        workflow.State = nameof(CaseLifecycleState.ReportPreparation);
+        db.CaseWorkflowEvents.Add(new()
+        {
+            Id = Guid.NewGuid(), CaseId = caseId, EventType = "state_ReportPreparation",
+            ActorKind = poll.Kind.ToString(), ActorSubjectId = poll.SubjectId, ActorRolesJson = "[]",
+            OperationKey = "seed-with-engineer", RequestHash = new string('0', 64), Reason = "Seeded.",
+            OccurredAtUtc = now.AddMinutes(-10), BeforeVersion = workflow.Version, AfterVersion = workflow.Version + 1,
+        });
+        workflow.Version++;
+        db.ApprovedMailboxes.Add(new()
+        {
+            Id = mailboxId, Address = Address, AllowOutgoing = true, MailboxIdentity = "replay-reports-mailbox",
+            SentFolderIdentity = "sent", ActivatedAtUtc = now.AddDays(-1), MailboxGeneration = 1, Version = 1,
+        });
+        db.Set<StaffMailSendOperationEntity>().Add(new()
+        {
+            Id = Guid.NewGuid(), ActorKind = ActorKind.Automation, ActorSubjectId = ClientId, MailboxId = mailboxId,
+            MailboxGeneration = 1, OperationKey = "seed-report-send", PayloadHash = new string('A', 64),
+            Purpose = StaffMailPurpose.CaseReport, ContextId = generationId, ContextVersion = 1,
+            ComposeMode = StaffMailComposeMode.New, RecipientsJson = "{}", Subject = "Report", Body = "Body",
+            AttachmentsJson = "[]", State = StaffMailState.Sent, CorrelationMarker = "seed-report-send",
+            CreatedAtUtc = now.AddMinutes(-6), RequestedAtUtc = now.AddMinutes(-6),
+            ObservedSentImmutableMessageId = SentItem, ObservedSentAtUtc = now.AddMinutes(-4), Version = 1,
+            ConcurrencyToken = Guid.NewGuid(),
+        });
+        db.CaseReportSentEvidence.Add(new()
+        {
+            Id = evidenceId, MailboxIdentity = Address, SentFolderIdentity = "sent", ImmutableItemIdentity = SentItem,
+            InternetMessageIdentity = "<replay@example.invalid>", ConversationIdentity = "replay-conversation",
+            ReplyChainIdentity = "replay-chain", SourceOccurrenceIdentity = "replay-occurrence",
+            SourceSha256 = new string('d', 64), MimeSha256 = new string('e', 64),
+            SentAtUtc = now.AddMinutes(-5), DiscoveredAtUtc = now.AddMinutes(-4),
+            DiscoveredByKind = poll.Kind.ToString(), DiscoveredBySubjectId = poll.SubjectId,
+            RetentionOperationKey = RetentionKey, RetentionRequestHash = new string('f', 64),
+        });
+        db.ActionHistory.Add(DocumentActionHistory.Succeeded(
+            "report_sent_evidence", evidenceId.ToString("D"), "report_sent_evidence_retained", poll,
+            now.AddMinutes(-4), RetentionKey));
+        await db.SaveChangesAsync();
+        return evidenceId;
     }
 
     private static WebApplicationFactory<Program> WithVehicleProviders(

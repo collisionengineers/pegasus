@@ -19,6 +19,22 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                 maxLength: 64,
                 nullable: true);
 
+            migrationBuilder.AddColumn<string>(
+                name: "CallerRequestHash",
+                table: "StaffMailSendOperations",
+                type: "nchar(64)",
+                fixedLength: true,
+                maxLength: 64,
+                nullable: true);
+
+            migrationBuilder.AddColumn<string>(
+                name: "DispositionRequestHash",
+                table: "ImageVrmSuggestions",
+                type: "nchar(64)",
+                fixedLength: true,
+                maxLength: 64,
+                nullable: true);
+
             migrationBuilder.CreateTable(
                 name: "WhatsAppCaseLinkReplays",
                 columns: table => new
@@ -67,6 +83,14 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
             migrationBuilder.DropColumn(
                 name: "RequestHash",
                 table: "UnidentifiedHistory");
+
+            migrationBuilder.DropColumn(
+                name: "CallerRequestHash",
+                table: "StaffMailSendOperations");
+
+            migrationBuilder.DropColumn(
+                name: "DispositionRequestHash",
+                table: "ImageVrmSuggestions");
         }
     }
 }
