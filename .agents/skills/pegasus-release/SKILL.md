@@ -225,7 +225,9 @@ full smoke. An additive migration runs before the packages.
 
 The destructive route reads the Web App at the approved old SHA, sets every
 Disabled setting `true`, proves the disabled census, stages the approved
-`worker.zip` (staging is not activation), stops the classifier, the Worker and
+`worker.zip` (staging is not activation; a Worker an earlier run left
+`Stopped` is started first, its functions disabled, because the publish fails
+on a stopped app), stops the classifier, the Worker and
 the Web App with a bounded read-back of each (`Stopped`, and `/health/live` not
 2xx), takes one fresh read-back immediately before the gate, records the
 restore point, runs the migration, the runtime grants and the head check,

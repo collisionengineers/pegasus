@@ -1794,6 +1794,13 @@ function Invoke-DestructiveRoute {
         # Proves every function is disabled before the new package is staged.
         # (staged with all functions disabled, not activated).
         Invoke-WorkerSmoke -Root $Root -Activation 'disabled'
+        # A run that failed between the two stops left the Worker Stopped, and
+        # the publish's health check fails on a stopped app (#3128). The smoke
+        # above proved every function disabled, so the start runs none.
+        if ((Get-FunctionAppState $workerApp) -ceq 'Stopped') {
+            Write-Host 'Resuming: the Worker is Stopped; it is started for the package publish, with every function disabled.'
+            Start-FunctionApp -Name $workerApp
+        }
         Publish-FunctionApp -Name $workerApp -PackagePath $workerPackagePath -Label 'Worker'
         $workerStaged = $true
         # The classifier is a client of the Web App: it stops first.

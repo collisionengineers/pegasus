@@ -447,7 +447,13 @@ if ($joined.StartsWith('functionapp deployment source config-zip')) {
     # As the CLI does for a Flex Consumption app: the id is a stderr warning
     # and stdout is the status poll's dictionary without one (#1932). The
     # error stream, not [Console]::Error, so the caller's 2>&1 sees it as it
-    # sees a native command's stderr.
+    # sees a native command's stderr. The deployment ends with a health check
+    # that a stopped app fails (#3128).
+    $appState = if ($name -eq $classifier) { $state.classifier.state } else { $state.worker.state }
+    if ($appState -ceq 'Stopped') {
+        Write-Error -Message "ERROR: the deployment health check failed: $name is Stopped." -ErrorAction Continue
+        exit 1
+    }
     Write-Error -Message "WARNING: Deployment endpoint responded with status code 202 for deployment id `"$name-deployment-1`"" -ErrorAction Continue
     '{"status":4}'; exit 0
 }
@@ -1453,6 +1459,22 @@ try {
     Assert-True ($result.Output.Contains('did not read back Stopped and unserved')) $case 'did not name the containment failure.' $result.Diagnostic
     # The environment is read before any write (#1931); nothing is set or provisioned after the containment failure.
     Assert-NoCall -Result $result -Case $case -Patterns @('azd env set*', 'azd provision*', 'az webapp deploy*', 'az webapp start*', 'az functionapp start*')
+
+    # #3128: a run that failed between the two stops left the old Web Running
+    # and the Worker Stopped. The same line starts the Worker, its census
+    # disabled, publishes the package, contains again and reaches the migration.
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeDestructive + @('-ApprovedOldWebSourceSha', $oldWebSha)) `
+        -Estate (New-Estate -NewSha $releaseSha -WorkerState 'Stopped' -WorkerDisabled 'true' -ClassifierState 'Stopped') -MigrationHead 'old'
+    $case = 'Destructive route resumed with the Worker stopped and the old Web running'
+    Assert-True ($result.ExitCode -ne 0) $case 'should stop at the fixture bundle.' $result.Diagnostic
+    Assert-True ($result.Output.Contains('Restore point recorded:')) $case 'did not reach the migration.' $result.Diagnostic
+    Assert-Order -Result $result -Case $case -Patterns @(
+        'az functionapp config appsettings set*=true*',
+        'az functionapp config appsettings list*AzureWebJobs*',
+        'az functionapp start*--name pegasus-prod-worker-252ow37gij*',
+        'az functionapp deployment source config-zip*--name pegasus-prod-worker-252ow37gij*',
+        'az functionapp stop*--name pegasus-prod-worker-252ow37gij*',
+        'az webapp stop*')
 
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments ($executeDestructive + @('-ApprovedOldWebSourceSha', $oldWebSha)) `
         -Estate (New-Estate -NewSha $releaseSha -WebState 'Stopped' -WebServing $false -WorkerState 'Stopped' -WorkerDisabled 'true' -ClassifierState 'Stopped') -MigrationHead 'old'
