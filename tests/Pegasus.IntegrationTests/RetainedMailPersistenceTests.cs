@@ -2295,7 +2295,7 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
     /// A term matches whatever its case, in each kind and in a Sent item's own
     /// subject, sender and text, and LIKE's own characters match only
     /// themselves. The search narrowed to a Principal finds what the search of
-    /// every message finds.
+    /// every message finds, and the message opened from it names the same match.
     /// </summary>
     [Fact]
     public async Task ASearchIgnoresCaseAndTakesEachCharacterAsWrittenWithAPrincipalOrWithout()
@@ -2354,7 +2354,7 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
                     AttachmentOrdinal = 0,
                     SourceLabel = "message, attachment 1",
                     AttachmentFileName = "Scan FINAL_v2.PDF",
-                    Text = "Replacement Wing"
+                    Text = "Replacement Wing, Maße"
                 });
             }
             await context.SaveChangesAsync();
@@ -2382,7 +2382,8 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
             ("100%rear", null),
             ("ite__7", null),
             ("[r]ear", null),
-            (@"n:\\share", null)
+            (@"n:\\share", null),
+            ("masse", null)
         };
 
         await using var scope = database.CreateAsyncScope();
@@ -2394,6 +2395,13 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
                 var found = await queries.FindSearchMatchesAsync(term, principal, CancellationToken.None);
                 Assert.Equal((term, principal, expected), (term, principal, found.Hits.SingleOrDefault()));
             }
+            // The received message opened from the search names what the list names.
+            var opened = Assert.IsType<RetainedMailDetail>(
+                await queries.GetAsync(receivedId, CancellationToken.None, term));
+            var named = expected is { Kind: { } kind }
+                ? new RetainedMailSearchMatch(kind, expected.AttachmentFileName, expected.AttachmentOrdinal)
+                : null;
+            Assert.Equal((term, named), (term, opened.Summary.Matches.SingleOrDefault()));
         }
     }
 
