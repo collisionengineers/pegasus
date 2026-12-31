@@ -670,6 +670,10 @@ function Assert-PegasusFunctionAppVersions {
         every other answer is read again until that app's bound is spent. One
         read is limited to 30 seconds, or to what is left of the bound (at
         least 5).
+
+        The classifier's bound also covers its function list: an app that
+        reports the release can still be indexing, so a list that lacks a timer
+        or cannot be read is read again.
     #>
     param(
         [Parameter(Mandatory)][string] $SubscriptionId,
@@ -710,17 +714,22 @@ function Assert-PegasusFunctionAppVersions {
             # two versions.
             if ($served -ceq $ExpectedSourceRevision -and $servedVersion -ceq $ExpectedVersion) {
                 if ($app.Key -cne 'Classifier') { break }
-                # Trigger sync can lag the version endpoint on a new package.
+                # Trigger sync can lag the version endpoint on a new package, and
+                # the list can fail while the host restarts onto it.
                 $indexed = @(& az functionapp function list --name $ClassifierAppName --subscription $SubscriptionId `
                     --resource-group $ResourceGroupName --query '[].name' --output tsv)
-                if ($LASTEXITCODE -ne 0) { throw 'Unable to read the indexed classifier functions.' }
-                $names = @($indexed | ForEach-Object { ($_ -split '/')[-1] })
-                if ($names -ccontains 'classify' -and $names -ccontains 'classifyWhatsApp') {
+                $listed = $LASTEXITCODE -eq 0
+                $names = @(if ($listed) { $indexed | ForEach-Object { ($_ -split '/')[-1] } })
+                $missing = @('classify', 'classifyWhatsApp' | Where-Object { $names -cnotcontains $_ })
+                if ($missing.Count -eq 0) {
                     Write-Output 'Mail and WhatsApp classifier timers indexed.'
                     break
                 }
                 if ($waited.Elapsed.TotalSeconds -ge $TimeoutSeconds) {
-                    throw "Expected classify and classifyWhatsApp on $ClassifierAppName. Indexed: $($names -join ', ')."
+                    $seen = if (-not $listed) { 'the function list could not be read' }
+                        elseif ($names.Count -eq 0) { 'no indexed function' }
+                        else { "indexed $($names -join ', ')" }
+                    throw "$ClassifierAppName did not index $($missing -join ' and ') within $TimeoutSeconds seconds; last seen: $seen."
                 }
             }
             if ($waited.Elapsed.TotalSeconds -ge $TimeoutSeconds) {

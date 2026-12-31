@@ -123,9 +123,10 @@ Each app answers its running build anonymously: the Web App at
 `/api/diagnostics/version`. The full smoke requires the released version and
 source SHA from the Web App, then the same two from the Worker and, when the
 app exists, the classifier. The classifier must also list both `classify`
-and `classifyWhatsApp` as indexed functions. Each Function App has 300 seconds to report them
+and `classifyWhatsApp` as indexed functions; a list that lacks one or cannot
+be read is read again. Each Function App has 300 seconds to report them
 (`-FunctionVersionTimeoutSeconds`); the failure names the app, the version and
-SHA expected and what was last seen, and `main` does not move.
+SHA or the function expected and what was last seen, and `main` does not move.
 
 Normal and Destructive deployment requires a shutdown
 countdown of 1–15
