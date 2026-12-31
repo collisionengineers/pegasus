@@ -120,7 +120,15 @@ internal sealed class EfStaffMailSendStore(
         }
         if (existing is not null)
         {
-            if (!string.Equals(existing.PayloadHash, payloadHash, StringComparison.Ordinal))
+            // Two connector calls can ask for different things and resolve to the
+            // same e-mail, one naming the generation the other left out, so a
+            // call that carries its fingerprint is compared by it and by its
+            // exact key too. A row that holds none is compared by its content.
+            var changedCall = command.CallerRequestHash is { } callerRequestHash
+                && existing.CallerRequestHash is { } recordedRequestHash
+                && (!string.Equals(recordedRequestHash, callerRequestHash, StringComparison.Ordinal)
+                    || !string.Equals(existing.OperationKey, command.OperationKey, StringComparison.Ordinal));
+            if (changedCall || !string.Equals(existing.PayloadHash, payloadHash, StringComparison.Ordinal))
             {
                 throw new InvalidOperationException(
                     "The staff mail operation key was already used for different content.");

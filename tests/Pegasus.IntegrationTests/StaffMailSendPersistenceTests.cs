@@ -1151,6 +1151,22 @@ public sealed class StaffMailSendPersistenceTests
         await Assert.ThrowsAsync<CaseOperationConflictException>(() => sends.FindCallerReplayAsync(
             command.Actor, Guid.NewGuid(), command.OperationKey, fingerprint, CancellationToken.None));
 
+        // Both calls were past the read above before the first was recorded:
+        // the preparation refuses the changed one, whose e-mail is the same.
+        var recordedPayload = new string('A', 64);
+        foreach (var changed in new[]
+        {
+            command with { CallerRequestHash = new string('b', 64) },
+            command with { OperationKey = "MCP:report-fingerprint" }
+        })
+        {
+            var conflict = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                store.PrepareAsync(changed, recordedPayload, nowUtc, CancellationToken.None));
+            Assert.Contains("already used for different content", conflict.Message, StringComparison.Ordinal);
+        }
+        Assert.Equal(submitted.Id, (await store.PrepareAsync(
+            command, recordedPayload, nowUtc, CancellationToken.None)).Id);
+
         var elsewhere = command with { ApprovedMailboxId = Guid.NewGuid() };
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             store.PrepareAsync(elsewhere, EnginePayloadHash(elsewhere), nowUtc, CancellationToken.None));
