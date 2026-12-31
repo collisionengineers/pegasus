@@ -430,7 +430,9 @@ and other Case work.
   the vehicle lookup records. A system fill never overwrites it
   ([findings-and-settlement](findings-and-settlement.md)). The report's
   Retail and Trade are never typed; they come from adopting a valuation
-  basis card, and adopting Brego or a prior total loss deduction automatically
+  basis card, which also sets the Engineer's Value to the calculation's figure
+  ([findings-and-settlement](findings-and-settlement.md#choosing-a-card)), and
+  adopting Brego or a prior total loss deduction automatically
   ticks and fills PAV commentary while neither switch nor text has been set or
   unticked by staff or Automation; `pegasus_valuation_list` and
   `pegasus_valuation_get` surface any Experian-suggested prior total loss
