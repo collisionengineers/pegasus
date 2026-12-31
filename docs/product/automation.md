@@ -553,6 +553,10 @@ cause.
   failure code), and a report send that stopped before the provider was asked to send
   with no outcome recorded. A send recorded as Failed, as when its caller left
   before it was sent, is answered as Failed; sending again needs a new key.
+- A report generation sent again under its operation key while the first call
+  is still making it waits for that call, then follows the same rules: the
+  identical call is answered from what the first made, and a changed one is
+  refused.
 - A connector's or the Automation Actor's report send is one send for its
   operation key, whichever mailbox it leaves from. The key with anything
   changed is refused; when no mailbox was named and the default changed before

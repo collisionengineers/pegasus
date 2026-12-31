@@ -509,6 +509,15 @@ public interface ICaseReportGenerationStore
         CancellationToken cancellationToken) =>
         Task.FromResult<CaseReportGenerationRecord?>(null);
 
+    /// <summary>
+    /// Waits until no other connector call is generating on this Case under this operation key,
+    /// and holds that until disposed, so of two in flight the second reads what the first made.
+    /// A call that ends part way, its process included, holds nothing. A fake holds nothing.
+    /// </summary>
+    Task<IAsyncDisposable?> HoldCallAsync(
+        Guid caseId, string operationKey, CancellationToken cancellationToken) =>
+        Task.FromResult<IAsyncDisposable?>(null);
+
     Task<CaseReportGenerationRecord> ConfirmArtifactAsync(
         ConfirmCaseReportArtifactRequest request, CancellationToken cancellationToken);
 
