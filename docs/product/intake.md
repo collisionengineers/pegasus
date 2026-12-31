@@ -637,7 +637,9 @@ when the first picture was removed.
 The decision records the person, time, Case, retained file and content
 hash. The server checks the upload, destination, Case version and staff
 edit authority again. Repeating the same override adds nothing further.
-It leaves the other pictures' decisions alone.
+It leaves the other pictures' decisions alone. Once the added picture is
+confirmed in Box it
+[completes the Case's images](cases.md#when-images-become-complete).
 
 An [automatically discarded upload](image-intake.md#manual-uploads-that-match-a-case)
 stays discarded. Even if several Cases hold those files, the Case found

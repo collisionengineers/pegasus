@@ -397,14 +397,16 @@ internal sealed partial class EfCaseArtifactCustody(
 
     /// <summary>
     /// What a filing needs of its request once its version is recorded: the
-    /// bytes' length and, for an automatic intake promotion, the receipt and
-    /// Case version the confirmation checks again.
+    /// bytes' length, for an automatic intake promotion the receipt and
+    /// Case version the confirmation checks again, and for an Upload
+    /// Override the member of staff who made it.
     /// </summary>
     private sealed record Filing(
         long ContentLength,
         Guid? AutomaticPromotionReceiptId,
         long ExpectedCaseVersion,
-        long? AssociationVersion)
+        long? AssociationVersion,
+        ActionActor? OverriddenBy = null)
     {
         public bool IsAutomaticPromotion => AutomaticPromotionReceiptId is not null;
 
@@ -412,7 +414,8 @@ internal sealed partial class EfCaseArtifactCustody(
             request.ContentLength,
             request.IsAutomaticIntakeEvidencePromotion ? request.IntakeReceiptId : null,
             request.ExpectedCaseVersion ?? 0,
-            request.ExpectedAssociationVersion);
+            request.ExpectedAssociationVersion,
+            request.Override is null ? null : request.Actor);
     }
 
     /// <summary>
@@ -1160,6 +1163,22 @@ internal sealed partial class EfCaseArtifactCustody(
                     db, caseId, promotionReceiptId,
                     filing.ExpectedCaseVersion, timeProvider.GetUtcNow(), cancellationToken);
             }
+        }
+        else if (filing.OverriddenBy is { } overriddenBy
+            && await CaseGarage.Kept(db).AnyAsync(
+                item => item.Id == occurrence.Id
+                    && item.VersionId == version.Id
+                    && item.CaseId == caseId
+                    && item.SemanticRole == DocumentSemanticRole.Image,
+                cancellationToken))
+        {
+            // An Upload Override is a picture a member of staff added by
+            // hand: confirmed here it completes the Case's images for them,
+            // as reconciliation's confirmation of the same file does for the
+            // system. The file can be removed or retyped during the Box
+            // write, so the kept occurrence decides, under the Case's lock.
+            await EfDocumentCustodyStore.CompleteReconciledImageIfNeededAsync(
+                db, caseId, overriddenBy, occurrence.OperationKey, timeProvider.GetUtcNow(), cancellationToken);
         }
         // A garage Audit's External estimate or Repair invoice, an upload's
         // declared type say, moves the Case as it is filed.

@@ -425,9 +425,10 @@ internal sealed partial class EfDocumentCustodyStore(
     }
 
     /// <summary>
-    /// Marks the Case's images complete inside a pending-custody
-    /// reconciliation confirmation transaction, advancing the Case version
-    /// and recording the completion through <see cref="CompleteAddedImageIfNeededAsync"/>.
+    /// Marks the Case's images complete inside a custody confirmation
+    /// transaction (pending-custody reconciliation's, or an Upload Override's
+    /// in its own request), advancing the Case version and recording the
+    /// completion through <see cref="CompleteAddedImageIfNeededAsync"/>.
     /// </summary>
     internal static async Task CompleteReconciledImageIfNeededAsync(
         PegasusDbContext context,

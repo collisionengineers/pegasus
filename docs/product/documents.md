@@ -367,8 +367,9 @@ screenshots, photo link paperwork and the documents photographs came from.
 
 Adding a confirmed JPEG or PNG as Image (through `pegasus_document_add`, a
 video snapshot or a type change) marks the Case's images complete, as its own
-Case change after the filing's. See [cases](cases.md) for what images
-complete moves.
+Case change after the filing's. A picture added with
+[Override on Upload](intake.md#duplicate-pictures-on-upload) does the same
+once it is confirmed. See [cases](cases.md) for what images complete moves.
 
 ## Original report
 
