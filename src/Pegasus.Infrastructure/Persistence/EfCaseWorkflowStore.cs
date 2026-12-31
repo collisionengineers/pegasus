@@ -19,7 +19,7 @@ namespace Pegasus.Infrastructure.Persistence;
 public sealed partial class EfCaseWorkflowStore(
     IDbContextFactory<PegasusDbContext> contextFactory,
     TimeProvider timeProvider) : ICaseWorkflowStore, IAutoLinkReportEvidenceStore, ICaseDueWorkStore,
-    ICaseClosureReasonQueries
+    ICaseClosureReasonQueries, ICaseRejectionEmailStore
 {
     internal const string ReturnedToEngineerEvent = "case_returned_to_engineer";
     internal const string ClaimLeaseOperationKind = "claim";
@@ -1782,7 +1782,93 @@ public sealed partial class EfCaseWorkflowStore(
             {
                 CaseLifecycleRules.RequireClosureIsAllowed(StateOf(workflow));
             }
+        },
+        afterEvent: (context, workflow, now) =>
+        {
+            if (CaseRejectionEmailPolicy.RecordsNotSent(request))
+            {
+                AddRejectionEmailNotSent(context, workflow, request.Actor, request.OperationKey.Trim(), now.AddTicks(1));
+            }
+            return Task.CompletedTask;
         });
+
+    private static string RejectionEmailNotSentKey(Guid caseId, string closeOperationKey) =>
+        $"rejection-email-not-sent:{Hash($"{caseId:D}|{closeOperationKey}")}";
+
+    private static void AddRejectionEmailNotSent(
+        PegasusDbContext context,
+        CaseWorkflowEntity workflow,
+        ActionActor actor,
+        string closeOperationKey,
+        DateTimeOffset occurredAtUtc)
+    {
+        var beforeJson = JsonSerializer.Serialize(HistoryValue(workflow));
+        var beforeVersion = workflow.Version;
+        CaseMutationGuard.Advance(workflow);
+        AddEvent(
+            context,
+            workflow,
+            actor,
+            RejectionEmailNotSentKey(workflow.CaseId, closeOperationKey),
+            CaseRejectionEmailPolicy.NotSentHistory,
+            Hash($"{CaseRejectionEmailPolicy.NotSentEventType}|{workflow.CaseId:D}|{closeOperationKey}"),
+            CaseRejectionEmailPolicy.NotSentEventType,
+            beforeVersion,
+            workflow.Version,
+            occurredAtUtc,
+            beforeJson,
+            JsonSerializer.Serialize(HistoryValue(workflow)));
+    }
+
+    public Task RecordNotSentAsync(Guid caseId, ActionActor actor, CancellationToken cancellationToken) =>
+        StoreConcurrencyRetry.ExecuteAsync(
+            token => RecordNotSentOnceAsync(caseId, actor, token), cancellationToken);
+
+    private async Task RecordNotSentOnceAsync(Guid caseId, ActionActor actor, CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        await AcquireWorkflowMutationLockAsync(context, caseId, cancellationToken);
+        var workflow = await WorkflowQuery(context, tracking: true)
+            .SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken)
+            ?? throw new KeyNotFoundException($"Case '{caseId}' was not found.");
+        if (StateOf(workflow) != CaseLifecycleState.CollisionEngineersRejected)
+        {
+            return;
+        }
+        var close = await context.CaseWorkflowEvents.AsNoTracking()
+            .Where(item => item.CaseId == caseId
+                && item.EventType == $"case_closed_{CaseClosureOutcome.CollisionEngineersRejected}")
+            .OrderByDescending(item => item.AfterVersion)
+            .Select(item => new { item.OperationKey, item.OccurredAtUtc })
+            .FirstOrDefaultAsync(cancellationToken);
+        if (close is null)
+        {
+            return;
+        }
+        if (await context.CaseWorkflowEvents.AsNoTracking().AnyAsync(
+                item => item.CaseId == caseId
+                    && item.OperationKey == RejectionEmailNotSentKey(caseId, close.OperationKey),
+                cancellationToken))
+        {
+            return;
+        }
+        if (await context.Set<StaffMailSendOperationEntity>().AsNoTracking().AnyAsync(
+                item => item.ContextId == caseId
+                    && item.Purpose == StaffMailPurpose.GeneralCorrespondence
+                    && (item.ComposeMode == StaffMailComposeMode.New
+                        || item.ComposeMode == StaffMailComposeMode.Reply)
+                    && item.CreatedAtUtc >= close.OccurredAtUtc
+                    && item.State != StaffMailState.Failed
+                    && item.State != StaffMailState.Cancelled,
+                cancellationToken))
+        {
+            return;
+        }
+        AddRejectionEmailNotSent(context, workflow, actor, close.OperationKey, timeProvider.GetUtcNow());
+        await context.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+    }
 
     public Task<CaseWorkflowRecord> ReturnToEngineerAsync(
         ReturnCaseToEngineerRequest request,

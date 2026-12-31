@@ -2814,6 +2814,41 @@
     }
 })();
 
+// --- The rejection e-mail closed without sending -------------------------
+// The dialogue a rejected close opens says so once when it closes unsent; the
+// server decides whether the Case history records it.
+(function () {
+    'use strict';
+    var ADDRESS = 'data-rejection-not-sent';
+    var TOKEN = 'input[name="__RequestVerificationToken"]';
+    var mount = document.querySelector('[data-mail-dialog-root]');
+    if (!mount || typeof navigator.sendBeacon !== 'function') { return; }
+    var sending = null;
+    function notSent(dialog) {
+        if (dialog === sending) { return; }
+        var token = dialog.querySelector(TOKEN) || document.querySelector(TOKEN);
+        if (!token) { return; }
+        var address = dialog.getAttribute(ADDRESS);
+        dialog.removeAttribute(ADDRESS);
+        var body = new FormData();
+        body.append('__RequestVerificationToken', token.value);
+        navigator.sendBeacon(address, body);
+    }
+    // On window, so a submit another script refused is not taken for a send.
+    window.addEventListener('submit', function (event) {
+        if (event.defaultPrevented || !(event.target instanceof Element)) { return; }
+        var dialog = event.target.closest('[' + ADDRESS + ']');
+        if (dialog && mount.contains(dialog)) { sending = dialog; }
+    });
+    mount.addEventListener('pegasus:dialog-close', function (event) {
+        if (event.target instanceof Element && event.target.hasAttribute(ADDRESS)) { notSent(event.target); }
+    });
+    window.addEventListener('pagehide', function () {
+        var open = mount.querySelector('[' + ADDRESS + ']');
+        if (open) { notSent(open); }
+    });
+})();
+
 // --- An e-mail as sent (v54 D5 to D8) ---------------------------
 // A message whose original has formatting opens as it was sent: the record
 // draws its plain text and an empty holder naming the view's address, and

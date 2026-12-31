@@ -678,6 +678,11 @@ public sealed record UnlinkReportEvidenceRequest(
     CaseWorkSelector Work = CaseWorkSelector.Current)
     : CaseMutationRequest(CaseId, ExpectedVersion, Actor, OperationKey, Reason, EditLeaseToken);
 
+/// <summary>
+/// A close. <c>RejectionEmailDeclined</c> is true when staff left the
+/// rejection e-mail tick unticked in Close case; only then does a rejected
+/// close record "Rejection e-mail not sent".
+/// </summary>
 public sealed record CloseCaseRequest(
     Guid CaseId,
     long ExpectedVersion,
@@ -685,7 +690,10 @@ public sealed record CloseCaseRequest(
     string OperationKey,
     string Reason,
     string EditLeaseToken,
-    CaseClosureOutcome Outcome)
+    CaseClosureOutcome Outcome,
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool RejectionEmailDeclined = false)
     : CaseMutationRequest(CaseId, ExpectedVersion, Actor, OperationKey, Reason, EditLeaseToken);
 
 public sealed record ReopenCaseRequest(

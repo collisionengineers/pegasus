@@ -20,6 +20,7 @@ public sealed class ClosureModel(
     ICloseCase closeCase,
     IReopenCase reopenCase,
     ReturnCaseToEngineer returnToEngineer,
+    RecordRejectionEmailNotSent rejectionEmailNotSent,
     ICaseWorkflowQueries workflows,
     CaseEditLeases leases,
     IStaffMailSend staffMailSend,
@@ -70,6 +71,10 @@ public sealed class ClosureModel(
         bool emailPrincipal,
         CancellationToken cancellationToken)
     {
+        var staffMailAvailable = staffMailSend is not UnavailableStaffMailSend;
+        var rejected = outcome == CaseClosureOutcome.CollisionEngineersRejected;
+        var opensRejectionEmail = rejected && emailPrincipal && staffMailAvailable;
+        var rejectionEmailDeclined = rejected && !emailPrincipal && staffMailAvailable;
         var closed = false;
         var result = await ExecuteCaseCommandUnderLeaseAsync(
             id,
@@ -86,15 +91,13 @@ public sealed class ClosureModel(
                         operationKey,
                         reason,
                         lease,
-                        RequireOutcome(outcome)),
+                        RequireOutcome(outcome),
+                        rejectionEmailDeclined),
                     cancellationToken);
                 closed = true;
             },
             "The selected terminal outcome was recorded.");
-        if (!closed
-            || !emailPrincipal
-            || outcome != CaseClosureOutcome.CollisionEngineersRejected
-            || staffMailSend is UnavailableStaffMailSend)
+        if (!closed || !opensRejectionEmail)
         {
             return result;
         }
@@ -111,6 +114,35 @@ public sealed class ClosureModel(
                 compose = instruction is null ? RejectionNewMessage : RejectionReply,
                 template = instruction is null ? null : nameof(EmailTemplatePurpose.CaseRejection)
             });
+    }
+
+    /// <summary>
+    /// The rejection e-mail dialogue a rejected close opened has closed without
+    /// sending: a background post with no page to return to. It answers 204
+    /// whether or not a line was written and reads and writes no TempData,
+    /// because the page the operator is heading to owns that cookie.
+    /// Antiforgery is validated as it is for every post.
+    /// </summary>
+    public async Task<IActionResult> OnPostRejectionEmailNotSentAsync(Guid id, CancellationToken cancellationToken)
+    {
+        if (!TryGetActor(out var actor))
+        {
+            return Forbid();
+        }
+
+        try
+        {
+            await rejectionEmailNotSent.ExecuteAsync(id, actor, cancellationToken);
+        }
+        catch (StaffAuthorizationException)
+        {
+            return Forbid();
+        }
+        catch (KeyNotFoundException)
+        {
+            return NotFound();
+        }
+        return new NoContentResult();
     }
 
     private static CaseClosureOutcome RequireOutcome(CaseClosureOutcome? outcome) =>
