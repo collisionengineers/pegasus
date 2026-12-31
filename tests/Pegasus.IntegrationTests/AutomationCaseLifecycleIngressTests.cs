@@ -384,7 +384,7 @@ public sealed class AutomationCaseLifecycleIngressTests
         var reopenRequest = new
         {
             caseId, expectedVersion = closedResult.GetProperty("caseVersion").GetInt64(),
-            operationKey = "mcp:case-reopen", action = "reopen", destination = "Review", reason = "Reopen the case."
+            operationKey = "mcp:case-reopen", action = "reopen", destination = "NotReady", reason = "Reopen the case."
         };
         using (var firstReopen = await PostMcpAsync(client, token, ToolCallPayload(45, "pegasus_case_action", reopenRequest)))
             Assert.False((await ReadStructuredContentAsync(firstReopen)).GetProperty("isReplay").GetBoolean());

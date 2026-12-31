@@ -1100,7 +1100,7 @@ public sealed class AutomationWhatsAppIngressTests
         }
 
         using var client = mcpFactory.CreateClient();
-        var token = await RequestTokenAsync(client, AllScopes);
+        var token = await RequestTokenAsync(client, $"{AllScopes} {AutomationMcp.WhatsAppScope}");
         var version = await GetWorkflowVersionAsync(mcpFactory, caseId);
         var lease = await BeginEditAsync(client, token, caseId, version, rpcId: 80);
         var request = new { caseId, messageIds = new[] { messageId }, operationKey = "mcp:wa-partial", fileAs = "document", expectedVersion = version, editLeaseToken = lease.LeaseToken };
@@ -1188,13 +1188,13 @@ public sealed class AutomationWhatsAppIngressTests
         {
             var message = await db.Set<RetainedWhatsAppMessageEntity>().SingleAsync(item => item.Id == messageId);
             message.FromMe = true;
-            var workflow = await db.CaseWorkflows.SingleAsync(item => item.CaseId == caseId);
-            db.CaseDueWork.Add(new CaseDueWorkEntity { CaseId = caseId, Workflow = workflow,
-                MissingMaterialReason = "Waiting for images", State = nameof(CaseDueWorkState.Scheduled), Version = 0 });
+            var due = await db.CaseDueWork.SingleAsync(item => item.CaseId == caseId);
+            due.MissingMaterialReason = "Waiting for images";
+            due.State = nameof(CaseDueWorkState.Scheduled);
             await db.SaveChangesAsync();
         }
         using var client = host.CreateClient();
-        var token = await RequestTokenAsync(client, AllScopes);
+        var token = await RequestTokenAsync(client, $"{AllScopes} {AutomationMcp.WhatsAppScope}");
         var version = await GetWorkflowVersionAsync(host, caseId);
         var request = new { caseId, messageIds = new[] { messageId }, operationKey = "mcp:wa-chase-replay",
             recordChase = true, chaseRecipient = "Garage", chaseOutcome = "Spoke to the garage", expectedVersion = version };
