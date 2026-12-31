@@ -252,11 +252,12 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
                     && message.RevokedAtUtc == null
                     && message.TriageDisposition == EfWhatsAppStore.UndecidedDisposition
                     && !links.Any(link => link.MessageId == message.Id)),
-                // The last message as three single-value subqueries: each is one
-                // top-1 seek on the chat's messages, by the index on chat, time and
-                // id, where one projection of the three ranked every retained
-                // message of each listed chat. The order is total, so all three
-                // read one row.
+                // The last message as three single-value subqueries: each seeks
+                // the chat's messages by the index on chat, time and id and keeps
+                // the newest by a top-1 sort of that chat alone (the index ends in
+                // id ascending, the order in id descending), where one projection
+                // of the three ranked every retained message of each listed chat.
+                // The order is total, so all three name the same message.
                 LastAtUtc = messages
                     .Where(message => message.ChatId == chat.Id)
                     .OrderByDescending(message => message.TimestampUtc)
