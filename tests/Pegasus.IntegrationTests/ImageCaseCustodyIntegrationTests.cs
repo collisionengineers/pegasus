@@ -269,6 +269,56 @@ public sealed class ImageCaseCustodyIntegrationTests
             && row.OwnsHash && row.VersionId != null));
     }
 
+    /// <summary>
+    /// A 409 on a move that is not a name in use is Box asking for the move
+    /// again later: the failure an upload's is (docs/product/documents.md,
+    /// Retries), and the fold is re-armed on the image custody schedule
+    /// instead of failing for good. The record's custody stays confirmed, for
+    /// its folder still holds the files, and the same pending work completes
+    /// once Box takes the move.
+    /// </summary>
+    [Fact]
+    public async Task AFoldBoxAsksForAgainLaterIsRearmedOnTheImageCustodySchedule()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development", true, recognitionEngine: new FakeVrmRecognitionEngine());
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var contexts = services.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        var processor = services.GetRequiredService<IProcessQueuedCustody>();
+        var (record, receipts) = await RegisterTwoPhotographsAsync(factory, client, services);
+        await processor.ExecuteAsync(await WorkIdAsync(services, record.Id, ExternalWorkKinds.CreateImageCaseCustody), default);
+        var (caseId, _) = await SeedCaseWithFolderAsync(services, receipts[0], "IMG26112", imagesComplete: false);
+        var workId = await LinkAndMergeAsync(services, record, receipts, caseId);
+        var askingLater = new EfQueuedCustodyProcessor(
+            contexts,
+            services.GetRequiredService<IExternalWorkStore>(),
+            new FailingCustody(
+                () => new HttpRequestException(
+                    "Box temporarily reserved the deterministic custody file name; retry reconciliation later.",
+                    null,
+                    HttpStatusCode.Conflict),
+                services.GetRequiredService<ICaseCustody>()),
+            services.GetRequiredService<TimeProvider>());
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => askingLater.ExecuteAsync(workId, default));
+
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        await using (var db = await contexts.CreateDbContextAsync())
+        {
+            var work = await db.ExternalWorkItems.AsNoTracking().SingleAsync(row => row.Id == workId);
+            Assert.Equal("pending", work.State);
+            Assert.Equal("custody_dependency_failure", work.FailureCode);
+            Assert.Equal(now.Add(TimeSpan.FromMinutes(1)), work.DueAtUtc);
+            Assert.Equal("confirmed", await ReadImageCustodyStateAsync(db, record.Id));
+        }
+
+        await processor.ExecuteAsync(workId, default);
+        await using var merged = await contexts.CreateDbContextAsync();
+        Assert.Equal("merged", (await merged.ImageIntakes.SingleAsync(row => row.Id == record.Id)).CustodyState);
+    }
+
     [Fact]
     public async Task FailedMoveProofHoldsOnlyTheMissingCaseAndSkipsItUntilRestoration()
     {

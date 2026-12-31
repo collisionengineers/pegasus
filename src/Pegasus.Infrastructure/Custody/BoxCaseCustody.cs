@@ -1260,15 +1260,15 @@ internal sealed partial class BoxContentClient(
     /// what follows is the caller's. An image-case custody item re-arms itself
     /// with backoff. A Case's custody item stays failed until staff retry it.
     /// A Case document whose upload failed stays pending, and reconciliation
-    /// files it later.
+    /// files it later. A Vehicle images fold's move is answered the same way.
     /// </summary>
-    private static HttpRequestException ConflictFailure(string? errorCode) => new(
+    private static HttpRequestException ConflictFailure(string? errorCode, string operation = "upload") => new(
         errorCode switch
         {
             "name_temporarily_reserved" =>
                 "Box temporarily reserved the deterministic custody file name; retry reconciliation later.",
             "operation_blocked_temporary" =>
-                "Box blocked the upload behind another operation on the folder; retry reconciliation later.",
+                $"Box blocked the {operation} behind another operation on the folder; retry reconciliation later.",
             _ => "Box rejected the deterministic custody file name."
         },
         null,
@@ -2036,8 +2036,12 @@ internal sealed partial class BoxContentClient(
     /// again after it, and a trashed file, or one outside the approved root, is
     /// refused. Each read stops at the proved folder it reaches, as it stops at
     /// the approved root, so no folder is read again for the move.
+    /// A name the destination already holds is Box's 409 <c>item_name_in_use</c>,
+    /// and nothing moved: the answer is null. Any other 409 is Box asking for
+    /// the move again later, or refusing without a code, and is the failure an
+    /// upload's is (<see cref="ConflictFailure"/>).
     /// </summary>
-    public async Task<BoxItem> MoveFileAsync(
+    public async Task<BoxItem?> MoveFileAsync(
         string fileId,
         ProvedFolder source,
         ProvedFolder destination,
@@ -2054,9 +2058,15 @@ internal sealed partial class BoxContentClient(
             cancellationToken);
         if (response.StatusCode == HttpStatusCode.Conflict)
         {
-            throw new InvalidDataException(
-                "The Box destination already holds a different item with the moved file's name.");
+            var errorCode = await ReadBoxErrorCodeAsync(response, cancellationToken);
+            if (!string.Equals(errorCode, "item_name_in_use", StringComparison.Ordinal))
+            {
+                throw ConflictFailure(errorCode, "move");
+            }
+
+            return null;
         }
+
         using var document = await ReadSuccessJsonAsync(response, cancellationToken);
         var file = ParseItem(document.RootElement);
         await EnsureDescendantAsync(file.Id, cancellationToken, isFile: true, provedAncestor: destination);
@@ -2798,6 +2808,8 @@ internal sealed partial class BoxCaseCustody(
         var destinationNames = new HashSet<string>(
             destinationFilesNow.Select(item => item.Name),
             StringComparer.Ordinal);
+        // The record's reference in front of a name the Case folder already holds.
+        string FoldedName(string name) => $"{CaseFolderName(imageRoot.Reference)} {name}";
         try
         {
             foreach (var child in children)
@@ -2822,12 +2834,29 @@ internal sealed partial class BoxCaseCustody(
                 }
                 else
                 {
-                    targetName = $"{CaseFolderName(imageRoot.Reference)} {child.Name}";
+                    targetName = FoldedName(child.Name);
                     destinationNames.Add(targetName);
                 }
                 await RequireLeaseAsync(leaseGuard, cancellationToken);
                 files?.Moving(child.Id);
-                await client.MoveFileAsync(child.Id, imageProof, caseProof, targetName, cancellationToken);
+                var moved = await client.MoveFileAsync(child.Id, imageProof, caseProof, targetName, cancellationToken);
+                if (moved is null && string.Equals(targetName, child.Name, StringComparison.Ordinal))
+                {
+                    // A name the listing did not show and Box holds: a file that
+                    // landed since, or one Box spells differently. Box's refusal
+                    // is the Case folder holding the name, so the file takes the
+                    // record's reference in front as the rule above says.
+                    targetName = FoldedName(child.Name);
+                    destinationNames.Add(targetName);
+                    moved = await client.MoveFileAsync(child.Id, imageProof, caseProof, targetName, cancellationToken);
+                }
+
+                if (moved is null)
+                {
+                    throw new InvalidDataException(
+                        "The Box destination already holds a different item with the moved file's name.");
+                }
+
                 files?.Moved(child.Id);
             }
         }
