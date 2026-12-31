@@ -262,7 +262,7 @@ public sealed class GlassEstimateXmlParser : IEstimateDocumentParser
     ];
 
     private const int MoneyDecimals = 2;
-    private const int MaximumDescriptionLength = 300;
+    private const int MaximumDescriptionLength = AssessmentPolicy.MaximumEstimateLineDescriptionLength;
     private const int MaximumNoteLength = 500;
     private const int MaximumGuideCodeLength = 50;
     private const int MaximumPartNumberLength = 100;
@@ -531,20 +531,8 @@ public sealed class GlassEstimateXmlParser : IEstimateDocumentParser
             : BoundedNote(string.Join(' ', notes));
     }
 
-    internal static string BoundedNote(string note)
-    {
-        if (note.Length <= MaximumNoteLength)
-        {
-            return note;
-        }
-
-        var length = MaximumNoteLength;
-        if (char.IsHighSurrogate(note[length - 1]) && char.IsLowSurrogate(note[length]))
-        {
-            length--;
-        }
-        return note[..length];
-    }
+    internal static string BoundedNote(string note) =>
+        AssessmentPolicy.CutEstimateLineText(note, MaximumNoteLength);
 
     private static string Modified(string field, decimal? stated, decimal? guide, string unit) =>
         string.Create(

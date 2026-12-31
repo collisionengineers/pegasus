@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Pegasus.Core.Assessment;
 using Pegasus.Core.Cases;
 using Pegasus.Core.Documents;
@@ -594,6 +595,54 @@ public sealed partial class AssessmentEstimateImportWebTests
         var afterHtml = await GetHtmlAsync(client, $"/Cases/{caseId:D}?section=estimate");
         Assert.Contains("do not add up to the document", afterHtml, StringComparison.Ordinal);
         Assert.Contains("nothing was imported", afterHtml, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Core can refuse an estimate its reader accepted, once the file is in
+    /// Case Files: here the JSON reader takes a provider of 100 characters and
+    /// the spec named after it is longer than a name holds. The same file is
+    /// refused the same way every time, so the page shows Core's sentence and
+    /// not the line that asks for a retry, and the refusal is logged (#3143).
+    /// </summary>
+    [Fact]
+    public async Task AnEstimateCoreRefusesAfterStorageShowsCoresSentenceAndIsLogged()
+    {
+        var caseId = Guid.NewGuid();
+        var store = new RecordingStores(caseId);
+        var logs = new RefusalLog();
+        using var baseFactory = IntakeWebApplicationFactory.WithoutDatabase();
+        using var composed = Compose(baseFactory, store);
+        using var factory = composed.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.AddSingleton<ILoggerProvider>(logs)));
+        using var client = CreateEngineerClient(factory);
+        var content = Encoding.UTF8.GetBytes(
+            "{\"schema\":\"pegasus-estimate/1\",\"sourceVersion\":\"long-provider\","
+            + $"\"provider\":\"{new string('P', 100)}\","
+            + "\"lines\":[{\"operation\":\"Replace\",\"description\":\"Front bumper\",\"price\":120.00}]}");
+        const string CoresSentence = "An estimate name cannot exceed 100 characters or contain control characters.";
+
+        var html = await GetHtmlAsync(client, $"/Cases/{caseId:D}?section=estimate");
+        using var form = ImportForm(AntiforgeryValue(html), caseId, NewOperationKey(), content,
+            fileName: "estimate.json", mediaType: "application/json");
+        using var response = await client.PostAsync(
+            $"/Cases/{caseId:D}?handler=ImportEstimate&section=estimate", form);
+
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Single(store.AddedDocuments);
+        Assert.Empty(store.SavedEstimates);
+        Assert.Contains(store.RetainedDocuments, file =>
+            file.Version.FileName == "estimate.json"
+            && file.Version.CustodyStatus == DocumentCustodyStatus.Confirmed);
+
+        var afterHtml = await GetHtmlAsync(client, $"/Cases/{caseId:D}?section=estimate");
+        Assert.Contains(CoresSentence, afterHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("(Parameter", afterHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Retry the same file", afterHtml, StringComparison.Ordinal);
+
+        var refusal = Assert.Single(logs.Warnings, message =>
+            message.Contains("estimate import", StringComparison.Ordinal));
+        Assert.Contains(caseId.ToString("D"), refusal, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(CoresSentence, refusal, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -2717,6 +2766,42 @@ public sealed partial class AssessmentEstimateImportWebTests
     /// One recording fake for the substituted stores, so the tests can assert
     /// exactly what the page handed to each one.
     /// </summary>
+    /// <summary>The Warning lines the Case page writes.</summary>
+    private sealed class RefusalLog : ILoggerProvider
+    {
+        private readonly System.Collections.Concurrent.ConcurrentQueue<string> warnings = new();
+
+        public IReadOnlyList<string> Warnings => [.. warnings];
+
+        public ILogger CreateLogger(string categoryName) =>
+            new WarningLogger(categoryName == typeof(DetailsModel).FullName ? warnings : null);
+
+        public void Dispose()
+        {
+        }
+
+        private sealed class WarningLogger(System.Collections.Concurrent.ConcurrentQueue<string>? warnings) : ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => warnings is not null && logLevel == LogLevel.Warning;
+
+            public void Log<TState>(
+                LogLevel logLevel,
+                EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter)
+            {
+                if (IsEnabled(logLevel))
+                {
+                    warnings!.Enqueue(formatter(state, exception));
+                }
+            }
+        }
+    }
+
     internal sealed class RecordingStores(Guid caseId, decimal? engineerValue = null, decimal? contractSum = null)
         : IGetCaseHeader, ICaseDocumentQueries, IGetCaseEditBasis, IGetCasePageFrame, IGetCaseVehicleSection,
           IGetCaseValuationSection,

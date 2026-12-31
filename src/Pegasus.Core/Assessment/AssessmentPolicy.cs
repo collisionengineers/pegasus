@@ -37,6 +37,31 @@ public static class AssessmentPolicy
     /// </summary>
     public const int MaximumEstimateLines = 500;
 
+    /// <summary>The most characters a Repair Spec line's description carries, on every path that records one.</summary>
+    public const int MaximumEstimateLineDescriptionLength = 300;
+
+    /// <summary>
+    /// <paramref name="text"/> cut at <paramref name="maximumLength"/>
+    /// characters without splitting a surrogate pair: what an estimate reader
+    /// does with text longer than a line holds where its rule is to cut. The
+    /// kept source still prints the text whole.
+    /// </summary>
+    public static string CutEstimateLineText(string text, int maximumLength)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        if (text.Length <= maximumLength)
+        {
+            return text;
+        }
+
+        var length = maximumLength;
+        if (char.IsHighSurrogate(text[length - 1]) && char.IsLowSurrogate(text[length]))
+        {
+            length--;
+        }
+        return text[..length];
+    }
+
     public static SaveAssessmentRequest ValidateAndNormalize(SaveAssessmentRequest request)
     {
         CaseLifecycleRules.ValidateMutation(request);
@@ -876,7 +901,7 @@ public static class AssessmentPolicy
                 // pricing a To be confirmed line on the Case does.
                 Unpriced = line.Unpriced && line.Price is null,
                 GuideCode = NormalizeText(line.GuideCode, 50, "guide code"),
-                Description = NormalizeText(line.Description, 300, "description"),
+                Description = NormalizeText(line.Description, MaximumEstimateLineDescriptionLength, "description"),
                 EvidenceLabel = evidence,
                 PartNumber = NormalizeText(line.PartNumber, 100, "part number"),
                 Betterment = NormalizeText(line.Betterment, 100, "betterment"),

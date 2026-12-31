@@ -209,6 +209,12 @@ types; an ambiguous file is refused, never guessed.
   estimate; see [documents](documents.md)), then parses it in the same
   Import action. The stored source stays in Case Files even when the parse
   refuses it.
+- The reader can accept a file whose contents Core then refuses: a line
+  value longer than a spec line holds, or a spec name longer than a name
+  holds. Nothing is imported, the stored source stays in Case Files, and the
+  page shows Core's own sentence for the refusal, for example "An estimate
+  line description cannot exceed 300 characters." The refusal is logged with
+  its Case and its sentence.
 - An import is keyed by Case work and source hash. The same file on that
   work replays the same spec. A replay leaves the spec in use as it was.
   When the returned spec is not Current the page says "This file was
@@ -247,6 +253,10 @@ estimate.
   printed total and are then divided by its basis, so every line carries
   hours. A section with no readable basis refuses the import.
 - A line value printed with its `*` joined (`3.0*`) reads as the value.
+- A line's description takes the rows of text printed under it, such as an
+  operation's `INCLUDES:` list. A description longer than 300 characters is
+  cut at 300 for the line, without splitting a surrogate pair; its full text
+  remains in the kept PDF.
 - The printed Total Paint And Material Cost lands on the first paint line,
   or on an added "Paint materials" line when there is none. Extras are fixed
   Specialist sums at their printed price.
@@ -262,6 +272,10 @@ estimate.
   above zero becomes the estimate's parts discount. The footer must reproduce
   `Sub Total × (1 − deduction) + Sundry = Total Parts`, or the import is
   refused. A report that prints no footer imports without it.
+- A footer row printed more than once refuses the import and names the row:
+  "The estimate prints more than one Deduction from RRP row, so nothing was
+  imported." A print that carries two calculations prints the footer twice
+  and is refused this way.
 - Audatex works the sundry out after the deduction while Pegasus discounts
   every part line, so an estimate with a deduction totals a few pence below
   the document's parts total.
