@@ -297,13 +297,22 @@ and the connector use the same names.
 ### When images become complete
 
 Each completion is recorded once in the history, with its actor, and never
-clears another requirement, assigns an Engineer or skips Review.
+clears another requirement, assigns an Engineer or skips Review. A photograph
+that arrives for a Case whose images are already complete completes nothing
+again: the images add no history line and no new Case version, and readiness
+is not worked out at that moment. A file the reader passed over in the same
+message still gets [its own line](#case-history).
 A [picture left out as a duplicate](documents.md#images-already-on-the-case)
 does not count as a newly filed photograph or complete images on its own.
 
 - Follow-up photographs matched to a Case: once the selected photographs and
   required source files are confirmed in custody. Pending or failed filing
   never counts.
+- Photographs left out as duplicates and filed after all, because the copy
+  that held them left the Case: once every one still on the Case is confirmed
+  in Box custody. Staff removing the last one Box still owed completes the
+  images as Box's confirmation does, and the line is recorded for the system.
+  With none left, nothing is completed.
 - A merged Vehicle images record: when the merge files its photographs
   ([image-intake](image-intake.md)).
 - A photo link: once per capture, when it settles

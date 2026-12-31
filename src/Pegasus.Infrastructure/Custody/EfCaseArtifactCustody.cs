@@ -1643,7 +1643,17 @@ internal sealed partial class EfCaseArtifactCustody(
         }
         if (completed)
         {
-            if (reopenedImageKey is not null && keys.Contains(reopenedImageKey) && !promotionPlan.DefersCaseImageCompletion)
+            // Box confirmed a reopened picture, or staff removed one Box
+            // still owed: either can leave every picture of the set confirmed
+            // (operator, 31 December 2026). A set with none left completes
+            // nothing.
+            if (reopenedImageKey is not null && !promotionPlan.DefersCaseImageCompletion
+                && keys.Concat(removed.Select(assetId =>
+                    AutomaticCaseEvidencePromotionOperationKey.For(caseId, receiptId, assetId))).Contains(reopenedImageKey)
+                && await CaseGarage.Kept(db).AnyAsync(
+                    item => item.CaseId == caseId && keys.Contains(item.OperationKey)
+                        && item.SemanticRole == DocumentSemanticRole.Image,
+                    cancellationToken))
             {
                 await EfDocumentCustodyStore.CompleteReconciledImageIfNeededAsync(db, caseId,
                     ActionActor.SystemWorker("intake-processing"), reopenedImageKey, nowUtc, cancellationToken);
@@ -1696,12 +1706,15 @@ internal sealed partial class EfCaseArtifactCustody(
             }
         }
         // A Triage Case has no workflow and records no image completeness;
-        // its filing completes like a receipt with no photographs.
+        // its filing completes like a receipt with no photographs. So does
+        // one on a Case whose images are already complete: they are completed
+        // once, with one history line, and readiness is not worked out again
+        // (operator, 31 December 2026).
         var workflow = await db.CaseWorkflows
             .Include(item => item.Case)
             .SingleOrDefaultAsync(item => item.CaseId == caseId, cancellationToken);
         if (!promotionPlan.HasSelectedPhotographs || workflow is null || promotionPlan.DefersCaseImageCompletion
-            || (associationVersion is not null && workflow.Case.ImagesComplete))
+            || workflow.Case.ImagesComplete)
         {
             // Nothing on the Case changes here, so the row records the version
             // the caller filed against (the plan's, inline), not a fresh read
@@ -1721,7 +1734,7 @@ internal sealed partial class EfCaseArtifactCustody(
                         : CaseImageFiling.DuplicateEvent
                     : workflow is null
                     ? "All planned retained receipt evidence has confirmed Case custody; a Triage Case records no image completeness."
-                    : associationVersion is not null && workflow.Case.ImagesComplete
+                    : workflow.Case.ImagesComplete
                         ? "All planned retained receipt evidence has confirmed Case custody."
                     : promotionPlan.DefersCaseImageCompletion
                         ? "All planned retained receipt evidence has confirmed Case custody; a photo link's photos complete the images when the capture settles."
@@ -2735,7 +2748,7 @@ public sealed partial class ReconcilePendingArtifactCustody
         return [.. leftAlone];
     }
 
-    private static async Task<AutomaticPromotionTarget?> AutomaticPromotionTargetAsync(
+    internal static async Task<AutomaticPromotionTarget?> AutomaticPromotionTargetAsync(
         PegasusDbContext db,
         Guid caseId,
         string operationKey,
@@ -2811,7 +2824,7 @@ public sealed partial class ReconcilePendingArtifactCustody
             plan.OperationKey == currentPlanKey ? target.AssociationVersion : null, reopened);
     }
 
-    private sealed record AutomaticPromotionTarget(
+    internal sealed record AutomaticPromotionTarget(
         Guid ReceiptId,
         long ExpectedCaseVersion,
         bool IsCurrent,

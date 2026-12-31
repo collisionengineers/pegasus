@@ -152,10 +152,95 @@ public sealed class CaseArtifactCustodyRecoveryTests
     /// Pictures passed over for other arrivals' pending copies are filed
     /// again when those arrivals leave the Case. One of them removed before
     /// Box has it is nothing left to file (operator, 31 December 2026,
-    /// #3145): the other still completes the Case's images.
+    /// #3145): the other still completes the Case's images. The removal
+    /// itself completes nothing while Box still owes the other.
     /// </summary>
     [Fact]
     public async Task AReopenedPictureRemovedBeforeBoxHasItDoesNotHoldBackTheImages()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var reopened = await ReopenTwoPicturesAsync(database);
+        await using var db = await database.CreateContextAsync();
+
+        await RemoveImageAsync(database, reopened.CaseId, reopened.FirstKey);
+        Assert.False(await db.Cases.Where(item => item.Id == reopened.CaseId)
+            .Select(item => item.ImagesComplete).SingleAsync());
+        Assert.Empty(await ImagesLinesAsync(db, reopened.CaseId));
+
+        Assert.Equal((2, 0), await reopened.SweepAsync(10));
+        Assert.True(await db.Cases.Where(item => item.Id == reopened.CaseId)
+            .Select(item => item.ImagesComplete).SingleAsync());
+        Assert.Equal(EfDocumentCustodyStore.ImagesCompletedFromAddedImageEventKind,
+            Assert.Single(await ImagesLinesAsync(db, reopened.CaseId)).EventType);
+        Assert.Equal(1, await db.IntakeMutationHistory.CountAsync(item => item.OperationKey == reopened.CompletionKey));
+    }
+
+    /// <summary>
+    /// The other order (operator, 31 December 2026, #3165): Box confirms one
+    /// reopened picture and staff then remove the one it still owes. Every
+    /// picture left is confirmed, so the removal completes the Case's images,
+    /// with the line Box's confirmation would have written. Box taking the
+    /// removed picture later adds nothing.
+    /// </summary>
+    [Fact]
+    public async Task RemovingTheLastReopenedPictureBoxOwesCompletesTheImagesOnce()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var reopened = await ReopenTwoPicturesAsync(database);
+        await using var db = await database.CreateContextAsync();
+        // Oldest first: the two copies that left with their arrivals, which
+        // the sweep retains, then the first reopened picture.
+        Assert.Equal((1, 0), await reopened.SweepAsync(3));
+        Assert.False(await db.Cases.Where(item => item.Id == reopened.CaseId)
+            .Select(item => item.ImagesComplete).SingleAsync());
+        var owedKey = await (
+            from occurrence in db.Set<DocumentOccurrenceEntity>()
+            join version in db.Set<DocumentVersionEntity>() on occurrence.VersionId equals version.Id
+            where (occurrence.OperationKey == reopened.FirstKey || occurrence.OperationKey == reopened.SecondKey)
+                && version.CustodyStatus == DocumentCustodyStatus.Pending
+            select occurrence.OperationKey).SingleAsync();
+
+        await RemoveImageAsync(database, reopened.CaseId, owedKey);
+
+        Assert.True(await db.Cases.Where(item => item.Id == reopened.CaseId)
+            .Select(item => item.ImagesComplete).SingleAsync());
+        var line = Assert.Single(await ImagesLinesAsync(db, reopened.CaseId));
+        Assert.Equal(EfDocumentCustodyStore.ImagesCompletedFromAddedImageEventKind, line.EventType);
+        Assert.Equal("Confirmed image addition completed the Case's images.", line.Reason);
+        Assert.Equal((nameof(ActorKind.SystemWorker), "intake-processing"), (line.ActorKind, line.ActorSubjectId));
+
+        Assert.Equal((1, 0), await reopened.SweepAsync(10));
+        Assert.Single(await ImagesLinesAsync(db, reopened.CaseId));
+        Assert.Equal(1, await db.IntakeMutationHistory.CountAsync(item => item.OperationKey == reopened.CompletionKey));
+    }
+
+    /// <summary>With every reopened picture removed there is no photograph to complete the Case's images.</summary>
+    [Fact]
+    public async Task RemovingEveryReopenedPictureCompletesNothing()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var reopened = await ReopenTwoPicturesAsync(database);
+        await using var db = await database.CreateContextAsync();
+
+        await RemoveImageAsync(database, reopened.CaseId, reopened.FirstKey);
+        await RemoveImageAsync(database, reopened.CaseId, reopened.SecondKey);
+
+        Assert.False(await db.Cases.Where(item => item.Id == reopened.CaseId)
+            .Select(item => item.ImagesComplete).SingleAsync());
+        Assert.Empty(await ImagesLinesAsync(db, reopened.CaseId));
+    }
+
+    /// <summary>
+    /// A receipt's filing and an Override on Upload complete the Case's
+    /// images once between them, whichever Box confirms first (operator,
+    /// 31 December 2026, #3163). The receipt plans two pictures, one is
+    /// removed while both wait for Box, and staff add the removed picture
+    /// again with Override. The receipt settles either way.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AReceiptsFilingAndAnOverrideCompleteTheImagesOnceBetweenThem(bool overrideFirst)
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
         var caseId = await SeedCaseAsync(database, withSnapshot: true);
@@ -163,82 +248,110 @@ public sealed class CaseArtifactCustodyRecoveryTests
         var artifacts = new MemoryArtifactStore();
         var content = new IdentifiedContentStore();
         var custody = new EfCaseArtifactCustody(factory, content, artifacts, TimeProvider.System);
+        var plans = new EfIntakeMutationStore(factory);
+        await using var db = await database.CreateContextAsync();
 
-        // Two arrivals each hold one picture that still waits for Box.
+        // One receipt plans both pictures and leaves them for the sweep.
         byte[][] pictures = ["first picture"u8.ToArray(), "second picture"u8.ToArray()];
-        var owners = new List<Guid>();
-        var storageKeys = new List<string>();
-        foreach (var picture in pictures)
-        {
-            var owner = await AssociatedEvidenceRequestAsync(
-                database, caseId, ActorKind.Staff, 0, picture, photograph: true);
-            var held = await custody.RetainAsync(owner with { FileInline = false }, default);
-            Assert.Equal(CaseArtifactCustodyDisposition.Pending, held.Disposition);
-            owners.Add(owner.IntakeReceiptId!.Value);
-            storageKeys.Add(held.PendingContentStorageKey!);
-        }
-
-        // A third arrival carries both. Its plan completes with both passed over.
         var arrival = await AssociatedEvidenceRequestAsync(
             database, caseId, ActorKind.Staff, 0, pictures[0], photograph: true);
         var receiptId = arrival.IntakeReceiptId!.Value;
         var removedAsset = Guid.ParseExact(arrival.OccurrenceIdentity, "N");
-        var keptAsset = Guid.NewGuid();
-        await using var db = await database.CreateContextAsync();
-        await db.IntakeAssets.Where(asset => asset.Id == removedAsset)
-            .ExecuteUpdateAsync(update => update.SetProperty(asset => asset.StorageKey, storageKeys[0]));
-        db.Add(new IntakeAssetEntity
-        {
-            Id = keptAsset,
-            IntakeReceiptId = receiptId,
-            SourceLabel = "uploaded evidence, image 2",
-            FileName = "second.jpg",
-            MediaType = "image/jpeg",
-            Kind = "embedded_image",
-            Disposition = "embedded",
-            ContentLength = pictures[1].Length,
-            ContentHash = Convert.ToHexStringLower(SHA256.HashData(pictures[1])),
-            StorageKey = storageKeys[1]
-        });
-        await db.SaveChangesAsync();
-        var preparation = await new EfIntakeMutationStore(factory).PrepareAsync(
+        var keptAsset = await AddSecondPhotographAsync(db, receiptId, pictures[1], $"retained/{Guid.NewGuid():N}");
+        var preparation = await plans.PrepareAsync(
             new(receiptId, caseId, [removedAsset, keptAsset], HasSelectedPhotographs: true), default);
-        Assert.Equal(2, preparation.SkippedAssetIds!.Count);
-        var completionKey = AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, caseId);
-        Assert.Equal(1, await db.IntakeMutationHistory.CountAsync(item => item.OperationKey == completionKey));
-
-        // The first two leave, so both pictures are reopened for the third.
-        foreach (var owner in owners)
+        Assert.Empty(preparation.SkippedAssetIds!);
+        var removedPicture = await custody.RetainAsync(arrival with
         {
-            await using var withdrawal = await database.CreateContextAsync();
-            await using var transaction = await withdrawal.Database.BeginReadCommittedAsync(default);
-            await EfDocumentCustodyStore.ReleaseReceiptAsync(
-                withdrawal, caseId, owner, DateTimeOffset.UtcNow, default, withdrawing: true);
-            var association = await withdrawal.IntakeManualAssociations.SingleAsync(item => item.IntakeReceiptId == owner);
-            association.IsActive = false;
-            association.Version++;
-            await withdrawal.SaveChangesAsync();
-            await transaction.CommitAsync();
+            FileInline = false,
+            ImageReservationId = preparation.Reservations![removedAsset]
+        }, default);
+        await using var keptContent = new MemoryStream(pictures[1], writable: false);
+        var keptPicture = await custody.RetainAsync(arrival with
+        {
+            OccurrenceIdentity = keptAsset.ToString("N"),
+            OperationKey = AutomaticCaseEvidencePromotionOperationKey.For(caseId, receiptId, keptAsset),
+            FileName = "second.jpg",
+            ContentLength = pictures[1].Length,
+            Sha256 = Convert.ToHexStringLower(SHA256.HashData(pictures[1])),
+            Content = keptContent,
+            FileInline = false,
+            ImageReservationId = preparation.Reservations[keptAsset]
+        }, default);
+        Assert.Equal(CaseArtifactCustodyDisposition.Pending, removedPicture.Disposition);
+        Assert.Equal(CaseArtifactCustodyDisposition.Pending, keptPicture.Disposition);
+        await RemoveImageAsync(database, caseId, arrival.OperationKey);
+
+        // The removed picture is uploaded again and left out as a duplicate.
+        var upload = await AssociatedEvidenceRequestAsync(
+            database, caseId, ActorKind.Staff, 0, pictures[0], photograph: true);
+        var uploadReceiptId = upload.IntakeReceiptId!.Value;
+        var uploadAsset = Guid.ParseExact(upload.OccurrenceIdentity, "N");
+        await db.IntakeAssets.Where(asset => asset.Id == uploadAsset).ExecuteUpdateAsync(update => update
+            .SetProperty(asset => asset.StorageKey, removedPicture.PendingContentStorageKey!));
+        var stagedId = Guid.NewGuid();
+        var token = await db.IntakeReceipts.Where(item => item.Id == uploadReceiptId)
+            .Select(item => item.ExternalReceiptToken).SingleAsync();
+        db.AddRange(
+            new IntakeStagedReceiptEntity
+            {
+                Id = stagedId, SourceFileName = upload.FileName, MediaType = upload.MediaType,
+                SourceLength = upload.ContentLength, SourceHash = upload.Sha256, SourceChannel = "manual_upload",
+                ExternalReceiptToken = token, ReceivedAtUtc = DateTimeOffset.UtcNow, Actor = "staff:test",
+                StorageKey = removedPicture.PendingContentStorageKey!, StagedAtUtc = DateTimeOffset.UtcNow
+            },
+            new IntakeWorkItemEntity
+            {
+                Id = Guid.NewGuid(), StagedReceiptId = stagedId, OperationKey = $"manual-upload:{token}",
+                State = "completed", AttemptCount = 1, DueAtUtc = DateTimeOffset.UtcNow,
+                ProcessedReceiptId = uploadReceiptId, CompletedAtUtc = DateTimeOffset.UtcNow
+            });
+        await db.SaveChangesAsync();
+        var repeated = await plans.PrepareAsync(
+            new(uploadReceiptId, caseId, [uploadAsset], HasSelectedPhotographs: true), default);
+        Assert.Equal(uploadAsset, Assert.Single(repeated.SkippedAssetIds!));
+
+        async Task OverrideAsync()
+        {
+            var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+            var review = new EfUploadImageReview(factory, artifacts, custody);
+            var offer = Assert.Single(await review.ListAsync(stagedId, false, staff, default));
+            await using var scope = database.CreateAsyncScope();
+            var lease = await scope.ServiceProvider.GetRequiredService<ILeaseCaseForEdit>()
+                .ClaimAsync(new(caseId, offer.CaseVersion, staff, "override-lease"), default);
+            await review.OverrideAsync(
+                new(stagedId, false, offer.FilingId, lease.Token), caseId, lease.Version, staff, default);
         }
-        var removedKey = AutomaticCaseEvidencePromotionOperationKey.For(caseId, receiptId, removedAsset);
-        var keptKey = AutomaticCaseEvidencePromotionOperationKey.For(caseId, receiptId, keptAsset);
-        Assert.Equal(2, await db.Set<DocumentOccurrenceEntity>()
-            .CountAsync(item => item.OperationKey == removedKey || item.OperationKey == keptKey));
-        Assert.Equal(1, await db.Set<DocumentVersionEntity>()
-            .Where(version => db.Set<DocumentOccurrenceEntity>()
-                .Any(item => item.OperationKey == removedKey && item.VersionId == version.Id))
-            .ExecuteUpdateAsync(update => update
-                .SetProperty(version => version.IsLogicallyRemoved, true)
-                .SetProperty(version => version.IsCurrent, false)));
 
-        var swept = await new ReconcilePendingArtifactCustody(factory, content, artifacts, PastInlineFilingGrace())
-            .ExecuteAsync(10, default);
+        async Task SweepAsync()
+        {
+            var swept = await new ReconcilePendingArtifactCustody(factory, content, artifacts, PastInlineFilingGrace())
+                .ExecuteAsync(10, default);
+            Assert.Equal((2, 0), (swept.Confirmed, swept.Failures));
+        }
 
-        Assert.Equal((2, 0), (swept.Confirmed, swept.Failures));
+        if (overrideFirst)
+        {
+            await OverrideAsync();
+            await SweepAsync();
+        }
+        else
+        {
+            await SweepAsync();
+            await OverrideAsync();
+        }
+
         Assert.True(await db.Cases.Where(item => item.Id == caseId).Select(item => item.ImagesComplete).SingleAsync());
-        Assert.Equal(1, await db.CaseWorkflowEvents.CountAsync(item => item.CaseId == caseId
-            && item.EventType == EfDocumentCustodyStore.ImagesCompletedFromAddedImageEventKind));
-        Assert.Equal(1, await db.IntakeMutationHistory.CountAsync(item => item.OperationKey == completionKey));
+        var line = Assert.Single(await ImagesLinesAsync(db, caseId));
+        Assert.Equal(overrideFirst
+            ? EfDocumentCustodyStore.ImagesCompletedFromAddedImageEventKind
+            : "case_images_completed_from_automatic_intake_evidence", line.EventType);
+        Assert.Equal(overrideFirst ? nameof(ActorKind.Staff) : nameof(ActorKind.SystemWorker), line.ActorKind);
+        var completionKey = AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, caseId);
+        var completion = await db.IntakeMutationHistory.AsNoTracking()
+            .SingleAsync(item => item.OperationKey == completionKey);
+        Assert.Equal("All planned retained receipt evidence has confirmed Case custody.", completion.Reason);
+        Assert.Equal(overrideFirst, completion.BeforeCaseVersion == completion.AfterCaseVersion);
     }
 
     [Theory]
@@ -5137,6 +5250,131 @@ public sealed class CaseArtifactCustodyRecoveryTests
             Source: DocumentSource.Intake,
             ExpectedCaseVersion: expectedCaseVersion,
             IsAutomaticIntakeEvidencePromotion: true);
+    }
+
+    /// <summary>
+    /// A Case whose receipt's filing completed with both its pictures passed
+    /// over for other arrivals' pending copies. Those arrivals have since left
+    /// the Case, so both pictures are filed again and wait for Box.
+    /// </summary>
+    private static async Task<ReopenedPictures> ReopenTwoPicturesAsync(LocalDbTestDatabase database)
+    {
+        var caseId = await SeedCaseAsync(database, withSnapshot: true);
+        var factory = InterceptedFactory(database);
+        var artifacts = new MemoryArtifactStore();
+        var content = new IdentifiedContentStore();
+        var custody = new EfCaseArtifactCustody(factory, content, artifacts, TimeProvider.System);
+
+        // Two arrivals each hold one picture that still waits for Box.
+        byte[][] pictures = ["first picture"u8.ToArray(), "second picture"u8.ToArray()];
+        var owners = new List<Guid>();
+        var storageKeys = new List<string>();
+        foreach (var picture in pictures)
+        {
+            var owner = await AssociatedEvidenceRequestAsync(
+                database, caseId, ActorKind.Staff, 0, picture, photograph: true);
+            var held = await custody.RetainAsync(owner with { FileInline = false }, default);
+            Assert.Equal(CaseArtifactCustodyDisposition.Pending, held.Disposition);
+            owners.Add(owner.IntakeReceiptId!.Value);
+            storageKeys.Add(held.PendingContentStorageKey!);
+        }
+
+        // A third arrival carries both. Its plan completes with both passed over.
+        var arrival = await AssociatedEvidenceRequestAsync(
+            database, caseId, ActorKind.Staff, 0, pictures[0], photograph: true);
+        var receiptId = arrival.IntakeReceiptId!.Value;
+        var firstAsset = Guid.ParseExact(arrival.OccurrenceIdentity, "N");
+        await using var db = await database.CreateContextAsync();
+        await db.IntakeAssets.Where(asset => asset.Id == firstAsset)
+            .ExecuteUpdateAsync(update => update.SetProperty(asset => asset.StorageKey, storageKeys[0]));
+        var secondAsset = await AddSecondPhotographAsync(db, receiptId, pictures[1], storageKeys[1]);
+        var preparation = await new EfIntakeMutationStore(factory).PrepareAsync(
+            new(receiptId, caseId, [firstAsset, secondAsset], HasSelectedPhotographs: true), default);
+        Assert.Equal(2, preparation.SkippedAssetIds!.Count);
+        var completionKey = AutomaticCaseEvidencePromotionOperationKey.Completion(receiptId, caseId);
+        Assert.Equal(1, await db.IntakeMutationHistory.CountAsync(item => item.OperationKey == completionKey));
+
+        // The first two leave, so both pictures are reopened for the third.
+        foreach (var owner in owners)
+        {
+            await using var withdrawal = await database.CreateContextAsync();
+            await using var transaction = await withdrawal.Database.BeginReadCommittedAsync(default);
+            await EfDocumentCustodyStore.ReleaseReceiptAsync(
+                withdrawal, caseId, owner, DateTimeOffset.UtcNow, default, withdrawing: true);
+            var association = await withdrawal.IntakeManualAssociations.SingleAsync(item => item.IntakeReceiptId == owner);
+            association.IsActive = false;
+            association.Version++;
+            await withdrawal.SaveChangesAsync();
+            await transaction.CommitAsync();
+        }
+        var firstKey = AutomaticCaseEvidencePromotionOperationKey.For(caseId, receiptId, firstAsset);
+        var secondKey = AutomaticCaseEvidencePromotionOperationKey.For(caseId, receiptId, secondAsset);
+        Assert.Equal(2, await db.Set<DocumentOccurrenceEntity>()
+            .CountAsync(item => item.OperationKey == firstKey || item.OperationKey == secondKey));
+        return new(factory, content, artifacts, caseId, firstKey, secondKey, completionKey);
+    }
+
+    private sealed record ReopenedPictures(
+        IDbContextFactory<PegasusDbContext> Factory, IdentifiedContentStore Content, MemoryArtifactStore Artifacts,
+        Guid CaseId, string FirstKey, string SecondKey, string CompletionKey)
+    {
+        public async Task<(int Confirmed, int Failures)> SweepAsync(int maximumItems)
+        {
+            var swept = await new ReconcilePendingArtifactCustody(Factory, Content, Artifacts, PastInlineFilingGrace())
+                .ExecuteAsync(maximumItems, default);
+            return (swept.Confirmed, swept.Failures);
+        }
+    }
+
+    /// <summary>The Case's history lines that say its images were completed, by any route.</summary>
+    private static Task<List<CaseWorkflowEventEntity>> ImagesLinesAsync(PegasusDbContext db, Guid caseId) =>
+        db.CaseWorkflowEvents.AsNoTracking()
+            .Where(item => item.CaseId == caseId && item.EventType.StartsWith("case_images_completed"))
+            .ToListAsync();
+
+    /// <summary>Gives a receipt a second photograph beside the one it was seeded with.</summary>
+    private static async Task<Guid> AddSecondPhotographAsync(
+        PegasusDbContext db, Guid receiptId, byte[] picture, string storageKey)
+    {
+        var assetId = Guid.NewGuid();
+        db.Add(new IntakeAssetEntity
+        {
+            Id = assetId,
+            IntakeReceiptId = receiptId,
+            SourceLabel = "uploaded evidence, image 2",
+            FileName = "second.jpg",
+            MediaType = "image/jpeg",
+            Kind = "embedded_image",
+            Disposition = "embedded",
+            ContentLength = picture.Length,
+            ContentHash = Convert.ToHexStringLower(SHA256.HashData(picture)),
+            StorageKey = storageKey
+        });
+        await db.SaveChangesAsync();
+        return assetId;
+    }
+
+    /// <summary>Removes the Case image filed under the operation key, as a member of staff does on the Case page.</summary>
+    private static async Task RemoveImageAsync(LocalDbTestDatabase database, Guid caseId, string operationKey)
+    {
+        await using var db = await database.CreateContextAsync();
+        var occurrenceId = await db.Set<DocumentOccurrenceEntity>()
+            .Where(item => item.CaseId == caseId && item.OperationKey == operationKey)
+            .Select(item => item.Id).SingleAsync();
+        var version = await db.CaseWorkflows.Where(item => item.CaseId == caseId)
+            .Select(item => item.Version).SingleAsync();
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Engineer]);
+        await using var scope = database.CreateAsyncScope();
+        var lease = await scope.ServiceProvider.GetRequiredService<ILeaseCaseForEdit>()
+            .ClaimAsync(new(caseId, version, staff, $"remove-image-lease:{Guid.NewGuid():N}"), default);
+        // Built here because the composition registers the removal only with
+        // document storage, which these tests bring themselves.
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        ILogicallyRemoveDocument documents = new EfDocumentCustodyStore(
+            InterceptedFactory(database), new IdentifiedContentStore(), TimeProvider.System, cache);
+        await documents.ExecuteAsync(
+            new(caseId, occurrenceId, staff, "Not a vehicle image", $"remove-image:{Guid.NewGuid():N}",
+                lease.Version, lease.Token), default);
     }
 
     /// <summary>A context factory over the test database with the given interceptors.</summary>
