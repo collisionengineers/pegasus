@@ -2355,6 +2355,10 @@ public sealed class CaseReportDeliveryPersistenceTests(ITestOutputHelper output)
 
     private sealed class ChosenSendMailbox : IApprovedStaffSendMailboxQueries
     {
+        public Task<ApprovedStaffSendMailbox?> GetForCurrentStaffAsync(
+            string actorSubjectId, Guid mailboxId, CancellationToken cancellationToken) =>
+            GetAsync(mailboxId, cancellationToken);
+
         public Task<ApprovedStaffSendMailbox?> GetAsync(
             Guid mailboxId, CancellationToken cancellationToken) =>
             Task.FromResult<ApprovedStaffSendMailbox?>(new(

@@ -195,9 +195,10 @@ public sealed class StaffMailSendTests
         var store = new Store();
         var transport = new Transport();
         var reader = new Reader(bytes, attachment);
+        var mailboxes = new Mailboxes(command.ApprovedMailboxId, command.ExpectedMailboxGeneration);
         var send = new StaffMailSend(
             store,
-            new Mailboxes(command.ApprovedMailboxId, command.ExpectedMailboxGeneration),
+            mailboxes,
             reader,
             transport,
             TimeProvider.System, new ExecutionLock(), NoJobs, NoConfirm);
@@ -208,7 +209,10 @@ public sealed class StaffMailSendTests
         Assert.Equal(1, transport.CreateCount);
         Assert.Equal(1, transport.SendCount);
         Assert.Equal(bytes, Assert.Single(transport.Attached));
-        Assert.Equal(4, store.CurrentStaffChecks);
+        // Before anything is recorded and just before the send; and, in the
+        // mailbox's own read, before the draft and before the attachment.
+        Assert.Equal(2, store.CurrentStaffChecks);
+        Assert.Equal(2, mailboxes.CurrentStaffChecks);
         // A correspondence send is filed under the Case its command names:
         // the execution is read only to find a report's Case.
         Assert.Equal(0, store.ExecutionReads);
@@ -1183,6 +1187,16 @@ public sealed class StaffMailSendTests
 
     private sealed class Mailboxes(Guid id, long generation) : IApprovedStaffSendMailboxQueries
     {
+        /// <summary>How many times the staff account was checked in the mailbox's own read.</summary>
+        public int CurrentStaffChecks { get; private set; }
+
+        public Task<ApprovedStaffSendMailbox?> GetForCurrentStaffAsync(
+            string actorSubjectId, Guid mailboxId, CancellationToken cancellationToken)
+        {
+            CurrentStaffChecks++;
+            return GetAsync(mailboxId, cancellationToken);
+        }
+
         public Task<ApprovedStaffSendMailbox?> GetAsync(Guid mailboxId, CancellationToken cancellationToken) =>
             Task.FromResult<ApprovedStaffSendMailbox?>(mailboxId == id
                 ? new(id, "graph-mailbox", generation, 25_000_000)

@@ -67,7 +67,7 @@ internal sealed class EfScheduledMailStore(IDbContextFactory<PegasusDbContext> f
                 && row.OperationKey == command.OperationKey, cancellationToken))
             throw new ArgumentException("The send operation has expired. Reload the message and try again.");
         if (command.Purpose == StaffMailPurpose.CaseReport)
-            await EfScheduledReportGuard.CheckAsync(db, command, item.CaseId, true, cancellationToken);
+            await EfScheduledReportGuard.CheckBookingAsync(db, command, item.CaseId, cancellationToken);
 
         var evidence = await EfScheduledMailEvidence.CaptureAsync(db, item, cancellationToken);
         var bookedAt = (timeProvider ?? TimeProvider.System).GetUtcNow();
