@@ -620,9 +620,10 @@ internal sealed class WhatsAppMcpTools(
                         messageIds, reason, fileAs, recordChase, chaseRecipient, chaseOutcome, chaseNote,
                         openQuery, queryDetails, queryCategoryType, queryCategory, expectedVersion, eligibleOnly, expectedVersions
                     });
-                var replay = await linkMessages.FindReplayAsync(
+                // Eligible-only batches resolve their receipt under the same locks as the link.
+                var replay = eligibleOnly ? null : await linkMessages.FindReplayAsync(
                     caseId, key, context.Actor, requestHash, cancellationToken);
-                if (followOns == 0 && !eligibleOnly && replay is not null)
+                if (followOns == 0 && replay is not null)
                 {
                     var standing = await caseActionLinks.ReadLinkStandingAsync(caseId, ids, cancellationToken);
                     var messages = ids.Select(id => new WhatsAppLinkedMessageToolItem(id,
@@ -658,11 +659,13 @@ internal sealed class WhatsAppMcpTools(
                         throw new McpException("The message is not linked to this case.");
                 }
 
-                Task<WhatsAppLinkMessagesResult> LinkAsync() => Translate(() => linkMessages.ExecuteAsync(
-                    new(context.Actor, caseId, ids, reason, key, eligibleOnly, versions)
-                    {
-                        CallerRequestHash = requestHash
-                    }, cancellationToken));
+                Task<WhatsAppLinkMessagesResult> LinkAsync((long ExpectedVersion, string Token)? followOnLease = null) =>
+                    Translate(() => linkMessages.ExecuteAsync(
+                        new(context.Actor, caseId, ids, reason, key, eligibleOnly, versions)
+                        {
+                            CallerRequestHash = requestHash,
+                            FollowOnLease = followOnLease
+                        }, cancellationToken));
 
                 // Filing and chasing hold the Case before the link is made: a Case that moved past
                 // expectedVersion refuses the call with nothing linked, and system work that
@@ -684,7 +687,7 @@ internal sealed class WhatsAppMcpTools(
                             replay is null ? key : Guid.NewGuid().ToString("N"),
                             async token =>
                             {
-                                heldLink = replay is null ? await LinkAsync() :
+                                heldLink = replay is null ? await LinkAsync((version, token)) :
                                     new WhatsAppLinkMessagesResult(0, 1, [new(ids[0], WhatsAppLinkMessageOutcome.AlreadyLinked)]);
                                 return await Translate(() => followOnAct(token));
                             },
@@ -776,8 +779,8 @@ internal sealed class WhatsAppMcpTools(
                     Left: made.Messages.Count(item => item.Outcome is not (WhatsAppLinkMessageOutcome.Linked or WhatsAppLinkMessageOutcome.AlreadyLinked)),
                     Messages: [.. made.Messages.Select(item => new WhatsAppLinkedMessageToolItem(item.MessageId, LinkOutcomeText(item.Outcome)))],
                     ImageAlreadyHeld: followOn == "file_image" && occurrence is null && alreadyDone == true,
-                    IsReplay: replay is not null && !completedPendingLink && made.Linked == 0
-                        && (followOns == 0 || (openQuery && queryPreviouslyRecorded) || alreadyDone == true));
+                    IsReplay: made.IsReplay || (replay is not null && !completedPendingLink && made.Linked == 0
+                        && ((openQuery && queryPreviouslyRecorded) || alreadyDone == true)));
             },
             cancellationToken);
     }

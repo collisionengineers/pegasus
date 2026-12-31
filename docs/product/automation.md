@@ -560,9 +560,15 @@ cause.
   operation key, whichever mailbox it leaves from. The key with anything
   changed is refused; when no mailbox was named and the default changed before
   the send reached the provider, that is a change too.
-- If a WhatsApp link was accepted but its filing or chase did not finish, a
-  repeat completes the pending action under a Case lease at the current
-  version; a live lease still refuses it until that lease ends.
+- Once an `eligibleOnly` WhatsApp batch links any message, repeating it
+  only reads the result. It reports standing and ended links as they are
+  now. A message skipped and still without a link keeps the reason the
+  original call gave, even if the message is eligible now.
+- A WhatsApp link with filing or chasing checks the Case version and edit
+  authority before accepting the link, including when the caller supplies a
+  token. A refusal leaves no new link or receipt. If an accepted link's
+  filing or chase did not finish, a repeat completes it under a Case lease
+  at the current version. Another holder's live lease still blocks it.
 - A valuation fetch that stopped after a paid answer but before its card was
   saved follows the ordinary lease rules on another call; the ledger reuses
   the paid answer when the source, guide month, registration and mileage still

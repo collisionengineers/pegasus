@@ -330,7 +330,10 @@ past retention with it and the system never links it again.
   and reported:
   `decided`, `stands_linked`, `was_unlinked`, `revoked`, `changed`,
   `hidden_chat`, `rule_points_elsewhere`, `burst_pending` or
-  `ineligible_type`. Such a link asks for no follow-on. Ordinary automatic
+  `ineligible_type`. Such a link asks for no follow-on. Once the batch
+  links a message, an identical retry makes no further links. It reports
+  standing and ended links as they stand now and the original reason for
+  skipping a message that still has no link. Ordinary automatic
   matching checks for a mark again under the message lock. Only a completed
   Vehicle images merge supplies an automatic link regardless of the mark.
 
@@ -626,7 +629,10 @@ setting, **Automatic image intake**, under Administration › Configuration
 ## Work from a message
 
 Staff work from a message that stands linked to a Case, and its link keeps
-what they made.
+what they made. When Automation links a message to file it or record a
+chase, Pegasus checks the Case version and edit lease before recording the
+link. If the filing or chase fails after that, the same request can complete
+it under a lease at the current Case version.
 
 - **File to Case**: the file Pegasus holds for the message (not revoked) is
   added to the Case as an image or as a document, through the Case's own way
