@@ -68,6 +68,27 @@ public interface ICaseClosureReasonQueries
 public sealed record CaseRejectionEmail(string Subject, string Body);
 
 /// <summary>
+/// The Case history line a rejected close writes when it leaves the
+/// rejection e-mail unsent (operator, 10 December 2026).
+/// </summary>
+public static class CaseRejectionEmailPolicy
+{
+    public const string NotSentEventType = "rejection_email_not_sent";
+    public const string NotSentHistory = "Rejection e-mail not sent";
+
+    /// <summary>
+    /// Whether <paramref name="request"/> closes a Case as Collision Engineers
+    /// rejected without opening the rejection e-mail dialogue for staff to send.
+    /// </summary>
+    public static bool RecordsNotSent(CloseCaseRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return request.Outcome == CaseClosureOutcome.CollisionEngineersRejected
+            && !request.OpensRejectionEmail;
+    }
+}
+
+/// <summary>
 /// The Case rejection template rendered for one Case, which the e-mail
 /// dialogue opens on after Close case. Only a Case
 /// that stands closed as Collision Engineers rejected has one; for

@@ -70,6 +70,9 @@ public sealed class ClosureModel(
         bool emailPrincipal,
         CancellationToken cancellationToken)
     {
+        var opensRejectionEmail = outcome == CaseClosureOutcome.CollisionEngineersRejected
+            && emailPrincipal
+            && staffMailSend is not UnavailableStaffMailSend;
         var closed = false;
         var result = await ExecuteCaseCommandUnderLeaseAsync(
             id,
@@ -86,15 +89,13 @@ public sealed class ClosureModel(
                         operationKey,
                         reason,
                         lease,
-                        RequireOutcome(outcome)),
+                        RequireOutcome(outcome),
+                        opensRejectionEmail),
                     cancellationToken);
                 closed = true;
             },
             "The selected terminal outcome was recorded.");
-        if (!closed
-            || !emailPrincipal
-            || outcome != CaseClosureOutcome.CollisionEngineersRejected
-            || staffMailSend is UnavailableStaffMailSend)
+        if (!closed || !opensRejectionEmail)
         {
             return result;
         }

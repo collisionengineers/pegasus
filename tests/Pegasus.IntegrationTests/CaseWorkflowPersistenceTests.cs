@@ -2011,6 +2011,93 @@ public sealed class CaseWorkflowPersistenceTests(WorkflowDatabase database)
     }
 
     /// <summary>
+    /// A rejected close that does not open the rejection e-mail records
+    /// "Rejection e-mail not sent" in the Case history (operator, 10 December
+    /// 2026), after the close line; a replay writes it once.
+    /// </summary>
+    [Fact]
+    public async Task ARejectedCloseWithoutTheRejectionEmailRecordsItWasNotSent()
+    {
+        await using var harness = await WorkflowHarness.CreateAsync(database);
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        var lease = await harness.Store.ClaimAsync(
+            new(harness.CaseId, 0, actor, "claim-close-not-sent"), default);
+        var close = new CloseCase(harness.Store);
+        var request = new CloseCaseRequest(
+            harness.CaseId,
+            0,
+            actor,
+            "close-not-sent",
+            "Outside the area we cover.",
+            lease.Token,
+            CaseClosureOutcome.CollisionEngineersRejected);
+
+        var closed = await close.ExecuteAsync(request, default);
+        var replay = await close.ExecuteAsync(request, default);
+
+        Assert.Equal(CaseLifecycleState.CollisionEngineersRejected, closed.State);
+        Assert.Equal(closed.Version, replay.Version);
+        await using (var context = await harness.Factory.CreateDbContextAsync())
+        {
+            var notSent = await context.CaseWorkflowEvents.AsNoTracking()
+                .SingleAsync(row => row.CaseId == harness.CaseId
+                    && row.EventType == CaseRejectionEmailPolicy.NotSentEventType);
+            Assert.Equal(CaseRejectionEmailPolicy.NotSentHistory, notSent.Reason);
+            Assert.Equal(nameof(ActorKind.Staff), notSent.ActorKind);
+            Assert.Equal(actor.SubjectId, notSent.ActorSubjectId);
+            Assert.Equal(closed.Version, notSent.AfterVersion);
+            Assert.Equal(closed.Version - 1, notSent.BeforeVersion);
+        }
+        Assert.Equal(
+            1L,
+            await harness.WorkflowEventTypeCountAsync(harness.CaseId, CaseRejectionEmailPolicy.NotSentEventType));
+    }
+
+    /// <summary>
+    /// A rejected close that opens the rejection e-mail dialogue, and a
+    /// Principal cancelled close, record no "Rejection e-mail not sent" line.
+    /// </summary>
+    [Fact]
+    public async Task ARejectedCloseOpeningTheEmailAndACancelledCloseRecordNoNotSentLine()
+    {
+        await using var harness = await WorkflowHarness.CreateAsync(database);
+        var actor = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        var close = new CloseCase(harness.Store);
+        var tickedLease = await harness.Store.ClaimAsync(
+            new(harness.CaseId, 0, actor, "claim-close-ticked"), default);
+        await close.ExecuteAsync(
+            new(
+                harness.CaseId,
+                0,
+                actor,
+                "close-ticked",
+                "Outside the area we cover.",
+                tickedLease.Token,
+                CaseClosureOutcome.CollisionEngineersRejected,
+                OpensRejectionEmail: true),
+            default);
+        var cancelledLease = await harness.Store.ClaimAsync(
+            new(harness.SecondCaseId, 0, actor, "claim-close-cancelled"), default);
+        await close.ExecuteAsync(
+            new(
+                harness.SecondCaseId,
+                0,
+                actor,
+                "close-cancelled",
+                "Cancelled by the Principal.",
+                cancelledLease.Token,
+                CaseClosureOutcome.PrincipalCancelled),
+            default);
+
+        Assert.Equal(
+            0L,
+            await harness.WorkflowEventTypeCountAsync(harness.CaseId, CaseRejectionEmailPolicy.NotSentEventType));
+        Assert.Equal(
+            0L,
+            await harness.WorkflowEventTypeCountAsync(harness.SecondCaseId, CaseRejectionEmailPolicy.NotSentEventType));
+    }
+
+    /// <summary>
     /// Mark done closes one open query and recomputes the open-query mark.
     /// Marking a query that is already Done is refused and changes nothing.
     /// </summary>

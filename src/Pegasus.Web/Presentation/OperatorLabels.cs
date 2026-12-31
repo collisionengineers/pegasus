@@ -913,6 +913,7 @@ public static partial class OperatorLabels
         "report_sent_declared" => "Report marked sent",
         "report_sent_mark_removed" => "Report sent mark removed",
         "initial_report_sent" => "Initial report sent.",
+        CaseRejectionEmailPolicy.NotSentEventType => CaseRejectionEmailPolicy.NotSentHistory,
         "standalone_audit_evidence_confirmed" => "Audit evidence confirmed",
         "audit_custody_confirmed" => "Audit evidence stored",
         "audit_custody_failed" => "Audit evidence storage failed",

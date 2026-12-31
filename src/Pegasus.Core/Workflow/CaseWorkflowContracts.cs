@@ -678,6 +678,11 @@ public sealed record UnlinkReportEvidenceRequest(
     CaseWorkSelector Work = CaseWorkSelector.Current)
     : CaseMutationRequest(CaseId, ExpectedVersion, Actor, OperationKey, Reason, EditLeaseToken);
 
+/// <summary>
+/// A close. <c>OpensRejectionEmail</c> is true only when a close as Collision
+/// Engineers rejected opens the rejection e-mail dialogue for staff to send;
+/// every other rejected close records that no rejection e-mail was sent.
+/// </summary>
 public sealed record CloseCaseRequest(
     Guid CaseId,
     long ExpectedVersion,
@@ -685,7 +690,8 @@ public sealed record CloseCaseRequest(
     string OperationKey,
     string Reason,
     string EditLeaseToken,
-    CaseClosureOutcome Outcome)
+    CaseClosureOutcome Outcome,
+    bool OpensRejectionEmail = false)
     : CaseMutationRequest(CaseId, ExpectedVersion, Actor, OperationKey, Reason, EditLeaseToken);
 
 public sealed record ReopenCaseRequest(

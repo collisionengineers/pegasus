@@ -1782,6 +1782,31 @@ public sealed partial class EfCaseWorkflowStore(
             {
                 CaseLifecycleRules.RequireClosureIsAllowed(StateOf(workflow));
             }
+        },
+        afterEvent: (context, workflow, now) =>
+        {
+            if (!CaseRejectionEmailPolicy.RecordsNotSent(request))
+            {
+                return Task.CompletedTask;
+            }
+            var beforeJson = JsonSerializer.Serialize(HistoryValue(workflow));
+            var beforeVersion = workflow.Version;
+            CaseMutationGuard.Advance(workflow);
+            var closeKey = $"{workflow.CaseId:D}|{request.OperationKey.Trim()}";
+            AddEvent(
+                context,
+                workflow,
+                request.Actor,
+                $"rejection-email-not-sent:{Hash(closeKey)}",
+                CaseRejectionEmailPolicy.NotSentHistory,
+                Hash($"{CaseRejectionEmailPolicy.NotSentEventType}|{closeKey}"),
+                CaseRejectionEmailPolicy.NotSentEventType,
+                beforeVersion,
+                workflow.Version,
+                now.AddTicks(1),
+                beforeJson,
+                JsonSerializer.Serialize(HistoryValue(workflow)));
+            return Task.CompletedTask;
         });
 
     public Task<CaseWorkflowRecord> ReturnToEngineerAsync(

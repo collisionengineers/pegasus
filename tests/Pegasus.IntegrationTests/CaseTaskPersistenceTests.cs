@@ -168,7 +168,11 @@ public sealed class CaseTaskPersistenceTests
 
         Assert.Equal(outcome.ToString(), closed.State.ToString());
         Assert.Equal(outcome, closed.ClosureOutcome);
-        Assert.Equal(1, closed.Version);
+        // A rejected close also records that no rejection e-mail was sent,
+        // which moves the Case's version on once more.
+        Assert.Equal(
+            outcome == CaseClosureOutcome.CollisionEngineersRejected ? 2L : 1L,
+            closed.Version);
         Assert.Equal(1L, await harness.CountStateAsync(CaseTaskState.Open));
     }
 
