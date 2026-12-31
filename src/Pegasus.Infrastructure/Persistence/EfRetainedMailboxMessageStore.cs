@@ -756,7 +756,9 @@ internal sealed class EfRetainedMailboxMessageStore(
         if (searchTerm is not null)
         {
             // The list's own statement over the one message, so the opened
-            // record names what the list that found it names.
+            // record names what the list that found it names. A Sent item's
+            // own subject, sender and text are never named as a match
+            // (AddSearchMatches), so they are not read here.
             var hits = await FindMessageSearchHitsAsync(
                 context,
                 [new(receipt?.Id ?? Guid.Empty, entity.Id, IsSent: false)],

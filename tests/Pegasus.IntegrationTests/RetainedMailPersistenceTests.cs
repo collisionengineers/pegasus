@@ -2402,6 +2402,21 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
                 ? new RetainedMailSearchMatch(kind, expected.AttachmentFileName, expected.AttachmentOrdinal)
                 : null;
             Assert.Equal((term, named), (term, opened.Summary.Matches.SingleOrDefault()));
+            // Either message, opened, names what its own folder's list names:
+            // nothing for a Sent item found by its own subject, sender or text.
+            foreach (var (id, folder) in new[]
+            {
+                (receivedId, MailFolderScope.Inbox),
+                (sentItem.MessageId, MailFolderScope.Sent)
+            })
+            {
+                var listed = (await queries.ListAsync(new(null, folder, term), 1, 25, CancellationToken.None))
+                    .Items.SingleOrDefault(item => item.Id == id);
+                Assert.Equal((term, id, expected?.MessageId == id), (term, id, listed is not null));
+                var detail = Assert.IsType<RetainedMailDetail>(
+                    await queries.GetAsync(id, CancellationToken.None, term));
+                Assert.Equal(listed?.Matches ?? [], detail.Summary.Matches);
+            }
         }
     }
 
