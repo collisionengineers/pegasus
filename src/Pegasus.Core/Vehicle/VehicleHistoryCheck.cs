@@ -301,16 +301,15 @@ public sealed class RunVehicleHistoryCheck(
     }
 
     /// <summary>
-    /// Whether an identical connector call already recorded its answer. A check Experian held no
-    /// vehicle for wrote nothing, so its repeat is a new check.
+    /// Whether an identical connector call already recorded its answer, whether or not a provider
+    /// is connected now. A check Experian held no vehicle for wrote nothing, so its repeat is a
+    /// new check.
     /// </summary>
     public Task<bool> FindReplayAsync(
         Guid caseId, string operationKey, ActionActor actor, string callerRequestHash, CancellationToken cancellationToken)
     {
         StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
-        return _provider is null
-            ? throw new VehicleHistoryCheckUnavailableException()
-            : _saveAssessment.FindReplayAsync(caseId, operationKey, actor, callerRequestHash, cancellationToken);
+        return _saveAssessment.FindReplayAsync(caseId, operationKey, actor, callerRequestHash, cancellationToken);
     }
 
     public async Task<VehicleHistoryCheckOutcome> ExecuteAsync(

@@ -82,7 +82,7 @@ internal sealed class SendMcpTools(
     public async Task<ReportSendToolResult> SendReportAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
-        [Description("Caller idempotency key prefixed 'mcp:'. The same call again answers the same send as it stands with isReplay true and never sends again; one that stopped before the provider was asked to send goes on under its lease. The key with anything changed is refused, and so is a send that stopped before the provider was asked when the default sending mailbox has changed since.")] string operationKey,
+        [Description("Caller idempotency key prefixed 'mcp:'. The same call again answers the same send as it stands with isReplay true and never sends again, a failed send included: sending again needs a new key. Only a send that stopped with no outcome recorded, before the provider was asked to send, goes on under its lease. The key with anything changed is refused, and so is a send that stopped before the provider was asked when the default sending mailbox has changed since.")] string operationKey,
         [Description("The covering message sent with the report, as written (plain text, line breaks kept).")] string coveringMessage,
         [Description(AutomationCaseWork.WorkDescription)] string? work = null,
         [Description("The generation to send (pegasus_report_list), one whose report is stored or storing; omit for the work's current generation. Only the work's current generation is sendable.")] Guid? generationId = null,

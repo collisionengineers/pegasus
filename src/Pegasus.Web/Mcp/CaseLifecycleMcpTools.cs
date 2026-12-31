@@ -337,15 +337,8 @@ internal sealed class CaseLifecycleMcpTools(
                 return await requestVehicleLookup.FindReplayAsync(caseId, key, actor, callerRequestHash, cancellationToken)
                     is { } lookup ? Created.None with { VehicleLookupWorkItemId = lookup.WorkItemId } : null;
             case "vehicle_history_check":
-                try
-                {
-                    return await runVehicleHistoryCheck.FindReplayAsync(caseId, key, actor, callerRequestHash, cancellationToken)
-                        ? Created.None with { VehicleHistoryCheck = HistoryRecorded } : null;
-                }
-                catch (VehicleHistoryCheckUnavailableException)
-                {
-                    throw new McpException(CaseWorkspaceLabels.Vehicle.ExperianCheckUnavailable);
-                }
+                return await runVehicleHistoryCheck.FindReplayAsync(caseId, key, actor, callerRequestHash, cancellationToken)
+                    ? Created.None with { VehicleHistoryCheck = HistoryRecorded } : null;
             default:
                 return await findReplay.ExecuteAsync(caseId, key, actor, callerRequestHash, verb, reopenTo, cancellationToken)
                     ? Created.None : null;

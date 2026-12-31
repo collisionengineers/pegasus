@@ -482,7 +482,6 @@ internal sealed class GlassMcpTools(
             {
                 AutomationMcpErrors.RequireId(caseId, "case identifier");
                 RequireConnector(context);
-                RequireAvailable();
                 var requestHash = AutomationReplayHash.For("pegasus_glass_session_act", context.Actor,
                     new { caseId, action, expectedVersion, expectedSessionVersion, reason });
                 var (session, isReplay) = action?.Trim() switch
@@ -1251,13 +1250,15 @@ internal sealed class GlassMcpTools(
         CancellationToken cancellationToken)
     {
         // The same start again, once it opened its estimate: the session as it
-        // stands, whatever a later call did to it, and Glass's is asked nothing.
+        // stands, whatever a later call did to it. Glass's is asked nothing, so
+        // a host that no longer reaches it answers too.
         if (await store.FindAutomationReplayAsync(caseId, StaffId(actor), key, requestHash, cancellationToken) is { } started
             && GlassRepairEstimateSessionPolicy.AutomationActDone(started, key))
         {
             return (started, true);
         }
 
+        RequireAvailable();
         // Work already in hand for the connector's session here is not
         // overtaken: the session is answered as it stands.
         var current = await sessions.GetAutomationForCaseAsync(caseId, StaffId(actor), cancellationToken);
@@ -1331,14 +1332,14 @@ internal sealed class GlassMcpTools(
         ActionActor actor, Guid caseId, long expectedVersion, long expectedSessionVersion, string key,
         string requestHash, string? editLeaseToken, CancellationToken cancellationToken)
     {
-        // The same finish again, on whichever session it named; a held
-        // estimate is still to be landed, under the lease below.
-        if (await store.FindAutomationReplayAsync(caseId, StaffId(actor), key, requestHash, cancellationToken) is { } recorded
-            && recorded.State != GlassRepairEstimateSessionState.AwaitingImport)
+        // The same finish again, on whichever session it named: the session as
+        // it stands. A held estimate is landed by a finish with its own key.
+        if (await store.FindAutomationReplayAsync(caseId, StaffId(actor), key, requestHash, cancellationToken) is { } recorded)
         {
             return (recorded, GlassRepairEstimateSessionPolicy.AutomationActDone(recorded, key));
         }
 
+        RequireAvailable();
         var session = await sessions.GetAutomationForCaseAsync(caseId, StaffId(actor), cancellationToken);
         if (session is not null
             && string.Equals(session.Automation?.FinishOperationKey, key, StringComparison.Ordinal)
@@ -1411,6 +1412,7 @@ internal sealed class GlassMcpTools(
         ActionActor actor, Guid caseId, long expectedSessionVersion, string? reason,
         CancellationToken cancellationToken)
     {
+        RequireAvailable();
         var session = await sessions.GetAutomationForCaseAsync(caseId, StaffId(actor), cancellationToken);
         if (session is null || !GlassRepairEstimateSessionPolicy.OccupiesAccount(session.State))
         {

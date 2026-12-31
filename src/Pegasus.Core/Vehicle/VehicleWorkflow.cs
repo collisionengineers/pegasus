@@ -170,9 +170,7 @@ public sealed class RequestVehicleLookup(
         Guid caseId, string operationKey, ActionActor actor, string callerRequestHash, CancellationToken cancellationToken)
     {
         StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
-        return availability.RequestsEnabled
-            ? store.FindCallerReplayAsync(caseId, operationKey, callerRequestHash, cancellationToken)
-            : throw new VehicleLookupUnavailableException(availability.Mode);
+        return store.FindCallerReplayAsync(caseId, operationKey, callerRequestHash, cancellationToken);
     }
 
     internal static void ValidateCaseMutation(

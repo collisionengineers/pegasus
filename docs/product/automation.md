@@ -531,7 +531,8 @@ cause.
   first answer. A change of a message's linked Case is one write: the message
   is never left with no Case. A repeated original-report mark that changed
   nothing runs the same check under a lease. The repeat of a finished call
-  renders, sends, files and asks a provider for nothing. A call that wrote
+  renders, sends, files and asks a provider for nothing, so it is answered
+  whether or not that provider is connected now. A call that wrote
   nothing has nothing to repeat and runs as a new one: a history check
   Experian held no vehicle for asks Experian again. A new
   write with a stale version is refused and nothing is written. A record that
@@ -543,8 +544,9 @@ cause.
   the ordinary lease and recovery rules: a report generation until every
   document it makes is stored or storing, a Create audit or Undo audit until
   its replacement report is recorded, a Glass's start until its estimate is
-  open, a Glass's finish whose estimate is held, and a report send until the
-  provider was asked to send.
+  open, and a report send that stopped before the provider was asked to send
+  with no outcome recorded. A send recorded as Failed, as when its caller left
+  before it was sent, is answered as Failed; sending again needs a new key.
 - A connector's or the Automation Actor's report send is one send for its
   operation key, whichever mailbox it leaves from. The key with anything
   changed is refused; when no mailbox was named and the default changed before
@@ -900,7 +902,7 @@ gateway staff sessions use ([estimates](estimates.md#glasss-estimating-sessions)
 Only a connector calls them: the Automation Actor's own token and a member of
 staff signed in from Pegasus Desktop are refused each with "Your account is not
 allowed to do this." On a host that does not compose Glass's each is refused with "Glass's
-is not available." Each takes the Case and finds the session on it.
+is not available.", except a repeated `start` or `finish` its record answers. Each takes the Case and finds the session on it.
 
 **A connector's own sessions.** A session signs in with the Glass's login of
 the person whose connector it is. Any connector of theirs acts in it, because a
@@ -934,8 +936,8 @@ reason.
   estimate with no position is not saved: `finish` is refused with "The
   estimate has no positions; close the session instead." and the session stays
   open. When the Case moved on or a member of staff holds it, the estimate is
-  held as a staff return is, and a later `finish` lands it. The same finish key
-  answers the session as it stands.
+  held as a staff return is, and a later `finish` with a new key lands it. The
+  same `finish` again answers the session as it stands.
 - `close` ends the session without saving, with a reason of 1 to 2,000
   characters. Nothing is sent to Glass's and no Case lease is taken. A `finish`
   or `close` with no connector session of the person's holding the login on the
