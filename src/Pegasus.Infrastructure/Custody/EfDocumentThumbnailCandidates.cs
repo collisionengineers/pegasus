@@ -165,6 +165,7 @@ internal sealed class EfDocumentThumbnailCandidates(
             };
         var keys = await withoutPlain
             .Concat(savedWanting)
+            .TagWith(whole ? "Thumbnail sweep: whole" : "Thumbnail sweep: recent")
             .OrderBy(key => key.HasPlain)
             .ThenByDescending(key => key.CreatedAtUtc)
             .ThenBy(key => key.VersionId)
@@ -437,7 +438,8 @@ internal sealed class EfDocumentThumbnailCandidates(
 
         // Deferred versions are skipped here rather than sent to SQL: each
         // page asks for enough rows to reach past every one of them.
-        var looked = Waiting(whole ? filedAfter : now - WholeLook.RecentWindow);
+        var looked = Waiting(whole ? filedAfter : now - WholeLook.RecentWindow)
+            .TagWith(whole ? "Word rendering sweep: whole" : "Word rendering sweep: recent");
         var skipped = deferred.Current(now);
         var seen = new HashSet<Guid>();
         const int fresh = 20;

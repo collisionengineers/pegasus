@@ -2963,6 +2963,8 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
             Assert.Empty(await candidates.ListAsync(5, CancellationToken.None));
             Assert.Equal(1, commands.CountMentioning("[DocumentVersions]"));
             Assert.Equal(2, commands.Count);
+            var wholeStatement = Assert.Single(commands.ReaderStatements, statement => statement.Contains("[DocumentVersions]", StringComparison.Ordinal));
+            Assert.Contains("-- Print picture sweep: whole", wholeStatement, StringComparison.Ordinal);
 
             // An older image loses its picture. The looks until the next whole
             // look read no older image.
@@ -2977,6 +2979,8 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
             Assert.Empty(await candidates.ListAsync(5, CancellationToken.None));
             Assert.True(commands.Count <= 3, commands.Describe());
             Assert.All(commands.Reads, read => Assert.Equal(0, read.Rows));
+            var filedStatement = Assert.Single(commands.ReaderStatements, statement => statement.Contains("-- Print picture sweep: recent filed", StringComparison.Ordinal));
+            Assert.NotEqual(wholeStatement, filedStatement);
 
             // A newly filed image is listed by the next look.
             var filed = await AddImageVersionAsync(estate, 60, now, withPlainThumbnail: false);
@@ -4002,6 +4006,8 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
                         .Options),
                 estate.Clock);
             Assert.Empty(await candidates.ListAsync(5, CancellationToken.None));
+            var wholeStatement = Assert.Single(commands.ReaderStatements);
+            Assert.Contains("-- Thumbnail sweep: whole", wholeStatement, StringComparison.Ordinal);
 
             await using (var db = await estate.Database.CreateContextAsync())
             {
@@ -4013,6 +4019,9 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
             Assert.Empty(await candidates.ListAsync(5, CancellationToken.None));
             Assert.True(commands.Count <= 1, commands.Describe());
             Assert.All(commands.Reads, read => Assert.Equal(0, read.Rows));
+            var recentStatement = Assert.Single(commands.ReaderStatements);
+            Assert.Contains("-- Thumbnail sweep: recent", recentStatement, StringComparison.Ordinal);
+            Assert.NotEqual(wholeStatement, recentStatement);
 
             var filed = await AddImageVersionAsync(estate, 11, now, withPlainThumbnail: false);
             Assert.Equal(filed, Assert.Single(await candidates.ListAsync(5, CancellationToken.None)).VersionId);
@@ -4048,14 +4057,24 @@ public sealed class DocumentContentCacheTests(ITestOutputHelper output)
                 db.Add(LiveThumbnail(estate, filed, CaseDocumentPreviews.RenditionVariant));
                 await db.SaveChangesAsync();
             }
-            await using var scope = estate.Database.CreateAsyncScope();
+            var commands = new SqlStatementCounter();
             var candidates = new EfDocumentThumbnailCandidates(
-                scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>(),
+                new PooledDbContextFactory<PegasusDbContext>(
+                    new DbContextOptionsBuilder<PegasusDbContext>()
+                        .UseSqlServer(estate.Database.ConnectionString)
+                        .AddInterceptors(commands)
+                        .Options),
                 estate.Clock);
             Assert.Null(await candidates.ListWordAsync(CancellationToken.None));
+            var wholeStatement = Assert.Single(commands.ReaderStatements);
+            Assert.Contains("-- Word rendering sweep: whole", wholeStatement, StringComparison.Ordinal);
 
             var older = await AddWordVersionAsync(estate);
+            commands.Reset();
             Assert.Null(await candidates.ListWordAsync(CancellationToken.None));
+            var recentStatement = Assert.Single(commands.ReaderStatements);
+            Assert.Contains("-- Word rendering sweep: recent", recentStatement, StringComparison.Ordinal);
+            Assert.NotEqual(wholeStatement, recentStatement);
 
             await using (var db = await estate.Database.CreateContextAsync())
             {
