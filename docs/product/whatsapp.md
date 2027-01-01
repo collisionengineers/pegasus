@@ -346,6 +346,12 @@ linking a message to one open Case, marking it `NoCaseNeeded` or
 is limited by the server to its reads, run record and guarded link and mark
 ([automation](automation.md#the-automation-actor)).
 
+Its instructions are one skill file,
+[`skill/whatsapp-classifier/SKILL.md`](../../src/pegasus-whatsapp-classifier-agent/skill/whatsapp-classifier/SKILL.md).
+The build copies it beside the compiled code, and the agent reads it when it
+starts and sends the whole text as its system prompt. A missing or empty file
+fails the build, and fails the start.
+
 The production classifier Function App starts a WhatsApp sweep at seven
 minutes past each hour, taking up to ten eligible windows. The mail timer and
 its Administrator requests run separately. Both timers use the same dry-run

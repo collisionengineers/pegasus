@@ -1,4 +1,5 @@
 export function agentVersion(moduleUrl: string, packageName: string): string;
+export function readSkill(file: string | URL): string;
 export function readJson(path: string, fallback: () => unknown): Promise<unknown>;
 export function replaceJson(path: string, value: unknown, options: {
   createDirectory: boolean;

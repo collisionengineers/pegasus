@@ -18,6 +18,21 @@ export function agentVersion(moduleUrl, packageName) {
   }
 }
 
+/**
+ * A skill file's instructions: the text after its YAML frontmatter, which is an
+ * agent's whole system prompt. Throws when the file is missing or holds none,
+ * so a build or a start without instructions fails instead of running without
+ * them. Line endings are read as LF wherever the file was checked out.
+ */
+export function readSkill(file) {
+  const text = readFileSync(file, "utf8").replace(/\r\n/g, "\n");
+  const body = /^---\n[\s\S]*?\n---\n\n?([\s\S]*?)\n?$/.exec(text)?.[1];
+  if (!body?.trim()) {
+    throw new Error(`${file instanceof URL ? fileURLToPath(file) : file} holds no instructions.`);
+  }
+  return body;
+}
+
 export async function readJson(path, fallback) {
   try {
     return JSON.parse(await readFile(path, "utf8"));
