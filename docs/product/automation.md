@@ -1303,6 +1303,16 @@ An Automation client that sorts mail the pipeline left undecided; the mail
 categories are [mailbox](mailbox.md)'s. Source:
 [`src/pegasus-classifier-agent`](../../src/pegasus-classifier-agent).
 
+**Instructions.** The agent's instructions are one skill file,
+[`skill/mail-classifier/SKILL.md`](../../src/pegasus-classifier-agent/skill/mail-classifier/SKILL.md),
+which restates the rules here and in [mailbox](mailbox.md), [cases](cases.md)
+and [principals](principals.md) and adds none. The build copies the file
+beside the compiled code, and the agent reads it when it starts and sends the
+whole text as the system prompt of every sweep. A missing or empty file fails
+the build, and fails the start. The Claude plugin's `mail-classifier` skill
+carries a copy of the same file for a member of staff's own run through their
+[connector](#connectors).
+
 **How it runs.**
 
 - A Functions timer wakes every minute. On quarter-hours it runs the same
