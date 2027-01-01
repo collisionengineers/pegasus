@@ -137,6 +137,9 @@ public sealed record WhatsAppMessageRow(
     public string? PollName { get; init; }
 
     public string? EventName { get; init; }
+
+    /// <summary>When Pegasus kept the message, which can be later than when it was sent.</summary>
+    public DateTimeOffset RetainedAtUtc { get; init; }
 }
 
 /// <summary>One reaction on a message.</summary>
@@ -580,6 +583,18 @@ public interface IWhatsAppReads
         DateTimeOffset notRetainedAfterUtc,
         CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The messages, of a type a Case can be about, of every chat the chat list
+    /// shows by default that Pegasus kept after <paramref name="retainedAfterUtc"/>
+    /// and, when it is given, at or before <paramref name="retainedUntilUtc"/>:
+    /// newest first by sent time and after the page's position.
+    /// </summary>
+    Task<IReadOnlyList<WhatsAppMessageRow>> ListRetainedAsync(
+        WhatsAppPage page,
+        DateTimeOffset retainedAfterUtc,
+        DateTimeOffset? retainedUntilUtc,
+        CancellationToken cancellationToken);
+
     /// <summary>Messages, newest first, whose text, caption or file name holds the text.</summary>
     Task<IReadOnlyList<WhatsAppMessageRow>> SearchMessagesAsync(
         string text,
@@ -746,6 +761,27 @@ public sealed class ReadWhatsAppChats(IWhatsAppReads reads)
         return reads.ListUndecidedAsync(
             (page ?? WhatsAppPage.Newest).Normalized() with { MessageFilter = null },
             nowUtc - WhatsAppBurstIntake.FileWait - WhatsAppCaseAssociationPolicy.RecentWindowOverlap,
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// The messages Pegasus kept after <paramref name="retainedAfterUtc"/> and,
+    /// when it is given, at or before <paramref name="retainedUntilUtc"/>, in
+    /// every chat the chat list shows, newest first by sent time. A message a
+    /// reader delivered late is among those of the time it was kept.
+    /// </summary>
+    public Task<IReadOnlyList<WhatsAppMessageRow>> RetainedAsync(
+        ActionActor actor,
+        WhatsAppPage? page,
+        DateTimeOffset retainedAfterUtc,
+        DateTimeOffset? retainedUntilUtc,
+        CancellationToken cancellationToken)
+    {
+        Authorize(actor);
+        return reads.ListRetainedAsync(
+            (page ?? WhatsAppPage.Newest).Normalized(),
+            retainedAfterUtc,
+            retainedUntilUtc,
             cancellationToken);
     }
 

@@ -280,6 +280,49 @@ public sealed class RetainedMailTests
     }
 
     [Fact]
+    public async Task ACursorOfOneRetainedWindowIsRefusedUnderAnother()
+    {
+        var queries = new Queries();
+        var actor = Caseworker();
+        var newest = new RetainedMailSummary(
+            Guid.NewGuid(), MailboxA, "mailbox@example.test", null, null, null,
+            null, null, NowUtc, true, 0, null, null, null, null);
+        queries.CursorPageToReturn = new([newest], HasMore: true, HasUnretainedHistory: false);
+        var list = new ListRetainedMailByCursor(queries, new RecordingCursorProtector());
+        var scope = new MailWorkspaceScope(MailboxA, MailFolderScope.Inbox)
+        {
+            RetainedAfterUtc = NowUtc.AddHours(-2),
+            RetainedUntilUtc = NowUtc.AddHours(-1)
+        };
+
+        var first = await list.ExecuteAsync(actor, scope, null, null, CancellationToken.None);
+
+        Assert.Equal(NowUtc.AddHours(-2), queries.CursorReads[0].Scope.RetainedAfterUtc);
+        Assert.Equal(NowUtc.AddHours(-1), queries.CursorReads[0].Scope.RetainedUntilUtc);
+        foreach (var other in new[]
+        {
+            scope with { RetainedAfterUtc = NowUtc.AddHours(-3) },
+            scope with { RetainedUntilUtc = NowUtc },
+            scope with { RetainedUntilUtc = null },
+            scope with { RetainedAfterUtc = null, RetainedUntilUtc = NowUtc.AddHours(-2) },
+            scope with { RetainedAfterUtc = null, RetainedUntilUtc = null }
+        })
+        {
+            await Assert.ThrowsAsync<CursorRejectedException>(() =>
+                list.ExecuteAsync(actor, other, first.NextCursor, null, CancellationToken.None));
+        }
+
+        // The same window, written with another offset, is the same scope.
+        await list.ExecuteAsync(
+            actor,
+            scope with { RetainedAfterUtc = NowUtc.AddHours(-2).ToOffset(TimeSpan.FromHours(1)) },
+            first.NextCursor,
+            null,
+            CancellationToken.None);
+        Assert.Equal(2, queries.CursorReads.Count);
+    }
+
+    [Fact]
     public async Task CountNormalizesTheScopeExactlyAsTheListDoes()
     {
         var queries = new Queries();

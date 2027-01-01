@@ -54,6 +54,15 @@ public sealed record MailWorkspaceScope(
     /// each read to match the term itself.
     /// </summary>
     public RetainedMailSearchMatches? SearchMatches { get; init; }
+
+    /// <summary>
+    /// Only messages Pegasus kept after this time (exclusive). When a message
+    /// was kept can be later than when it was received.
+    /// </summary>
+    public DateTimeOffset? RetainedAfterUtc { get; init; }
+
+    /// <summary>Only messages Pegasus kept at or before this time (inclusive).</summary>
+    public DateTimeOffset? RetainedUntilUtc { get; init; }
 }
 
 /// <summary>
@@ -109,6 +118,9 @@ public sealed record RetainedMailSummary(
     MailClassificationResult? Classification = null)
 {
     public IReadOnlyList<RetainedMailSearchMatch> Matches => SearchMatches ?? [];
+
+    /// <summary>When Pegasus kept the message, which can be later than <see cref="ReceivedAtUtc"/>.</summary>
+    public DateTimeOffset RetainedAtUtc { get; init; }
 
     /// <summary>When the message was dismissed from the incoming scopes; null while it is not.</summary>
     public DateTimeOffset? DismissedAtUtc { get; init; }
@@ -918,9 +930,10 @@ public sealed record RetainedMailByCursorPage(
 
 /// <summary>
 /// The keyset-paged retained mail workspace, newest first. The scope binds a
-/// cursor to the actor, the mailbox, the folder (or dismissed) and the order;
-/// its query name is the MCP tool's, which issued the cursors before this
-/// class did, so a cursor issued earlier still decodes.
+/// cursor to the actor, the mailbox, the folder (or dismissed), the order and,
+/// when the list is narrowed by when Pegasus kept the message, that window; its
+/// query name is the MCP tool's, which issued the cursors before this class
+/// did, so a cursor issued earlier still decodes.
 /// </summary>
 public sealed class ListRetainedMailByCursor(IRetainedMailQueries queries, ICursorProtector protector)
 {
@@ -942,12 +955,17 @@ public sealed class ListRetainedMailByCursor(IRetainedMailQueries queries, ICurs
     {
         ArgumentNullException.ThrowIfNull(scope);
         var pageLimit = CursorPaging.NormalizeLimit(limit);
-        var cursorScope = CursorPaging.CreateScope(
-            QueryName,
-            actor,
+        string?[] filters =
+        [
             scope.MailboxId?.ToString("D"),
             scope.DismissedOnly ? "dismissed" : scope.Folder.ToString(),
-            Order);
+            Order
+        ];
+        if (scope.RetainedAfterUtc is not null || scope.RetainedUntilUtc is not null)
+        {
+            filters = [.. filters, EncodeBound(scope.RetainedAfterUtc), EncodeBound(scope.RetainedUntilUtc)];
+        }
+        var cursorScope = CursorPaging.CreateScope(QueryName, actor, filters);
         DateTimeOffset? beforeReceived = null;
         Guid? beforeId = null;
         if (!string.IsNullOrWhiteSpace(cursor))
@@ -968,6 +986,9 @@ public sealed class ListRetainedMailByCursor(IRetainedMailQueries queries, ICurs
             : null;
         return new(page.Items, next, page.HasUnretainedHistory);
     }
+
+    private static string? EncodeBound(DateTimeOffset? value) =>
+        value is { } bound ? CursorPaging.EncodeUtcTimestamp(bound) : null;
 }
 
 public sealed class GetRetainedMail(

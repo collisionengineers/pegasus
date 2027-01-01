@@ -8922,6 +8922,26 @@ namespace Pegasus.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Pegasus.Infrastructure.Persistence.StaffRundownEntity", b =>
+                {
+                    b.Property<Guid>("StaffId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Source")
+                        .HasMaxLength(320)
+                        .HasColumnType("nvarchar(320)");
+
+                    b.Property<DateTimeOffset>("CoveredToUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset>("RecordedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.HasKey("StaffId", "Source");
+
+                    b.ToTable("StaffRundowns", (string)null);
+                });
+
             modelBuilder.Entity("Pegasus.Infrastructure.Persistence.StandaloneAuditEvidenceEntity", b =>
                 {
                     b.Property<Guid>("Id")

@@ -24,9 +24,18 @@ public sealed partial class AutomationToolScopeTableTests
         "pegasus_glass_session_get",
     ];
 
+    private static readonly string[] MailAndWhatsAppTools =
+    [
+        "pegasus_classifier_run_record",
+        "pegasus_rundown_get",
+        "pegasus_rundown_record",
+    ];
+
     private static readonly string[] WhatsAppTools =
     [
         "pegasus_classifier_run_record",
+        "pegasus_rundown_get",
+        "pegasus_rundown_record",
         "pegasus_whatsapp_chat_get",
         "pegasus_whatsapp_chat_list",
         "pegasus_whatsapp_link_case",
@@ -98,7 +107,9 @@ public sealed partial class AutomationToolScopeTableTests
             "pegasus_mail_mailbox_search",
             "pegasus_mail_open_query",
             "pegasus_mail_photo_registrations",
-            "pegasus_old_system_folder_search"
+            "pegasus_old_system_folder_search",
+            "pegasus_rundown_get",
+            "pegasus_rundown_record"
         ];
         Assert.Equal(mailTools, Listed(AutomationMcp.MailScope));
         var casesAndDocuments = Listed(AutomationMcp.CasesScope, AutomationMcp.DocumentsScope);
@@ -158,12 +169,15 @@ public sealed partial class AutomationToolScopeTableTests
         Assert.Equal(AutomationMcp.GlassScope, AutomationToolScopes.RequiredScope("pegasus_glass_catalogue_search"));
         Assert.Equal(AutomationMcp.GlassScope, AutomationToolScopes.RequiredScope("pegasus_glass_position_act"));
         Assert.All(
-            WhatsAppTools.Where(tool => tool != "pegasus_classifier_run_record"),
+            WhatsAppTools.Except(MailAndWhatsAppTools, StringComparer.Ordinal),
             tool => Assert.Equal(AutomationMcp.WhatsAppScope, AutomationToolScopes.RequiredScope(tool)));
-        // The run record is the mail classifier's and the WhatsApp classifier's: reached by either scope.
-        Assert.Equal(
-            [AutomationMcp.MailScope, AutomationMcp.WhatsAppScope],
-            AutomationToolScopes.ScopesOf("pegasus_classifier_run_record"));
+        // The run record is the mail classifier's and the WhatsApp classifier's, and a rundown is of a
+        // mailbox or of WhatsApp: each is reached by either scope.
+        Assert.All(
+            MailAndWhatsAppTools,
+            tool => Assert.Equal(
+                [AutomationMcp.MailScope, AutomationMcp.WhatsAppScope],
+                AutomationToolScopes.ScopesOf(tool)));
         Assert.Equal(
             [AutomationMcp.SendScope],
             AutomationToolScopes.ScopesOf("pegasus_report_send"));
@@ -171,6 +185,19 @@ public sealed partial class AutomationToolScopeTableTests
             () => AutomationToolScopes.RequiredScope("pegasus_classifier_run_record"));
         Assert.Throws<InvalidOperationException>(
             () => AutomationToolScopes.RequiredScope("pegasus_no_such_tool"));
+    }
+
+    [Fact]
+    public void ARundownToolTakesTheScopeOfItsSource()
+    {
+        Assert.Equal(
+            AutomationMcp.MailScope,
+            AutomationToolScopes.RequiredScope("pegasus_rundown_get", AutomationMcp.MailScope));
+        Assert.Equal(
+            AutomationMcp.WhatsAppScope,
+            AutomationToolScopes.RequiredScope("pegasus_rundown_record", AutomationMcp.WhatsAppScope));
+        Assert.Throws<InvalidOperationException>(
+            () => AutomationToolScopes.RequiredScope("pegasus_rundown_get", AutomationMcp.CasesScope));
     }
 
     private static string[] Listed(params string[] scopes)

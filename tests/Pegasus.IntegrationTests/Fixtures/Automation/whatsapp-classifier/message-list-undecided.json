@@ -40,7 +40,8 @@
       "latitude": null,
       "longitude": null,
       "pollName": null,
-      "eventName": null
+      "eventName": null,
+      "retainedAtUtc": "<timestamp>"
     },
     {
       "messageId": "<guid:3>",
@@ -82,7 +83,8 @@
       "latitude": null,
       "longitude": null,
       "pollName": null,
-      "eventName": null
+      "eventName": null,
+      "retainedAtUtc": "<timestamp>"
     },
     {
       "messageId": "<guid:4>",
@@ -124,7 +126,8 @@
       "latitude": null,
       "longitude": null,
       "pollName": null,
-      "eventName": null
+      "eventName": null,
+      "retainedAtUtc": "<timestamp>"
     },
     {
       "messageId": "<guid:5>",
@@ -166,7 +169,8 @@
       "latitude": null,
       "longitude": null,
       "pollName": null,
-      "eventName": null
+      "eventName": null,
+      "retainedAtUtc": "<timestamp>"
     },
     {
       "messageId": "<guid:6>",
@@ -208,7 +212,8 @@
       "latitude": null,
       "longitude": null,
       "pollName": null,
-      "eventName": null
+      "eventName": null,
+      "retainedAtUtc": "<timestamp>"
     }
   ],
   "next": null

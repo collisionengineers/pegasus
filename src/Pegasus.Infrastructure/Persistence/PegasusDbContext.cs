@@ -99,6 +99,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
     internal DbSet<CaseReportWordingEntity> CaseReportWordings => Set<CaseReportWordingEntity>();
     internal DbSet<SendToAiControlEntity> SendToAiControl => Set<SendToAiControlEntity>();
     internal DbSet<AiJobEntity> AiJobs => Set<AiJobEntity>();
+    internal DbSet<StaffRundownEntity> StaffRundowns => Set<StaffRundownEntity>();
     internal DbSet<MarketResearchSubmissionEntity> MarketResearchSubmissions => Set<MarketResearchSubmissionEntity>();
     internal DbSet<MarketResearchSubmissionFileEntity> MarketResearchSubmissionFiles => Set<MarketResearchSubmissionFileEntity>();
     internal DbSet<PrincipalApiCredentialEntity> PrincipalApiCredentials => Set<PrincipalApiCredentialEntity>();
@@ -1300,6 +1301,7 @@ public sealed class PegasusDbContext(DbContextOptions<PegasusDbContext> options)
         CaseWorkflowModelConfiguration.Configure(builder);
         CaseDueChaserModelConfiguration.Configure(builder);
         StaffNotificationModelConfiguration.Configure(builder);
+        StaffRundownModelConfiguration.Configure(builder);
         ReleaseNoteModelConfiguration.Configure(builder);
         ProblemReportModelConfiguration.Configure(builder);
         ClassifierRunModelConfiguration.Configure(builder);

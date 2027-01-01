@@ -421,6 +421,8 @@ internal sealed class EfRetainedMailboxMessageStore(
                 || !string.Equals(scope.PrincipalCode, first.PrincipalCode, StringComparison.Ordinal)
                 || !ReferenceEquals(scope.SearchMatches, first.SearchMatches)
                 || scope.UnreadOnly
+                || scope.RetainedAfterUtc is not null
+                || scope.RetainedUntilUtc is not null
                 || HasSearch(scope) != HasSearch(first)
                 || (scope.NoCaseFound && scope.DismissedOnly))
             {
@@ -739,6 +741,7 @@ internal sealed class EfRetainedMailboxMessageStore(
                 entity.Subject,
                 entity.BodyExcerpt,
                 entity.ReceivedAtUtc,
+                entity.RetainedAtUtc,
                 entity.IsRead,
                 entity.Attachments.Count,
                 entity.ExternalReceiptToken,
@@ -1088,6 +1091,7 @@ internal sealed class EfRetainedMailboxMessageStore(
                         entity.Subject,
                         entity.BodyExcerpt,
                         entity.ReceivedAtUtc,
+                        entity.RetainedAtUtc,
                         entity.IsRead,
                         entity.Attachments.Count,
                         entity.ExternalReceiptToken,
@@ -2108,6 +2112,7 @@ internal sealed class EfRetainedMailboxMessageStore(
                     row.SearchMatches,
                     classification)
                 {
+                    RetainedAtUtc = row.RetainedAtUtc,
                     DismissedAtUtc = row.DismissedAtUtc,
                     IsTriageCase = isTriageCase,
                     ClassificationVersion = receipt?.Classification?.Version,
@@ -2243,8 +2248,9 @@ internal sealed class EfRetainedMailboxMessageStore(
 
     /// <summary>
     /// The one filter pipeline for a workspace scope: folder, dismissal,
-    /// mailbox, unread, search, Principal and No Case Found. The list
-    /// pages it and the scope counts it; neither owns a second copy.
+    /// mailbox, unread, when Pegasus kept the message, search, Principal and No
+    /// Case Found. The list pages it and the scope counts it; neither owns a
+    /// second copy.
     /// </summary>
     private static IQueryable<RetainedMailboxMessageEntity> BuildMatches(
         PegasusDbContext context,
@@ -2267,6 +2273,14 @@ internal sealed class EfRetainedMailboxMessageStore(
         if (scope.UnreadOnly)
         {
             matches = matches.Where(item => !item.IsRead);
+        }
+        if (scope.RetainedAfterUtc is { } retainedAfter)
+        {
+            matches = matches.Where(item => item.RetainedAtUtc > retainedAfter);
+        }
+        if (scope.RetainedUntilUtc is { } retainedUntil)
+        {
+            matches = matches.Where(item => item.RetainedAtUtc <= retainedUntil);
         }
         return matches;
     }
@@ -2647,6 +2661,7 @@ internal sealed class EfRetainedMailboxMessageStore(
             item.Subject,
             item.BodyExcerpt,
             item.ReceivedAtUtc,
+            item.RetainedAtUtc,
             item.IsRead,
             item.Attachments.Count,
             item.ExternalReceiptToken,
@@ -2672,6 +2687,7 @@ internal sealed class EfRetainedMailboxMessageStore(
         string? Subject,
         string? BodyExcerpt,
         DateTimeOffset ReceivedAtUtc,
+        DateTimeOffset RetainedAtUtc,
         bool IsRead,
         int AttachmentCount,
         string ExternalReceiptToken,

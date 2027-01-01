@@ -202,6 +202,34 @@ public sealed class WhatsAppReadsTests
     }
 
     [Fact]
+    public async Task TheListingByWhenAMessageWasKeptTakesItsWindowAPageAndTheMessageFilter()
+    {
+        var reads = new RecordingReads();
+        var read = new ReadWhatsAppChats(reads);
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+
+        await Assert.ThrowsAsync<StaffAuthorizationException>(
+            () => read.RetainedAsync(ActionActor.Principal(Guid.NewGuid()), null, At, null, CancellationToken.None));
+        Assert.Null(reads.RetainedAfter);
+
+        await read.RetainedAsync(staff, null, At, null, CancellationToken.None);
+        Assert.Equal(At, reads.RetainedAfter);
+        Assert.Null(reads.RetainedUntil);
+        Assert.Equal(WhatsAppPage.DefaultTake, reads.Page!.Take);
+
+        var page = new WhatsAppPage(At, MessageId, 9999)
+        {
+            MessageFilter = new(WhatsAppMessageDirection.Inbound, true, At)
+        };
+        await read.RetainedAsync(staff, page, At, At.AddHours(1), CancellationToken.None);
+        Assert.Equal(At, reads.RetainedAfter);
+        Assert.Equal(At.AddHours(1), reads.RetainedUntil);
+        Assert.Equal(WhatsAppPage.MaximumTake, reads.Page.Take);
+        Assert.Equal(MessageId, reads.Page.BeforeId);
+        Assert.Equal(page.MessageFilter, reads.Page.MessageFilter);
+    }
+
+    [Fact]
     public async Task TheChatListIsAskedForANormalizedQueryAndAThreadNeedsItsChat()
     {
         var reads = new RecordingReads();
@@ -485,6 +513,21 @@ public sealed class WhatsAppReadsTests
         {
             Page = page;
             NotRetainedAfter = notRetainedAfterUtc;
+            return Task.FromResult<IReadOnlyList<WhatsAppMessageRow>>([]);
+        }
+
+        public DateTimeOffset? RetainedAfter { get; private set; }
+        public DateTimeOffset? RetainedUntil { get; private set; }
+
+        public Task<IReadOnlyList<WhatsAppMessageRow>> ListRetainedAsync(
+            WhatsAppPage page,
+            DateTimeOffset retainedAfterUtc,
+            DateTimeOffset? retainedUntilUtc,
+            CancellationToken cancellationToken)
+        {
+            Page = page;
+            RetainedAfter = retainedAfterUtc;
+            RetainedUntil = retainedUntilUtc;
             return Task.FromResult<IReadOnlyList<WhatsAppMessageRow>>([]);
         }
 

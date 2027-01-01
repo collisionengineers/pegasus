@@ -1816,6 +1816,77 @@ public sealed class RetainedMailPersistenceTests(RetainedMailDatabase shared)
         Assert.Equal(2, (await queries.CountManyAsync([dismissed], CancellationToken.None))[0]);
     }
 
+    /// <summary>
+    /// A window of when Pegasus kept a message splits what it was received in
+    /// order of: after is exclusive, until inclusive, in the Inbox and in
+    /// Dismissed alike, and each row says when it was kept.
+    /// </summary>
+    [Fact]
+    public async Task ARetainedWindowSplitsTheListByWhenPegasusKeptEachMessage()
+    {
+        var database = await shared.FreshAsync();
+        await SeedPollStateAsync(database);
+        var after = ReceivedAtUtc.AddHours(4);
+        var until = ReceivedAtUtc.AddHours(5);
+        // The one received first was kept last: its mailbox could not be read for a while.
+        await RetainAsync(database, Message("kept-late", subject: "kept-late") with { RetainedAtUtc = until });
+        await RetainAsync(
+            database,
+            Message("kept-at-after", subject: "kept-at-after", receivedAtUtc: ReceivedAtUtc.AddMinutes(1)) with { RetainedAtUtc = after });
+        await RetainAsync(
+            database,
+            Message("kept-inside", subject: "kept-inside", receivedAtUtc: ReceivedAtUtc.AddMinutes(2)) with { RetainedAtUtc = after.AddTicks(1) });
+        await RetainAsync(
+            database,
+            Message("kept-past", subject: "kept-past", receivedAtUtc: ReceivedAtUtc.AddMinutes(3)) with { RetainedAtUtc = until.AddTicks(1) });
+        await using var scope = database.CreateAsyncScope();
+        var factory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var queries = new EfRetainedMailboxMessageStore(
+            factory, cache, new RetentionClock { Now = ReceivedAtUtc.AddDays(1) });
+        var inbox = new MailWorkspaceScope(null, MailFolderScope.Inbox);
+
+        async Task<string[]> SubjectsAsync(MailWorkspaceScope listed) =>
+            [.. (await queries.ListByCursorAsync(listed, null, null, 25, CancellationToken.None)).Items
+                .Select(item => item.Subject ?? string.Empty)];
+
+        async Task AssertSplitAsync(MailWorkspaceScope listed)
+        {
+            var window = listed with { RetainedAfterUtc = after, RetainedUntilUtc = until };
+            Assert.Equal(["kept-inside", "kept-late"], await SubjectsAsync(window));
+            Assert.Equal(
+                ["kept-past", "kept-inside", "kept-late"],
+                await SubjectsAsync(listed with { RetainedAfterUtc = after }));
+            Assert.Equal(
+                ["kept-inside", "kept-at-after", "kept-late"],
+                await SubjectsAsync(listed with { RetainedUntilUtc = until }));
+            Assert.Equal([2], await queries.CountManyAsync([window], CancellationToken.None));
+        }
+
+        await AssertSplitAsync(inbox);
+        var page = await queries.ListByCursorAsync(
+            inbox with { RetainedAfterUtc = after, RetainedUntilUtc = until }, null, null, 1, CancellationToken.None);
+        Assert.True(page.HasMore);
+        var newest = Assert.Single(page.Items);
+        Assert.Equal(after.AddTicks(1), newest.RetainedAtUtc);
+        var next = await queries.ListByCursorAsync(
+            inbox with { RetainedAfterUtc = after, RetainedUntilUtc = until },
+            newest.ReceivedAtUtc,
+            newest.Id,
+            1,
+            CancellationToken.None);
+        Assert.False(next.HasMore);
+        var late = Assert.Single(next.Items);
+        Assert.Equal("kept-late", late.Subject);
+        Assert.Equal(until, late.RetainedAtUtc);
+        Assert.Equal(until, (await queries.GetAsync(late.Id, CancellationToken.None))!.Summary.RetainedAtUtc);
+
+        await database.ExecuteAsync(
+            $"UPDATE RetainedMailboxMessages SET DismissedAtUtc = '{ReceivedAtUtc.AddHours(6):O}', DismissedBySubjectId = N'staff';");
+        Assert.Empty(await SubjectsAsync(inbox with { RetainedAfterUtc = after }));
+        await AssertSplitAsync(inbox with { DismissedOnly = true });
+    }
+
     private sealed class RetentionClock : TimeProvider
     {
         public DateTimeOffset Now { get; set; }

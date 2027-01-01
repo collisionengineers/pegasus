@@ -160,6 +160,7 @@ pegasus_web_runtime_role,G,DELETE,GuideValuationFetches
 pegasus_web_runtime_role,G,DELETE,IntakeAllocationAttempts
 pegasus_web_runtime_role,G,DELETE,IntakeAssetTags
 pegasus_web_runtime_role,G,DELETE,StaffNotifications
+pegasus_web_runtime_role,G,DELETE,StaffRundowns
 pegasus_web_runtime_role,G,DELETE,StandingPhotoLinkAddresses
 pegasus_web_runtime_role,G,DELETE,TriageResponseEvidenceLinks
 pegasus_web_runtime_role,G,DELETE,UnroadworthyReasons
@@ -267,6 +268,7 @@ pegasus_web_runtime_role,G,INSERT,SecurityEvents
 pegasus_web_runtime_role,G,INSERT,SendToAiControl
 pegasus_web_runtime_role,G,INSERT,StaffMailSendOperations
 pegasus_web_runtime_role,G,INSERT,StaffNotifications
+pegasus_web_runtime_role,G,INSERT,StaffRundowns
 pegasus_web_runtime_role,G,INSERT,StandaloneAuditEvidence
 pegasus_web_runtime_role,G,INSERT,StandingPhotoLinkAddresses
 pegasus_web_runtime_role,G,INSERT,StandingPhotoLinks
@@ -421,6 +423,7 @@ pegasus_web_runtime_role,G,SELECT,SentEmailEvidence
 pegasus_web_runtime_role,G,SELECT,ShutdownSchedule
 pegasus_web_runtime_role,G,SELECT,StaffMailSendOperations
 pegasus_web_runtime_role,G,SELECT,StaffNotifications
+pegasus_web_runtime_role,G,SELECT,StaffRundowns
 pegasus_web_runtime_role,G,SELECT,StandaloneAuditEvidence
 pegasus_web_runtime_role,G,SELECT,StandingPhotoLinkAddresses
 pegasus_web_runtime_role,G,SELECT,StandingPhotoLinks
@@ -522,6 +525,7 @@ pegasus_web_runtime_role,G,UPDATE,ScheduledMail
 pegasus_web_runtime_role,G,UPDATE,SendToAiControl
 pegasus_web_runtime_role,G,UPDATE,StaffMailSendOperations
 pegasus_web_runtime_role,G,UPDATE,StaffNotifications
+pegasus_web_runtime_role,G,UPDATE,StaffRundowns
 pegasus_web_runtime_role,G,UPDATE,StandingPhotoLinkAddresses
 pegasus_web_runtime_role,G,UPDATE,StandingPhotoLinks
 pegasus_web_runtime_role,G,UPDATE,Triage
@@ -652,6 +656,7 @@ pegasus_worker_runtime_role,D,DELETE,SecurityEvents
 pegasus_worker_runtime_role,D,DELETE,SendToAiControl
 pegasus_worker_runtime_role,D,DELETE,SentEmailEvidence
 pegasus_worker_runtime_role,D,DELETE,StaffMailSendOperations
+pegasus_worker_runtime_role,D,DELETE,StaffRundowns
 pegasus_worker_runtime_role,D,DELETE,StandaloneAuditEvidence
 pegasus_worker_runtime_role,D,DELETE,StandingPhotoLinkAddresses
 pegasus_worker_runtime_role,D,DELETE,StandingPhotoLinks

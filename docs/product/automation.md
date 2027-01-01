@@ -109,6 +109,8 @@ differences:
 
 The edit lease tools take the scope of the record they hold: Cases for a
 Case, Received files for a Triage Case or a Vehicle images record. The
+rundown tools take the scope their source is read under: Mail for a mailbox,
+WhatsApp for WhatsApp ([Rundowns](#rundowns)). The
 client's one identifier fact reads "Client identifier".
 
 **Consent.** For the Automation client, `/authorize` is a consent page any
@@ -537,6 +539,7 @@ cause.
   already left) gets the first answer again, except:
   - the Triage acts named above return the current Triage detail;
   - a pre-Case image act returns the photograph as it stands now;
+  - a rundown record returns the time as stored now, with `moved` false;
   - Create audit, Undo audit and Mark report sent return the version and state
     that act left, with `isReplay` true;
   - the other acts named above, and any WhatsApp link, return the record as it
@@ -700,6 +703,13 @@ omitted pictures adds one [History line](case-workspace.md#files).
 WhatsApp omits pictures silently. For an image follow-on,
 `pegasus_whatsapp_link_case` reports `imageAlreadyHeld` when it leaves
 out a duplicate and returns no document occurrence id.
+
+`pegasus_mail_list` can be narrowed, in any folder, to the messages Pegasus
+kept in a window: `retainedAfterUtc` is exclusive and `retainedUntilUtc`
+inclusive, and when both are given the first must be earlier than the second.
+The order stays by received time, and a continuation belongs to its window.
+Each message's `retainedAtUtc` says when Pegasus kept it, which can be later
+than when it was received.
 
 A received message's original sender is the stored route decision's, in
 `pegasus_mail_list`, `pegasus_mail_get` and `pegasus_intake_get` alike, and a
@@ -884,6 +894,7 @@ holds casework holds no WhatsApp tool until WhatsApp is ticked at consent. The
 classifier's run record, `pegasus_classifier_run_record`, is reached from this
 scope as from the mail scope, so the WhatsApp classifier records its runs
 without holding the mail scope ([run record](#mail-classifier-agent)). The
+rundown tools are reached from it for WhatsApp ([Rundowns](#rundowns)). The
 Vehicle images and Unidentified getters under `automation.intake` carry a
 record's **imageSource** (the chat, who sent, its confirmed contacts and the
 Principals they suggest) only for a client whose grant also holds this scope
@@ -902,13 +913,52 @@ registration; never automatic registration without confirmation).
 | `pegasus_whatsapp_reader_comparison` | Read-only: compares one to three distinct `readerIds` over the `fromUtc` inclusive to `untilUtc` exclusive window. For each reader it returns message and media counts seen only by that reader or shared, mean first-receipt lag for each, and retained media PUT count and bytes including retries. |
 | `pegasus_whatsapp_chat_list` | Read-only: chats by `scope` (All, Groups, Direct, SuggestedLinks, NeedsCase, Unread), `query`, `contact` and `category`, newest activity first, with `skip` and `take` and the total. Chats the audit marked Private or CE internal are left out unless `category` asks for them. |
 | `pegasus_whatsapp_chat_get` | Read-only: one chat's header (description, members, audit category, linked contacts) and a page of its messages, newest first, with receipts for those Collision Engineers sent. |
-| `pegasus_whatsapp_message_list` | Read-only: messages of exactly one of a chat, a Case's linked messages, or a contact's confirmed chats (narrowed by `sinceUtc`, `text`, `registration`, `notOnCaseId`). Each of those three lists can also be narrowed by `direction` (`inbound` or `outbound`), `unreadOnly` (the reader's message-level unread flag), `hasMedia` (true for a message carrying a file, false for one without, independent of whether it is kept), and `untilUtc` (sent before that time, exclusive); outbound includes messages from the office account or a configured own number. A filter outside its supported scope is refused with an invalid-parameters error naming the filter. Or, with `undecidedOnly` alone, the undecided messages of every chat the chat list shows by default that nothing is still settling for (of a type a Case can be about, retained longer than a burst's file wait and the rule's look-back, a photograph only once its burst was set aside or its intake is finished), newest first; a write with `eligibleOnly` asks the automatic association again. Each message says its `decision` and its `version`. A page ends at `next`, which the following call gives back as `beforeUtc` and `beforeId`. |
+| `pegasus_whatsapp_message_list` | Read-only: messages of exactly one of a chat, a Case's linked messages, or a contact's confirmed chats (narrowed by `sinceUtc`, `text`, `registration`, `notOnCaseId`). Each of those three lists can also be narrowed by `direction` (`inbound` or `outbound`), `unreadOnly` (the reader's message-level unread flag), `hasMedia` (true for a message carrying a file, false for one without, independent of whether it is kept), and `untilUtc` (sent before that time, exclusive); outbound includes messages from the office account or a configured own number. A filter outside its supported scope is refused with an invalid-parameters error naming the filter. Or, with `undecidedOnly` alone, the undecided messages of every chat the chat list shows by default that nothing is still settling for (of a type a Case can be about, retained longer than a burst's file wait and the rule's look-back, a photograph only once its burst was set aside or its intake is finished), newest first; a write with `eligibleOnly` asks the automatic association again. Or, with `retainedAfterUtc` (exclusive) alone or with `retainedUntilUtc` (inclusive), the messages Pegasus kept in that window, of a type a Case can be about, in every chat the chat list shows by default, newest first by when they were sent; `direction`, `unreadOnly`, `hasMedia` and `untilUtc` narrow it as they do a chat's. Each message says when Pegasus kept it (`retainedAtUtc`), its `decision` and its `version`. A page ends at `next`, which the following call gives back as `beforeUtc` and `beforeId`. |
 | `pegasus_whatsapp_message_window` | Read-only: one message and up to 20 messages before and after it in its chat, oldest first (5 each by default), with `plateReads` per message: what Pegasus's plate reader read in its photographs. |
 | `pegasus_whatsapp_search` | Read-only: messages whose text, caption or file name holds the text, newest first, paged as the list. |
 | `pegasus_whatsapp_media_download` | Read-only: the kept file as native content, as the other download tools deliver one (an image as a JPEG block within `maxInlineBytes`, a PDF as page text, a small text file as text; any other file as metadata only), with its name, type, size and SHA-256. There is no URL for the original bytes, and no note in the result names one: a PDF cut short to fit says to raise `maxInlineBytes`, and a file that cannot be handed over says Pegasus has no other way to hand a WhatsApp file over. |
 | `pegasus_whatsapp_link_case` | Links 1 to 100 messages to any Case with a workflow (including an ended Case) or a Triage Case, with an operation key of at most 50 characters, as staff do; a message already on the Case is left alone, so replaying the key changes nothing, and each message's outcome is returned. With `eligibleOnly` and `expectedVersions` (one per message) — as the WhatsApp classifier calls it — the destination must be an open Case workflow at a non-terminal stage (never an ended or Triage Case), and a message is linked only while it still reads as it did: undecided, not revoked, with no Case link in any state, in a chat the chat list shows, of a type a Case can be about, not a photograph whose burst or intake record is still settling, and not one the automatic association is about to link to another Case; every other message is left and reported (`decided`, `stands_linked`, `was_unlinked`, `revoked`, `changed`, `hidden_chat`, `rule_points_elsewhere`, `burst_pending`, `ineligible_type`, `not_found`), and no follow-on may be asked. Without it, for a single message it may also, with the Case's expected version and edit lease, file its file (`fileAs` image or document) or record a chase (`recordChase`, with `chaseRecipient` and `chaseOutcome`), or open a query (`openQuery`, with required `queryCategoryType` and `queryCategory` unless `Miscellaneous`, and optional `queryDetails`); at most one of the three, each recorded once on the message's link. A `fileAs` or `recordChase` call that cannot hold the Case at the expected version is refused with nothing linked. |
 | `pegasus_whatsapp_unlink_case` | Ends one message's link to a Case with a reason; replaying the key reports `replayed`. |
 | `pegasus_whatsapp_mark_no_case` | Marks 1 to 100 undecided messages `NoCaseNeeded` or `PrePegasusCase`. A message already decided, or linked to a Case, is reported (`already_marked`, `already_decided`, `stands_linked`) and left as it is. With `eligibleOnly` and `expectedVersions` a message is also left and reported when a link of it was ended (`was_unlinked`), it is revoked, it is not at the version read (`changed`), its chat is hidden (`hidden_chat`), the automatic association is about to link it (`rule_points_elsewhere`), its burst or intake record is still settling (`burst_pending`) or its type carries nothing a Case can be about (`ineligible_type`). |
+
+## Rundowns
+
+A rundown is what has come in to one approved mailbox or to WhatsApp, and what
+Pegasus did with it, since a date and time or since the person's last one. An
+assistant acting as the member of staff reads it with the mail and WhatsApp
+tools. Pegasus keeps, for each member of staff and each source, the time their
+last rundown covered up to, so the next can start there. A source is the address
+of an approved mailbox that Receives, or `whatsapp`; any other is refused. The
+time is the person's own: a connector or a Pegasus Desktop sign-in reads and
+records it as the person it acts as, and the Automation Actor is refused. It is
+deleted with the account.
+
+| Tool | What it does |
+| --- | --- |
+| `pegasus_rundown_get` | Read-only: for one `source`, `coveredToUtc` (the time the person's last rundown covered up to) and `recordedAtUtc` (when that was recorded), both null until one is recorded; `windowEndUtc`, the latest time a rundown read now may cover up to; and, for a mailbox, `mailboxLastReadAtUtc` (when Pegasus last finished reading that mailbox) and `mailboxReadFailed` (whether its last read failed). |
+| `pegasus_rundown_record` | Records, for one `source`, that a rundown of `fromUtc` to `coveredToUtc` was given. It answers `coveredToUtc` and `recordedAtUtc` as stored after the call, and `moved`, whether the call changed them. |
+
+- **Five minutes.** `windowEndUtc` is five minutes before the call, and a record
+  later than that is refused. Pegasus stamps the time it keeps a message just
+  before the message can be read, so a window that ended at now could miss one
+  for good.
+- **No gap, and forward only.** The first record stores its time. After that, a
+  record whose `fromUtc` is later than the stored time, or whose `coveredToUtc`
+  is not later than it, leaves the stored time as it is and answers `moved`
+  false, so time no rundown covered is still in the next one. Of two records
+  made at once, the later time stands. A `fromUtc` later than its
+  `coveredToUtc` is refused.
+- **By when Pegasus kept a message.** A rundown's window is read with
+  `retainedAfterUtc` (exclusive) and `retainedUntilUtc` (inclusive) on
+  `pegasus_mail_list` and `pegasus_whatsapp_message_list`. A mailbox that could
+  not be read for a while, or a WhatsApp reader that delivers yesterday's
+  messages this morning, brings in messages received or sent before the window,
+  and they belong to the rundown of the time Pegasus kept them.
+- **One mailbox's last read.** The freshness in `pegasus_mail_list` is the newest
+  read of any mailbox. The last read here is the source mailbox's own, so a
+  mailbox that has stopped being read shows.
+- Reading or recording the time is no case work: only a refused call is
+  permanent history.
 
 ## Glass's sessions
 
@@ -1685,6 +1735,13 @@ Quoted exactly:
 - Case activity: "The raise_alert action needs text.", "The
   {act} action needs expectedVersion, from pegasus_case_activity_get
   caseVersion." and "The page must be 1 or more."
+- Rundowns: "source is not whatsapp or a Receiving approved mailbox.",
+  "fromUtc is later than coveredToUtc." and "coveredToUtc is later than five
+  minutes before now."; on the mail list, "retainedAfterUtc must be earlier
+  than retainedUntilUtc."; on the WhatsApp message list, "undecidedOnly
+  stands alone: give none of chatId, caseId, contactOrganizationId and
+  retainedAfterUtc with it." and "Give exactly one of chatId, caseId and
+  contactOrganizationId, or undecidedOnly or retainedAfterUtc alone."
 
 ## Valuation preview
 
