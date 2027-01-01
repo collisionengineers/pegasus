@@ -33,6 +33,7 @@ public sealed class AutomationWhatsAppIngressTests
         "pegasus_classifier_run_record",
         "pegasus_whatsapp_chat_get",
         "pegasus_whatsapp_chat_list",
+        "pegasus_whatsapp_chat_set_category",
         "pegasus_whatsapp_link_case",
         "pegasus_whatsapp_mark_no_case",
         "pegasus_whatsapp_media_download",
@@ -118,6 +119,12 @@ public sealed class AutomationWhatsAppIngressTests
         Assert.Contains("authorization", await ReadErrorTextAsync(refusedSession), StringComparison.OrdinalIgnoreCase);
         using var refusedTool = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_whatsapp_status", new { }));
         Assert.Contains("authorization", await ReadErrorTextAsync(refusedTool), StringComparison.OrdinalIgnoreCase);
+        // Setting a chat's category is not one of the classifier's tools.
+        using var refusedCategory = await PostMcpAsync(client, token, ToolCallPayload(12, "pegasus_whatsapp_chat_set_category", new
+        {
+            chatId = Guid.NewGuid(), category = "Private", expectedVersion = 1, operationKey = "mcp:classifier-category"
+        }));
+        Assert.Contains("authorization", await ReadErrorTextAsync(refusedCategory), StringComparison.OrdinalIgnoreCase);
         var id = Guid.NewGuid();
         using var link = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_whatsapp_link_case", new
         {
@@ -179,7 +186,8 @@ public sealed class AutomationWhatsAppIngressTests
             ("pegasus_whatsapp_media_download", new { messageId = someone }),
             ("pegasus_whatsapp_link_case", new { caseId = someone, messageIds = new[] { someone }, operationKey = "mcp:denied-link" }),
             ("pegasus_whatsapp_unlink_case", new { caseId = someone, messageId = someone, operationKey = "mcp:denied-unlink" }),
-            ("pegasus_whatsapp_mark_no_case", new { messageIds = new[] { someone }, decision = "NoCaseNeeded", operationKey = "mcp:denied-mark" })
+            ("pegasus_whatsapp_mark_no_case", new { messageIds = new[] { someone }, decision = "NoCaseNeeded", operationKey = "mcp:denied-mark" }),
+            ("pegasus_whatsapp_chat_set_category", new { chatId = someone, category = "Private", expectedVersion = 1, operationKey = "mcp:denied-category" })
         };
         var id = 1;
         foreach (var (tool, arguments) in calls)
@@ -977,6 +985,105 @@ public sealed class AutomationWhatsAppIngressTests
 
         Assert.Equal(1, await CountHistoryAsync(factory, "pegasus_whatsapp_unlink_case", "Failed"));
         Assert.Equal(2, await CountHistoryAsync(factory, "pegasus_whatsapp_link_case", "Succeeded"));
+    }
+
+    [Fact]
+    public async Task AChatsCategoryIsSetFromItsVersionReplaysByKeyAndLeavesThePrivateChatOutOfTheLists()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        await SeedMessagesAsync(mcpFactory);
+        var database = await factory.DatabaseAsync;
+        var chatId = await database.ScalarAsync<Guid>($"SELECT Id FROM WhatsAppChats WHERE ChatJid = N'{OtherChat}'");
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AutomationMcp.WhatsAppScope);
+
+        long version;
+        using (var read = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_whatsapp_chat_get", new { chatId })))
+        {
+            var chat = (await ReadStructuredContentAsync(read)).GetProperty("chat");
+            Assert.Equal(JsonValueKind.Null, chat.GetProperty("auditSeedCategory").ValueKind);
+            version = chat.GetProperty("version").GetInt64();
+        }
+
+        using (var all = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_whatsapp_chat_set_category", new
+        {
+            chatId, category = "All", expectedVersion = version, operationKey = "mcp:wa-category-all"
+        })))
+        {
+            Assert.Equal("The category must be one of: Business, CE internal, Private.", await RefusalAsync(all));
+        }
+
+        using (var unknown = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_whatsapp_chat_set_category", new
+        {
+            chatId = Guid.NewGuid(), category = "Private", expectedVersion = 1, operationKey = "mcp:wa-category-unknown"
+        })))
+        {
+            Assert.Equal("The chat was not found.", await RefusalAsync(unknown));
+        }
+
+        using (var made = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_whatsapp_chat_set_category", new
+        {
+            chatId, category = "private", expectedVersion = version, operationKey = "mcp:wa-category-1"
+        })))
+        {
+            var structured = await ReadStructuredContentAsync(made);
+            Assert.Equal("Private", structured.GetProperty("category").GetString());
+            Assert.Equal(version + 1, structured.GetProperty("version").GetInt64());
+            Assert.False(structured.GetProperty("isReplay").GetBoolean());
+            Assert.Equal("mcp:wa-category-1", structured.GetProperty("operationKey").GetString());
+        }
+
+        using (var replay = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_whatsapp_chat_set_category", new
+        {
+            chatId, category = "Private", expectedVersion = version, operationKey = "mcp:wa-category-1"
+        })))
+        {
+            var structured = await ReadStructuredContentAsync(replay);
+            Assert.True(structured.GetProperty("isReplay").GetBoolean());
+            Assert.Equal(version + 1, structured.GetProperty("version").GetInt64());
+        }
+
+        using (var changedRequest = await PostMcpAsync(client, token, ToolCallPayload(6, "pegasus_whatsapp_chat_set_category", new
+        {
+            chatId, category = "Business", expectedVersion = version + 1, operationKey = "mcp:wa-category-1"
+        })))
+        {
+            Assert.Equal("The operation key was already used with different details.", await RefusalAsync(changedRequest));
+        }
+
+        using (var stale = await PostMcpAsync(client, token, ToolCallPayload(7, "pegasus_whatsapp_chat_set_category", new
+        {
+            chatId, category = "Business", expectedVersion = version, operationKey = "mcp:wa-category-stale"
+        })))
+        {
+            Assert.Equal(
+                "The chat changed since it was read; read it again with pegasus_whatsapp_chat_get and retry.",
+                await RefusalAsync(stale));
+        }
+
+        Assert.Equal("Private", await database.ScalarAsync<string>($"SELECT AuditSeedCategory FROM WhatsAppChats WHERE Id = '{chatId:D}'"));
+        Assert.Equal(
+            1,
+            await database.ScalarAsync<int>(
+                "SELECT COUNT(*) FROM ActionHistory WHERE EventKind = N'whatsapp_chat_category_set' AND ActorKind = N'Automation'"));
+
+        // The Private chat is out of the chat list and of the messages waiting for a decision.
+        using (var chats = await PostMcpAsync(client, token, ToolCallPayload(8, "pegasus_whatsapp_chat_list", new { })))
+        {
+            var listed = (await ReadStructuredContentAsync(chats)).GetProperty("chats").EnumerateArray()
+                .Select(item => item.GetProperty("chatId").GetGuid()).ToArray();
+            Assert.DoesNotContain(chatId, listed);
+        }
+
+        await BackDateRetentionAsync(factory, "m-1", "m-2", "m-3", "m-other");
+        using (var waiting = await PostMcpAsync(client, token, ToolCallPayload(9, "pegasus_whatsapp_message_list", new { undecidedOnly = true })))
+        {
+            Assert.Equal(
+                ["Third", "Second plate AB12", "First"],
+                (await ReadStructuredContentAsync(waiting)).GetProperty("messages").EnumerateArray()
+                    .Select(row => row.GetProperty("body").GetString()!).ToArray());
+        }
     }
 
     [Fact]

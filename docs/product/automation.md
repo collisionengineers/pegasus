@@ -514,7 +514,7 @@ cause.
   unlink and change of a message's linked Case, the correction of its e-mail
   type, every act of `pegasus_image_intake_action`, assessment and Case detail
   saves, valuation saves and completed fetches, report wording and image preparation, WhatsApp links
-  with filing or chasing, every act of `pegasus_case_action` and
+  with filing or chasing, a WhatsApp chat's category, every act of `pegasus_case_action` and
   `pegasus_report_action`, report send, Glass's start and finish,
   document acts, custody retry, and Triage
   assignment, Case link, note, finding,
@@ -874,7 +874,7 @@ link reports `heldOnCaseByContent` when a different filing owns the kept
 picture's bytes there. `isFiledOnCase` covers that and a direct filing
 from the message. Only a direct filing sets `promotedCaseDocumentId`.
 
-Eleven tools under `automation.whatsapp` read and work the WhatsApp messages
+Twelve tools under `automation.whatsapp` read and work the WhatsApp messages
 Pegasus keeps ([whatsapp](whatsapp.md)). Where a tool shares a command or read
 with the WhatsApp or Case page, the same rules, refusals and history apply.
 Reader comparison is available through the Automation MCP. The Automation
@@ -900,8 +900,9 @@ registration; never automatic registration without confirmation).
 | --- | --- |
 | `pegasus_whatsapp_status` | Read-only: overall WhatsApp state (current while any configured reader is current), every configured reader's own state, reason, last report, last batch and last WAL write time (including readers that have never reported), any fault reported, the days an unlinked message is kept, and how many chats are unread or hold a message that needs a Case. |
 | `pegasus_whatsapp_reader_comparison` | Read-only: compares one to three distinct `readerIds` over the `fromUtc` inclusive to `untilUtc` exclusive window. For each reader it returns message and media counts seen only by that reader or shared, mean first-receipt lag for each, and retained media PUT count and bytes including retries. |
-| `pegasus_whatsapp_chat_list` | Read-only: chats by `scope` (All, Groups, Direct, SuggestedLinks, NeedsCase, Unread), `query`, `contact` and `category`, newest activity first, with `skip` and `take` and the total. Chats the audit marked Private or CE internal are left out unless `category` asks for them. |
-| `pegasus_whatsapp_chat_get` | Read-only: one chat's header (description, members, audit category, linked contacts) and a page of its messages, newest first, with receipts for those Collision Engineers sent. |
+| `pegasus_whatsapp_chat_list` | Read-only: chats by `scope` (All, Groups, Direct, SuggestedLinks, NeedsCase, Unread), `query`, `contact` and `category`, newest activity first, with `skip` and `take` and the total. Private and CE internal chats are left out unless `category` asks for them. |
+| `pegasus_whatsapp_chat_get` | Read-only: one chat's header (its version, description, members, category, linked contacts) and a page of its messages, newest first, with receipts for those Collision Engineers sent. |
+| `pegasus_whatsapp_chat_set_category` | Sets one chat's `category` (Business, CE internal or Private) from the `expectedVersion` that `pegasus_whatsapp_chat_get` gave, with an operation key of at most 100 characters, as staff do under **Manage › Category**; the answer carries the category and the chat's new version. A chat that already has the category is left as it is, replaying the key changes nothing and reports `isReplay`, and an older version is refused. |
 | `pegasus_whatsapp_message_list` | Read-only: messages of exactly one of a chat, a Case's linked messages, or a contact's confirmed chats (narrowed by `sinceUtc`, `text`, `registration`, `notOnCaseId`). Each of those three lists can also be narrowed by `direction` (`inbound` or `outbound`), `unreadOnly` (the reader's message-level unread flag), `hasMedia` (true for a message carrying a file, false for one without, independent of whether it is kept), and `untilUtc` (sent before that time, exclusive); outbound includes messages from the office account or a configured own number. A filter outside its supported scope is refused with an invalid-parameters error naming the filter. Or, with `undecidedOnly` alone, the undecided messages of every chat the chat list shows by default that nothing is still settling for (of a type a Case can be about, retained longer than a burst's file wait and the rule's look-back, a photograph only once its burst was set aside or its intake is finished), newest first; a write with `eligibleOnly` asks the automatic association again. Each message says its `decision` and its `version`. A page ends at `next`, which the following call gives back as `beforeUtc` and `beforeId`. |
 | `pegasus_whatsapp_message_window` | Read-only: one message and up to 20 messages before and after it in its chat, oldest first (5 each by default), with `plateReads` per message: what Pegasus's plate reader read in its photographs. |
 | `pegasus_whatsapp_search` | Read-only: messages whose text, caption or file name holds the text, newest first, paged as the list. |

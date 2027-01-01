@@ -55,3 +55,59 @@ public sealed class SetWhatsAppChatFileIntake(IWhatsAppChatFileIntake store, Tim
             cancellationToken);
     }
 }
+
+/// <summary>
+/// The category of one chat: Business, CE internal or Private
+/// (<see cref="WhatsAppAuditCategories"/>). A Private or CE internal chat is
+/// left out of the chat lists and of the messages waiting for a decision.
+/// </summary>
+public sealed record WhatsAppChatCategoryChange(
+    ActionActor Actor,
+    Guid ChatId,
+    string Category,
+    long ExpectedVersion,
+    string OperationKey);
+
+public sealed record WhatsAppChatCategoryResult(string? Category, long Version, bool Replayed);
+
+public interface IWhatsAppChatCategory
+{
+    Task<WhatsAppChatCategoryResult> SetAsync(
+        WhatsAppChatCategoryChange change,
+        DateTimeOffset nowUtc,
+        CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// A member of staff, or the Automation Actor for them, sets one chat's
+/// category. It moves the chat only from the version the caller read, leaves
+/// a history entry, and is safe to send twice with the same operation key. A
+/// chat that already has the category is left as it is. Refusals are
+/// <see cref="WhatsAppLinkException"/> with <see cref="WhatsAppLinkError.ChatNotFound"/>,
+/// <see cref="WhatsAppLinkError.StaleVersion"/> or <see cref="WhatsAppLinkError.OperationConflict"/>.
+/// </summary>
+public sealed class SetWhatsAppChatCategory(IWhatsAppChatCategory store, TimeProvider timeProvider)
+{
+    public Task<WhatsAppChatCategoryResult> ExecuteAsync(
+        WhatsAppChatCategoryChange change,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        StaffAuthorization.Require(change.Actor, StaffAccessRight.PerformCasework);
+        var category = WhatsAppAuditCategories.Settable(change.Category);
+        if (change.ChatId == Guid.Empty
+            || category is null
+            || change.ExpectedVersion < 0
+            || string.IsNullOrWhiteSpace(change.OperationKey)
+            || change.OperationKey.Trim().Length > SetWhatsAppChatFileIntake.MaximumOperationKeyLength)
+        {
+            throw new ArgumentException(
+                "A category needs a chat, its version, one of Business, CE internal or Private, and an operation key of at most 100 characters.");
+        }
+
+        return store.SetAsync(
+            change with { Category = category, OperationKey = change.OperationKey.Trim() },
+            timeProvider.GetUtcNow(),
+            cancellationToken);
+    }
+}

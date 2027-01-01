@@ -114,6 +114,7 @@ public static partial class OperatorLabels
         public const string ContactUnlinked = "Contact link removed.";
         public const string ContactNoteSaved = "Note updated.";
         public const string FileCollectionSaved = "File collection updated.";
+        public const string CategorySaved = "Category updated.";
         public const string FiledToCaseImages = "Filed to Case Images.";
         public const string FiledToCaseDocuments = "Filed to Case Documents.";
         public const string ChaseRecordedNotice = "Chase recorded.";

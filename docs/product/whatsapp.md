@@ -171,8 +171,9 @@ of three states: *Suggested*, *Confirmed* or *Dismissed*.
   the audit found (`contact_details`, `mail`, `messages` or `name_only`); it
   is offered in the order phone, `contact_details` and `mail` first, `messages`
   next, then `name_only` with a name, and a pair that has a link in any state
-  is never suggested again. A chat may also carry an audit category, exactly
-  one of `Business`, `CE internal` or `Private`, or none.
+  is never suggested again. A chat may also carry a category, exactly
+  one of `Business`, `CE internal` or `Private`, or none: the audit gave the
+  first ones, and staff set a chat's own.
 
   Collision Engineers' own numbers are no evidence. A contact is not
   suggested for a chat already confirmed to another contact of its type. A
@@ -539,13 +540,13 @@ and the Automation actor.
   messages or marked unread, to chats with a suggested contact or to chats with
   messages that need a Case; to chats with a confirmed Principal, Claim Source
   or Repairer contact, with a suggested contact and no confirmed one, or with
-  none; and to an audit category; and searched by chat name, by the words of a
+  none; and to a category; and searched by chat name, by the words of a
   message, a
   caption or a file name, by a registration recorded on a message (read without
   spaces or hyphens), by the name of a suggested or confirmed contact, or, with
   a text of digits, by any part of a phone number of the chat or of a group member (a
-  leading `00`, `0` or `44` is ignored). It also says how many chats match in all. Unless an
-  audit category is asked for, chats the audit called Private or CE internal
+  leading `00`, `0` or `44` is ignored). It also says how many chats match in all. Unless a
+  category is asked for, Private and CE internal chats
   are left out and chats with no category are kept; asking for a category
   lists the chats of that category, those two included; asking for *All*
   lists every chat.
@@ -607,7 +608,7 @@ and the Automation actor.
   keeps it and the message is not revoked; any other message has nothing to
   open.
 
-The Automation reads and works these messages through eleven tools under its
+The Automation reads and works these messages through twelve tools under its
 own `automation.whatsapp` scope ([automation](automation.md#whatsapp)); none
 sends a message, and a file reaches the Automation as native content through
 the download tool only: Pegasus offers no URL for a WhatsApp file's original
@@ -626,6 +627,16 @@ the same operation key. Collection settings are an Administrator's: a chat's
 own under **Manage › File collection** on the WhatsApp page, and the standing
 setting, **Automatic image intake**, under Administration › Configuration
 ([Retention](#retention)).
+
+Any member of staff can set a chat's category (Business, CE internal or
+Private) under **Manage › Category** on the WhatsApp page, from the version
+they read, and the Automation sets it through
+`pegasus_whatsapp_chat_set_category`. The change leaves a history entry and is
+safe to send twice with the same operation key; a chat that already has the
+category is left as it is. From then on a Private or CE internal chat is left
+out of the chat lists, the landing page, a contact's **Link a chat** and the
+messages waiting for a decision. Its messages already linked to a Case stay
+linked, and the chat still opens from a link to it or under its own category.
 
 ## Work from a message
 
@@ -872,7 +883,7 @@ from the contact of the chats its messages stand linked from.
   **Needs Case**, **Unread**, **Groups**, **Direct**, **Suggested links**),
   search, and two filters
   (**Contact** and **Category** with one *Business* entry, which lists the
-  chats the audit called Business together with those it gave no category)
+  Business chats together with those that have no category)
   over a compact chat
   list; an empty deployment shows *No chats yet.* **Suggested links** shows
   one row per suggested contact link across all matching chats (including
@@ -895,7 +906,9 @@ from the contact of the chats its messages stand linked from.
   every member of staff holding linked-contact actions (**Edit note**,
   **Unlink**, **Add contact link** / **Link to contact**), suggested-contact
   decisions (**Confirm** omitted where that role is already linked,
-  **Dismiss**), and, for Administrators only, the per-chat **File
+  **Dismiss**), the chat's **Category** (*Business*, *CE internal* or
+  *Private* with **Save**, a chat with none showing *Business*; a save reads
+  *Category updated.*), and, for Administrators only, the per-chat **File
   collection** override (*Follow setting*, *On*, or *Off*).
   Messages group by day and sender run (one sender's messages no more than
   ten minutes apart) with Collision Engineers' office
@@ -955,8 +968,8 @@ from the contact of the chats its messages stand linked from.
   then those suggested for it with their evidence, best first, each with
   **Confirm** and **Dismiss**; a chat's name opens it on the WhatsApp page.
   **Link a chat** offers, as a name is typed, up to 15 chats not confirmed to
-  the contact whose name holds it, newest activity first and without those the
-  audit called private or CE internal, and choosing one confirms it. An
+  the contact whose name holds it, newest activity first and without Private
+  and CE internal chats, and choosing one confirms it. An
   inactive contact has no Confirm and no Link a chat. The link's note is not
   shown. The Contacts list has a **WhatsApp** column with the number of chats
   confirmed to each contact. Each is one read, and neither is drawn nor read

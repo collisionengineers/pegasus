@@ -80,7 +80,7 @@ internal static class WhatsAppMessageEligibility
             Value = JsonSerializer.Serialize(messageIds.Distinct().Order().ToArray())
         };
 
-    /// <summary>Which of the chats the chat list shows by default: not one the audit called private or CE internal.</summary>
+    /// <summary>Which of the chats the chat list shows by default: not a Private or CE internal one.</summary>
     internal static async Task<HashSet<Guid>> ShownChatIdsAsync(
         PegasusDbContext context,
         IEnumerable<Guid> chatIds,

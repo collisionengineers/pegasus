@@ -1635,6 +1635,59 @@ public sealed class WhatsAppReadsPersistenceTests
     }
 
     [Fact]
+    public async Task ACategoryMovesTheChatFromItsVersionAndLeavesOneHistoryLinePerChange()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await ApplyAsync(database, Message("m1", ContactChat, At, null));
+        var commands = new EfWhatsAppChatCommands(Factory(database));
+        IWhatsAppChatCategory categories = commands;
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+
+        var chatId = await database.ScalarAsync<Guid>($"SELECT Id FROM WhatsAppChats WHERE ChatJid = N'{ContactChat}'");
+        var version = await database.ScalarAsync<long>($"SELECT Version FROM WhatsAppChats WHERE Id = '{chatId:D}'");
+        Assert.Equal(1, await database.ScalarAsync<int>($"SELECT COUNT(*) FROM WhatsAppChats WHERE Id = '{chatId:D}' AND AuditSeedCategory IS NULL"));
+
+        var made = await categories.SetAsync(new WhatsAppChatCategoryChange(staff, chatId, "Private", version, "category-1"), At, CancellationToken.None);
+        Assert.Equal("Private", made.Category);
+        Assert.Equal(version + 1, made.Version);
+        Assert.False(made.Replayed);
+        var replay = await categories.SetAsync(new WhatsAppChatCategoryChange(staff, chatId, "Private", version, "category-1"), At, CancellationToken.None);
+        Assert.True(replay.Replayed);
+        Assert.Equal(made.Version, replay.Version);
+        Assert.Equal(
+            WhatsAppLinkError.OperationConflict,
+            await ErrorAsync(() => categories.SetAsync(new WhatsAppChatCategoryChange(staff, chatId, "Business", version, "category-1"), At, CancellationToken.None)));
+        Assert.Equal(
+            WhatsAppLinkError.StaleVersion,
+            await ErrorAsync(() => categories.SetAsync(new WhatsAppChatCategoryChange(staff, chatId, "Business", version, "category-2"), At, CancellationToken.None)));
+        Assert.Equal(
+            WhatsAppLinkError.ChatNotFound,
+            await ErrorAsync(() => categories.SetAsync(new WhatsAppChatCategoryChange(staff, Guid.NewGuid(), "Business", 1, "category-3"), At, CancellationToken.None)));
+
+        // The category the chat already has: no new version and no history line.
+        var same = await categories.SetAsync(new WhatsAppChatCategoryChange(staff, chatId, "Private", made.Version, "category-4"), At, CancellationToken.None);
+        Assert.False(same.Replayed);
+        Assert.Equal(made.Version, same.Version);
+
+        var back = await categories.SetAsync(new WhatsAppChatCategoryChange(staff, chatId, "Business", made.Version, "category-5"), At, CancellationToken.None);
+        Assert.Equal("Business", back.Category);
+        Assert.Equal(made.Version + 1, back.Version);
+        Assert.Equal("Business", await database.ScalarAsync<string>($"SELECT AuditSeedCategory FROM WhatsAppChats WHERE Id = '{chatId:D}'"));
+        Assert.Equal(2, await database.ScalarAsync<int>("SELECT COUNT(*) FROM ActionHistory WHERE EventKind = N'whatsapp_chat_category_set'"));
+        Assert.Equal(
+            1,
+            await database.ScalarAsync<int>(
+                "SELECT COUNT(*) FROM ActionHistory WHERE EventKind = N'whatsapp_chat_category_set' AND CorrelationId = N'category-5' AND BeforeJson LIKE N'%Private%' AND AfterJson LIKE N'%Business%'"));
+
+        // The file-collection setting keeps its own key space on the same chat.
+        var collect = await commands.SetAsync(new WhatsAppChatFileIntakeChange(ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]), chatId, false, back.Version, "category-5b"), At, CancellationToken.None);
+        Assert.Equal(back.Version + 1, collect.Version);
+        Assert.Equal(
+            WhatsAppLinkError.OperationConflict,
+            await ErrorAsync(() => categories.SetAsync(new WhatsAppChatCategoryChange(staff, chatId, "Private", collect.Version, "category-5b"), At, CancellationToken.None)));
+    }
+
+    [Fact]
     public async Task AFilingIsKeptOnTheStandingLinkOnceAndAnEndedOrMissingLinkRefusesIt()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();

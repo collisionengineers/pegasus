@@ -317,6 +317,42 @@ public sealed class WhatsAppReadsTests
     }
 
     [Fact]
+    public async Task EveryMemberOfStaffAndTheAutomationActorSetAChatsCategory()
+    {
+        var categories = new RecordingCategories();
+        var set = new SetWhatsAppChatCategory(categories, new FixedTimeProvider(At));
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+
+        await Assert.ThrowsAsync<StaffAuthorizationException>(
+            () => set.ExecuteAsync(new(ActionActor.SystemWorker("worker"), CaseId, "Private", 1, "k"), CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => set.ExecuteAsync(new(staff, Guid.Empty, "Private", 1, "k"), CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => set.ExecuteAsync(new(staff, CaseId, "Private", -1, "k"), CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => set.ExecuteAsync(new(staff, CaseId, "Private", 1, "  "), CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => set.ExecuteAsync(new(staff, CaseId, "Private", 1, new string('k', 101)), CancellationToken.None));
+        // "All" asks a list for every chat; it is not a category a chat can have.
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => set.ExecuteAsync(new(staff, CaseId, WhatsAppAuditCategories.All, 1, "k"), CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => set.ExecuteAsync(new(staff, CaseId, "Personal", 1, "k"), CancellationToken.None));
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => set.ExecuteAsync(new(staff, CaseId, "", 1, "k"), CancellationToken.None));
+        Assert.Null(categories.Change);
+
+        await set.ExecuteAsync(new(staff, CaseId, " ce INTERNAL ", 3, " key "), CancellationToken.None);
+        Assert.Equal(WhatsAppAuditCategories.CeInternal, categories.Change!.Category);
+        Assert.Equal("key", categories.Change.OperationKey);
+        Assert.Equal(At, categories.ChangedAt);
+
+        await set.ExecuteAsync(new(ActionActor.Automation("grant-1"), CaseId, "private", 4, "key-2"), CancellationToken.None);
+        Assert.Equal(WhatsAppAuditCategories.Private, categories.Change!.Category);
+        Assert.Equal(ActorKind.Automation, categories.Change.Actor.Kind);
+    }
+
+    [Fact]
     public async Task ABlankSearchFindsNothingWithoutAskingTheStoreAndALongOneIsCut()
     {
         var reads = new RecordingReads();
@@ -547,6 +583,20 @@ public sealed class WhatsAppReadsTests
             Change = change;
             ChangedAt = nowUtc;
             return Task.FromResult(new WhatsAppChatFileIntakeResult(change.Collect, change.ExpectedVersion + 1, false));
+        }
+    }
+
+    private sealed class RecordingCategories : IWhatsAppChatCategory
+    {
+        public WhatsAppChatCategoryChange? Change { get; private set; }
+        public DateTimeOffset? ChangedAt { get; private set; }
+
+        public Task<WhatsAppChatCategoryResult> SetAsync(
+            WhatsAppChatCategoryChange change, DateTimeOffset nowUtc, CancellationToken cancellationToken)
+        {
+            Change = change;
+            ChangedAt = nowUtc;
+            return Task.FromResult(new WhatsAppChatCategoryResult(change.Category, change.ExpectedVersion + 1, false));
         }
     }
 

@@ -163,6 +163,7 @@ internal static class AutomationToolScopes
             "pegasus_whatsapp_status",
             "pegasus_whatsapp_chat_list",
             "pegasus_whatsapp_chat_get",
+            "pegasus_whatsapp_chat_set_category",
             "pegasus_whatsapp_message_list",
             "pegasus_whatsapp_message_window",
             "pegasus_whatsapp_reader_comparison",
