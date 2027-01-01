@@ -266,7 +266,7 @@ public sealed class WhatsAppPagesWebTests
             initialHtml,
             """<select id="wa-chat-category-select".*?</select>""",
             RegexOptions.Singleline).Value;
-        Assert.Equal(3, Regex.Matches(select, "<option ").Count);
+        Assert.Equal(3, Regex.Count(select, "<option "));
         Assert.Matches(@"<option value=""Business"" selected=""selected"">Business</option>", select);
         Assert.Contains(">CE internal</option>", select, StringComparison.Ordinal);
         Assert.Contains(">Private</option>", select, StringComparison.Ordinal);
