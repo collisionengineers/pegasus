@@ -361,8 +361,10 @@ screenshots, photo link paperwork and the documents photographs came from.
   A failed version does not count.
 - **Take snapshot** in the viewer still files the frame staff chose.
   **Change type** to Image creates no new filing. Both count in later
-  checks. Changing a picture away from Image leaves its bytes on the Case,
-  and the picture does not count when a filing
+  checks. A picture's type is changed away from Image by
+  `pegasus_document_action`'s `set_type` alone: Change type is on the
+  Documents tab, and a picture is on the Images tab. The change leaves its
+  bytes on the Case, and the picture does not count when a filing
   [completes the Case's images](cases.md#when-images-become-complete).
 - Pegasus leaves out a repeat and files the rest. It leaves existing
   copies alone. Staff can [override on Upload](intake.md#duplicate-pictures-on-upload)
