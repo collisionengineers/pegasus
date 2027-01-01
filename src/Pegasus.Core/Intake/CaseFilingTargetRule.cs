@@ -19,12 +19,17 @@ public enum CaseFilingTargetDisposition
 /// Whether this association follows a record to its chosen Case. This
 /// covers a photo link's kept files and an Unidentified WhatsApp burst.
 /// </param>
+/// <param name="HasOpenFiling">
+/// Whether the receipt's filing on this Case has begun, with its plan
+/// recorded, and has not completed.
+/// </param>
 public sealed record CaseFilingTargetFacts(
     bool IsStaffAssociation,
     bool IsOriginReceipt,
     CaseFilingWorkflowFacts? Workflow,
     bool HasTriage,
-    bool FollowsRecordMerge = false);
+    bool FollowsRecordMerge = false,
+    bool HasOpenFiling = false);
 
 /// <param name="State">The workflow state, or null when the stored state is not one Pegasus knows.</param>
 public sealed record CaseFilingWorkflowFacts(
@@ -36,11 +41,14 @@ public sealed record CaseFilingWorkflowFacts(
 /// Case it is actively associated with. A member of staff's association — a
 /// staff link, or a destination declared on upload — files on any Case in any
 /// state, including a Triage Case, which has no workflow. The
-/// pipeline's own association files only while the Case is in a state
+/// pipeline's own association begins to file only while the Case is in a state
 /// automatic association accepts and no report has been sent
 /// (<see cref="CaseAssociationEligibility.IsFormalCaseEligible"/>), and
 /// never on a Triage Case, except where it follows a record's merge.
-/// Those files follow the choice even on a Triage or report-sent Case. No filing waits for
+/// Those files follow the choice even on a Triage or report-sent Case. A
+/// pipeline filing that began while the Case accepted it is finished whatever
+/// state the Case has moved to, so a report sent between its plan and its
+/// confirmation strands no file. No filing waits for
 /// a Case edit lease, whoever holds it: it moves the Case version under the
 /// lease like other system work.
 /// </summary>
@@ -73,6 +81,7 @@ public static class CaseFilingTargetRule
         if (facts.Workflow is { } workflow)
         {
             if (!filesInAnyState
+                && !facts.HasOpenFiling
                 && !(workflow.State is { } state
                     && CaseAssociationEligibility.IsFormalCaseEligible(
                         state, workflow.HasReportSentEvidence)))

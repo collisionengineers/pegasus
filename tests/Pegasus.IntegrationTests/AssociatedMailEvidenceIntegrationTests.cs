@@ -512,11 +512,16 @@ public sealed class AssociatedMailEvidenceIntegrationTests
             .Select(item => item.EventType)
             .ToArrayAsync();
 
+    /// <summary>
+    /// Files that wait for Box follow the link they came by: an unlinked
+    /// message's stay as they are, and those of a filing that began before the
+    /// report was sent are filed and complete it (#3182).
+    /// </summary>
     [Theory]
-    [InlineData("unlink")]
-    [InlineData("report-sent-state")]
-    [InlineData("report-sent")]
-    public async Task DelayedCustodyRechecksAssociationAndCaseEligibility(string change)
+    [InlineData("unlink", false)]
+    [InlineData("report-sent-state", true)]
+    [InlineData("report-sent", true)]
+    public async Task DelayedCustodyFollowsTheLinkAndFinishesAFilingTheReportOvertook(string change, bool finishes)
     {
         using var factory = new IntakeWebApplicationFactory();
         var caseId = await SeedCaseAsync(factory, hasCustodyRoot: false);
@@ -536,18 +541,7 @@ public sealed class AssociatedMailEvidenceIntegrationTests
                     workflow.State = nameof(CaseLifecycleState.ReportSent);
                     break;
                 case "report-sent":
-                    workflow.ReportSentEvidence = new CaseReportSentEvidenceEntity
-                    {
-                        Id = Guid.NewGuid(), CaseId = caseId, MailboxIdentity = "test-mailbox",
-                        SentFolderIdentity = "sent", ImmutableItemIdentity = "sent-item",
-                        InternetMessageIdentity = "sent@test.invalid", ConversationIdentity = "conversation",
-                        ReplyChainIdentity = "reply-chain", SourceOccurrenceIdentity = "sent-source",
-                        SourceSha256 = new string('A', 64), MimeSha256 = new string('B', 64),
-                        SentAtUtc = DateTimeOffset.UtcNow, DiscoveredAtUtc = DateTimeOffset.UtcNow,
-                        DiscoveredByKind = nameof(ActorKind.SystemWorker), DiscoveredBySubjectId = "test",
-                        RetentionOperationKey = "retained-sent-test", RetentionRequestHash = new string('C', 64)
-                    };
-                    db.Add(workflow.ReportSentEvidence);
+                    AddSentEvidence(db, workflow);
                     break;
             }
             await db.SaveChangesAsync();
@@ -556,10 +550,109 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         await using var scope = factory.Services.CreateAsyncScope();
         var result = await scope.ServiceProvider.GetRequiredService<ReconcilePendingArtifactCustody>()
             .ExecuteAsync(20, default);
-        Assert.Equal(0, result.Confirmed);
-        await AssertFiledAsync(factory, caseId, DocumentCustodyStatus.Pending);
+        Assert.Equal(finishes ? 6 : 0, result.Confirmed);
+        await AssertFiledAsync(factory, caseId, finishes ? DocumentCustodyStatus.Confirmed : DocumentCustodyStatus.Pending);
         await using var verify = await (await factory.DatabaseAsync).CreateContextAsync();
-        Assert.False((await verify.Cases.SingleAsync(value => value.Id == caseId)).ImagesComplete);
+        Assert.Equal(finishes, (await verify.Cases.SingleAsync(value => value.Id == caseId)).ImagesComplete);
+        Assert.Equal(finishes ? 1 : 0, (await FilingOutcomeRowsAsync(verify, receiptId)).Length);
+    }
+
+    /// <summary>
+    /// The report is sent while Box takes the message's first file, between
+    /// the link and the confirmation (#3182, BC26028-p's automatic reply). The
+    /// same run confirms every file and completes the filing, and the Case
+    /// stays Report sent.
+    /// </summary>
+    [Fact]
+    public async Task AReportSentBetweenTheLinkAndTheConfirmationLeavesNoFileWaiting()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var caseId = await SeedCaseAsync(factory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var box = new CaseFolderBox();
+        box.OnUpload = async () =>
+        {
+            box.OnUpload = null;
+            await SendReportAsync(factory, caseId);
+        };
+        var received = await ReceiveAndDispatchFollowUpAsync(services, $"sent-mid-filing:{Guid.NewGuid():N}");
+
+        Assert.Equal(QueuedIntakeProcessingOutcome.Completed,
+            await ActivatorUtilities.CreateInstance<ProcessQueuedIntake>(services, BoxPromotion(services, box))
+                .ExecuteAsync(received.StagedReceiptId, default));
+
+        Assert.Null(box.OnUpload);
+        Assert.Equal(2, box.FileCount);
+        Assert.Equal((2, 0), await CustodyCountsAsync(factory, caseId));
+        var receiptId = Assert.IsType<Guid>(await WorkReceiptAsync(factory, received.StagedReceiptId));
+        await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
+        Assert.Equal("intake_case_evidence_promotion_completed",
+            Assert.Single(await FilingOutcomeRowsAsync(db, receiptId)));
+        Assert.Equal(nameof(CaseLifecycleState.ReportSent), await db.CaseWorkflows
+            .Where(value => value.CaseId == caseId).Select(value => value.State).SingleAsync());
+    }
+
+    /// <summary>
+    /// An attempt Box refuses leaves the filing open, and the report is sent
+    /// before the next one (#3182). The replay still lists it and files what
+    /// is not recorded yet, custody reconciliation files the one left waiting,
+    /// and the filing completes.
+    /// </summary>
+    [Fact]
+    public async Task AFilingThatFailedBeforeTheReportWasSentIsRetriedAndCompletes()
+    {
+        using var factory = new IntakeWebApplicationFactory();
+        var caseId = await SeedCaseAsync(factory);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        var (receipt, _) = await LinkWithoutFilingAsync(services, caseId);
+        var box = new CaseFolderBox(firstUploadAccepted: false);
+        var store = BoxStore(box);
+        var now = services.GetRequiredService<TimeProvider>().GetUtcNow();
+        var first = await ReplayWithBox(services, store, new FixedTestClock(now)).ExecuteAsync(50);
+        Assert.Equal((1, 1), (first.Candidates, first.Failures));
+        await SendReportAsync(factory, caseId);
+
+        var second = await ReplayWithBox(services, store, new FixedTestClock(now.AddMinutes(1))).ExecuteAsync(50);
+        Assert.Equal((1, 1, 0), (second.Candidates, second.Filed, second.Failures));
+        var reconciled = await new ReconcilePendingArtifactCustody(
+            services.GetRequiredService<IDbContextFactory<PegasusDbContext>>(), store,
+            services.GetRequiredService<IIntakeArtifactStore>(), new FixedTestClock(now.AddMinutes(3)))
+            .ExecuteAsync(50, default);
+
+        Assert.Equal((1, 0), (reconciled.Confirmed, reconciled.Failures));
+        await AssertFiledAsync(factory, caseId, DocumentCustodyStatus.Confirmed);
+        await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
+        Assert.Collection(await FilingOutcomeRowsAsync(db, receipt.Id),
+            row => Assert.Equal("intake_case_evidence_promotion_completed", row),
+            row => Assert.Equal("replay_failed", row));
+    }
+
+    /// <summary>The report goes out: its Sent evidence is linked and the Case becomes Report sent.</summary>
+    private static async Task SendReportAsync(IntakeWebApplicationFactory factory, Guid caseId)
+    {
+        await using var db = await (await factory.DatabaseAsync).CreateContextAsync();
+        var workflow = await db.CaseWorkflows.SingleAsync(value => value.CaseId == caseId);
+        workflow.State = nameof(CaseLifecycleState.ReportSent);
+        AddSentEvidence(db, workflow);
+        await db.SaveChangesAsync();
+    }
+
+    private static void AddSentEvidence(PegasusDbContext db, CaseWorkflowEntity workflow)
+    {
+        workflow.ReportSentEvidence = new CaseReportSentEvidenceEntity
+        {
+            Id = Guid.NewGuid(), CaseId = workflow.CaseId, MailboxIdentity = "test-mailbox",
+            SentFolderIdentity = "sent", ImmutableItemIdentity = "sent-item",
+            InternetMessageIdentity = "sent@test.invalid", ConversationIdentity = "conversation",
+            ReplyChainIdentity = "reply-chain", SourceOccurrenceIdentity = "sent-source",
+            SourceSha256 = new string('A', 64), MimeSha256 = new string('B', 64),
+            SentAtUtc = DateTimeOffset.UtcNow, DiscoveredAtUtc = DateTimeOffset.UtcNow,
+            DiscoveredByKind = nameof(ActorKind.SystemWorker), DiscoveredBySubjectId = "test",
+            RetentionOperationKey = "retained-sent-test", RetentionRequestHash = new string('C', 64)
+        };
+        db.Add(workflow.ReportSentEvidence);
     }
 
     [Theory]
@@ -4222,6 +4315,9 @@ public sealed class AssociatedMailEvidenceIntegrationTests
         public bool FirstFileStreamFault { get; set; }
         public bool FirstFileTimeout { get; set; }
         public Func<string, Task>? OnContentRead { get; set; }
+
+        /// <summary>Runs as Box receives an upload, before it answers.</summary>
+        public Func<Task>? OnUpload { get; set; }
         public void FailNextContentReads(int count) => failedContentReads = count;
 
         protected override async Task<HttpResponseMessage> SendAsync(
@@ -4232,6 +4328,10 @@ public sealed class AssociatedMailEvidenceIntegrationTests
             Requests.Enqueue($"{request.Method} {path}");
             if (request.Method == HttpMethod.Post && path == "/api/2.0/files/content")
             {
+                if (OnUpload is { } onUpload)
+                {
+                    await onUpload();
+                }
                 if (uploadStatus is { } refused)
                 {
                     return new HttpResponseMessage(refused);

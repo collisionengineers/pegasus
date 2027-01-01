@@ -222,7 +222,9 @@ internal sealed class EfCaseFilingReplayStore(
                     || association.ActorKind != SystemWorkerKind)
                 // CaseFilingTargetRule: not the Case's own origin receipt; a
                 // workflow Case in a state the
-                // association files into, whether or not it is being edited;
+                // association files into, whether or not it is being edited,
+                // or any state once this receipt's filing has begun there (a
+                // completed one is left out below);
                 // or a Triage Case a member of staff linked. A
                 // link that follows a record's merge files as a member of
                 // staff's does (FollowsRecordMerge).
@@ -236,7 +238,10 @@ internal sealed class EfCaseFilingReplayStore(
                                 && !context.CaseDeclaredReportSends.Any(declaration => declaration.UndoneAtUtc == null
                                     && declaration.WorkId == (context.ActiveCaseWorks
                                         .Where(work => work.CaseId == workflow.CaseId && work.Kind == CaseWorkKinds.Audit)
-                                        .Select(work => (Guid?)work.Id).SingleOrDefault() ?? workflow.CaseId)))))
+                                        .Select(work => (Guid?)work.Id).SingleOrDefault() ?? workflow.CaseId)))
+                            || context.IntakeMutationHistory.Any(history => history.IntakeReceiptId == receipt.Id
+                                && history.CaseId == association.CaseId
+                                && history.EventType == PromotionStartedEventType)))
                     || (workflow == null
                         && (association.ActorKind != SystemWorkerKind
                             || RecordLinkActors.Contains(association.ActorSubjectId))

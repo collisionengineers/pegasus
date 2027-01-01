@@ -1761,7 +1761,8 @@ no Box folder yet waits the same way; any other retained outcome never waits.
 One retained outcome is recorded once and not again: `Retained` with the
 reason `AutomaticPromotionTargetChanged`. The file came with a mail that no
 longer files on that Case (the mail was linked to another Case, or the Case
-no longer accepts the pipeline's own link). The sweep then
+no longer accepts the pipeline's own link and the mail has no unfinished
+filing there). The sweep then
 leaves the file as it is, pending on its Case, and writes no further row. It
 looks at every such file again at each sweep, outside its batch of 50, and
 files the file if the mail comes back to the Case. Nothing is removed from
