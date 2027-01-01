@@ -101,6 +101,13 @@ internal sealed record WhatsAppMarkToolResult(
     int Marked,
     string OperationKey);
 
+internal sealed record WhatsAppChatCategoryToolResult(
+    Guid ChatId,
+    [property: Description("The chat's category now: Business, CE internal or Private.")] string? Category,
+    [property: Description("The chat's version now; give it as expectedVersion on the next change of this chat.")] long Version,
+    [property: Description("True when this call repeated one already recorded under its operation key.")] bool IsReplay,
+    string OperationKey);
+
 /// <summary>
 /// The WhatsApp messages Pegasus keeps, for the Automation Actor and a
 /// member of staff signed in from Pegasus Desktop: the same Core reads and
@@ -122,6 +129,7 @@ internal sealed class WhatsAppMcpTools(
     RecordWhatsAppCaseChase recordCaseChase,
     OpenWhatsAppCaseQuery openCaseQuery,
     MarkWhatsAppMessagesNoCase markNoCase,
+    SetWhatsAppChatCategory setChatCategory,
     IRenderImageForDelivery images,
     IExtractPdfPageText pdfText,
     TimeProvider timeProvider,
@@ -870,6 +878,58 @@ internal sealed class WhatsAppMcpTools(
                     [.. marked.Select(item => new WhatsAppMarkedToolItem(item.MessageId, OutcomeText(item.Outcome)))],
                     marked.Count(item => item.Outcome == WhatsAppMarkOutcome.Marked),
                     key);
+            },
+            cancellationToken);
+    }
+
+    [McpServerTool(
+        Name = "pegasus_whatsapp_chat_set_category",
+        Title = "Set a WhatsApp chat's category",
+        ReadOnly = false,
+        Destructive = false,
+        Idempotent = true,
+        OpenWorld = false,
+        UseStructuredContent = true)]
+    [Description("Sets one WhatsApp chat's category: Business, CE internal or Private. A Private or CE internal chat is left out of the chat lists and of the messages waiting for a decision unless that category is asked for; its messages already linked to a Case stay linked. Read the chat first with pegasus_whatsapp_chat_get and give the version it answered. A chat that already has the category is left as it is.")]
+    public async Task<WhatsAppChatCategoryToolResult> SetChatCategoryAsync(
+        [Description("The chat's identifier, from pegasus_whatsapp_chat_list.")] Guid chatId,
+        [Description("Business, CE internal or Private.")] string category,
+        [Description("The chat's version, as pegasus_whatsapp_chat_get gave it.")] long expectedVersion,
+        [Description("Caller idempotency key prefixed 'mcp:'; replaying it with the same inputs changes nothing and answers isReplay true.")] string operationKey,
+        CancellationToken cancellationToken = default)
+    {
+        return await auditor.CallAsync(
+            "pegasus_whatsapp_chat_set_category",
+            AutomationMcpAuditor.Resource(chatId),
+            operationKey,
+            async (context, key) =>
+            {
+                AutomationMcpErrors.RequireId(chatId, "chat identifier");
+                RequireKeyWithin(key, SetWhatsAppChatFileIntake.MaximumOperationKeyLength);
+                var parsed = WhatsAppAuditCategories.Settable(category)
+                    ?? throw new McpException("The category must be one of: Business, CE internal, Private.");
+                if (expectedVersion < 0)
+                {
+                    throw new McpException("Give the chat's version, as pegasus_whatsapp_chat_get gave it.");
+                }
+
+                try
+                {
+                    var set = await setChatCategory.ExecuteAsync(
+                        new(context.Actor, chatId, parsed, expectedVersion, key), cancellationToken);
+                    return new WhatsAppChatCategoryToolResult(chatId, set.Category, set.Version, set.Replayed, key);
+                }
+                catch (WhatsAppLinkException exception)
+                {
+                    throw new McpException(exception.Error switch
+                    {
+                        WhatsAppLinkError.ChatNotFound => "The chat was not found.",
+                        WhatsAppLinkError.StaleVersion =>
+                            "The chat changed since it was read; read it again with pegasus_whatsapp_chat_get and retry.",
+                        WhatsAppLinkError.OperationConflict => "The operation key was already used with different details.",
+                        _ => "The category was not set."
+                    });
+                }
             },
             cancellationToken);
     }

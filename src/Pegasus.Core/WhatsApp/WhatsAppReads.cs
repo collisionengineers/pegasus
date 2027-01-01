@@ -214,7 +214,10 @@ public enum WhatsAppContactFilter
     NoContact
 }
 
-/// <summary>The audit categories a chat may carry, as the audit seeded them.</summary>
+/// <summary>
+/// The categories a chat may carry. The audit of the old system gave the
+/// first ones; staff set a chat's category since (<see cref="SetWhatsAppChatCategory"/>).
+/// </summary>
 public static class WhatsAppAuditCategories
 {
     public const string Business = "Business";
@@ -223,6 +226,19 @@ public static class WhatsAppAuditCategories
 
     /// <summary>Asks for every chat whatever its category, those hidden by default included.</summary>
     public const string All = "All";
+
+    /// <summary>
+    /// The category a chat can be given, as it is stored, for a name written
+    /// in any case; null for anything else, <see cref="All"/> included.
+    /// </summary>
+    public static string? Settable(string? category)
+    {
+        var name = category?.Trim();
+        return string.Equals(name, Business, StringComparison.OrdinalIgnoreCase) ? Business
+            : string.Equals(name, CeInternal, StringComparison.OrdinalIgnoreCase) ? CeInternal
+            : string.Equals(name, Private, StringComparison.OrdinalIgnoreCase) ? Private
+            : null;
+    }
 
     /// <summary>Whether a chat of the category is left out of the chat list unless the list asks for a category.</summary>
     public static bool HiddenByDefault(string? category) =>

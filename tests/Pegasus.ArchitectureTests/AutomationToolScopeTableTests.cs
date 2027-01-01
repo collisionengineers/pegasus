@@ -38,6 +38,7 @@ public sealed partial class AutomationToolScopeTableTests
         "pegasus_rundown_record",
         "pegasus_whatsapp_chat_get",
         "pegasus_whatsapp_chat_list",
+        "pegasus_whatsapp_chat_set_category",
         "pegasus_whatsapp_link_case",
         "pegasus_whatsapp_mark_no_case",
         "pegasus_whatsapp_media_download",
