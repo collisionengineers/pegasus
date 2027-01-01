@@ -635,6 +635,11 @@ function Get-RetainedAzdEnvironmentHash {
     return $null
 }
 
+function Test-ProvisionNeeded {
+    param([string[]] $ProvisionFiles, [AllowNull()][object] $Retained, [string] $EnvironmentHash)
+    return $ProvisionFiles.Count -gt 0 -or $null -eq $Retained -or $Retained.Hash -cne $EnvironmentHash
+}
+
 function Get-ReleaseRoot {
     param([Parameter(Mandatory)][string] $Sha)
     return Join-Path (Split-Path -Parent $RepositoryRoot) "pegasus-worktrees/release-$($Sha.Substring(0, 8))"
@@ -1141,9 +1146,11 @@ function Invoke-DatabaseBootstrap {
     # record: a resumed run of a release whose migration applied runs it again
     # until the row is there, because the full smoke reads no grants (#3128).
     param([Parameter(Mandatory)][string] $Root)
+    Set-RecordValue '_migrationBootstrapPending' $ApprovedManifestSha256
     Invoke-ReleaseScript -Root $Root -Name 'Invoke-AzureDatabaseBootstrap.ps1' -Failure 'Database bootstrap failed.' -Arguments @(
         '-Environment', $releaseEnvironment, '-ManifestPath', $script:manifestPath, '-ManifestSha256', $ApprovedManifestSha256)
     Set-RecordValue 'Database bootstrap' ("passed at $([DateTimeOffset]::UtcNow.ToString('HH:mm:ss'))Z")
+    Remove-RecordValue '_migrationBootstrapPending'
 }
 
 function Select-MigrationSources {
@@ -1335,10 +1342,11 @@ function Assert-DevStillAt {
 
 function Test-ReleaseResumed {
     # Where the estate is, read the way the routes read it: a run is resumed
-    # when the Web App is Stopped (the destructive route's containment) or
-    # already serves the approved SHA (the packages went on, the smoke or the
-    # promotion did not finish). A fresh run finds the old release serving.
+    # when the Web App is Stopped, already serves the approved SHA, or a
+    # Normal release has started its manifest-bound database bootstrap.
     param([Parameter(Mandatory)][string] $Sha)
+    if ($Route -eq 'Normal' -and $script:record.Contains('_migrationBootstrapPending') -and
+        [string]$script:record['_migrationBootstrapPending'] -ceq $ApprovedManifestSha256) { return $true }
     $site = Get-WebSite
     if ([string]$site.state -ceq 'Stopped') { return $true }
     $version = Get-WebVersion
@@ -1567,7 +1575,7 @@ function Invoke-Preflight {
     if ($deployable.Count -gt 0) { Assert-AzdEnvironmentComplete -Values $values -Sha $devSha -ClassifierPresent $classifierPresent }
     $envHash = Get-AzdEnvironmentHash -Root $RepositoryRoot
     $retained = Get-RetainedAzdEnvironmentHash
-    $provisionNeeded = $provisionFiles.Count -gt 0 -or $null -eq $retained -or $retained.Hash -cne $envHash
+    $provisionNeeded = Test-ProvisionNeeded -ProvisionFiles $provisionFiles -Retained $retained -EnvironmentHash $envHash
     $willProvision = ($deployable.Count -gt 0) -and $provisionNeeded
     Assert-LiveKeyVaultReferences -CandidateSha $devSha -Values $values -IncludeClassifier $classifierPresent -WillProvision $willProvision
     if ($deployable.Count -gt 0) {
@@ -1996,7 +2004,7 @@ switch ($PSCmdlet.ParameterSetName) {
                 Where-Object { $_ -match $provisionPattern })
             $retained = Get-RetainedAzdEnvironmentHash
             $envHash = Get-AzdEnvironmentHash -Root $RepositoryRoot
-            if ($provisionFiles.Count -gt 0 -or $null -eq $retained -or $retained.Hash -cne $envHash) {
+            if (Test-ProvisionNeeded -ProvisionFiles $provisionFiles -Retained $retained -EnvironmentHash $envHash) {
                 throw 'Provision is needed: the Normal route requires -Provision in the approved command.'
             }
         }

@@ -19,6 +19,8 @@ outside the fixed subscription. Authentication is not approval. The Web is a
 code-deployed Linux App Service Web App; the Worker and the classifier are
 Flex Consumption Function Apps ([architecture](../../../docs/architecture.md)).
 No image or registry is part of the route.
+Doctor checks that the pinned shared NuGet package can be restored with the
+machine's configured feed credentials.
 
 The [index](../../../docs/index.md) names each policy owner: this skill owns
 the release procedure, engineering owns verification policy and the rules for
@@ -270,6 +272,8 @@ clear it and read the table back empty. After SQL began, recovery is forward onl
 (Web `Stopped` before or after the migration, or already serving the release).
 A migration's release, on either route, runs the database bootstrap again on a
 resume before `web.zip` deploys, until the record shows it passed.
+On the Normal route a recorded bootstrap attempt also identifies the release
+as resumed while the old Web package is still serving.
 It never contains twice, never starts a package before the new `web.zip` is on
 the stopped site and never starts the packages from before the release. A resume
 with a new build runs the earlier run's Worker until `worker.zip` is published.

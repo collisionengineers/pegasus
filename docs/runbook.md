@@ -273,8 +273,9 @@ pwsh ./scripts/Invoke-LocalDevelopment.ps1 -Action Stop
 pwsh ./scripts/Invoke-LocalDevelopment.ps1 -Action Reset
 ```
 
-Doctor checks only its selected profile. It never installs software, trusts a
-certificate, signs in, calls a cloud or vendor endpoint, or creates resources;
+Doctor checks only its selected profile. It checks the shared NuGet feed by
+restoring the pinned package into a temporary isolated cache. It never installs
+software, trusts a certificate, signs in, or creates cloud resources;
 a failed check prints its exact repair command. Initialization restores the
 committed tool and package locks, checks the Offline profile, starts the
 database and creates only ignored local state.
@@ -491,6 +492,7 @@ on a release machine, authenticate a GitHub account or token with
 `read:packages` and configure credentials for the `collisionengineers`
 source in the user's NuGet configuration or the
 `NuGetPackageSourceCredentials_collisionengineers` environment variable.
+Doctor reports a failed package restore when the feed cannot be read.
 Do not put the token in the repository. GitHub Actions supplies its job token
 with package-read access; the repository must be granted access to each
 private package.
@@ -1041,6 +1043,9 @@ today, and `azd provision` is never run by hand). Set the `azd` inputs before
 the next deployable release so its `-Provision` step applies them.
 The approved Normal command is refused before changing the estate if its
 candidate or current environment needs provision and it omits `-Provision`.
+If its database bootstrap stops after a migration, the recorded attempt lets
+the same approved release resume even if `dev` has moved on and still contains
+the approved SHA.
 
 Ordered steps to enable production readers (on operator approval):
 

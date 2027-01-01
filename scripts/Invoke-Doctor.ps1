@@ -225,6 +225,34 @@ else {
         -Repair (Get-PegasusRepairHint -Id 'dotnet-sdk')
 }
 
+# Restore the pinned shared package with an isolated cache, so a warm local
+# package folder cannot hide expired feed credentials. The temporary project
+# is below the repository so NuGet also reads its source mapping and the
+# user's configured credentials. Never print restore output, which may contain
+# credential-provider diagnostics.
+$feedReady = $false
+if ($null -ne $dotnetPath -and $dotnetReady) {
+    $feedRoot = Join-Path $repositoryRoot "artifacts/doctor-feed-$([guid]::NewGuid().ToString('N'))"
+    try {
+        New-Item -ItemType Directory -Force -Path $feedRoot | Out-Null
+        [xml]$coreProject = Get-Content -Raw -LiteralPath (Join-Path $repositoryRoot 'src/Pegasus.Core/Pegasus.Core.csproj')
+        $package = @($coreProject.Project.ItemGroup.PackageReference | Where-Object { $_.Include -ceq 'CollisionEngineers.MotMileage' })[0]
+        if ($null -eq $package -or [string]::IsNullOrWhiteSpace([string]$package.Version)) { throw 'Shared package pin is missing.' }
+        $probeProject = Join-Path $feedRoot 'feed-probe.csproj'
+        $projectText = '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="CollisionEngineers.MotMileage" Version="{0}" /></ItemGroup></Project>' -f $package.Version
+        Set-Content -LiteralPath $probeProject -Value $projectText -Encoding utf8NoBOM
+        $probe = Invoke-NativeCommand -Command $dotnetPath -Arguments @('restore', $probeProject, '--packages', (Join-Path $feedRoot 'packages'), '--no-cache', '--force', '--verbosity', 'quiet')
+        $feedReady = $probe.ExitCode -eq 0
+    }
+    catch { $feedReady = $false }
+    finally { Remove-Item -LiteralPath $feedRoot -Recurse -Force -ErrorAction SilentlyContinue }
+}
+Add-Check `
+    -Name 'Collision Engineers NuGet feed' `
+    -Passed $feedReady `
+    -Detail $(if ($feedReady) { 'The pinned shared package can be restored from the configured feed.' } else { 'The pinned shared package could not be restored; check the feed credentials and network.' }) `
+    -Repair 'See the Collision Engineers NuGet feed instructions in docs/runbook.md.'
+
 $nodePath = Get-ApplicationPath -Name 'node'
 if ($null -eq $nodePath) {
     Add-Check `
@@ -596,7 +624,7 @@ foreach ($check in $checks) {
 $failures = @($checks | Where-Object { -not $_.Passed -and -not $_.Advisory })
 $advisories = @($checks | Where-Object { -not $_.Passed -and $_.Advisory })
 if ($failures.Count -gt 0) {
-    throw "Pegasus Doctor $Profile failed $($failures.Count) prerequisite check(s). No software was installed and no external service was contacted."
+    throw "Pegasus Doctor $Profile failed $($failures.Count) prerequisite check(s). No software was installed."
 }
 
 $advisoryNote = if ($advisories.Count -gt 0) {

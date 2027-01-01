@@ -1002,6 +1002,44 @@ function Assert-CensusRejected {
 
 New-Item -ItemType Directory -Path $root | Out-Null
 try {
+    # Doctor's feed probe must not be satisfied by the machine's package cache,
+    # and it reports a failed restore without echoing command output.
+    $doctorBin = Join-Path $root 'doctor-bin'
+    New-Item -ItemType Directory -Force -Path $doctorBin | Out-Null
+    if ($IsWindows) {
+        Set-Content -LiteralPath (Join-Path $doctorBin 'dotnet.cmd') -Encoding ascii -Value @'
+@echo off
+if "%1"=="--list-sdks" (echo 10.0.302 [fixture]& exit /b 0)
+if "%1"=="restore" (echo fixture-sensitive-output& exit /b %PEGASUS_TEST_FEED_EXIT%)
+exit /b 0
+'@
+    }
+    else {
+        $fakeDotnet = Join-Path $doctorBin 'dotnet'
+        Set-Content -LiteralPath $fakeDotnet -Encoding ascii -Value @'
+#!/bin/sh
+if [ "$1" = "--list-sdks" ]; then echo '10.0.302 [fixture]'; exit 0; fi
+if [ "$1" = "restore" ]; then echo 'fixture-sensitive-output'; exit "$PEGASUS_TEST_FEED_EXIT"; fi
+exit 0
+'@
+        & chmod +x $fakeDotnet
+        if ($LASTEXITCODE -ne 0) { throw 'Unable to make the fake dotnet executable.' }
+    }
+    $savedDoctorPath = $env:PATH
+    try {
+        $env:PATH = $doctorBin + [IO.Path]::PathSeparator + $savedDoctorPath
+        foreach ($feedExit in '0', '1') {
+            $env:PEGASUS_TEST_FEED_EXIT = $feedExit
+            $doctorOutput = @(& pwsh -NoLogo -NoProfile -File (Join-Path $PSScriptRoot 'Invoke-Doctor.ps1') -Profile Offline 2>&1 | ForEach-Object { "$_" }) -join "`n"
+            $expectedLabel = if ($feedExit -eq '0') { '[PASS]' } else { '[FAIL]' }
+            Assert-True ($doctorOutput.Contains("$expectedLabel Collision Engineers NuGet feed:")) 'Doctor shared feed probe' 'did not report the restore result.' $doctorOutput
+            Assert-True (-not $doctorOutput.Contains('fixture-sensitive-output')) 'Doctor shared feed probe' 'printed restore output.' $doctorOutput
+        }
+    }
+    finally {
+        $env:PATH = $savedDoctorPath
+        Remove-Item Env:PEGASUS_TEST_FEED_EXIT -ErrorAction SilentlyContinue
+    }
     # --- Invoke-ProductionSmoke.ps1 -WorkerOnly -----------------------------
 
     $result = Invoke-WorkerSmoke -Settings (New-ExactSettings 'true') -ExpectedActivation 'disabled'
@@ -2344,15 +2382,22 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Unable to add the fixture worktree for the added migration.' }
     Copy-Item -Recurse -LiteralPath (Join-Path $fixture.Work '.azure') -Destination (Join-Path $addedWorktree '.azure')
     $addedArtifacts = New-FixtureArtifacts -Worktree $addedWorktree -Sha $addedSha
-    $executeAdded = @('-Execute', '-Version', $releaseVersion, '-Route', 'Normal', '-ApprovedReleaseSha', $addedSha, '-ApprovedManifestSha256', $addedArtifacts.ManifestSha256)
+    $executeAdded = @('-Execute', '-Version', $releaseVersion, '-Route', 'Normal', '-ApprovedReleaseSha', $addedSha, '-ApprovedManifestSha256', $addedArtifacts.ManifestSha256, '-Provision')
 
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $executeAdded -Estate (New-Estate -NewSha $addedSha) -MigrationHead $addedArtifacts.MigrationIdentity -Bootstrap 'fail'
     $case = 'Normal route resumed after its migration with the database bootstrap failing'
     Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains('Database bootstrap failed.')) $case 'did not stop at the bootstrap.' $result.Diagnostic
     Assert-NoCall -Result $result -Case $case -Patterns @('az webapp deploy*', 'az functionapp deployment source config-zip*')
 
-    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $executeAdded -Estate (New-Estate -NewSha $addedSha) -MigrationHead $addedArtifacts.MigrationIdentity
-    $case = 'Normal route resumed after its migration'
+    Set-Content -LiteralPath (Join-Path $fixture.Work 'docs/after-migration.md') -Value 'dev moved' -Encoding ascii
+    & git -C $fixture.Work @($fixture.Git) add 'docs/after-migration.md'
+    & git -C $fixture.Work @($fixture.Git) commit --quiet -m 'docs: move dev after bootstrap failure'
+    & git -C $fixture.Work push --quiet origin dev
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to move fixture dev after bootstrap failure.' }
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $executeAdded -Estate (New-Estate -NewSha $addedSha -InstanceSourceSha ('d' * 40)) -MigrationHead $addedArtifacts.MigrationIdentity
+    $case = 'Normal route resumes after bootstrap failure with dev moved'
+    Assert-True ($result.Output.Contains('origin/dev has moved on')) $case 'did not recognize the resumed release.' $result.Diagnostic
+    Assert-NoCall -Result $result -Case $case -Patterns @('az rest*cemattypc-1*')
     Assert-Order -Result $result -Case $case -Patterns @('bootstrap pegasus-prod *', 'az webapp deploy*')
     $saved = Get-Content -Raw -LiteralPath (Join-Path $addedWorktree "artifacts/releases/$releaseVersion/release-record.json") | ConvertFrom-Json
     Assert-True ($null -ne $saved.PSObject.Properties['Database bootstrap']) $case 'did not record the bootstrap pass.' $result.Diagnostic
