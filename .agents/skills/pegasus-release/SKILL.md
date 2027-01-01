@@ -224,7 +224,9 @@ push of the SHA to `main` and `dev`, with no tag: nothing was deployed.
 
 The normal route without `-Provision` deploys `web.zip` with a restart and
 waits for the site to read back `Running`, ready and at the exact SHA and
-version. With `-Provision`, the script stops the Web App and reads it back
+version. The approved run refuses a Normal command without `-Provision` when
+the candidate's infrastructure or the current azd environment requires it,
+before the release changes the estate. With `-Provision`, the script stops the Web App and reads it back
 `Stopped` and unserved, deploys `web.zip` to the stopped site with `--restart
 false --track-status false`, provisions, starts the Web App and waits for the
 exact read-back. This keeps provision's restart from overlapping deployment.

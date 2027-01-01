@@ -1039,6 +1039,8 @@ only as part of a deployable release (it refuses when `main` equals `dev` or
 when the range is promotion-only; there is no stand-alone provision-only route
 today, and `azd provision` is never run by hand). Set the `azd` inputs before
 the next deployable release so its `-Provision` step applies them.
+The approved Normal command is refused before changing the estate if its
+candidate or current environment needs provision and it omits `-Provision`.
 
 Ordered steps to enable production readers (on operator approval):
 

@@ -1339,6 +1339,18 @@ try {
     Assert-NoCall -Result $result -Case $case -Patterns ($writes + @('az rest*cemattypc-1*'))
     Assert-True ((& git -C $fixture.Bare rev-parse main).Trim() -eq $fixture.MainSha) $case 'moved main.' $result.Diagnostic
 
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $executeNormal -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity
+    $case = 'Normal route refuses a missing retained environment without provision'
+    Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains('Provision is needed')) $case 'did not refuse the missing baseline.' $result.Diagnostic
+    Assert-NoCall -Result $result -Case $case -Patterns ($writes + @('sql countdown*', 'bootstrap *'))
+
+    # Subsequent no-provision cases have a retained environment matching the
+    # fixture, as a previous release would have left it.
+    $baseline = Join-Path $fixture.Work 'artifacts/releases/release-1.0.0-aaaaaaaa'
+    New-Item -ItemType Directory -Force -Path $baseline | Out-Null
+    $baselineHash = (Get-FileHash -LiteralPath (Join-Path $fixture.Work '.azure/pegasus-prod/.env') -Algorithm SHA256).Hash
+    Set-Content -LiteralPath (Join-Path $baseline 'azd-env.sha256') -Value $baselineHash -Encoding ascii
+
     # A missing ruleset is a warning in the read-only run, which still writes nothing.
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments @('-PreflightOnly') -Estate (New-Estate -NewSha $releaseSha -WebVersion '0.1.0-alpha.1' -Rulesets @('dev')) -MigrationHead $identity
     $case = 'Preflight without a ruleset on main'
@@ -2093,6 +2105,12 @@ try {
     $savedWorkEnv = Get-Content -Raw -LiteralPath $workEnvPath
     Set-Content -LiteralPath $workEnvPath -Value ($savedWorkEnv + "`n# trigger provision`n") -Encoding ascii -NoNewline
     try {
+        $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments @('-Execute', '-Version', $releaseVersion, '-Route', 'Normal', '-ApprovedReleaseSha', $proposalSha, '-ApprovedManifestSha256', ('0' * 64)) `
+            -Estate (New-Estate -NewSha $proposalSha) -MigrationHead $identity
+        $case = 'Normal route refuses environment drift without provision'
+        Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains('Provision is needed')) $case 'did not refuse the changed environment.' $result.Diagnostic
+        Assert-NoCall -Result $result -Case $case -Patterns ($writes + @('sql countdown*', 'bootstrap *'))
+
         $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments @('-PreflightOnly') `
             -Estate (New-Estate -NewSha $proposalSha -WebKeyVaultReferences $repairedWebRefs) -MigrationHead $identity
         $case = 'Preflight on a provisioning candidate replacing an unresolved SecretUri'
@@ -2263,6 +2281,13 @@ try {
     Copy-Item -Recurse -LiteralPath (Join-Path $fixture.Work '.azure') -Destination (Join-Path $lostWorktree '.azure')
     $lostArtifacts = New-FixtureArtifacts -Worktree $lostWorktree -Sha $lostSha
     $executeLost = @('-Execute', '-Version', $releaseVersion, '-Route', 'Normal', '-ApprovedReleaseSha', $lostSha, '-ApprovedManifestSha256', $lostArtifacts.ManifestSha256, '-Provision')
+
+    $withoutProvision = @('-Execute', '-Version', $releaseVersion, '-Route', 'Normal', '-ApprovedReleaseSha', $lostSha, '-ApprovedManifestSha256', $lostArtifacts.ManifestSha256, '-CountdownMinutes', '1')
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $withoutProvision -Estate (New-Estate -NewSha $lostSha) -MigrationHead $lostArtifacts.MigrationIdentity
+    $case = 'Normal route refuses a needed provision omitted from the approved command'
+    Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains('Provision is needed')) $case 'did not refuse the missing provision.' $result.Diagnostic
+    Assert-NoCall -Result $result -Case $case -Patterns ($writes + @('sql countdown*', 'bootstrap *'))
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $lostWorktree "artifacts/releases/$releaseVersion/release-record.json"))) $case 'wrote a release record.' $result.Diagnostic
 
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments @('-Version', $releaseVersion) -Estate (New-Estate -NewSha $lostSha) -MigrationHead $lostArtifacts.MigrationIdentity
     $case = 'Approval request for a release that provisions'

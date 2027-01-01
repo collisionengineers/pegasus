@@ -1988,6 +1988,18 @@ switch ($PSCmdlet.ParameterSetName) {
             $step = Assert-VersionStep -Live $liveVersion -Candidate $Version
             Write-Host "Version: $Version ($step above $(if ($null -ne $liveVersion) { "v$liveVersion" } else { 'no tag' }))."
         }
+        # Repeat the preflight's provision decision against the approved SHA
+        # and the current environment before recording or changing the estate.
+        if ($Route -eq 'Normal' -and -not $Provision) {
+            $mainSha = @(Invoke-Git -Arguments @('rev-parse', 'origin/main'))[0].Trim()
+            $provisionFiles = @(Invoke-Git -Arguments @('diff', '--name-only', "$mainSha..$ApprovedReleaseSha") |
+                Where-Object { $_ -match $provisionPattern })
+            $retained = Get-RetainedAzdEnvironmentHash
+            $envHash = Get-AzdEnvironmentHash -Root $RepositoryRoot
+            if ($provisionFiles.Count -gt 0 -or $null -eq $retained -or $retained.Hash -cne $envHash) {
+                throw 'Provision is needed: the Normal route requires -Provision in the approved command.'
+            }
+        }
         $root = Get-ReleaseRoot -Sha $ApprovedReleaseSha
         if (-not (Test-Path -LiteralPath $root)) { throw "No release worktree at ${root}: run the default (read-only) run first." }
         $head = (& git -C $root rev-parse HEAD).Trim()
