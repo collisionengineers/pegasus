@@ -355,8 +355,19 @@ next write sweep’s progress alone.
 Administration › Mail classifier shows the runs of both classifiers. If
 recording the start or finish fails, the agent logs the failure and carries
 on. A failed WhatsApp sweep also fails its Functions invocation, including
-when Pegasus is unavailable ([runbook](../runbook.md#release-deployment-inputs)).
+when Pegasus is unavailable. The WhatsApp timer can be stopped on its own
+without affecting mail through `PEGASUS_WHATSAPP_CLASSIFIER_DISABLED`
+([runbook](../runbook.md#release-deployment-inputs)).
 
+- **Order.** Each sweep takes the newest waiting messages first and then
+  carries on through the backlog from its saved place, so a newly arrived
+  message is read by the next sweep whatever the backlog. If the ten-window
+  batch fills from the newest messages, the saved place in the backlog stays
+  where it was.
+- **Undecided windows.** When a sweep ends without a verdict for a window (for
+  example on its turn or cost limit, or an error result that does not throw),
+  nothing is recorded for that window and the saved place does not move past
+  it, so the next sweep offers it again without waiting for a whole walk.
 - **Time limit.** A sweep has 12 minutes from its start, reading included.
   After six it takes no further windows and decides the ones it has; the next
   sweep goes on from the first window not taken. A sweep with under a minute
@@ -369,7 +380,9 @@ when Pegasus is unavailable ([runbook](../runbook.md#release-deployment-inputs))
   The mail classifier shares that allowance and does the same.
 - **A chat or PDF that could not be read.** When the read of a message's chat,
   or of a PDF in its window, fails, the message is tried again on a later
-  sweep; after three failed attempts it is set aside until it changes. A chat's
+  sweep without counting an attempt against it, and the saved place does not
+  move past it; failed window reads count toward the sweep's ten-window limit
+  so a read outage cannot walk or close the whole waiting set. A chat's
   details that arrive unreadable, or a PDF Pegasus answers it cannot read for
   text, leave the message for staff.
 - **Conflicting Case evidence in a PDF file name.** When a PDF attachment's

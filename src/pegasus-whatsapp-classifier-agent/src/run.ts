@@ -68,11 +68,46 @@ export interface CollectedWindowBatch {
   fingerprints: Map<string, string>;
   abstainedTargets: Map<string, FailedTargetHydration>;
   failedTargets: Map<string, FailedTargetHydration>;
+  /** Cursor immediately before each window taken (or failed on read) in the backlog walk, in scan order. */
+  backlogWindowCursors: Map<string, ScanCursor | null>;
   pagesScanned: number;
   awaitingDecisionCount: number;
   nextCursor: ScanCursor | null;
   /** Set when the time for collecting ran out; nextCursor resumes at the first window not taken. */
   ranOutOfTime?: true;
+}
+
+function isAtOrOlderThanCursor(a: ScanCursor, b: ScanCursor): boolean {
+  const aMs = Date.parse(a.beforeUtc);
+  const bMs = Date.parse(b.beforeUtc);
+  if (Number.isFinite(aMs) && Number.isFinite(bMs)) {
+    if (aMs !== bMs) {
+      return aMs < bMs;
+    }
+  } else if (a.beforeUtc !== b.beforeUtc) {
+    return a.beforeUtc < b.beforeUtc;
+  }
+  return a.beforeId.toLowerCase() <= b.beforeId.toLowerCase();
+}
+
+function resolveNextCursor(
+  collected: CollectedWindowBatch,
+  outcomes: Pick<RunOutcomes, "verdicts">,
+  setAside: ReadonlySet<string>,
+): ScanCursor | null {
+  for (const [windowId, cursorBefore] of collected.backlogWindowCursors.entries()) {
+    const summary = collected.batch.get(windowId);
+    if (!summary) {
+      return cursorBefore;
+    }
+    const hasUnclosedTarget = summary.targetMessageIds.some(
+      (id) => !outcomes.verdicts.has(id) && !setAside.has(id),
+    );
+    if (hasUnclosedTarget) {
+      return cursorBefore;
+    }
+  }
+  return collected.nextCursor;
 }
 
 export interface SweepSummary {
@@ -109,16 +144,22 @@ export interface RunWhatsAppClassifierOptions {
 
 /**
  * Losslessly scans undecided target anchors across cursor pages (up to
- * config.scanPages), resuming from initialCursor when provided.
+ * config.scanPages).
  *
+ * - When newestFirst is enabled (the default for live sweeps) and initialCursor
+ *   is set, the sweep checks the newest waiting messages from the head first and
+ *   then carries on through the backlog from initialCursor (switching seamlessly
+ *   if the head scan catches up to initialCursor, or jumping after half the page
+ *   budget so closed head rows cannot starve the backlog). If the batch fills
+ *   before reaching initialCursor, initialCursor is preserved.
  * - Busy chats (>11 undecided messages) emit multiple non-overlapping ±5 windows
  *   by tracking coveredTargets across the batch; anchors already covered by an
  *   earlier window are skipped without extra getWindow calls.
  * - Stopping at config.batch mid-page returns the exact anchorCursor of the last
  *   processed item (NEVER the server's end-of-page cursor), so remaining rows on
  *   that page are resumed on the next sweep without starvation.
- * - Per-window hydration errors (e.g. unavailable header or PDF evidence) are
- *   recorded in failedTargets for recoverable run evidence rather than dropped.
+ * - Per-window read faults are recorded in failedTargets and count toward
+ *   config.batch so an outage cannot walk the whole waiting list.
  * - Once outOfTime answers true no further page or window is read, and the batch
  *   so far is returned with the cursor at the first window not taken.
  */
@@ -127,38 +168,55 @@ export async function collectWindowBatch(
   pegasus: Pick<WhatsAppClassifierPegasus, "listEligibleWindows" | "getWindow">,
   reviewed: ReviewedStore,
   initialCursor: ScanCursor | null = null,
-  options?: { wrapToHead?: boolean; outOfTime?: () => boolean },
+  options?: { wrapToHead?: boolean; newestFirst?: boolean; outOfTime?: () => boolean },
 ): Promise<CollectedWindowBatch> {
   const wrapToHead = options?.wrapToHead ?? true;
+  const newestFirst = options?.newestFirst ?? wrapToHead;
   const outOfTime = options?.outOfTime ?? (() => false);
   const batch = new Map<string, WhatsAppWindowSummary>();
   const details = new Map<string, WhatsAppWindowDetail>();
   const fingerprints = new Map<string, string>();
   const abstainedTargets = new Map<string, FailedTargetHydration>();
   const failedTargets = new Map<string, FailedTargetHydration>();
+  const backlogWindowCursors = new Map<string, ScanCursor | null>();
   const seenWindows = new Set<string>();
   const coveredTargets = new Set<string>();
 
-  let cursor: ScanCursor | null = initialCursor ? { ...initialCursor } : null;
+  const savedBacklogCursor: ScanCursor | null = initialCursor ? { ...initialCursor } : null;
+  let inBacklog = !newestFirst || savedBacklogCursor === null;
+  let cursor: ScanCursor | null = inBacklog ? savedBacklogCursor : null;
+  const headPageBudget = config.scanPages >= 2 ? Math.max(1, Math.floor(config.scanPages / 2)) : config.scanPages;
+  let headPagesUsed = 0;
+  let failedWindowCount = 0;
   let pagesScanned = 0;
   let awaitingDecisionCount = 0;
   let wrappedToHead = false;
 
-  const stoppedAt = (nextCursor: ScanCursor | null): CollectedWindowBatch => ({
+  const resultOf = (nextCursor: ScanCursor | null, ranOutOfTime?: true): CollectedWindowBatch => ({
     batch,
     details,
     fingerprints,
     abstainedTargets,
     failedTargets,
+    backlogWindowCursors,
     pagesScanned,
     awaitingDecisionCount,
     nextCursor,
-    ranOutOfTime: true,
+    ...(ranOutOfTime ? { ranOutOfTime } : {}),
   });
+
+  const batchFullCursor = (
+    summary: WhatsAppWindowSummary,
+    isLastOnPage: boolean,
+    listedNextCursor: ScanCursor | null | undefined,
+    pageStartCursor: ScanCursor | null,
+  ): ScanCursor | null => (!inBacklog
+    ? savedBacklogCursor
+    : (isLastOnPage ? (listedNextCursor ?? null) : (summary.anchorCursor ?? pageStartCursor)));
 
   for (let page = 0; page < config.scanPages; page++) {
     if (outOfTime()) {
-      return stoppedAt(cursor);
+      return resultOf(inBacklog ? cursor : savedBacklogCursor, true);
     }
     const pageStartCursor = cursor;
     const listed = await pegasus.listEligibleWindows(ServerListPageSize, cursor);
@@ -172,8 +230,23 @@ export async function collectWindowBatch(
       const isLastOnPage = itemIndex === listed.items.length - 1;
 
       if (outOfTime()) {
-        return stoppedAt(listed.items[itemIndex - 1]?.anchorCursor ?? pageStartCursor);
+        return resultOf(
+          inBacklog
+            ? (listed.items[itemIndex - 1]?.anchorCursor ?? pageStartCursor)
+            : savedBacklogCursor,
+          true,
+        );
       }
+
+      const wasInBacklog = inBacklog;
+      if (!inBacklog && savedBacklogCursor && summary.anchorCursor && isAtOrOlderThanCursor(summary.anchorCursor, savedBacklogCursor)) {
+        inBacklog = true;
+      }
+      const cursorBeforeItem: ScanCursor | null = !inBacklog
+        ? savedBacklogCursor
+        : (!wasInBacklog
+            ? savedBacklogCursor
+            : (itemIndex > 0 ? (listed.items[itemIndex - 1]?.anchorCursor ?? pageStartCursor) : pageStartCursor));
 
       if (seenWindows.has(summary.windowId)) {
         continue;
@@ -201,7 +274,9 @@ export async function collectWindowBatch(
         detail = await pegasus.getWindow(summary.windowId);
       } catch (error) {
         const reason = messageOf(error);
-        const targetBucket = error instanceof EvidenceUnavailableError ? abstainedTargets : failedTargets;
+        const isAbstain = error instanceof EvidenceUnavailableError;
+        const targetBucket = isAbstain ? abstainedTargets : failedTargets;
+        let recorded = false;
         for (const targetId of summary.targetMessageIds) {
           if (coveredTargets.has(targetId.toLowerCase())) {
             continue;
@@ -210,11 +285,22 @@ export async function collectWindowBatch(
           const fp = summary.anchorFingerprint ?? targetId;
           fingerprints.set(targetId, fp);
           targetBucket.set(targetId, { windowId: summary.windowId, reason, fingerprint: fp });
+          recorded = true;
+        }
+        if (!isAbstain && recorded) {
+          failedWindowCount++;
+          if (inBacklog) {
+            backlogWindowCursors.set(summary.windowId, cursorBeforeItem);
+          }
+          if (batch.size + failedWindowCount >= config.batch) {
+            return resultOf(batchFullCursor(summary, isLastOnPage, listed.nextCursor, pageStartCursor));
+          }
         }
         continue;
       }
 
       if (!detail) {
+        let recorded = false;
         for (const targetId of summary.targetMessageIds) {
           if (coveredTargets.has(targetId.toLowerCase())) {
             continue;
@@ -227,6 +313,16 @@ export async function collectWindowBatch(
             reason: `Window ${summary.windowId} was unavailable.`,
             fingerprint: fp,
           });
+          recorded = true;
+        }
+        if (recorded) {
+          failedWindowCount++;
+          if (inBacklog) {
+            backlogWindowCursors.set(summary.windowId, cursorBeforeItem);
+          }
+          if (batch.size + failedWindowCount >= config.batch) {
+            return resultOf(batchFullCursor(summary, isLastOnPage, listed.nextCursor, pageStartCursor));
+          }
         }
         continue;
       }
@@ -282,30 +378,43 @@ export async function collectWindowBatch(
         summary: narrowedSummary,
         messages: scopedMessages,
       });
+      if (inBacklog) {
+        backlogWindowCursors.set(narrowedSummary.windowId, cursorBeforeItem);
+      }
 
-      if (batch.size >= config.batch) {
-        const resumeCursor: ScanCursor | null = isLastOnPage
-          ? (listed.nextCursor ?? null)
-          : (summary.anchorCursor ?? pageStartCursor);
-        return {
-          batch,
-          details,
-          fingerprints,
-          abstainedTargets,
-          failedTargets,
-          pagesScanned,
-          awaitingDecisionCount,
-          nextCursor: resumeCursor,
-        };
+      if (batch.size + failedWindowCount >= config.batch) {
+        return resultOf(batchFullCursor(summary, isLastOnPage, listed.nextCursor, pageStartCursor));
       }
     }
 
-    cursor = listed.nextCursor ?? null;
+    const pageNextCursor = listed.nextCursor ?? null;
+
+    if (!inBacklog) {
+      headPagesUsed++;
+      if (!pageNextCursor) {
+        return resultOf(null);
+      }
+      if (savedBacklogCursor && isAtOrOlderThanCursor(pageNextCursor, savedBacklogCursor)) {
+        inBacklog = true;
+        cursor = pageNextCursor;
+        continue;
+      }
+      if (headPagesUsed >= headPageBudget) {
+        inBacklog = true;
+        cursor = savedBacklogCursor;
+        continue;
+      }
+      cursor = pageNextCursor;
+      continue;
+    }
+
+    cursor = pageNextCursor;
     if (!cursor) {
-      // Reached the end of the undecided stream. If we started mid-stream and
-      // found nothing left at the tail, wrap once to the head within scanPages.
+      // Reached the end of the undecided stream. If we started mid-stream without
+      // newestFirst and found nothing left at the tail, wrap once to the head within scanPages.
       if (
         wrapToHead
+        && !newestFirst
         && initialCursor !== null
         && !wrappedToHead
         && batch.size === 0
@@ -316,29 +425,11 @@ export async function collectWindowBatch(
         wrappedToHead = true;
         continue;
       }
-      return {
-        batch,
-        details,
-        fingerprints,
-        abstainedTargets,
-        failedTargets,
-        pagesScanned,
-        awaitingDecisionCount,
-        nextCursor: null,
-      };
+      return resultOf(null);
     }
   }
 
-  return {
-    batch,
-    details,
-    fingerprints,
-    abstainedTargets,
-    failedTargets,
-    pagesScanned,
-    awaitingDecisionCount,
-    nextCursor: cursor,
-  };
+  return resultOf(inBacklog ? cursor : savedBacklogCursor);
 }
 
 /**
@@ -609,18 +700,20 @@ export async function runWhatsAppClassifier(
           items,
         };
       } else if (eligibleWindows === 0 && failedHydrationTargets.length > 0) {
-        const setAside = config.dryRun
+        // Failed window reads do not count attempts against unread messages;
+        // only abstained targets (unreadable evidence) are recorded as reviewed.
+        const setAside = config.dryRun || abstainedHydrationTargets.length === 0
           ? new Set<string>()
           : await recordWindowOutcomes(
-              allRunTargets,
+              abstainedHydrationTargets,
               collected.fingerprints,
               outcomes,
-              false,
+              true,
               activeReviewed,
               log,
             );
         if (!config.dryRun) {
-          await activeReviewed.setCursor?.(collected.nextCursor);
+          await activeReviewed.setCursor?.(resolveNextCursor(collected, outcomes, setAside));
         }
         const items = buildRunItems(allRunTargets, outcomes, false, setAside);
         ending = {
@@ -629,7 +722,7 @@ export async function runWhatsAppClassifier(
           awaitingDecision: 0,
           candidatesHidden: false,
           hiddenRuns: 0,
-          verdicts: 0,
+          verdicts: outcomes.verdicts.size,
           failed: outcomes.failed.size,
           deferred: 0,
           turns: 0,
@@ -686,10 +779,12 @@ export async function runWhatsAppClassifier(
         }
 
         const effectiveCompleted = agentResult.completed && !coverageFailed;
+        // Failed window reads never spend a message's attempts in reviewed.
+        const outcomeTargets = [...healthyTargets, ...abstainedHydrationTargets];
         const setAside = config.dryRun
           ? new Set<string>()
           : await recordWindowOutcomes(
-              allRunTargets,
+              outcomeTargets,
               collected.fingerprints,
               outcomes,
               effectiveCompleted,
@@ -697,7 +792,7 @@ export async function runWhatsAppClassifier(
               log,
             );
         if (!config.dryRun) {
-          await activeReviewed.setCursor?.(collected.nextCursor);
+          await activeReviewed.setCursor?.(resolveNextCursor(collected, outcomes, setAside));
         }
 
         const items = buildRunItems(allRunTargets, outcomes, effectiveCompleted, setAside);

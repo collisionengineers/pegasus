@@ -1137,13 +1137,12 @@ it("tries a message again when its chat could not be read, and leaves it for sta
   const dropped = await sweep();
   assert.equal(dropped.outcome, "failed: window evidence unavailable");
   assert.equal(dropped.failed, 1);
-  assert.equal((await reviewed.get(messageId))?.outcome, "retrying");
+  assert.equal(await reviewed.get(messageId), undefined);
 
-  // Pegasus answers its own fault, and a stopped client, as an error result.
+  // Pegasus answers its own fault, and a stopped client, as an error result: no attempt is counted.
   readChat = () => ({ isError: true, content: [{ type: "text", text: "The automation action failed." }] });
   assert.equal((await sweep()).failed, 1);
-  assert.deepEqual(
-    [(await reviewed.get(messageId))?.outcome, (await reviewed.get(messageId))?.attempts], ["retrying", 2]);
+  assert.equal(await reviewed.get(messageId), undefined);
 
   readChat = () => ({ structuredContent: { header: {} } });
   const malformed = await sweep();
@@ -1198,14 +1197,12 @@ it("tries a message again when its PDF download failed, and leaves it for staff 
   });
 
   assert.equal((await sweep()).outcome, "failed: window evidence unavailable");
-  assert.deepEqual(
-    [(await reviewed.get(messageId))?.outcome, (await reviewed.get(messageId))?.attempts], ["retrying", 1]);
+  assert.equal(await reviewed.get(messageId), undefined);
 
-  // Pegasus answers its own fault, and a stopped client, as an error result.
+  // Pegasus answers its own fault, and a stopped client, as an error result: no attempt is counted.
   download = () => ({ isError: true, content: [{ type: "text", text: "The automation action failed." }] });
   assert.equal((await sweep()).failed, 1);
-  assert.deepEqual(
-    [(await reviewed.get(messageId))?.outcome, (await reviewed.get(messageId))?.attempts], ["retrying", 2]);
+  assert.equal(await reviewed.get(messageId), undefined);
 
   // A PDF it cannot read for text is a normal answer that says so.
   download = () => ({
@@ -1221,7 +1218,7 @@ it("tries a message again when its PDF download failed, and leaves it for staff 
   assert.equal((await reviewed.get(messageId))?.outcome, "reviewed");
 });
 
-it("sets a message aside after its chat could not be read three times", async () => {
+it("does not close a message when its chat cannot be read across repeated sweeps", async () => {
   const chatId = "20000000-0000-4000-8000-000000000041";
   const messageId = "40000000-0000-4000-8000-000000000041";
   let chatReads = 0;
@@ -1255,8 +1252,8 @@ it("sets a message aside after its chat could not be read three times", async ()
     outcomes.push(summary.outcome);
   }
   const failed = "failed: window evidence unavailable";
-  assert.deepEqual(outcomes, [failed, failed, failed, "nothing eligible"]);
-  assert.equal((await reviewed.get(messageId))?.outcome, "failed");
-  // Each sweep reads the chat for the list; the first three read it once more for the window.
-  assert.equal(chatReads, 7);
+  assert.deepEqual(outcomes, [failed, failed, failed, failed]);
+  assert.equal(await reviewed.get(messageId), undefined);
+  // Each sweep reads the chat for the list and once more for the window; none closes the unread message.
+  assert.equal(chatReads, 8);
 });

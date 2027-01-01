@@ -489,14 +489,15 @@ describe("WhatsApp classifier runtime (PR 06)", () => {
       version: 1,
     });
 
-    // Sweep 2 resumes at page 3 and collects all 3 older rows (1..3), then clears cursor.
+    // Sweep 2 takes the new arrival at head first and then finishes the backlog on page 3, clearing cursor.
     const budgetSweep2 = await collectWindowBatch(
       { batch: 10, scanPages: 2 },
       pagedPegasus,
       pagedReviewed,
       await pagedReviewed.getCursor(),
     );
-    assert.equal(budgetSweep2.batch.size, 3);
+    assert.equal(budgetSweep2.batch.size, 4);
+    assert.equal([...budgetSweep2.batch.keys()][0], "wa:40000000-0000-4000-8000-000000000399");
     assert.equal(budgetSweep2.nextCursor, null);
     for (const w of budgetSweep2.batch.values()) {
       for (const id of w.targetMessageIds) {
@@ -505,15 +506,14 @@ describe("WhatsApp classifier runtime (PR 06)", () => {
     }
     await pagedReviewed.setCursor(budgetSweep2.nextCursor);
 
-    // Sweep 3 starts fresh at head (null) and immediately catches the new arrival!
+    // Sweep 3 finds nothing eligible left.
     const budgetSweep3 = await collectWindowBatch(
       { batch: 10, scanPages: 2 },
       pagedPegasus,
       pagedReviewed,
       await pagedReviewed.getCursor(),
     );
-    assert.equal(budgetSweep3.batch.size, 1);
-    assert.ok(budgetSweep3.batch.has("wa:40000000-0000-4000-8000-000000000399"));
+    assert.equal(budgetSweep3.batch.size, 0);
   });
 
   it("keeps an unlisted undecided recent context neighbor as context-only in both dryRun and write paths", async () => {
@@ -1256,4 +1256,224 @@ it("ends as failed when the time runs out among reviewed messages, and keeps its
   assert.equal(pegasus.listCalls, 2);
   assert.equal(pegasus.getWindowCalls, 0);
   assert.deepEqual(await reviewed.getCursor(), { beforeUtc: rows[2]!.timestampUtc, beforeId: rows[2]!.messageId });
+});
+
+it("takes newest waiting messages first and then carries on through the backlog from its saved place", async () => {
+  const rows: SyntheticStreamRow[] = Array.from({ length: 12 }, (_, index) => {
+    const pad = String(index + 1).padStart(2, "0");
+    return {
+      messageId: `40000000-0000-4000-8000-0000000010${pad}`,
+      chatId: `20000000-0000-4000-8000-0000000010${pad}`,
+      chatName: `Backlog ${pad}`,
+      timestampUtc: `2026-12-05T10:${String(59 - index).padStart(2, "0")}:00Z`,
+      body: `Backlog ${pad}`,
+      version: 1,
+    };
+  });
+  const pegasus = new KeysetStreamPegasus(rows, 100);
+  const reviewed = new MemoryReviewedStore();
+  const runSweep = async () => {
+    const seen: string[] = [];
+    await runWhatsAppClassifier({
+      config: testConfig({ dryRun: false, batch: 4, scanPages: 5 }),
+      pegasus,
+      reviewed,
+      runAgentFn: async (_opts, ctx) => {
+        for (const win of ctx.windows) {
+          seen.push(...win.targetMessageIds);
+          await ctx.callTool("leave_messages", {
+            windowId: win.windowId,
+            messageIds: win.targetMessageIds,
+            reason: "Reviewed.",
+          });
+        }
+        return { outcome: "success", completed: true, costUsd: 0.01, turns: 1, summary: "Done." };
+      },
+    });
+    return seen;
+  };
+
+  // Sweep 1 starts the backlog: rows 0..3, saving cursor at row 3.
+  assert.deepEqual(await runSweep(), rows.slice(0, 4).map((r) => r.messageId));
+  assert.equal((await reviewed.getCursor())?.beforeId, rows[3]!.messageId);
+
+  // Two new messages arrive: sweep 2 takes them first, then fills remaining 2 slots from backlog (rows 4..5).
+  const freshA: SyntheticStreamRow = {
+    messageId: "40000000-0000-4000-8000-000000001901",
+    chatId: "20000000-0000-4000-8000-000000001901",
+    chatName: "Fresh A",
+    timestampUtc: "2026-12-05T11:02:00Z",
+    body: "Fresh A",
+    version: 1,
+  };
+  const freshB: SyntheticStreamRow = {
+    messageId: "40000000-0000-4000-8000-000000001902",
+    chatId: "20000000-0000-4000-8000-000000001902",
+    chatName: "Fresh B",
+    timestampUtc: "2026-12-05T11:01:00Z",
+    body: "Fresh B",
+    version: 1,
+  };
+  rows.push(freshA, freshB);
+  assert.deepEqual(await runSweep(), [freshA.messageId, freshB.messageId, rows[4]!.messageId, rows[5]!.messageId]);
+  assert.equal((await reviewed.getCursor())?.beforeId, rows[5]!.messageId);
+
+  // Six more new messages arrive (> batch=4): sweep 3 takes newest 4 and preserves backlog cursor at row 5.
+  const burst: SyntheticStreamRow[] = Array.from({ length: 6 }, (_, index) => {
+    const pad = String(index + 1).padStart(2, "0");
+    return {
+      messageId: `40000000-0000-4000-8000-0000000020${pad}`,
+      chatId: `20000000-0000-4000-8000-0000000020${pad}`,
+      chatName: `Burst ${pad}`,
+      timestampUtc: `2026-12-05T12:${String(59 - index).padStart(2, "0")}:00Z`,
+      body: `Burst ${pad}`,
+      version: 1,
+    };
+  });
+  rows.push(...burst);
+  assert.deepEqual(await runSweep(), burst.slice(0, 4).map((r) => r.messageId));
+  assert.equal((await reviewed.getCursor())?.beforeId, rows[5]!.messageId);
+
+  // Sweep 4 finishes the remaining 2 new messages and immediately resumes backlog at rows 6..7.
+  assert.deepEqual(await runSweep(), [burst[4]!.messageId, burst[5]!.messageId, rows[6]!.messageId, rows[7]!.messageId]);
+  assert.equal((await reviewed.getCursor())?.beforeId, rows[7]!.messageId);
+});
+
+it("does not advance the saved cursor past windows left undecided when a run ends without throwing", async () => {
+  for (const driverOutcome of ["error_max_turns", "error_max_budget_usd", "error"] as const) {
+    const rows = clockRows(6);
+    const pegasus = new KeysetStreamPegasus(rows, 100);
+    const reviewed = new MemoryReviewedStore();
+
+    const first = await runWhatsAppClassifier({
+      config: testConfig({ dryRun: false, batch: 4, scanPages: 5 }),
+      pegasus,
+      reviewed,
+      runAgentFn: async (_opts, ctx) => {
+        // Decide only the first two windows before hitting the turn/budget/error stop.
+        for (const win of ctx.windows.slice(0, 2)) {
+          await ctx.callTool("leave_messages", {
+            windowId: win.windowId,
+            messageIds: win.targetMessageIds,
+            reason: "Decided before cut short.",
+          });
+        }
+        return { outcome: driverOutcome, completed: false, costUsd: 0.5, turns: 10, summary: undefined };
+      },
+    });
+    assert.equal(first.outcome, driverOutcome);
+    assert.equal(first.verdicts, 2);
+    // Saved cursor must stay before rows[2] (at rows[1]), never past rows[3].
+    assert.equal((await reviewed.getCursor())?.beforeId, rows[1]!.messageId);
+
+    // Next sweep immediately offers rows[2] and rows[3] (plus rows[4], rows[5]), without a whole walk.
+    const nextSeen: string[] = [];
+    const second = await runWhatsAppClassifier({
+      config: testConfig({ dryRun: false, batch: 4, scanPages: 5 }),
+      pegasus,
+      reviewed,
+      runAgentFn: async (_opts, ctx) => {
+        for (const win of ctx.windows) {
+          nextSeen.push(...win.targetMessageIds);
+          await ctx.callTool("leave_messages", {
+            windowId: win.windowId,
+            messageIds: win.targetMessageIds,
+            reason: "Decided on next sweep.",
+          });
+        }
+        return { outcome: "success", completed: true, costUsd: 0.02, turns: 2, summary: "Done." };
+      },
+    });
+    assert.equal(second.outcome, "success");
+    assert.deepEqual(nextSeen, rows.slice(2, 6).map((r) => r.messageId));
+    assert.equal(await reviewed.getCursor(), null);
+  }
+});
+
+it("bounds failed window reads to the batch and never closes unread messages across repeated outages", async () => {
+  const rows = clockRows(25);
+  let outage = true;
+  let transientFailures = new Set<string>();
+  class FaultyReadPegasus extends KeysetStreamPegasus {
+    override async getWindow(windowId: string): Promise<WhatsAppWindowDetail | null> {
+      this.getWindowCalls++;
+      if (outage || transientFailures.has(windowId)) {
+        throw new Error("HTTP 500 from Pegasus");
+      }
+      this.getWindowCalls--;
+      return await super.getWindow(windowId);
+    }
+  }
+  const pegasus = new FaultyReadPegasus(rows, 10);
+  const reviewed = new MemoryReviewedStore();
+
+  // Four consecutive outage sweeps (exceeding MaxFailedAttempts=3) cap getWindow at batch=5,
+  // record zero attempts in reviewed, and keep cursor at null.
+  for (let sweep = 1; sweep <= 4; sweep++) {
+    pegasus.getWindowCalls = 0;
+    const summary = await runWhatsAppClassifier({
+      config: testConfig({ dryRun: false, batch: 5, scanPages: 5 }),
+      pegasus,
+      reviewed,
+      runAgentFn: async () => {
+        throw new Error("Model must not be called when all window reads failed");
+      },
+    });
+    assert.equal(summary.outcome, "failed: window evidence unavailable");
+    assert.equal(summary.failed, 5);
+    assert.equal(pegasus.getWindowCalls, 5);
+    assert.equal(await reviewed.getCursor(), null);
+    for (const row of rows) {
+      assert.equal(await reviewed.get(row.messageId), undefined, `Unread message ${row.messageId} closed on sweep ${sweep}`);
+    }
+  }
+
+  // Partial failure: rows[1] fails read while rows[0], rows[2..4] succeed.
+  // rows[1] keeps zero attempts in reviewed and the cursor does not move past rows[1].
+  outage = false;
+  transientFailures = new Set([`wa:${rows[1]!.messageId}`]);
+  const partialSeen: string[] = [];
+  const partial = await runWhatsAppClassifier({
+    config: testConfig({ dryRun: false, batch: 5, scanPages: 5 }),
+    pegasus,
+    reviewed,
+    runAgentFn: async (_opts, ctx) => {
+      for (const win of ctx.windows) {
+        partialSeen.push(...win.targetMessageIds);
+        await ctx.callTool("leave_messages", {
+          windowId: win.windowId,
+          messageIds: win.targetMessageIds,
+          reason: "Decided healthy window.",
+        });
+      }
+      return { outcome: "success", completed: true, costUsd: 0.01, turns: 2, summary: "Done." };
+    },
+  });
+  assert.equal(partial.outcome, "success");
+  assert.equal(partial.failed, 1);
+  assert.deepEqual(partialSeen, [rows[0]!.messageId, rows[2]!.messageId, rows[3]!.messageId, rows[4]!.messageId]);
+  assert.equal(await reviewed.get(rows[1]!.messageId), undefined);
+  assert.equal((await reviewed.getCursor())?.beforeId, rows[0]!.messageId);
+
+  // Once the fault clears, the next sweep immediately reads and decides rows[1] (plus rows[5..8]).
+  transientFailures = new Set();
+  const recoveredSeen: string[] = [];
+  const recovered = await runWhatsAppClassifier({
+    config: testConfig({ dryRun: false, batch: 5, scanPages: 5 }),
+    pegasus,
+    reviewed,
+    runAgentFn: async (_opts, ctx) => {
+      for (const win of ctx.windows) {
+        recoveredSeen.push(...win.targetMessageIds);
+        await ctx.callTool("leave_messages", {
+          windowId: win.windowId,
+          messageIds: win.targetMessageIds,
+          reason: "Recovered after outage.",
+        });
+      }
+      return { outcome: "success", completed: true, costUsd: 0.01, turns: 2, summary: "Done." };
+    },
+  });
+  assert.equal(recovered.outcome, "success");
+  assert.deepEqual(recoveredSeen, [rows[1]!.messageId, rows[5]!.messageId, rows[6]!.messageId, rows[7]!.messageId, rows[8]!.messageId]);
 });
