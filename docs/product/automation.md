@@ -543,10 +543,13 @@ cause.
     stands now with `isReplay` true, apart from document add, the Case task acts, an
     Unidentified item's acts other than Close and the dismissal of a
     registration reading, and a Vehicle images record's other than set
-    Principal, registration correction and Close.
+    Principal, registration correction and Close. The identical Glass's
+    `finish` of an estimate held for the Case answers its session as it stands
+    with `isReplay` false.
 - A call interrupted part way is not finished by its repeat, which follows
   the ordinary lease and recovery rules: a report generation until every
-  document it makes is stored or storing, a Create audit or Undo audit until
+  document it makes is stored or storing (one that has gone stale first is
+  refused, and generating again needs a new key), a Create audit or Undo audit until
   its replacement report is recorded, a Glass's start until its estimate is
   open (a session that has ended is answered as it stands, with its state and
   failure code), and a report send that stopped before the provider was asked to send

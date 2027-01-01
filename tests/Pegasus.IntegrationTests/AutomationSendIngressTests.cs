@@ -7,6 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Pegasus.Core.AiWork;
 using Pegasus.Core.Cases;
+using Pegasus.Core.Documents;
 using Pegasus.Core.Identity;
 using Pegasus.Core.Operations;
 using Pegasus.Core.Reports;
@@ -221,6 +222,88 @@ public sealed class AutomationSendIngressTests
 
         Assert.Single(sends.Requests);
         Assert.Equal(claims, await ClaimsAsync());
+    }
+
+    /// <summary>
+    /// The same report send twice through the tool, the real report send and the real send store;
+    /// only the files' bytes and the provider are doubles. The provider is asked to send once, one
+    /// send is recorded, and the key with anything changed is refused.
+    /// </summary>
+    [Fact]
+    public async Task ARepeatedReportSendIsAnsweredFromTheRealSendStore()
+    {
+        var transport = new CountingTransport();
+        var mailbox = OutgoingMailbox();
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory).WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services =>
+            {
+                services.RemoveAll<IApprovedMailboxStore>();
+                services.AddSingleton<IApprovedMailboxStore>(new FixedMailboxes(mailbox));
+                services.RemoveAll<IReadLogicalDocumentVersion>();
+                services.AddSingleton<IReadLogicalDocumentVersion, EmptyVersionReader>();
+                services.AddScoped<EfStaffMailSendStore>();
+                services.AddScoped<IStaffMailSendStore>(provider => provider.GetRequiredService<EfStaffMailSendStore>());
+                services.AddScoped<IApprovedStaffSendMailboxQueries>(provider => provider.GetRequiredService<EfStaffMailSendStore>());
+                services.AddScoped<IStaffMailExecutionLock, SqlStaffMailExecutionLock>();
+                services.AddSingleton<IStaffMailTransport>(transport);
+                services.AddScoped<StaffMailSend>();
+                services.RemoveAll<IStaffReportSend>();
+                services.AddScoped<IStaffReportSend, StaffReportSend>();
+            }));
+        var caseId = await SeedAcceptedCaseAsync(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, SendScopes);
+        await EnsureInReviewAsync(mcpFactory, client, token, caseId);
+        var generationId = await AutomationCaseLifecycleIngressTests.SeedConfirmedAssessmentReportAsync(mcpFactory, caseId);
+        await using (var scope = mcpFactory.Services.CreateAsyncScope())
+        await using (var db = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
+        {
+            db.ApprovedMailboxes.Add(new ApprovedMailboxEntity
+            {
+                Id = mailbox.Id,
+                Address = "report-repeat@collisionengineers.example",
+                AllowOutgoing = true,
+                MailboxIdentity = "report-repeat",
+                SentFolderIdentity = "sent",
+                ActivatedAtUtc = SeedUtcNow,
+                MailboxGeneration = mailbox.Generation,
+                Version = 1
+            });
+            await db.SaveChangesAsync();
+        }
+        var version = await GetWorkflowVersionAsync(mcpFactory, caseId);
+        Task<HttpResponseMessage> SendAsync(int rpcId, string message) =>
+            PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_report_send", new
+            {
+                caseId, expectedVersion = version, operationKey = "mcp:report-send-stored",
+                coveringMessage = message, to = Handler, attach = NoCompanion, fromMailbox = mailbox.Address,
+            }));
+
+        JsonElement first;
+        using (var response = await SendAsync(41, "Please find our report attached."))
+        {
+            first = await ReadStructuredContentAsync(response);
+        }
+        Assert.False(first.GetProperty("isReplay").GetBoolean());
+        Assert.Equal(generationId, first.GetProperty("generationId").GetGuid());
+        Assert.Equal(nameof(StaffMailState.Submitted), first.GetProperty("state").GetString());
+        using (var response = await SendAsync(42, "Please find our report attached."))
+        {
+            var repeat = await ReadStructuredContentAsync(response);
+            Assert.True(repeat.GetProperty("isReplay").GetBoolean());
+            Assert.Equal(first.GetProperty("operationId").GetGuid(), repeat.GetProperty("operationId").GetGuid());
+            Assert.Equal(generationId, repeat.GetProperty("generationId").GetGuid());
+            Assert.Equal(nameof(StaffMailState.Submitted), repeat.GetProperty("state").GetString());
+        }
+        using (var response = await SendAsync(43, "Another message."))
+        {
+            Assert.Contains("with different inputs", await ReadErrorTextAsync(response), StringComparison.Ordinal);
+        }
+
+        Assert.Equal(1, transport.Sends);
+        Assert.Equal(1, await (await factory.DatabaseAsync).ScalarAsync<int>("SELECT COUNT(*) FROM StaffMailSendOperations"));
     }
 
     [Fact]
@@ -1389,6 +1472,53 @@ public sealed class AutomationSendIngressTests
         public Task<StaffMailOperation> CancelAsync(
             ActionActor actor, Guid operationId, long expectedVersion, CancellationToken cancellationToken) =>
             throw new NotSupportedException();
+    }
+
+    /// <summary>Opens every version with no bytes, under the identity and hash it was asked for.</summary>
+    private sealed class EmptyVersionReader : IReadLogicalDocumentVersion
+    {
+        public Task<LogicalDocumentContent> OpenAsync(
+            ReadLogicalDocumentVersionRequest request, CancellationToken cancellationToken) =>
+            Task.FromResult(new LogicalDocumentContent(
+                new MemoryStream(), request.DocumentId, request.VersionId, request.IntakeAssetId,
+                request.ExpectedSha256, request.ExpectedContentLength, "report.pdf", "application/pdf"));
+    }
+
+    /// <summary>A provider that accepts every send and counts them.</summary>
+    private sealed class CountingTransport : IStaffMailTransport
+    {
+        private int sends;
+
+        public int Sends => sends;
+
+        public Task ValidateEncodedSizeAsync(
+            ApprovedStaffSendMailbox mailbox, StaffMailOperation operation,
+            StaffMailSendCommand command, IReadOnlyList<StaffMailAttachmentContent> attachments,
+            CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task<StaffMailDraftLookupResult> FindDraftAsync(
+            ApprovedStaffSendMailbox mailbox, StaffMailOperation operation,
+            CancellationToken cancellationToken) =>
+            Task.FromResult(new StaffMailDraftLookupResult(null, null, true));
+
+        public Task<StaffMailDraftResult> CreateDraftAsync(
+            ApprovedStaffSendMailbox mailbox, StaffMailOperation operation,
+            StaffMailSendCommand command, CancellationToken cancellationToken,
+            StaffMailMayRetry? mayRetry = null) =>
+            Task.FromResult(new StaffMailDraftResult("draft-id"));
+
+        public Task AttachAsync(
+            ApprovedStaffSendMailbox mailbox, Guid operationId, string immutableDraftId,
+            StaffMailAttachment attachment, Stream content, CancellationToken cancellationToken,
+            StaffMailMayRetry? mayRetry = null) => Task.CompletedTask;
+
+        public Task<StaffMailSubmitResult> SendDraftAsync(
+            ApprovedStaffSendMailbox mailbox, string immutableDraftId,
+            CancellationToken cancellationToken, Func<CancellationToken, Task>? beforeSend = null)
+        {
+            Interlocked.Increment(ref sends);
+            return Task.FromResult(new StaffMailSubmitResult(DateTimeOffset.UtcNow));
+        }
     }
 
     private sealed class RecordingReportSend : ISendCaseReport

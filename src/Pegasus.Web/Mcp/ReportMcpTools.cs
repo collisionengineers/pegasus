@@ -264,7 +264,7 @@ internal sealed class ReportMcpTools(
     public async Task<ReportActionToolResult> ActAsync(
         [Description(AutomationToolText.CaseId)] Guid caseId,
         [Description(AutomationToolText.ExpectedCaseVersion)] long expectedVersion,
-        [Description("Caller idempotency key prefixed 'mcp:'. The same call again answers from the record with isReplay true and renders nothing; a generation that stopped before all its documents were recorded runs again and needs its lease.")] string operationKey,
+        [Description("Caller idempotency key prefixed 'mcp:'. The same call again answers from the record with isReplay true and renders nothing; a generation that stopped before all its documents were recorded runs again and needs its lease, or is refused once the generation is stale: generate again with a new key.")] string operationKey,
         [Description("The act: generate_report, generate_repair_spec, generate_image_pack, record_approval, mark_report_sent, link_sent_evidence or unlink_sent_evidence.")] string action,
         [Description(AutomationCaseWork.WorkDescription + " " + UnlinkScopeDescription)] string? work = null,
         [Description("generate_repair_spec and generate_image_pack: the current generation the companion document extends, whether or not its report's filing is confirmed yet; omit for the work's current generation.")] Guid? generationId = null,
@@ -377,7 +377,8 @@ internal sealed class ReportMcpTools(
         // The same call sent again while the first is still drawing waits for it
         // here, then reads the record, so each document is drawn once.
         await using var held = await reportGenerations.HoldCallAsync(caseId, key, cancellationToken);
-        if (await reportGenerations.FindCallerReplayAsync(actor, caseId, key, callerRequestHash, cancellationToken) is { } made
+        var made = await reportGenerations.FindCallerReplayAsync(actor, caseId, key, callerRequestHash, cancellationToken);
+        if (made is not null
             && await reportActs.IsCompleteAsync(
                 CaseReportActs.RequestFor(actor, caseId, expectedVersion, string.Empty, key, kind, targetGenerationId, selector),
                 companionKeys, made, cancellationToken))
@@ -389,6 +390,11 @@ internal sealed class ReportMcpTools(
                 RecordedOutcome(made, companionKeys.ImagePack),
                 RecordedOutcome(made, companionKeys.RepairSpec),
                 IsReplay: true);
+        }
+        // No companion is made from a stale generation, so this press can never finish.
+        if (made is { State: CaseReportGenerationState.Stale } && kind == CaseReportArtifactKind.AssessmentReport)
+        {
+            throw new McpException("The report generation is stale and not every document was made; generate the report again with a new operation key.");
         }
         if (await reportActs.GetAccessAsync(actor, caseId, cancellationToken) == CaseReportActAccess.NotOpen)
         {

@@ -17,6 +17,7 @@ using Pegasus.Core.Reports;
 using Pegasus.Core.Workflow;
 using Pegasus.Infrastructure.Persistence;
 using Pegasus.IntegrationTests.Reports;
+using Pegasus.Web.Mcp;
 using static Pegasus.IntegrationTests.AutomationMcpTestSupport;
 
 namespace Pegasus.IntegrationTests;
@@ -2755,6 +2756,103 @@ public sealed class AutomationCaseLifecycleIngressTests
                     .SetProperty(item => item.SupersededById, id));
         }
         return id;
+    }
+
+    /// <summary>
+    /// A repeated generate_report whose generation went stale is refused while a document of its
+    /// press was never made, with no Case lease, and is answered from its record once all were.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARepeatedReportGenerationThatWentStaleIsAnsweredOnlyIfItWasFinished(bool feeNoteMade)
+    {
+        const string operationKey = "mcp:generate-stale";
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var host = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(host);
+        using var client = host.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var version = await GetWorkflowVersionAsync(host, caseId);
+        var generationId = await SeedConfirmedAssessmentReportAsync(host, caseId);
+        var fingerprint = AutomationReplayHash.For("pegasus_report_action", ActionActor.Automation(ClientId), new
+        {
+            expectedVersion = version, action = "generate_report", work = (string?)null, generationId = (Guid?)null,
+            artifactId = (Guid?)null, evidenceId = (Guid?)null, channel = (string?)null, fromMailboxId = (Guid?)null,
+            declarationId = (Guid?)null, reason = (string?)null
+        });
+        await using (var scope = host.Services.CreateAsyncScope())
+        await using (var db = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
+        {
+            var generation = await db.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == generationId);
+            generation.State = nameof(CaseReportGenerationState.Stale);
+            var report = await db.Set<GeneratedCaseArtifactEntity>().SingleAsync(item => item.GenerationId == generationId);
+            report.OperationKey = operationKey;
+            db.ActionHistory.Add(DocumentActionHistory.Succeeded(
+                "case", caseId.ToString("D"), EfCaseReportGenerationStore.FrozenEventKind,
+                ActionActor.Automation(ClientId), DateTimeOffset.UtcNow, operationKey, "Generate the immutable case report",
+                afterJson: CaseOperationReplay.WithCallerRequestHash(
+                    DocumentActionHistory.Serialize(new { GenerationId = generationId }), fingerprint)));
+            if (feeNoteMade)
+            {
+                var documentId = Guid.NewGuid();
+                var versionId = Guid.NewGuid();
+                var sha256 = new string('b', 64);
+                db.AddRange(
+                    new CaseDocumentEntity
+                    {
+                        Id = documentId,
+                        CaseId = caseId,
+                        Ordinal = 2,
+                        SourceOccurrenceIdentity = $"mcp-stale-fee-note:{generationId:N}"
+                    },
+                    new DocumentVersionEntity
+                    {
+                        Id = versionId,
+                        DocumentId = documentId,
+                        Version = 1,
+                        FileName = "fee-note.pdf",
+                        MediaType = "application/pdf",
+                        ContentLength = 10,
+                        Sha256 = sha256,
+                        BoxFileId = $"file-{versionId:N}",
+                        BoxVersionId = $"version-{versionId:N}",
+                        CustodyStatus = DocumentCustodyStatus.Confirmed,
+                        CreatedAtUtc = DateTimeOffset.UtcNow,
+                        CreatedBy = ClientId,
+                        IsCurrent = true
+                    },
+                    new GeneratedCaseArtifactEntity
+                    {
+                        Id = Guid.NewGuid(),
+                        GenerationId = generationId,
+                        VersionId = versionId,
+                        Kind = nameof(CaseReportArtifactKind.FeeNote),
+                        Sha256 = sha256,
+                        State = nameof(CaseReportArtifactStatus.Confirmed),
+                        OperationKey = $"mcp-stale-fee-note:{generationId:N}"
+                    });
+            }
+            await db.SaveChangesAsync();
+        }
+
+        using var repeat = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_report_action", new
+        {
+            caseId, expectedVersion = version, operationKey, action = "generate_report"
+        }));
+        if (feeNoteMade)
+        {
+            var answer = await ReadStructuredContentAsync(repeat);
+            Assert.True(answer.GetProperty("isReplay").GetBoolean());
+            Assert.Equal(generationId, answer.GetProperty("generationId").GetGuid());
+        }
+        else
+        {
+            Assert.Contains("The report generation is stale", await ReadErrorTextAsync(repeat), StringComparison.Ordinal);
+        }
+        Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseEditLeaseOperations WHERE CaseId = '{caseId:D}'"));
     }
 
     internal static async Task<Guid> SeedConfirmedAssessmentReportAsync(

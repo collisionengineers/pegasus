@@ -1253,6 +1253,73 @@ public sealed class AutomationWhatsAppIngressTests
             $"SELECT COUNT(*) FROM CaseManualChases WHERE CaseId = '{caseId:D}'"));
     }
 
+    /// <summary>
+    /// A link that opened a query answers its repeat from its record once staff have ended the
+    /// link, whether the call made the link or found it standing: nothing is linked or opened again.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARepeatedLinkThatOpenedAQueryIsAnsweredFromItsRecordAfterAnUnlink(bool alreadyLinked)
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var host = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(host);
+        await SeedMessagesAsync(host);
+        var messageId = await MessageIdAsync(factory, "m-1");
+        var database = await factory.DatabaseAsync;
+        await database.ExecuteAsync(
+            $"UPDATE CaseWorkflows SET State = '{nameof(CaseLifecycleState.ReportSent)}' WHERE CaseId = '{caseId:D}'");
+        using var client = host.CreateClient();
+        var token = await RequestTokenAsync(client, $"{AllScopes} {AutomationMcp.WhatsAppScope}");
+        if (alreadyLinked)
+        {
+            using var link = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_whatsapp_link_case", new
+            {
+                caseId, messageIds = new[] { messageId }, operationKey = "mcp:wa-query-linked-before"
+            }));
+            _ = await ReadStructuredContentAsync(link);
+        }
+
+        var request = new
+        {
+            caseId, messageIds = new[] { messageId }, operationKey = "mcp:wa-query-replay",
+            openQuery = true, queryDetails = "When will the report be ready?",
+            queryCategoryType = nameof(CaseQueryCategoryType.Miscellaneous)
+        };
+        Guid queryId;
+        using (var first = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_whatsapp_link_case", request)))
+        {
+            var answer = await ReadStructuredContentAsync(first);
+            Assert.False(answer.GetProperty("isReplay").GetBoolean());
+            Assert.Equal("query", answer.GetProperty("followOn").GetString());
+            queryId = answer.GetProperty("queryId").GetGuid();
+        }
+
+        async Task AssertRepeatAsync(int rpcId, string outcome)
+        {
+            using var repeat = await PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_whatsapp_link_case", request));
+            var answer = await ReadStructuredContentAsync(repeat);
+            Assert.True(answer.GetProperty("isReplay").GetBoolean());
+            Assert.Equal("query", answer.GetProperty("followOn").GetString());
+            Assert.Equal(queryId, answer.GetProperty("queryId").GetGuid());
+            Assert.Equal(outcome, answer.GetProperty("messages")[0].GetProperty("outcome").GetString());
+        }
+
+        await AssertRepeatAsync(3, "already_linked");
+        using (var unlink = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_whatsapp_unlink_case", new
+        {
+            caseId, messageId, operationKey = "mcp:wa-query-unlink", reason = "Wrong Case."
+        })))
+            _ = await ReadStructuredContentAsync(unlink);
+        await AssertRepeatAsync(5, "was_unlinked");
+
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM WhatsAppMessageCaseLinks WHERE MessageId = '{messageId:D}'"));
+        Assert.Equal(1, await database.ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseQueries WHERE CaseId = '{caseId:D}'"));
+    }
+
     private static async Task SeedMessagesAsync(WebApplicationFactory<Program> factory)
     {
         await using var scope = factory.Services.CreateAsyncScope();

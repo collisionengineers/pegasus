@@ -1253,6 +1253,83 @@ public sealed class AutomationImageIntakeIngressTests
     /// A second, unread reading on the received item's image: one Dismiss is
     /// not offered on, as no plate was read from it.
     /// </summary>
+    /// <summary>A key that dismissed one reading of an item is refused for another, which stays pending.</summary>
+    [Fact]
+    public async Task ADismissalKeyAlreadyUsedForAnotherReadingOfTheItemIsRefused()
+    {
+        using var factory = new IntakeWebApplicationFactory(
+            "Development",
+            true,
+            recognitionEngine: new FakeVrmRecognitionEngine("AB12CDE", confidence: 0.5));
+        using var mcpFactory = WithAutomationMcp(factory);
+        using var staff = IntakeWebDriver.CreateClient(mcpFactory);
+        using var client = mcpFactory.CreateClient();
+        var upload = await IntakeWebDriver.UploadAndProcessAsync(
+            mcpFactory,
+            staff,
+            "vehicle.png",
+            "image/png",
+            Convert.FromBase64String(MultiFormatFixture.TinyPngBase64),
+            Guid.NewGuid().ToString("N"));
+        var receiptId = IntakeWebDriver.ReceiptId(upload);
+        var reference = await UnidentifiedReferenceAsync(mcpFactory, receiptId);
+        await using var scope = mcpFactory.Services.CreateAsyncScope();
+        var suggestions = scope.ServiceProvider.GetRequiredService<IVrmSuggestionStore>();
+        var first = Assert.Single(await suggestions.ListForReceiptAsync(receiptId, CancellationToken.None));
+        var second = await suggestions.RecordAsync(
+            new ImageVrmSuggestionDraft(
+                receiptId,
+                first.IntakeAssetId,
+                first.StorageKey,
+                first.ContentHash,
+                first.EngineKey,
+                first.EngineVersion,
+                first.ModelHashes,
+                VrmRecognitionOutcomeKind.Suggested,
+                "XY34ZZZ",
+                0.5,
+                null,
+                null,
+                $"ingress-second-reading:{receiptId:N}"),
+            CancellationToken.None);
+        var token = await RequestTokenAsync(client, "automation.intake");
+        Task<HttpResponseMessage> DismissAsync(int rpcId, Guid readingId, string operationKey) =>
+            PostMcpAsync(client, token, ToolCallPayload(rpcId, "pegasus_unidentified_action", new
+            {
+                reference,
+                action = "dismiss_reading",
+                reason = "No plate is visible.",
+                readingId,
+                operationKey
+            }));
+
+        using (var dismissed = await DismissAsync(1, first.Id, "mcp:dismiss-one"))
+        {
+            Assert.False((await ReadStructuredContentAsync(dismissed)).GetProperty("isReplay").GetBoolean());
+        }
+        using (var refused = await DismissAsync(2, second.Id, "mcp:dismiss-one"))
+        {
+            Assert.Contains(
+                "already used for a different Unidentified request",
+                await ReadErrorTextAsync(refused),
+                StringComparison.Ordinal);
+        }
+        Assert.Equal(
+            ImageVrmSuggestionDisposition.Pending,
+            Assert.Single(
+                await suggestions.ListForReceiptAsync(receiptId, CancellationToken.None),
+                reading => reading.Id == second.Id).Disposition);
+
+        using (var repeat = await DismissAsync(3, first.Id, "mcp:dismiss-one"))
+        {
+            Assert.True((await ReadStructuredContentAsync(repeat)).GetProperty("isReplay").GetBoolean());
+        }
+        using var another = await DismissAsync(4, second.Id, "mcp:dismiss-two");
+        Assert.Equal(
+            "Dismissed",
+            (await ReadStructuredContentAsync(another)).GetProperty("reading").GetProperty("disposition").GetString());
+    }
+
     private static async Task<Guid> RecordUnreadReadingAsync(
         WebApplicationFactory<Program> factory,
         Guid receiptId)

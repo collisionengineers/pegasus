@@ -3513,16 +3513,25 @@ public sealed class EfImageVrmSuggestionStore(
 
     public async Task<ImageVrmSuggestion?> FindDispositionReplayAsync(
         Guid suggestionId,
+        IReadOnlyCollection<Guid> itemSuggestionIds,
         string operationKey,
         string callerRequestHash,
         CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(itemSuggestionIds);
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var decided = await context.ImageVrmSuggestions.AsNoTracking().SingleOrDefaultAsync(
-            item => item.Id == suggestionId,
-            cancellationToken);
-        if (decided?.DispositionRequestHash is not { } recordedHash
-            || !string.Equals(decided.DispositionOperationKey, operationKey, StringComparison.Ordinal))
+        var underKey = (await context.ImageVrmSuggestions.AsNoTracking()
+                .Where(item => itemSuggestionIds.Contains(item.Id) && item.DispositionOperationKey == operationKey)
+                .ToArrayAsync(cancellationToken))
+            .Where(item => string.Equals(item.DispositionOperationKey, operationKey, StringComparison.Ordinal))
+            .ToArray();
+        var decided = underKey.SingleOrDefault(item => item.Id == suggestionId);
+        if (decided is null && underKey.Length > 0)
+        {
+            throw new UnidentifiedOperationConflictException();
+        }
+
+        if (decided?.DispositionRequestHash is not { } recordedHash)
         {
             return null;
         }

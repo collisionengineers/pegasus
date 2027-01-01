@@ -339,11 +339,13 @@ public interface IVrmSuggestionStore
 
     /// <summary>
     /// The reading as the connector call with this fingerprint decided it, or
-    /// null when that key decided nothing here or recorded no fingerprint; a
-    /// different request under the key is refused.
+    /// null when that key decided none of <paramref name="itemSuggestionIds"/>,
+    /// the item's readings, or recorded no fingerprint; a different request
+    /// under the key, another of the item's readings included, is refused.
     /// </summary>
     Task<ImageVrmSuggestion?> FindDispositionReplayAsync(
         Guid suggestionId,
+        IReadOnlyCollection<Guid> itemSuggestionIds,
         string operationKey,
         string callerRequestHash,
         CancellationToken cancellationToken) =>

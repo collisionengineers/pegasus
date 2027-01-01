@@ -191,7 +191,8 @@ public sealed class CaseReportActs(
     /// <summary>
     /// Whether nothing is left of a request that froze <paramref name="generation"/>: its document
     /// is stored or recorded on its way to Box and, for a press of Generate report, so is every
-    /// companion it made under <paramref name="keys"/>, and the same press would make none now.
+    /// companion it made under <paramref name="keys"/>, and the same press would make none now. A
+    /// generation that has gone stale is asked the same, so one left part-made is never finished.
     /// </summary>
     public async Task<bool> IsCompleteAsync(
         GenerateCaseReportRequest request,
@@ -216,11 +217,13 @@ public sealed class CaseReportActs(
 
         // The work the report was made for, whichever work is the Case's current one now.
         var work = generation.WorkKind == CaseWorkKind.Audit ? CaseWorkSelector.Current : CaseWorkSelector.Primary;
-        return GenerateCaseReport.FeeNoteTargetOf(request.Kind, generation) is null
-            && GenerateCaseReport.PrincipalInvoiceTargetOf(request.Kind, generation) is null
+        // A stale generation pairs no companion, so what it is missing is read as before it went stale.
+        var pressed = generation with { State = CaseReportGenerationState.Confirmed };
+        return GenerateCaseReport.FeeNoteTargetOf(request.Kind, pressed) is null
+            && GenerateCaseReport.PrincipalInvoiceTargetOf(request.Kind, pressed) is null
             && (await RequiredCompanionRequestsAfterAsync(
                 request with { Work = work },
-                new CaseReportGenerationResult(CaseReportGenerationOutcome.Generated, generation, []),
+                new CaseReportGenerationResult(CaseReportGenerationOutcome.Generated, pressed, []),
                 _ => string.Empty,
                 cancellationToken).ConfigureAwait(false)).Count == 0;
     }
