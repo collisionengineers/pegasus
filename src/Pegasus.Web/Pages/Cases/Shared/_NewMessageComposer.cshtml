@@ -13,15 +13,18 @@
             <partial name="/Pages/Shared/_MailSendStatus.cshtml" model="operation" />
         }
     </text>;
+    var backdropAttributes = new Dictionary<string, string?>();
+    if (Model.OffersForm)
+    {
+        backdropAttributes["data-rejection-not-sent"] = Url.Page(
+            "/Cases/Closure", "RejectionEmailNotSent", new { id = Model.Id });
+    }
     var composer = new MailComposerView
     {
         ImmediateOnly = true,
         Id = "mailMessageDialog",
         InDialog = Model.InDialog,
-        BackdropAttributes = new Dictionary<string, string?>
-        {
-            ["data-rejection-not-sent"] = Url.Page("/Cases/Closure", "RejectionEmailNotSent", new { id = Model.Id })
-        },
+        BackdropAttributes = backdropAttributes,
         Eyebrow = Model.Case?.Summary.Reference,
         Title = OperatorLabels.StaffMail.NewMessage,
         BackHref = Model.InDialog ? null : Url.Page("/Cases/Details", new { id = Model.Id }),

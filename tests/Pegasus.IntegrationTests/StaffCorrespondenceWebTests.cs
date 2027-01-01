@@ -1032,6 +1032,40 @@ public sealed class StaffCorrespondenceWebTests
     }
 
     /// <summary>
+    /// A new rejection message dialogue that cannot offer a composer because no
+    /// approved mailbox can send omits <c>data-rejection-not-sent</c>, so
+    /// closing it records no "Rejection e-mail not sent" line; once a mailbox
+    /// can send, the composer and the marker are both rendered.
+    /// </summary>
+    [Fact]
+    public async Task NewRejectionMessageOmitsNotSentAddressWhenNoMailboxCanSend()
+    {
+        var send = new RecordingStaffMailSend();
+        using var baseFactory = new IntakeWebApplicationFactory(useIntegrationTestAuthentication: true);
+        var caseId = await AutomationMcpTestSupport.SeedAcceptedCaseAsync(baseFactory, new(false, true));
+        using var factory = Configure(baseFactory, send);
+        using var client = IntakeWebDriver.CreateClient(factory);
+        using var closed = await CloseCaseAsync(
+            factory, client, caseId, CaseClosureOutcome.CollisionEngineersRejected, emailPrincipal: true);
+        Assert.Equal(HttpStatusCode.Redirect, closed.StatusCode);
+
+        var dialogueUrl = $"/Cases/{caseId:D}/NewMessage?handler=Dialog&returnCase={caseId:D}";
+        var withoutSender = await IntakeWebDriver.GetHtmlAsync(client, dialogueUrl);
+        Assert.Contains("id=\"mailMessageDialog\"", withoutSender, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-new-message", withoutSender, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-rejection-not-sent", withoutSender, StringComparison.Ordinal);
+
+        await SeedSendableMailboxAsync(baseFactory);
+
+        var withSender = await IntakeWebDriver.GetHtmlAsync(client, dialogueUrl);
+        Assert.Contains("data-new-message", withSender, StringComparison.Ordinal);
+        Assert.Contains(
+            $"data-rejection-not-sent=\"/Cases/{caseId:D}/Closure?handler=RejectionEmailNotSent\"",
+            withSender,
+            StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// The background post when the rejection dialogue closes without sending
     /// answers 204, writes one "Rejection e-mail not sent" event for the close
     /// and shows it in History; a repeat writes no second line and a post
