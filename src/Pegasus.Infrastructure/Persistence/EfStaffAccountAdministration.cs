@@ -633,7 +633,8 @@ public sealed class EfStaffAccountAdministration(
     /// <summary>
     /// The rows that key on the account by foreign key or by id: the Principal API credential
     /// and its Glass's sessions are the account's own and go with it; a task it was
-    /// assigned is left unassigned; its notifications have nobody to read them.
+    /// assigned is left unassigned; its notifications have nobody to read them; the
+    /// times its rundowns covered up to are its own.
     /// </summary>
     private async Task RemoveDependentsAsync(Guid staffId, CancellationToken cancellationToken)
     {
@@ -647,6 +648,10 @@ public sealed class EfStaffAccountAdministration(
                 .ToListAsync(cancellationToken));
         context.Set<StaffNotificationEntity>().RemoveRange(
             await context.Set<StaffNotificationEntity>()
+                .Where(item => item.StaffId == staffId)
+                .ToListAsync(cancellationToken));
+        context.StaffRundowns.RemoveRange(
+            await context.StaffRundowns
                 .Where(item => item.StaffId == staffId)
                 .ToListAsync(cancellationToken));
         foreach (var task in await context.CaseTasks

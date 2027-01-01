@@ -2244,6 +2244,60 @@ public sealed class WhatsAppReadsPersistenceTests
     private static PooledDbContextFactory<PegasusDbContext> Factory(LocalDbTestDatabase database) =>
         new(new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(database.ConnectionString).Options);
 
+    /// <summary>
+    /// The listing by when Pegasus kept a message: after is exclusive, until
+    /// inclusive, newest first by sent time, so a message a reader delivered
+    /// late is among those of the time it was kept. A hidden chat's messages
+    /// and the types no Case is about are left out, and the message filter
+    /// applies as on a chat's own messages.
+    /// </summary>
+    [Fact]
+    public async Task TheListingByWhenAMessageWasKeptReadsTheWindowOfTheShownChats()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var after = At.AddHours(4);
+        var until = At.AddHours(5);
+        await ApplyRetainedAsync(database, after, Message("at-after", ContactChat, At.AddMinutes(5), "at after"));
+        await ApplyRetainedAsync(
+            database,
+            after.AddTicks(1),
+            Message("inside", ContactChat, At.AddMinutes(4), "inside"),
+            Message("inside-call", ContactChat, At.AddMinutes(6), null) with { MessageType = "call_log" },
+            Message("inside-hidden", GroupChat, At.AddMinutes(7), "hidden"));
+        // Sent first and kept last: the reader delivered it late.
+        await ApplyRetainedAsync(database, until, Message("late", OtherChat, At, "late"));
+        await ApplyRetainedAsync(database, until.AddTicks(1), Message("past", ContactChat, At.AddMinutes(3), "past"));
+        await database.ExecuteAsync($"UPDATE WhatsAppChats SET AuditSeedCategory = N'Private' WHERE ChatJid = N'{GroupChat}'");
+        var reads = new EfWhatsAppReads(Factory(database));
+
+        var window = await reads.ListRetainedAsync(new(null, null, 20), after, until, CancellationToken.None);
+        Assert.Equal(["inside", "late"], window.Select(row => row.ProviderMessageId).ToArray());
+        Assert.Equal(after.AddTicks(1), window[0].RetainedAtUtc);
+        Assert.Equal(until, window[1].RetainedAtUtc);
+
+        var open = await reads.ListRetainedAsync(new(null, null, 20), after, null, CancellationToken.None);
+        Assert.Equal(["inside", "past", "late"], open.Select(row => row.ProviderMessageId).ToArray());
+
+        var first = Assert.Single(await reads.ListRetainedAsync(new(null, null, 1), after, until, CancellationToken.None));
+        var second = await reads.ListRetainedAsync(
+            new(first.TimestampUtc, first.MessageId, 1), after, until, CancellationToken.None);
+        Assert.Equal("late", Assert.Single(second).ProviderMessageId);
+
+        var filtered = new WhatsAppPage(null, null, 20)
+        {
+            MessageFilter = new(WhatsAppMessageDirection.Inbound, UnreadOnly: false, UntilUtc: At.AddMinutes(1))
+        };
+        Assert.Equal(
+            "late",
+            Assert.Single(await reads.ListRetainedAsync(filtered, after, until, CancellationToken.None)).ProviderMessageId);
+
+        // Every other listing reads the same row, so each says when the message was kept.
+        var chatId = await database.ScalarAsync<Guid>($"SELECT Id FROM WhatsAppChats WHERE ChatJid = N'{OtherChat}'");
+        Assert.Equal(
+            until,
+            Assert.Single(await reads.ListThreadAsync(chatId, WhatsAppPage.Newest, CancellationToken.None)).Message.RetainedAtUtc);
+    }
+
     private static async Task ApplyAsync(LocalDbTestDatabase database, params WhatsAppMessageInput[] messages) =>
         await ApplyRetainedAsync(database, At, messages);
 

@@ -601,6 +601,13 @@ and the Automation actor.
   automatic association has linked what it can: a caller acting after the rule
   asks the rule again when it writes (below). It is the listing such a caller
   works from.
+- The messages **Pegasus kept in a window**, across every chat the list shows,
+  are read with `retainedAfterUtc` (exclusive) on the message list, alone or with
+  `retainedUntilUtc` (inclusive): those of a type a Case can be about, newest
+  first by sent time and paged as the list is. A message a reader delivers late
+  is among those of the time it was kept, which a
+  [rundown](automation.md#rundowns) reads by. Every message says when Pegasus
+  kept it.
 - A page is at most 100 messages, 50 unless asked; the next page is asked for
   by the last message's time and id. A search reads at most 100 characters.
 - A message's **file**, or the small JPEG it carries, can be opened when Pegasus

@@ -13,7 +13,8 @@ namespace Pegasus.Web.Mcp;
 /// <see cref="AutomationActorResolver"/>
 /// gates a call on it and <see cref="AutomationToolListing"/> filters tools/list
 /// by it. The three edit-lease tools are in the cases and the intake rows; their
-/// call takes the scope of the record kind.
+/// call takes the scope of the record kind. The two rundown tools are in the mail
+/// and the WhatsApp rows; their call takes the scope of the source.
 /// </summary>
 internal static class AutomationToolScopes
 {
@@ -125,7 +126,9 @@ internal static class AutomationToolScopes
             "pegasus_mail_photo_registrations",
             "pegasus_mail_mailbox_search",
             "pegasus_old_system_folder_search",
-            "pegasus_classifier_run_record"
+            "pegasus_classifier_run_record",
+            "pegasus_rundown_get",
+            "pegasus_rundown_record"
         ]),
         (AutomationMcp.JobsScope,
         [
@@ -171,7 +174,9 @@ internal static class AutomationToolScopes
             "pegasus_whatsapp_link_case",
             "pegasus_whatsapp_unlink_case",
             "pegasus_whatsapp_mark_no_case",
-            "pegasus_classifier_run_record"
+            "pegasus_classifier_run_record",
+            "pegasus_rundown_get",
+            "pegasus_rundown_record"
         ]),
         (AutomationMcp.AssessmentScope,
         [
@@ -203,16 +208,17 @@ internal static class AutomationToolScopes
 
     /// <summary>
     /// Every scope the table declares for the tool, in row order: one for most
-    /// tools; several for the classifier's run record, which the mail and the
-    /// WhatsApp classifier each record from their own scope and a token may
-    /// hold by either. A tool the table does not declare is not a tool.
+    /// tools; several for the edit-lease and rundown tools, and for the
+    /// classifier's run record, which the mail and the WhatsApp classifier each
+    /// record from their own scope and a token may hold by either. A tool the
+    /// table does not declare is not a tool.
     /// </summary>
     internal static IReadOnlyList<string> ScopesOf(string toolName) =>
         ToolScopes.TryGetValue(toolName, out var bits)
             ? [.. AutomationMcp.Scopes.Where((_, index) => (bits & (1 << index)) != 0)]
             : throw new InvalidOperationException($"No scope is declared for the tool '{toolName}'.");
 
-    /// <summary>The record kind's scope, when the tool's row lists it.</summary>
+    /// <summary>The record kind's or the source's scope, when the tool's row lists it.</summary>
     internal static string RequiredScope(string toolName, string recordScope) =>
         ToolScopes.TryGetValue(toolName, out var bits)
         && ScopeBits.TryGetValue(recordScope, out var bit)

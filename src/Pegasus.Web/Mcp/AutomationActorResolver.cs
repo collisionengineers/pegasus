@@ -207,7 +207,7 @@ internal sealed class AutomationActorResolver(
         return context;
     }
 
-    /// <summary>The edit-lease tool's scope follows the record kind.</summary>
+    /// <summary>The edit-lease tool's scope follows the record kind, and the rundown tool's its source.</summary>
     public async Task<AutomationActorContext> RequireAsync(
         string toolName,
         string recordScope,

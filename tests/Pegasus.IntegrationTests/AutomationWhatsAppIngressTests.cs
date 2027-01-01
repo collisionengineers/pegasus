@@ -31,6 +31,8 @@ public sealed class AutomationWhatsAppIngressTests
     private static readonly string[] WhatsAppTools =
     [
         "pegasus_classifier_run_record",
+        "pegasus_rundown_get",
+        "pegasus_rundown_record",
         "pegasus_whatsapp_chat_get",
         "pegasus_whatsapp_chat_list",
         "pegasus_whatsapp_link_case",
@@ -46,6 +48,7 @@ public sealed class AutomationWhatsAppIngressTests
 
     private static readonly string[] ReadTools =
     [
+        "pegasus_rundown_get",
         "pegasus_whatsapp_chat_get",
         "pegasus_whatsapp_chat_list",
         "pegasus_whatsapp_media_download",
@@ -408,6 +411,62 @@ public sealed class AutomationWhatsAppIngressTests
                 Assert.Equal(-32602, error.GetProperty("code").GetInt32());
                 Assert.Contains(name, error.GetProperty("message").GetString(), StringComparison.Ordinal);
             }
+        }
+    }
+
+    /// <summary>
+    /// The listing by when Pegasus kept a message stands alone, and its upper
+    /// bound belongs to it.
+    /// </summary>
+    [Fact]
+    public async Task MessageListByWhenPegasusKeptThemStandsAlone()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        await SeedMessagesAsync(mcpFactory);
+        var database = await factory.DatabaseAsync;
+        var late = At.AddDays(1);
+        await database.ExecuteAsync(
+            $"UPDATE RetainedWhatsAppMessages SET RetainedAtUtc = '{late:O}' WHERE ProviderMessageId IN (N'm-1', N'm-other')");
+        var chatId = await database.ScalarAsync<Guid>($"SELECT Id FROM WhatsAppChats WHERE ChatJid = N'{ContactChat}'");
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AutomationMcp.WhatsAppScope);
+
+        using (var listed = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_whatsapp_message_list", new { retainedAfterUtc = At, retainedUntilUtc = late })))
+        {
+            var rows = (await ReadStructuredContentAsync(listed)).GetProperty("messages").EnumerateArray().ToArray();
+            Assert.Equal(["m-other", "m-1"], rows.Select(row => row.GetProperty("providerMessageId").GetString()!).ToArray());
+            Assert.All(rows, row => Assert.Equal(late, row.GetProperty("retainedAtUtc").GetDateTimeOffset()));
+        }
+
+        using (var narrowed = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_whatsapp_message_list", new { retainedAfterUtc = At, untilUtc = At.AddMinutes(1) })))
+        {
+            var row = Assert.Single((await ReadStructuredContentAsync(narrowed)).GetProperty("messages").EnumerateArray());
+            Assert.Equal("m-1", row.GetProperty("providerMessageId").GetString());
+        }
+
+        using (var withChat = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_whatsapp_message_list", new { chatId, retainedAfterUtc = At })))
+        {
+            Assert.Contains("retainedAfterUtc alone", await RefusalAsync(withChat), StringComparison.Ordinal);
+        }
+
+        using (var withUndecided = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_whatsapp_message_list", new { undecidedOnly = true, retainedAfterUtc = At })))
+        {
+            Assert.Contains("undecidedOnly stands alone", await RefusalAsync(withUndecided), StringComparison.Ordinal);
+        }
+
+        object[] misplaced =
+        [
+            new { chatId, retainedUntilUtc = late },
+            new { undecidedOnly = true, retainedUntilUtc = late }
+        ];
+        foreach (var arguments in misplaced)
+        {
+            using var refused = await PostMcpAsync(client, token, ToolCallPayload(5, "pegasus_whatsapp_message_list", arguments));
+            using var response = await ReadJsonRpcAsync(refused);
+            var error = response.RootElement.GetProperty("error");
+            Assert.Equal(-32602, error.GetProperty("code").GetInt32());
+            Assert.Contains("retainedUntilUtc", error.GetProperty("message").GetString(), StringComparison.Ordinal);
         }
     }
 

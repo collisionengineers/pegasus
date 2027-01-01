@@ -321,9 +321,10 @@ page and its confirmation are [administration](administration.md)'s.
 - An Administrator cannot Disable, Delete, Reset, Force logout or change the
   role of their own account. No action may leave no enabled Administrator,
   even when two run at once.
-- **Delete** removes the account and its credentials, Glass's sessions and
-  notifications; tasks assigned to it become unassigned. It is refused while
-  the account is the Engineer or Sign-off Engineer of an open
+- **Delete** removes the account and its credentials, Glass's sessions,
+  notifications and [rundown](automation.md#rundowns) times; tasks assigned to
+  it become unassigned. It is refused while the account is the Engineer or
+  Sign-off Engineer of an open
   Case. History keeps the account as it was. Delete never deletes a Case.
 - Disable, Enable, a role change, Reset password, Force logout and Delete each
   move the account's security stamp, end its sessions and tokens, and clear

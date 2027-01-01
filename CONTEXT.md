@@ -269,6 +269,10 @@ tag. Outward correspondence and report sending stay with staff
 or the Automation Actor.
 _Avoid_: Send to Claude, AI assessment, automatic report
 
+**Rundown**:
+What has come in to one approved mailbox or to WhatsApp, and what Pegasus did
+with it, since a date and time or since the person's last one.
+
 **First sent to Engineer**:
 The Case's first entry into With Engineer, recorded once per Case by its
 first `state_ReportPreparation` workflow event. The event is not delivery or

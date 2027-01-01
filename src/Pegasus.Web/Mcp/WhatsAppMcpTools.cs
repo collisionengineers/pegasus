@@ -305,7 +305,7 @@ internal sealed class WhatsAppMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Lists WhatsApp messages, newest first, in exactly one of four ways: a chat's own messages (chatId); the messages linked to a Case (caseId); everything the chats confirmed to one contact said (contactOrganizationId, a Principal, Claim Source or Repairer, from pegasus_case_get or pegasus_directory_search), optionally narrowed by sinceUtc, text, registration or notOnCaseId; or (undecidedOnly, alone) the undecided messages of every chat the chat list shows that nothing is still settling for, with none of the three identifiers. The chat, Case and contact lists can be narrowed by direction, unreadOnly, hasMedia and untilUtc. Each message carries its type, text, caption, file facts, any registrations read from it, its Case links, whether it is undecided or marked as needing no Case or as a pre-Pegasus job (decision) and the version a write may expect.")]
+    [Description("Lists WhatsApp messages, newest first, in exactly one of five ways: a chat's own messages (chatId); the messages linked to a Case (caseId); everything the chats confirmed to one contact said (contactOrganizationId, a Principal, Claim Source or Repairer, from pegasus_case_get or pegasus_directory_search), optionally narrowed by sinceUtc, text, registration or notOnCaseId; (undecidedOnly, alone) the undecided messages of every chat the chat list shows that nothing is still settling for, with none of the three identifiers; or (retainedAfterUtc, alone or with retainedUntilUtc) the messages Pegasus kept in that window, in every chat the chat list shows, of a type a Case can be about. Every way but undecidedOnly can be narrowed by direction, unreadOnly, hasMedia and untilUtc. Each message carries when it was sent (timestampUtc) and when Pegasus kept it (retainedAtUtc, which can be later), its type, text, caption, file facts, any registrations read from it, its Case links, whether it is undecided or marked as needing no Case or as a pre-Pegasus job (decision) and the version a write may expect.")]
     public async Task<WhatsAppMessageListToolResult> ListMessagesAsync(
         [Description("A chat's identifier: its own messages.")] Guid? chatId = null,
         [Description("A Case's identifier: the messages linked to it.")] Guid? caseId = null,
@@ -314,7 +314,9 @@ internal sealed class WhatsAppMcpTools(
         [Description("With contactOrganizationId: only messages whose text, caption or file name holds this text (at most 100 characters).")] string? text = null,
         [Description("With contactOrganizationId: only messages that name this vehicle registration, as read from the message or the one it quotes; spaces, hyphens and case are ignored.")] string? registration = null,
         [Description("With contactOrganizationId: leave out messages already linked to this Case.")] Guid? notOnCaseId = null,
-        [Description("Alone: the undecided messages nothing is still settling for, across every chat the chat list shows by default, newest first: not revoked, undecided, no Case link in any state, of a type a Case can be about, retained more than an hour and three minutes ago (the longest a burst waits for a file, and the rule's look-back, so no burst among them is still settling), and, for a photograph, its burst set aside or its intake finished (no record awaiting a Case, no open Unidentified item, every intake work item completed or failed for good). This does not say the automatic association has linked what it can: a write with eligibleOnly asks the rule again. Give none of chatId, caseId and contactOrganizationId with it.")] bool undecidedOnly = false,
+        [Description("Alone: the undecided messages nothing is still settling for, across every chat the chat list shows by default, newest first: not revoked, undecided, no Case link in any state, of a type a Case can be about, retained more than an hour and three minutes ago (the longest a burst waits for a file, and the rule's look-back, so no burst among them is still settling), and, for a photograph, its burst set aside or its intake finished (no record awaiting a Case, no open Unidentified item, every intake work item completed or failed for good). This does not say the automatic association has linked what it can: a write with eligibleOnly asks the rule again. Give none of chatId, caseId, contactOrganizationId and retainedAfterUtc with it.")] bool undecidedOnly = false,
+        [Description("Alone: the messages Pegasus kept after this time (exclusive), of a type a Case can be about, across every chat the chat list shows by default, newest first by when they were sent. When Pegasus kept a message can be later than when it was sent. Give none of chatId, caseId, contactOrganizationId and undecidedOnly with it.")] DateTimeOffset? retainedAfterUtc = null,
+        [Description("With retainedAfterUtc: only messages Pegasus kept at or before this time (inclusive).")] DateTimeOffset? retainedUntilUtc = null,
         [Description("Direction: inbound or outbound. Outbound includes configured own-number senders.")] string? direction = null,
         [Description("Only messages the reader reports unread in the chat.")] bool unreadOnly = false,
         [Description("True for messages carrying file metadata, false for messages without it; independent of whether the file is kept.")] bool? hasMedia = null,
@@ -333,14 +335,14 @@ internal sealed class WhatsAppMcpTools(
                     .Count(chosen => chosen);
                 if (undecidedOnly)
                 {
-                    if (modes != 0)
+                    if (modes != 0 || retainedAfterUtc is not null)
                     {
-                        throw new McpException("undecidedOnly stands alone: give none of chatId, caseId and contactOrganizationId with it.");
+                        throw new McpException("undecidedOnly stands alone: give none of chatId, caseId, contactOrganizationId and retainedAfterUtc with it.");
                     }
                 }
-                else if (modes != 1)
+                else if (modes + (retainedAfterUtc is not null ? 1 : 0) != 1)
                 {
-                    throw new McpException("Give exactly one of chatId, caseId and contactOrganizationId, or undecidedOnly alone.");
+                    throw new McpException("Give exactly one of chatId, caseId and contactOrganizationId, or undecidedOnly or retainedAfterUtc alone.");
                 }
 
                 var incompatibleFilter = contactOrganizationId is null
@@ -349,6 +351,9 @@ internal sealed class WhatsAppMcpTools(
                     : registration is not null ? "registration"
                     : notOnCaseId is not null ? "notOnCaseId"
                     : null
+                    : null;
+                incompatibleFilter ??= retainedAfterUtc is null && retainedUntilUtc is not null
+                    ? "retainedUntilUtc"
                     : null;
                 incompatibleFilter ??= undecidedOnly
                     ? direction is not null ? "direction"
@@ -378,6 +383,11 @@ internal sealed class WhatsAppMcpTools(
                 if (undecidedOnly)
                 {
                     rows = await chats.UndecidedAsync(context.Actor, page, timeProvider.GetUtcNow(), cancellationToken);
+                }
+                else if (retainedAfterUtc is { } retainedAfter)
+                {
+                    rows = await chats.RetainedAsync(
+                        context.Actor, page, retainedAfter, retainedUntilUtc, cancellationToken);
                 }
                 else if (chatId is { } chat)
                 {

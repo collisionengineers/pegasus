@@ -209,6 +209,7 @@ public static class AutomationMcpExtensions
             .WithTools<AssessmentMcpTools>(ToolJson)
             .WithTools<MailMcpTools>(ToolJson)
             .WithTools<ClassifierRunMcpTools>(ToolJson)
+            .WithTools<RundownMcpTools>(ToolJson)
             .WithTools<UnidentifiedMcpTools>(ToolJson)
             .WithTools<ImageIntakeMcpTools>(ToolJson)
             .WithTools<UploadGroupMcpTools>(ToolJson)
