@@ -328,7 +328,10 @@ follows the existing gates; an e-mail left without a Case waits in No Case Found
 - A pipeline filing that began while the Case accepted it is finished, whatever
   the Case's state has become since. When the report is sent, or the Case is
   closed, before the last file is confirmed, the filing keeps its retries and
-  its files that wait for Box are still filed.
+  its files that wait for Box are still filed. A file confirmed this way is a
+  change to the Case's documents like any other: the current report is marked
+  out of date, and on a Case at Report sent the next action reads Generate
+  report. Nothing is generated or sent by itself.
 - A failed filing is replayed up to five times, from 30 seconds out to two
   hours; a non-transient fault stops at once. Then `replay_exhausted` is
   recorded and the work item stays completed, or Failed when its intake work

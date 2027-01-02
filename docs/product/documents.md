@@ -519,7 +519,8 @@ files from 2; the numbers are part of their Box names.
   its pending identities and resumes through reconciliation; a replay never
   duplicates files or repeats the readiness change. Association and edit
   authority are checked again when delayed custody completes. A filing that
-  began before the report was sent is still finished
+  began before the report was sent is still finished, and a file it confirms
+  marks the current report out of date as any other does
   ([intake](intake.md#filing-what-is-associated)).
 - A version is recorded as pending before it is filed, so a filing that
   fails stays pending and is offered again by reconciliation
