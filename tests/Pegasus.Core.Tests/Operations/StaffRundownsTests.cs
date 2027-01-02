@@ -109,9 +109,17 @@ public sealed class StaffRundownsTests
         var store = new Store();
         var rundowns = Rundowns(store);
 
-        await Assert.ThrowsAsync<ArgumentException>(() => rundowns.GetAsync(Staff, source));
-        await Assert.ThrowsAsync<ArgumentException>(
+        var getRefused = await Assert.ThrowsAsync<ArgumentException>(() => rundowns.GetAsync(Staff, source));
+        Assert.StartsWith(
+            "source is not whatsapp or a Receiving approved mailbox.",
+            getRefused.Message,
+            StringComparison.Ordinal);
+        var recordRefused = await Assert.ThrowsAsync<ArgumentException>(
             () => rundowns.RecordAsync(Staff, source, Now.AddDays(-1), WindowEnd));
+        Assert.StartsWith(
+            "source is not whatsapp or a Receiving approved mailbox.",
+            recordRefused.Message,
+            StringComparison.Ordinal);
         Assert.Empty(store.Markers);
     }
 

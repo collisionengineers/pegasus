@@ -44,11 +44,7 @@ internal sealed class EfWhatsAppChatCommands(IDbContextFactory<PegasusDbContext>
 
         // The same change sent again settles to the same answer; the same key
         // for a different one is a mistake.
-        var replay = await context.ActionHistory
-            .AsNoTracking()
-            .Where(item => item.AggregateType == ChatAggregate && item.CorrelationId == change.OperationKey)
-            .Select(item => new { item.AggregateId, item.EventKind, item.AfterJson })
-            .SingleOrDefaultAsync(cancellationToken);
+        var replay = await FindReplayAsync(context, change.OperationKey, cancellationToken);
         if (replay is not null)
         {
             var settled = replay.AggregateId == change.ChatId.ToString("D")
@@ -124,11 +120,7 @@ internal sealed class EfWhatsAppChatCommands(IDbContextFactory<PegasusDbContext>
 
         // The same change sent again settles to the same answer; the same key
         // for a different one is a mistake.
-        var replay = await context.ActionHistory
-            .AsNoTracking()
-            .Where(item => item.AggregateType == ChatAggregate && item.CorrelationId == change.OperationKey)
-            .Select(item => new { item.AggregateId, item.EventKind, item.AfterJson })
-            .SingleOrDefaultAsync(cancellationToken);
+        var replay = await FindReplayAsync(context, change.OperationKey, cancellationToken);
         if (replay is not null)
         {
             var settled = replay.AggregateId == change.ChatId.ToString("D")
@@ -253,6 +245,27 @@ internal sealed class EfWhatsAppChatCommands(IDbContextFactory<PegasusDbContext>
             return false;
         }
     }
+
+    private static async Task<ReplayRow?> FindReplayAsync(
+        PegasusDbContext context,
+        string operationKey,
+        CancellationToken cancellationToken)
+    {
+        var rows = await context.ActionHistory
+            .AsNoTracking()
+            .Where(item => item.AggregateType == ChatAggregate && item.CorrelationId == operationKey)
+            .Select(item => new ReplayRow(item.AggregateId, item.EventKind, item.AfterJson))
+            .Take(2)
+            .ToListAsync(cancellationToken);
+        return rows.Count switch
+        {
+            0 => null,
+            1 => rows[0],
+            _ => throw new WhatsAppLinkException(WhatsAppLinkError.OperationConflict)
+        };
+    }
+
+    private sealed record ReplayRow(string AggregateId, string EventKind, string? AfterJson);
 
     private sealed record CollectionHistory(bool? Collect);
 

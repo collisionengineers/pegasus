@@ -175,7 +175,18 @@ public sealed class StaffRundowns(
             return StaffRundownPolicy.WhatsAppSource;
         }
 
-        var address = ApprovedMailboxAddress.Normalize(source);
+        string address;
+        try
+        {
+            address = ApprovedMailboxAddress.Normalize(source);
+        }
+        catch (ArgumentException)
+        {
+            throw new ArgumentException(
+                "source is not whatsapp or a Receiving approved mailbox.",
+                nameof(source));
+        }
+
         return await mailboxes.IsApprovedAsync(address, ApprovedMailboxRouteScope.Incoming, cancellationToken)
             ? address
             : throw new ArgumentException(

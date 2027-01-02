@@ -919,10 +919,10 @@ from the contact of the chats its messages stand linked from.
   every member of staff holding linked-contact actions (**Edit note**,
   **Unlink**, **Add contact link** / **Link to contact**), suggested-contact
   decisions (**Confirm** omitted where that role is already linked,
-  **Dismiss**), the chat's **Category** (*Business*, *CE internal* or
-  *Private* with **Save**, a chat with none showing *Business*; a save reads
-  *Category updated.*), and, for Administrators only, the per-chat **File
-  collection** override (*Follow setting*, *On*, or *Off*).
+  **Dismiss**), for Administrators only, the per-chat **File
+  collection** override (*Follow setting*, *On*, or *Off*), and the chat's
+  **Category** (*Business*, *CE internal* or *Private* with **Save**, a chat
+  with none showing *Business*; a save reads *Category updated.*).
   Messages group by day and sender run (one sender's messages no more than
   ten minutes apart) with Collision Engineers' office
   account labelled **Collision Engineers** (and colleagues' own numbers

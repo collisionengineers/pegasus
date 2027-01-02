@@ -239,12 +239,12 @@ internal sealed class WhatsAppMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Lists the synced WhatsApp chats and groups, newest activity first, with each chat's unread count, how many of its messages need a Case, its last message and the contacts linked to it. Chats the audit marked Private or CE internal are left out unless category asks for them.")]
+    [Description("Lists the synced WhatsApp chats and groups, newest activity first, with each chat's unread count, how many of its messages need a Case, its last message and the contacts linked to it. Private and CE internal chats are left out unless category asks for them.")]
     public async Task<WhatsAppChatListToolResult> ListChatsAsync(
         [Description("Which chats: All (default), Groups, Direct, SuggestedLinks (a contact is suggested), NeedsCase (a message has no Case link in any state) or Unread.")] string? scope = null,
         [Description("Only chats whose name, phone number (its members' included), suggested or confirmed contact's name, or a kept message's words, caption, file name or recorded registrations hold this text (at most 100 characters).")] string? query = null,
         [Description("Which contact a chat has: Any (default), Principal, ClaimSource or Repairer (confirmed), Suggested (suggested and none confirmed) or NoContact.")] string? contact = null,
-        [Description("The audit category: Business, CE internal, Private, or All for every chat; omitted, Private and CE internal chats are left out.")] string? category = null,
+        [Description("The category: Business, CE internal, Private, or All for every chat; omitted, Private and CE internal chats are left out.")] string? category = null,
         [Description("How many chats to skip; omit for the first page.")] int skip = 0,
         [Description(AutomationToolText.PageSize)] int take = 0,
         CancellationToken cancellationToken = default)
@@ -280,7 +280,7 @@ internal sealed class WhatsAppMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("One WhatsApp chat: its name, group description, members (names, phone numbers, admins), audit category, linked contacts and counts, and a page of its messages, newest first, each with its Case links, reactions and, for a message the office PC sent, who has received and read it.")]
+    [Description("One WhatsApp chat: its version, name, group description, members (names, phone numbers, admins), category, linked contacts and counts, and a page of its messages, newest first, each with its Case links, reactions and, for a message the office PC sent, who has received and read it.")]
     public async Task<WhatsAppChatToolResult> GetChatAsync(
         [Description("The chat's identifier, from pegasus_whatsapp_chat_list.")] Guid chatId,
         [Description(CursorText)] DateTimeOffset? beforeUtc = null,
@@ -373,6 +373,11 @@ internal sealed class WhatsAppMcpTools(
                 if (incompatibleFilter is not null)
                 {
                     throw new McpProtocolException($"{incompatibleFilter} does not apply to this request.", McpErrorCode.InvalidParams);
+                }
+
+                if (retainedAfterUtc >= retainedUntilUtc)
+                {
+                    throw new McpException("retainedAfterUtc must be earlier than retainedUntilUtc.");
                 }
 
                 var parsedDirection = direction switch

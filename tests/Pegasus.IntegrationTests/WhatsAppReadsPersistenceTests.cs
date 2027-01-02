@@ -1688,6 +1688,63 @@ public sealed class WhatsAppReadsPersistenceTests
     }
 
     [Fact]
+    public async Task TwoHistoryRowsUnderOneOperationKeyAnswerOperationConflict()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await ApplyAsync(
+            database,
+            Message("m1", ContactChat, At, null),
+            Message("m2", OtherChat, At.AddMinutes(1), null));
+        var factory = Factory(database);
+        var commands = new EfWhatsAppChatCommands(factory);
+        IWhatsAppChatCategory categories = commands;
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        var administrator = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]);
+
+        var firstChatId = await database.ScalarAsync<Guid>($"SELECT Id FROM WhatsAppChats WHERE ChatJid = N'{ContactChat}'");
+        var secondChatId = await database.ScalarAsync<Guid>($"SELECT Id FROM WhatsAppChats WHERE ChatJid = N'{OtherChat}'");
+        var version = await database.ScalarAsync<long>($"SELECT Version FROM WhatsAppChats WHERE Id = '{firstChatId:D}'");
+
+        await using (var context = await factory.CreateDbContextAsync())
+        {
+            Guid[] chatIds = [firstChatId, secondChatId];
+            foreach (var seededChatId in chatIds)
+            {
+                context.ActionHistory.Add(new ActionHistoryEntity
+                {
+                    Id = Guid.NewGuid(),
+                    AggregateType = "whatsapp_chat",
+                    AggregateId = seededChatId.ToString("D"),
+                    EventKind = "whatsapp_chat_category_set",
+                    ActorKind = nameof(ActorKind.Staff),
+                    ActorSubjectId = staff.SubjectId,
+                    ActorRolesJson = "[\"User\"]",
+                    OccurredAtUtc = At,
+                    Outcome = "Succeeded",
+                    CorrelationId = "duplicate-chat-key",
+                    AfterJson = "{\"Category\":\"Private\"}",
+                    PolicyVersion = "whatsapp-chat-commands/v1"
+                });
+            }
+
+            await context.SaveChangesAsync();
+        }
+
+        Assert.Equal(
+            WhatsAppLinkError.OperationConflict,
+            await ErrorAsync(() => categories.SetAsync(
+                new WhatsAppChatCategoryChange(staff, firstChatId, "Private", version, "duplicate-chat-key"),
+                At,
+                CancellationToken.None)));
+        Assert.Equal(
+            WhatsAppLinkError.OperationConflict,
+            await ErrorAsync(() => commands.SetAsync(
+                new WhatsAppChatFileIntakeChange(administrator, firstChatId, false, version, "duplicate-chat-key"),
+                At,
+                CancellationToken.None)));
+    }
+
+    [Fact]
     public async Task AFilingIsKeptOnTheStandingLinkOnceAndAnEndedOrMissingLinkRefusesIt()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
