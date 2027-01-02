@@ -657,22 +657,28 @@ internal sealed class WhatsAppMcpTools(
                         Left: messages.Count - linkedCount, Messages: messages, IsReplay: true);
                 }
                 WhatsAppLinkedMessage? linkedMessage = null;
-                if (hasLeasedFollowOn && replay is not null)
+                if (followOns == 1 && replay is not null)
                 {
                     linkedMessage = await caseActionLinks.ReadAsync(caseId, ids[0], cancellationToken);
-                    var followOnIsDone = target is not null
-                        ? linkedMessage?.PromotedCaseDocumentId is not null
-                        : linkedMessage?.CaseManualChaseId is not null;
+                    var followOnIsDone = (target is not null ? linkedMessage?.PromotedCaseDocumentId
+                        : recordChase ? linkedMessage?.CaseManualChaseId
+                        : linkedMessage?.CaseQueryId) is not null;
                     if (replay.Complete || followOnIsDone)
                     {
                         if (!replay.Complete)
-                            await linkMessages.CompleteReplayAsync(caseId, key, context.Actor, requestHash, new(false), cancellationToken);
+                            await linkMessages.CompleteReplayAsync(caseId, key, context.Actor, requestHash,
+                                new(false)
+                                {
+                                    QueryId = openQuery ? linkedMessage?.CaseQueryId : null,
+                                    DocumentOccurrenceId = target is not null ? linkedMessage?.PromotedCaseDocumentId : null
+                                }, cancellationToken);
                         var stands = linkedMessage is not null;
                         var actionName = target is { } existingTarget
                             ? existingTarget == WhatsAppFileTarget.Image ? "file_image" : "file_document"
-                            : "chase";
+                            : recordChase ? "chase" : "query";
                         return new WhatsAppLinkToolResult(caseId, 0, stands ? 1 : 0, actionName,
-                            linkedMessage?.PromotedCaseDocumentId, true, null, key,
+                            linkedMessage?.PromotedCaseDocumentId ?? replay.Completion?.DocumentOccurrenceId, true,
+                            openQuery ? linkedMessage?.CaseQueryId ?? replay.Completion?.QueryId : null, key,
                             Left: stands ? 0 : 1,
                             Messages: [new(ids[0], stands ? "already_linked" : "was_unlinked")],
                             ImageAlreadyHeld: replay.Completion?.ImageAlreadyHeld == true,
@@ -722,15 +728,16 @@ internal sealed class WhatsAppMcpTools(
                     }
                 }
 
-                var linked = target is null && !recordChase ? await LinkAsync() : null;
+                // A repeat that gets here found its link standing, so it makes none.
+                var linked = hasLeasedFollowOn ? null
+                    : replay is null ? await LinkAsync()
+                    : new WhatsAppLinkMessagesResult(0, 1, [new(ids[0], WhatsAppLinkMessageOutcome.AlreadyLinked)]);
                 string? followOn = null;
                 Guid? occurrence = null;
                 bool? alreadyDone = null;
                 var completedPendingLink = false;
                 Guid? queryId = null;
                 var messageId = ids[0];
-                var queryPreviouslyRecorded = openQuery && replay is not null
-                    && (await caseActionLinks.ReadAsync(caseId, messageId, cancellationToken))?.CaseQueryId is not null;
                 var followOnVersion = replay is null || !hasLeasedFollowOn ? expectedVersion :
                     (await workflowQueries.GetAsync(caseId, cancellationToken)
                         ?? throw new McpException("The case was not found.")).Version;
@@ -793,9 +800,14 @@ internal sealed class WhatsAppMcpTools(
                     }
                 }
 
-                if (hasLeasedFollowOn)
+                if (followOns == 1)
                     await linkMessages.CompleteReplayAsync(caseId, key, context.Actor, requestHash,
-                        new(followOn == "file_image" && occurrence is null && alreadyDone == true), cancellationToken);
+                        new(followOn == "file_image" && occurrence is null && alreadyDone == true)
+                        {
+                            QueryId = queryId,
+                            DocumentOccurrenceId = occurrence
+                        },
+                        cancellationToken);
                 var made = (linked ?? heldLink)!;
                 return new WhatsAppLinkToolResult(
                     caseId, made.Linked, made.AlreadyLinked, followOn, occurrence, alreadyDone, queryId, key,
@@ -803,7 +815,7 @@ internal sealed class WhatsAppMcpTools(
                     Messages: [.. made.Messages.Select(item => new WhatsAppLinkedMessageToolItem(item.MessageId, LinkOutcomeText(item.Outcome)))],
                     ImageAlreadyHeld: followOn == "file_image" && occurrence is null && alreadyDone == true,
                     IsReplay: made.IsReplay || (replay is not null && !completedPendingLink && made.Linked == 0
-                        && ((openQuery && queryPreviouslyRecorded) || alreadyDone == true)));
+                        && alreadyDone == true));
             },
             cancellationToken);
     }

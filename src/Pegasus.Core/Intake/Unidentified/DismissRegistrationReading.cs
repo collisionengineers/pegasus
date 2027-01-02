@@ -59,6 +59,10 @@ public sealed class DismissRegistrationReading(IVrmSuggestionStore suggestions)
         StaffAuthorization.Require(actor, StaffAccessRight.PerformCasework);
         context.RequireReading(readingId);
         return suggestions.FindDispositionReplayAsync(
-            readingId, operationKey, callerRequestHash, cancellationToken);
+            readingId,
+            [.. context.RegistrationReadings.Select(reading => reading.Id)],
+            operationKey,
+            callerRequestHash,
+            cancellationToken);
     }
 }

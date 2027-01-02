@@ -2109,6 +2109,39 @@ public sealed class CaseReportGenerationTests
         Assert.Equal([CaseReportArtifactKind.RepairSpecification], requests.Select(request => request.Kind));
     }
 
+    /// <summary>
+    /// A press that made every document it owed, before the Principal's rules asked for the Repair
+    /// Spec too: once its generation is stale it is still finished, as no press can make that
+    /// document from it. While the generation stands, the same press would make it now.
+    /// </summary>
+    [Theory]
+    [InlineData(CaseReportGenerationState.Stale, true)]
+    [InlineData(CaseReportGenerationState.Confirmed, false)]
+    public async Task ARuleAddedAfterAPressFinishedLeavesItsStaleGenerationFinished(
+        CaseReportGenerationState state, bool finished)
+    {
+        var store = new FakeStore();
+        var request = ReportRequest();
+        var generation = store.Generation(
+            state,
+            [
+                Made(CaseReportArtifactKind.AssessmentReport) with { OperationKey = request.OperationKey },
+                Made(CaseReportArtifactKind.FeeNote) with { OperationKey = "fee-note-1" },
+            ]);
+
+        Assert.Equal(finished, await Acts(dispatchFacts: DispatchFacts(Requiring(images: false, breakdown: true)))
+            .IsCompleteAsync(
+                request, new CaseReportCompanionKeys("fee-note-1", null, null, null), generation, CancellationToken.None));
+
+        CaseReportArtifactRecord Made(CaseReportArtifactKind kind) =>
+            store.Artifact(kind, CaseReportArtifactStatus.Confirmed) with
+            {
+                DocumentId = Guid.NewGuid(),
+                VersionId = Guid.NewGuid(),
+                Sha256 = new string('a', 64),
+            };
+    }
+
     private static string CompanionKey(CaseReportArtifactKind kind) => "companion-" + kind;
 
     private static PrincipalReportSendingRules Requiring(bool images, bool breakdown)

@@ -999,6 +999,40 @@ public sealed class CaseReportGenerationPersistenceTests(ReportGenerationDatabas
         await Assert.ThrowsAsync<CaseOperationConflictException>(() => FindAsync(new string('b', 64)));
     }
 
+    /// <summary>
+    /// A generation that goes stale before its fee note is recorded is never finished; one that
+    /// goes stale once every document is recorded still is.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AStaleGenerationIsFinishedOnlyIfItsPressMadeEveryDocument(bool madeEveryDocument)
+    {
+        await using var harness = await Harness.CreateAsync(database);
+        var fingerprint = new string('a', 64);
+        var request = harness.Request() with { CallerRequestHash = fingerprint };
+        var keys = new CaseReportCompanionKeys(harness.Key("fee-note-stale"), null, null, null);
+        var generator = harness.Generate(new RecordingCustody(harness), new RecordingRenderer(harness));
+        var acts = ActsFor(generator);
+        if (madeEveryDocument)
+        {
+            await acts.GenerateReportAsync(request, keys, CancellationToken.None);
+        }
+        else
+        {
+            await generator.ExecuteAsync(request, CancellationToken.None);
+        }
+        await harness.Store.MarkStaleAsync(harness.CaseId, "test-material-change", CancellationToken.None);
+
+        var stale = await harness.Store.FindCallerReplayAsync(
+            harness.StaffActor, harness.CaseId, request.OperationKey, fingerprint, CancellationToken.None);
+
+        Assert.Equal(CaseReportGenerationState.Stale, stale!.State);
+        Assert.Equal(
+            madeEveryDocument,
+            await acts.IsCompleteAsync(request, keys, stale, CancellationToken.None));
+    }
+
     [Fact]
     public async Task AGenerationWithNoFingerprintIsReadBackByNoConnectorCall()
     {

@@ -767,7 +767,10 @@ refused before transport. A pending send that carries the Audit's report, as
 either attachment, prevents [Undo audit](cases.md#undo-audit).
 
 Each send is one durable operation keyed by sender, mailbox and operation
-key with a server payload hash; a reused key with another payload fails.
+key with a server payload hash; a reused key with another payload fails. A
+report send by a connector or the Automation Actor is keyed by sender and
+operation key alone, whichever mailbox it leaves from
+([automation](automation.md)).
 Progress survives a restart without a second send.
 
 | State | Meaning |
