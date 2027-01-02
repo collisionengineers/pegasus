@@ -1146,11 +1146,10 @@ function Invoke-DatabaseBootstrap {
     # record: a resumed run of a release whose migration applied runs it again
     # until the row is there, because the full smoke reads no grants (#3128).
     param([Parameter(Mandatory)][string] $Root)
-    Set-RecordValue '_migrationBootstrapPending' $ApprovedManifestSha256
+    Set-RecordValue '_releaseSqlStarted' "$Route|$ApprovedReleaseSha|$ApprovedManifestSha256"
     Invoke-ReleaseScript -Root $Root -Name 'Invoke-AzureDatabaseBootstrap.ps1' -Failure 'Database bootstrap failed.' -Arguments @(
         '-Environment', $releaseEnvironment, '-ManifestPath', $script:manifestPath, '-ManifestSha256', $ApprovedManifestSha256)
     Set-RecordValue 'Database bootstrap' ("passed at $([DateTimeOffset]::UtcNow.ToString('HH:mm:ss'))Z")
-    Remove-RecordValue '_migrationBootstrapPending'
 }
 
 function Select-MigrationSources {
@@ -1240,6 +1239,8 @@ function Invoke-Migration {
     Write-Host "Restore point recorded: $($script:record['Restore point'])"
 
     $bundlePath = Join-Path (Split-Path -Parent $script:manifestPath) $Manifest.migrationBundleName
+    # Persist before the bundle can write SQL, and retain it through promotion.
+    Set-RecordValue '_releaseSqlStarted' "$Route|$ApprovedReleaseSha|$ApprovedManifestSha256"
     Push-Location (Join-Path $Root 'src/Pegasus.Web')
     try {
         & $bundlePath --connection $env:ConnectionStrings__Pegasus
@@ -1343,10 +1344,10 @@ function Assert-DevStillAt {
 function Test-ReleaseResumed {
     # Where the estate is, read the way the routes read it: a run is resumed
     # when the Web App is Stopped, already serves the approved SHA, or a
-    # Normal release has started its manifest-bound database bootstrap.
+    # Normal release has started SQL for this SHA and manifest.
     param([Parameter(Mandatory)][string] $Sha)
-    if ($Route -eq 'Normal' -and $script:record.Contains('_migrationBootstrapPending') -and
-        [string]$script:record['_migrationBootstrapPending'] -ceq $ApprovedManifestSha256) { return $true }
+    if ($Route -eq 'Normal' -and $script:record.Contains('_releaseSqlStarted') -and
+        [string]$script:record['_releaseSqlStarted'] -ceq "$Route|$Sha|$ApprovedManifestSha256") { return $true }
     $site = Get-WebSite
     if ([string]$site.state -ceq 'Stopped') { return $true }
     $version = Get-WebVersion
@@ -1933,6 +1934,7 @@ function Complete-Release {
     # The record went across with the packages; its last rows land there.
     $script:recordPath = Join-Path $retained 'release-record.json'
     Invoke-Git -Failure 'Unable to remove the release worktree; remove it by hand.' -Arguments @('worktree', 'remove', '--force', $Root) | Out-Null
+    Remove-RecordValue '_releaseSqlStarted'
     Set-RecordValue 'Evidence' ("artifacts/releases/release-$Version-$($ApprovedReleaseSha.Substring(0, 8))")
 }
 

@@ -273,8 +273,9 @@ pwsh ./scripts/Invoke-LocalDevelopment.ps1 -Action Stop
 pwsh ./scripts/Invoke-LocalDevelopment.ps1 -Action Reset
 ```
 
-Doctor checks only its selected profile. It checks the shared NuGet feed by
-restoring the pinned package into a temporary isolated cache. It never installs
+Doctor checks only its selected profile. It checks the configured NuGet package
+feeds by restoring the pinned shared package into a temporary isolated cache;
+an unavailable feed is advisory, so cached packages can still be used. It never installs
 software, trusts a certificate, signs in, or creates cloud resources;
 a failed check prints its exact repair command. Initialization restores the
 committed tool and package locks, checks the Offline profile, starts the
@@ -1043,9 +1044,9 @@ today, and `azd provision` is never run by hand). Set the `azd` inputs before
 the next deployable release so its `-Provision` step applies them.
 The approved Normal command is refused before changing the estate if its
 candidate or current environment needs provision and it omits `-Provision`.
-If its database bootstrap stops after a migration, the recorded attempt lets
-the same approved release resume even if `dev` has moved on and still contains
-the approved SHA.
+Once its migration or database bootstrap starts, the record lets the same
+approved release resume even if `dev` has moved on and still contains the
+approved SHA.
 
 Ordered steps to enable production readers (on operator approval):
 

@@ -251,7 +251,8 @@ Add-Check `
     -Name 'Collision Engineers NuGet feed' `
     -Passed $feedReady `
     -Detail $(if ($feedReady) { 'The pinned shared package can be restored from the configured feed.' } else { 'The pinned shared package could not be restored; check the feed credentials and network.' }) `
-    -Repair 'See the Collision Engineers NuGet feed instructions in docs/runbook.md.'
+    -Repair 'See the Collision Engineers NuGet feed instructions in docs/runbook.md.' `
+    -Advisory
 
 $nodePath = Get-ApplicationPath -Name 'node'
 if ($null -eq $nodePath) {
