@@ -1336,8 +1336,9 @@ categories are [mailbox](mailbox.md)'s. Source:
   six minutes it reads no further e-mails and decides the ones it has; a sweep
   with under a minute left before the model is called, or that reached no
   eligible e-mail in its six minutes, ends as failed. A WhatsApp sweep takes
-  the newest waiting messages first and then carries on through the backlog
-  from its saved place ([WhatsApp](whatsapp.md#classifier)).
+  the newest waiting messages first, up to its ten-window limit, and then
+  carries on through the backlog from its saved place
+  ([WhatsApp](whatsapp.md#classifier)).
 - It shares the Automation's requests a minute with the WhatsApp classifier.
   A request refused with 429 is sent again after the wait the refusal names,
   at most three times and never more than a minute each, as

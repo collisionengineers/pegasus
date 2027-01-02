@@ -1257,3 +1257,166 @@ it("does not close a message when its chat cannot be read across repeated sweeps
   // Each sweep reads the chat for the list and once more for the window; none closes the unread message.
   assert.equal(chatReads, 8);
 });
+
+it("leaves windows touching a missing PDF for staff and reads the backlog behind them", async () => {
+  const chatA = "20000000-0000-4000-8000-000000000051";
+  const chatB = "20000000-0000-4000-8000-000000000052";
+  // 11 undecided messages in chatA around a kept PDF at index 5 (within ±5 of all 11),
+  // plus 2 older undecided backlog messages in chatB behind them.
+  const chatARows = Array.from({ length: 11 }, (_, idx) => {
+    const pad = String(idx + 1).padStart(2, "0");
+    const isPdf = idx === 5;
+    return serverMessageRow({
+      messageId: `40000000-0000-4000-8000-0000000051${pad}`,
+      chatId: chatA,
+      chatName: "Shop With Missing PDF",
+      timestampUtc: `2026-12-05T11:${String(59 - idx).padStart(2, "0")}:00+00:00`,
+      messageType: isPdf ? "document" : "chat",
+      body: isPdf ? null : `Chat A message ${pad}`,
+      ...(isPdf ? { mimeType: "application/pdf", fileName: "gone.pdf", hasFile: true, fileKept: true } : {}),
+    });
+  });
+  const chatBRows = Array.from({ length: 2 }, (_, idx) => {
+    const pad = String(idx + 1).padStart(2, "0");
+    return serverMessageRow({
+      messageId: `40000000-0000-4000-8000-0000000052${pad}`,
+      chatId: chatB,
+      chatName: "Backlog Shop",
+      timestampUtc: `2026-12-05T10:${String(59 - idx).padStart(2, "0")}:00+00:00`,
+      messageType: "chat",
+      body: `Backlog ${pad}`,
+    });
+  });
+  const allRows = [...chatARows, ...chatBRows];
+  const pegasus = new PegasusWhatsAppClient(new FakeMcpInvoker((name, args) => {
+    switch (name) {
+      case "pegasus_whatsapp_message_list": {
+        const beforeUtc = typeof args.beforeUtc === "string" ? args.beforeUtc : null;
+        const beforeId = typeof args.beforeId === "string" ? args.beforeId : null;
+        const filtered = beforeUtc && beforeId
+          ? allRows.filter((r) => r.timestampUtc < beforeUtc || (r.timestampUtc === beforeUtc && r.messageId < beforeId))
+          : allRows;
+        return { structuredContent: { messages: filtered, next: null } };
+      }
+      case "pegasus_whatsapp_chat_get": {
+        const cid = String(args.chatId);
+        return {
+          structuredContent: serverChatGetResult(cid, cid === chatA ? "Shop With Missing PDF" : "Backlog Shop", true, "Business"),
+        };
+      }
+      case "pegasus_whatsapp_message_window": {
+        const targetId = String(args.messageId);
+        const anchor = allRows.find((r) => r.messageId === targetId)!;
+        const chatRows = (anchor.chatId === chatA ? chatARows : chatBRows).slice().reverse();
+        const idx = chatRows.findIndex((r) => r.messageId === targetId);
+        const slice = chatRows.slice(Math.max(0, idx - 5), Math.min(chatRows.length, idx + 6));
+        return {
+          structuredContent: {
+            chatId: anchor.chatId,
+            chatName: anchor.chatName,
+            targetMessageId: targetId,
+            messages: slice.map((message) => ({ message, receipts: [] })),
+            plateReads: {},
+          },
+        };
+      }
+      case "pegasus_whatsapp_media_download":
+        return { isError: true, content: [{ type: "text", text: "The message has no file Pegasus holds." }] };
+      case "pegasus_classifier_run_record":
+        return {
+          structuredContent: {
+            runId: args.runId, stage: args.stage, isReplay: false, startedAtUtc: "2026-12-31T09:07:00Z", correlationId: "corr",
+          },
+        };
+      default:
+        throw new Error(`Unexpected ${name}`);
+    }
+  }));
+  const reviewed = new MemoryReviewedStore();
+  const sweepConfig = {
+    ...RateLimitFixtureConfig, anthropicApiKey: "test", model: "test", dryRun: false, batch: 10, scanPages: 5, maxBudgetUsd: 1,
+  };
+
+  // Sweep 1 abstains the first 10 windows around the missing PDF (batch cap = 10) and advances the cursor.
+  const first = await runWhatsAppClassifier({
+    config: sweepConfig,
+    pegasus,
+    reviewed,
+    runAgentFn: async () => {
+      throw new Error("Model should not be called when all 10 windows abstained");
+    },
+  });
+  assert.equal(first.outcome, "success");
+  assert.equal(first.verdicts, 10);
+  assert.equal(first.failed, 0);
+  assert.equal((await reviewed.getCursor())?.beforeId, chatARows[9]!.messageId);
+
+  // Sweep 2 abstains the 11th window in chatA and reads & decides the 2 backlog windows in chatB behind it.
+  const decidedBacklog: string[] = [];
+  const second = await runWhatsAppClassifier({
+    config: sweepConfig,
+    pegasus,
+    reviewed,
+    runAgentFn: async (_opts, ctx) => {
+      for (const win of ctx.windows) {
+        decidedBacklog.push(...win.targetMessageIds);
+        await ctx.callTool("leave_messages", {
+          windowId: win.windowId,
+          messageIds: win.targetMessageIds,
+          reason: "Decided backlog behind missing PDF.",
+        });
+      }
+      return { outcome: "success", completed: true, costUsd: 0.01, turns: 1, summary: "Done." };
+    },
+  });
+  assert.equal(second.outcome, "success");
+  assert.equal(second.failed, 0);
+  assert.deepEqual(decidedBacklog, chatBRows.map((r) => r.messageId));
+  for (const row of chatARows) {
+    assert.equal((await reviewed.get(row.messageId))?.outcome, "reviewed");
+  }
+  assert.equal(await reviewed.getCursor(), null);
+});
+
+it("counts attempts and sets a lone message aside after three Pegasus refusals", async () => {
+  const chatId = "20000000-0000-4000-8000-000000000053";
+  const messageId = "40000000-0000-4000-8000-000000000053";
+  const row = serverMessageRow({ messageId, chatId, body: "Missing chat" });
+  const pegasus = new PegasusWhatsAppClient(new FakeMcpInvoker((name, args) => {
+    switch (name) {
+      case "pegasus_whatsapp_message_list":
+        return { structuredContent: { messages: [row], next: null } };
+      case "pegasus_whatsapp_message_window":
+        return {
+          structuredContent: {
+            chatId, chatName: "Shop", targetMessageId: messageId, messages: [{ message: row, receipts: [] }], plateReads: {},
+          },
+        };
+      case "pegasus_whatsapp_chat_get":
+        return { isError: true, content: [{ type: "text", text: "The chat was not found." }] };
+      case "pegasus_classifier_run_record":
+        return {
+          structuredContent: {
+            runId: args.runId, stage: args.stage, isReplay: false, startedAtUtc: "2026-12-31T09:07:00Z", correlationId: "corr",
+          },
+        };
+      default:
+        throw new Error(`Unexpected ${name}`);
+    }
+  }));
+  const reviewed = new MemoryReviewedStore();
+  const outcomes: string[] = [];
+  for (let sweep = 0; sweep < 4; sweep++) {
+    const summary = await runWhatsAppClassifier({
+      config: {
+        ...RateLimitFixtureConfig, anthropicApiKey: "test", model: "test", dryRun: false, batch: 10, scanPages: 1, maxBudgetUsd: 1,
+      },
+      pegasus,
+      reviewed,
+    });
+    outcomes.push(summary.outcome);
+  }
+  const failed = "failed: window evidence unavailable";
+  assert.deepEqual(outcomes, [failed, failed, failed, "nothing eligible"]);
+  assert.deepEqual([(await reviewed.get(messageId))?.outcome, (await reviewed.get(messageId))?.attempts], ["failed", 3]);
+});

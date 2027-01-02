@@ -15,7 +15,12 @@ import type {
   WhatsAppWindowDetail,
   WhatsAppWindowSummary,
 } from "./contract.js";
-import { EvidenceUnavailableError, PegasusUnavailableError, PegasusWhatsAppClient } from "./pegasus-mcp.js";
+import {
+  EvidenceUnavailableError,
+  PegasusRefusalError,
+  PegasusUnavailableError,
+  PegasusWhatsAppClient,
+} from "./pegasus-mcp.js";
 import {
   attemptsAt,
   FileReviewedStore,
@@ -60,6 +65,13 @@ export interface FailedTargetHydration {
   windowId: string;
   reason: string;
   fingerprint?: string;
+  /** True when Pegasus answered the read with a refusal (or empty window) rather than being unreachable. */
+  isRefusal?: boolean;
+}
+
+export interface BacklogWindowCursor {
+  cursorBefore: ScanCursor | null;
+  targetIds: readonly string[];
 }
 
 export interface CollectedWindowBatch {
@@ -69,7 +81,7 @@ export interface CollectedWindowBatch {
   abstainedTargets: Map<string, FailedTargetHydration>;
   failedTargets: Map<string, FailedTargetHydration>;
   /** Cursor immediately before each window taken (or failed on read) in the backlog walk, in scan order. */
-  backlogWindowCursors: Map<string, ScanCursor | null>;
+  backlogWindowCursors: Map<string, BacklogWindowCursor>;
   pagesScanned: number;
   awaitingDecisionCount: number;
   nextCursor: ScanCursor | null;
@@ -95,12 +107,8 @@ function resolveNextCursor(
   outcomes: Pick<RunOutcomes, "verdicts">,
   setAside: ReadonlySet<string>,
 ): ScanCursor | null {
-  for (const [windowId, cursorBefore] of collected.backlogWindowCursors.entries()) {
-    const summary = collected.batch.get(windowId);
-    if (!summary) {
-      return cursorBefore;
-    }
-    const hasUnclosedTarget = summary.targetMessageIds.some(
+  for (const { cursorBefore, targetIds } of collected.backlogWindowCursors.values()) {
+    const hasUnclosedTarget = targetIds.some(
       (id) => !outcomes.verdicts.has(id) && !setAside.has(id),
     );
     if (hasUnclosedTarget) {
@@ -178,7 +186,7 @@ export async function collectWindowBatch(
   const fingerprints = new Map<string, string>();
   const abstainedTargets = new Map<string, FailedTargetHydration>();
   const failedTargets = new Map<string, FailedTargetHydration>();
-  const backlogWindowCursors = new Map<string, ScanCursor | null>();
+  const backlogWindowCursors = new Map<string, BacklogWindowCursor>();
   const seenWindows = new Set<string>();
   const coveredTargets = new Set<string>();
 
@@ -187,7 +195,7 @@ export async function collectWindowBatch(
   let cursor: ScanCursor | null = inBacklog ? savedBacklogCursor : null;
   const headPageBudget = config.scanPages >= 2 ? Math.max(1, Math.floor(config.scanPages / 2)) : config.scanPages;
   let headPagesUsed = 0;
-  let failedWindowCount = 0;
+  let attemptedWindows = 0;
   let pagesScanned = 0;
   let awaitingDecisionCount = 0;
   let wrappedToHead = false;
@@ -275,8 +283,9 @@ export async function collectWindowBatch(
       } catch (error) {
         const reason = messageOf(error);
         const isAbstain = error instanceof EvidenceUnavailableError;
+        const isRefusal = !isAbstain && error instanceof PegasusRefusalError;
         const targetBucket = isAbstain ? abstainedTargets : failedTargets;
-        let recorded = false;
+        const recordedIds: string[] = [];
         for (const targetId of summary.targetMessageIds) {
           if (coveredTargets.has(targetId.toLowerCase())) {
             continue;
@@ -284,15 +293,20 @@ export async function collectWindowBatch(
           coveredTargets.add(targetId.toLowerCase());
           const fp = summary.anchorFingerprint ?? targetId;
           fingerprints.set(targetId, fp);
-          targetBucket.set(targetId, { windowId: summary.windowId, reason, fingerprint: fp });
-          recorded = true;
+          targetBucket.set(targetId, {
+            windowId: summary.windowId,
+            reason,
+            fingerprint: fp,
+            ...(isRefusal ? { isRefusal: true } : {}),
+          });
+          recordedIds.push(targetId);
         }
-        if (!isAbstain && recorded) {
-          failedWindowCount++;
-          if (inBacklog) {
-            backlogWindowCursors.set(summary.windowId, cursorBeforeItem);
+        if (recordedIds.length > 0) {
+          attemptedWindows++;
+          if (!isAbstain && inBacklog) {
+            backlogWindowCursors.set(summary.windowId, { cursorBefore: cursorBeforeItem, targetIds: recordedIds });
           }
-          if (batch.size + failedWindowCount >= config.batch) {
+          if (attemptedWindows >= config.batch) {
             return resultOf(batchFullCursor(summary, isLastOnPage, listed.nextCursor, pageStartCursor));
           }
         }
@@ -300,7 +314,7 @@ export async function collectWindowBatch(
       }
 
       if (!detail) {
-        let recorded = false;
+        const recordedIds: string[] = [];
         for (const targetId of summary.targetMessageIds) {
           if (coveredTargets.has(targetId.toLowerCase())) {
             continue;
@@ -312,15 +326,16 @@ export async function collectWindowBatch(
             windowId: summary.windowId,
             reason: `Window ${summary.windowId} was unavailable.`,
             fingerprint: fp,
+            isRefusal: true,
           });
-          recorded = true;
+          recordedIds.push(targetId);
         }
-        if (recorded) {
-          failedWindowCount++;
+        if (recordedIds.length > 0) {
+          attemptedWindows++;
           if (inBacklog) {
-            backlogWindowCursors.set(summary.windowId, cursorBeforeItem);
+            backlogWindowCursors.set(summary.windowId, { cursorBefore: cursorBeforeItem, targetIds: recordedIds });
           }
-          if (batch.size + failedWindowCount >= config.batch) {
+          if (attemptedWindows >= config.batch) {
             return resultOf(batchFullCursor(summary, isLastOnPage, listed.nextCursor, pageStartCursor));
           }
         }
@@ -378,11 +393,15 @@ export async function collectWindowBatch(
         summary: narrowedSummary,
         messages: scopedMessages,
       });
+      attemptedWindows++;
       if (inBacklog) {
-        backlogWindowCursors.set(narrowedSummary.windowId, cursorBeforeItem);
+        backlogWindowCursors.set(narrowedSummary.windowId, {
+          cursorBefore: cursorBeforeItem,
+          targetIds: unreviewedTargets,
+        });
       }
 
-      if (batch.size + failedWindowCount >= config.batch) {
+      if (attemptedWindows >= config.batch) {
         return resultOf(batchFullCursor(summary, isLastOnPage, listed.nextCursor, pageStartCursor));
       }
     }
@@ -659,6 +678,13 @@ export async function runWhatsAppClassifier(
       const healthyTargets = [...collected.batch.values()].flatMap((w) => w.targetMessageIds);
       const abstainedHydrationTargets = [...collected.abstainedTargets.keys()];
       const failedHydrationTargets = [...collected.failedTargets.keys()];
+      const sweepReadAnyWindow = eligibleWindows > 0 || abstainedHydrationTargets.length > 0;
+      // A failed window read counts an attempt only when it belongs to that
+      // message (another window was read in the same sweep, or Pegasus
+      // answered with a refusal); a sweep where nothing could be read counts none.
+      const countedFailedTargets = failedHydrationTargets.filter(
+        (id) => sweepReadAnyWindow || collected.failedTargets.get(id)?.isRefusal === true,
+      );
       allRunTargets = [...healthyTargets, ...abstainedHydrationTargets, ...failedHydrationTargets];
 
       if (eligibleWindows === 0 && abstainedHydrationTargets.length === 0 && failedHydrationTargets.length === 0) {
@@ -700,15 +726,14 @@ export async function runWhatsAppClassifier(
           items,
         };
       } else if (eligibleWindows === 0 && failedHydrationTargets.length > 0) {
-        // Failed window reads do not count attempts against unread messages;
-        // only abstained targets (unreadable evidence) are recorded as reviewed.
-        const setAside = config.dryRun || abstainedHydrationTargets.length === 0
+        const outcomeTargets = [...abstainedHydrationTargets, ...countedFailedTargets];
+        const setAside = config.dryRun || outcomeTargets.length === 0
           ? new Set<string>()
           : await recordWindowOutcomes(
-              abstainedHydrationTargets,
+              outcomeTargets,
               collected.fingerprints,
               outcomes,
-              true,
+              false,
               activeReviewed,
               log,
             );
@@ -778,9 +803,22 @@ export async function runWhatsAppClassifier(
           recordMissingTargetFailures(coverage, outcomes);
         }
 
+        // An early-ended run (turn/cost limit or non-throwing error) with no
+        // verdicts at all counts an attempt for each window it was given so a
+        // poisoned window cannot repeat for ever; a run that decided at least
+        // one window counts nothing against the rest.
+        const modelDecidedAny = healthyTargets.some((id) => outcomes.verdicts.has(id));
+        if (!agentResult.completed && !modelDecidedAny) {
+          const reason = `The run ended (${agentResult.outcome}) without giving any window a verdict.`;
+          for (const targetId of healthyTargets) {
+            if (!outcomes.failed.has(targetId) && !outcomes.deferred.has(targetId)) {
+              outcomes.failed.set(targetId, reason);
+            }
+          }
+        }
+
         const effectiveCompleted = agentResult.completed && !coverageFailed;
-        // Failed window reads never spend a message's attempts in reviewed.
-        const outcomeTargets = [...healthyTargets, ...abstainedHydrationTargets];
+        const outcomeTargets = [...healthyTargets, ...abstainedHydrationTargets, ...countedFailedTargets];
         const setAside = config.dryRun
           ? new Set<string>()
           : await recordWindowOutcomes(

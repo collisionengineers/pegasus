@@ -1363,7 +1363,10 @@ it("does not advance the saved cursor past windows left undecided when a run end
     });
     assert.equal(first.outcome, driverOutcome);
     assert.equal(first.verdicts, 2);
-    // Saved cursor must stay before rows[2] (at rows[1]), never past rows[3].
+    // At least one window was decided: nothing is counted against the undecided rest,
+    // and the saved cursor stays before rows[2] (at rows[1]), never past rows[3].
+    assert.equal(await reviewed.get(rows[2]!.messageId), undefined);
+    assert.equal(await reviewed.get(rows[3]!.messageId), undefined);
     assert.equal((await reviewed.getCursor())?.beforeId, rows[1]!.messageId);
 
     // Next sweep immediately offers rows[2] and rows[3] (plus rows[4], rows[5]), without a whole walk.
@@ -1429,7 +1432,8 @@ it("bounds failed window reads to the batch and never closes unread messages acr
   }
 
   // Partial failure: rows[1] fails read while rows[0], rows[2..4] succeed.
-  // rows[1] keeps zero attempts in reviewed and the cursor does not move past rows[1].
+  // Because other windows were read in the same sweep, rows[1] counts attempt 1
+  // (retrying) and the cursor does not move past rows[1].
   outage = false;
   transientFailures = new Set([`wa:${rows[1]!.messageId}`]);
   const partialSeen: string[] = [];
@@ -1452,7 +1456,10 @@ it("bounds failed window reads to the batch and never closes unread messages acr
   assert.equal(partial.outcome, "success");
   assert.equal(partial.failed, 1);
   assert.deepEqual(partialSeen, [rows[0]!.messageId, rows[2]!.messageId, rows[3]!.messageId, rows[4]!.messageId]);
-  assert.equal(await reviewed.get(rows[1]!.messageId), undefined);
+  assert.deepEqual(
+    [(await reviewed.get(rows[1]!.messageId))?.outcome, (await reviewed.get(rows[1]!.messageId))?.attempts],
+    ["retrying", 1],
+  );
   assert.equal((await reviewed.getCursor())?.beforeId, rows[0]!.messageId);
 
   // Once the fault clears, the next sweep immediately reads and decides rows[1] (plus rows[5..8]).
@@ -1476,4 +1483,178 @@ it("bounds failed window reads to the batch and never closes unread messages acr
   });
   assert.equal(recovered.outcome, "success");
   assert.deepEqual(recoveredSeen, [rows[1]!.messageId, rows[5]!.messageId, rows[6]!.messageId, rows[7]!.messageId, rows[8]!.messageId]);
+});
+
+it("closes and moves past a window whose read fails three sweeps running while other windows read", async () => {
+  const rows = clockRows(12);
+  const brokenWindowId = `wa:${rows[1]!.messageId}`;
+  let brokenCalls = 0;
+  class OneBrokenWindowPegasus extends KeysetStreamPegasus {
+    override async getWindow(windowId: string): Promise<WhatsAppWindowDetail | null> {
+      if (windowId === brokenWindowId) {
+        brokenCalls++;
+        throw new Error("HTTP 500 on broken window");
+      }
+      return await super.getWindow(windowId);
+    }
+  }
+  const pegasus = new OneBrokenWindowPegasus(rows, 100);
+  const reviewed = new MemoryReviewedStore();
+  const decidedBySweep: string[][] = [];
+
+  for (let sweep = 1; sweep <= 4; sweep++) {
+    const seen: string[] = [];
+    const summary = await runWhatsAppClassifier({
+      config: testConfig({ dryRun: false, batch: 4, scanPages: 5 }),
+      pegasus,
+      reviewed,
+      runAgentFn: async (_opts, ctx) => {
+        for (const win of ctx.windows) {
+          seen.push(...win.targetMessageIds);
+          await ctx.callTool("leave_messages", {
+            windowId: win.windowId,
+            messageIds: win.targetMessageIds,
+            reason: "Decided healthy window.",
+          });
+        }
+        return { outcome: "success", completed: true, costUsd: 0.01, turns: 1, summary: "Done." };
+      },
+    });
+    assert.equal(summary.outcome, "success");
+    decidedBySweep.push(seen);
+    if (sweep < 3) {
+      assert.deepEqual(
+        [(await reviewed.get(rows[1]!.messageId))?.outcome, (await reviewed.get(rows[1]!.messageId))?.attempts],
+        ["retrying", sweep],
+      );
+      assert.equal((await reviewed.getCursor())?.beforeId, rows[0]!.messageId);
+    } else if (sweep === 3) {
+      assert.deepEqual(
+        [(await reviewed.get(rows[1]!.messageId))?.outcome, (await reviewed.get(rows[1]!.messageId))?.attempts],
+        ["failed", 3],
+      );
+      assert.equal((await reviewed.getCursor())?.beforeId, rows[9]!.messageId);
+    }
+  }
+
+  assert.equal(brokenCalls, 3);
+  assert.deepEqual(decidedBySweep, [
+    [rows[0]!.messageId, rows[2]!.messageId, rows[3]!.messageId],
+    [rows[4]!.messageId, rows[5]!.messageId, rows[6]!.messageId],
+    [rows[7]!.messageId, rows[8]!.messageId, rows[9]!.messageId],
+    [rows[10]!.messageId, rows[11]!.messageId],
+  ]);
+  assert.equal(await reviewed.getCursor(), null);
+});
+
+it("counts attempts and moves on after three early-ended sweeps with zero verdicts, while leaving a throw unchanged", async () => {
+  for (const driverOutcome of ["error_max_turns", "error_max_budget_usd", "error"] as const) {
+    const rows = clockRows(6);
+    const pegasus = new KeysetStreamPegasus(rows, 100);
+    const reviewed = new MemoryReviewedStore();
+
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      const res = await runWhatsAppClassifier({
+        config: testConfig({ dryRun: false, batch: 2, scanPages: 5 }),
+        pegasus,
+        reviewed,
+        runAgentFn: async () => ({
+          outcome: driverOutcome,
+          completed: false,
+          costUsd: 2.0,
+          turns: 10,
+          summary: undefined,
+        }),
+      });
+      assert.equal(res.outcome, driverOutcome);
+      assert.equal(res.verdicts, 0);
+      assert.deepEqual(
+        [(await reviewed.get(rows[0]!.messageId))?.outcome, (await reviewed.get(rows[0]!.messageId))?.attempts],
+        [attempt < 3 ? "retrying" : "failed", attempt],
+      );
+      assert.deepEqual(
+        [(await reviewed.get(rows[1]!.messageId))?.outcome, (await reviewed.get(rows[1]!.messageId))?.attempts],
+        [attempt < 3 ? "retrying" : "failed", attempt],
+      );
+      if (attempt < 3) {
+        assert.equal(await reviewed.getCursor(), null);
+      } else {
+        assert.equal((await reviewed.getCursor())?.beforeId, rows[1]!.messageId);
+        const closeItems = pegasus.runRecords[pegasus.runRecords.length - 1]?.result?.items ?? [];
+        assert.deepEqual(closeItems.map((i) => i.action), ["set_aside", "set_aside"]);
+      }
+    }
+
+    const fourthSeen: string[] = [];
+    const fourth = await runWhatsAppClassifier({
+      config: testConfig({ dryRun: false, batch: 2, scanPages: 5 }),
+      pegasus,
+      reviewed,
+      runAgentFn: async (_opts, ctx) => {
+        for (const win of ctx.windows) {
+          fourthSeen.push(...win.targetMessageIds);
+          await ctx.callTool("leave_messages", {
+            windowId: win.windowId,
+            messageIds: win.targetMessageIds,
+            reason: "Moved past poisoned windows.",
+          });
+        }
+        return { outcome: "success", completed: true, costUsd: 0.01, turns: 1, summary: "Done." };
+      },
+    });
+    assert.equal(fourth.outcome, "success");
+    assert.deepEqual(fourthSeen, [rows[2]!.messageId, rows[3]!.messageId]);
+  }
+
+  // A throw from the model driver leaves attempts and cursor untouched as before.
+  const throwRows = clockRows(4);
+  const throwReviewed = new MemoryReviewedStore();
+  const thrown = await runWhatsAppClassifier({
+    config: testConfig({ dryRun: false, batch: 2, scanPages: 5 }),
+    pegasus: new KeysetStreamPegasus(throwRows, 100),
+    reviewed: throwReviewed,
+    runAgentFn: async () => {
+      throw new Error("Anthropic 503");
+    },
+  });
+  assert.match(thrown.outcome, /^failed: Anthropic 503/);
+  assert.equal(await throwReviewed.get(throwRows[0]!.messageId), undefined);
+  assert.equal(await throwReviewed.get(throwRows[1]!.messageId), undefined);
+  assert.equal(await throwReviewed.getCursor(), null);
+});
+
+it("counts abstaining windows toward the batch cap of ten", async () => {
+  const rows = clockRows(15).map((row) => ({ ...row, failHydration: true }));
+  const pegasus = new KeysetStreamPegasus(rows, 100);
+  const reviewed = new MemoryReviewedStore();
+
+  const first = await runWhatsAppClassifier({
+    config: testConfig({ dryRun: false, batch: 10, scanPages: 5 }),
+    pegasus,
+    reviewed,
+    runAgentFn: async () => {
+      throw new Error("Model must not be called when all windows abstained");
+    },
+  });
+  assert.equal(first.outcome, "success");
+  assert.equal(first.verdicts, 10);
+  assert.equal(first.failed, 0);
+  assert.equal(pegasus.getWindowCalls, 10);
+  assert.equal((await reviewed.getCursor())?.beforeId, rows[9]!.messageId);
+  assert.equal((await reviewed.get(rows[9]!.messageId))?.outcome, "reviewed");
+  assert.equal(await reviewed.get(rows[10]!.messageId), undefined);
+
+  pegasus.getWindowCalls = 0;
+  const second = await runWhatsAppClassifier({
+    config: testConfig({ dryRun: false, batch: 10, scanPages: 5 }),
+    pegasus,
+    reviewed,
+    runAgentFn: async () => {
+      throw new Error("Model must not be called when all windows abstained");
+    },
+  });
+  assert.equal(second.outcome, "success");
+  assert.equal(second.verdicts, 5);
+  assert.equal(pegasus.getWindowCalls, 5);
+  assert.equal(await reviewed.getCursor(), null);
 });
