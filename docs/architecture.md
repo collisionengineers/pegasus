@@ -464,6 +464,8 @@ Where a change belongs:
   minutes, and all but the Case filings also each minute while such a look
   finds work; one class owns the two times. The process remembers the last
   whole look, and the filing replay also the filings listed since it began.
+  Thumbnail, Word rendering and print-picture filing reads tag the whole and
+  recent statements separately so SQL Server can keep a plan for each look.
   **Why.** Nearly every row needs nothing, and reading them all takes the
   production database over a second, which a minute sweep cannot afford on
   every run
