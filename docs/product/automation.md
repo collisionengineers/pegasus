@@ -515,8 +515,8 @@ cause.
   import, save and acts, every act on an Unidentified item, the link,
   unlink and change of a message's linked Case, the correction of its e-mail
   type, every act of `pegasus_image_intake_action`, assessment and Case detail
-  saves, valuation saves and completed fetches, report wording and image preparation, WhatsApp links
-  with filing or chasing, a WhatsApp chat's category, every act of `pegasus_case_action` and
+  saves, valuation saves and completed fetches, report wording and image preparation, WhatsApp links,
+  a WhatsApp chat's category, every act of `pegasus_case_action` and
   `pegasus_report_action`, report send, Glass's start and finish,
   document acts, custody retry, and Triage
   assignment, Case link, note, finding,
