@@ -2456,7 +2456,8 @@ exit 0
         }
         $startedRecord._releaseSqlStarted = $marker
         Set-Content -LiteralPath $addedRecordPath -Value (ConvertTo-Json -InputObject $startedRecord -Depth 3) -Encoding utf8NoBOM
-        $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $executeAddedWithoutProvision `
+        $lowercaseManifestLine = @($executeAddedWithoutProvision | ForEach-Object { if ($_ -ceq $addedArtifacts.ManifestSha256) { $_.ToLowerInvariant() } else { $_ } })
+        $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $lowercaseManifestLine `
             -Estate (New-Estate -NewSha $addedSha -InstanceSourceSha ('d' * 40)) -MigrationHead $addedArtifacts.MigrationIdentity
         $case = 'Web deployment failure resumes after bootstrap with dev moved'
         Assert-True ($result.Output.Contains('origin/dev has moved on')) $case 'did not resume the approved release.' $result.Diagnostic

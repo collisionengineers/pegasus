@@ -1146,7 +1146,7 @@ function Invoke-DatabaseBootstrap {
     # record: a resumed run of a release whose migration applied runs it again
     # until the row is there, because the full smoke reads no grants (#3128).
     param([Parameter(Mandatory)][string] $Root)
-    Set-RecordValue '_releaseSqlStarted' "$Route|$ApprovedReleaseSha|$ApprovedManifestSha256"
+    Set-RecordValue '_releaseSqlStarted' "$Route|$ApprovedReleaseSha|$($ApprovedManifestSha256.ToUpperInvariant())"
     Invoke-ReleaseScript -Root $Root -Name 'Invoke-AzureDatabaseBootstrap.ps1' -Failure 'Database bootstrap failed.' -Arguments @(
         '-Environment', $releaseEnvironment, '-ManifestPath', $script:manifestPath, '-ManifestSha256', $ApprovedManifestSha256)
     Set-RecordValue 'Database bootstrap' ("passed at $([DateTimeOffset]::UtcNow.ToString('HH:mm:ss'))Z")
@@ -1240,7 +1240,7 @@ function Invoke-Migration {
 
     $bundlePath = Join-Path (Split-Path -Parent $script:manifestPath) $Manifest.migrationBundleName
     # Persist before the bundle can write SQL, and retain it through promotion.
-    Set-RecordValue '_releaseSqlStarted' "$Route|$ApprovedReleaseSha|$ApprovedManifestSha256"
+    Set-RecordValue '_releaseSqlStarted' "$Route|$ApprovedReleaseSha|$($ApprovedManifestSha256.ToUpperInvariant())"
     Push-Location (Join-Path $Root 'src/Pegasus.Web')
     try {
         & $bundlePath --connection $env:ConnectionStrings__Pegasus
@@ -1347,7 +1347,7 @@ function Test-ReleaseResumed {
     # Normal release has started SQL for this SHA and manifest.
     param([Parameter(Mandatory)][string] $Sha)
     if ($Route -eq 'Normal' -and $script:record.Contains('_releaseSqlStarted') -and
-        [string]$script:record['_releaseSqlStarted'] -ceq "$Route|$Sha|$ApprovedManifestSha256") { return $true }
+        [string]$script:record['_releaseSqlStarted'] -ceq "$Route|$Sha|$($ApprovedManifestSha256.ToUpperInvariant())") { return $true }
     $site = Get-WebSite
     if ([string]$site.state -ceq 'Stopped') { return $true }
     $version = Get-WebVersion

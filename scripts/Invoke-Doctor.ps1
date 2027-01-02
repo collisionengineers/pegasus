@@ -45,8 +45,8 @@ function Add-Check {
         [Parameter(Mandatory)]
         [string]$Repair,
         # An advisory check reports a real result but does not fail the profile.
-        # Use it only where the requirement genuinely does not apply to this
-        # platform; never report Passed for something that is not true.
+        # Use it when a requirement does not apply to this platform or a
+        # failed check does not block the profile; never report a false pass.
         [switch]$Advisory
     )
 
@@ -241,7 +241,7 @@ if ($null -ne $dotnetPath -and $dotnetReady) {
         $probeProject = Join-Path $feedRoot 'feed-probe.csproj'
         $projectText = '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="CollisionEngineers.MotMileage" Version="{0}" /></ItemGroup></Project>' -f $package.Version
         Set-Content -LiteralPath $probeProject -Value $projectText -Encoding utf8NoBOM
-        $probe = Invoke-NativeCommand -Command $dotnetPath -Arguments @('restore', $probeProject, '--packages', (Join-Path $feedRoot 'packages'), '--no-cache', '--force', '--verbosity', 'quiet')
+        $probe = Invoke-NativeCommand -Command $dotnetPath -Arguments @('restore', $probeProject, '--packages', (Join-Path $feedRoot 'packages'), '--no-cache', '--force', '--verbosity', 'quiet', '-p:NuGetAudit=false')
         $feedReady = $probe.ExitCode -eq 0
     }
     catch { $feedReady = $false }
