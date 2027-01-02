@@ -456,11 +456,10 @@ internal sealed partial class EfCaseArtifactCustody(
             }
         }
 
-        // An automatic promotion's target (its association and
-        // the Case's state) was checked before the version
-        // was recorded and is checked again inside the confirmation below; a
-        // target that stops accepting the filing in between leaves the
-        // version pending there.
+        // An automatic promotion's target was checked before the version was
+        // recorded and is checked again inside the confirmation below: a
+        // link that ended in between leaves the version pending there. A
+        // report sent in between does not, because the filing had begun.
         var address = new ManagedDocumentContentAddress(
             caseId,
             caseEntity.Reference,
@@ -2260,7 +2259,8 @@ public sealed partial class ReconcilePendingArtifactCustody
     /// <summary>
     /// The retained attempt that is recorded once: the version's Case is no
     /// longer where its mail files (the mail was linked to another Case, or
-    /// the Case stopped being a filing target). While that stays so, the
+    /// the Case stopped being a filing target and the mail has no open filing
+    /// there). While that stays so, the
     /// sweep leaves the version pending and untouched: no further attempt and
     /// no further row (#2678). The sweep reaches this check only for a Case
     /// that has its Box folder; a Case with none keeps the no-folder waits.

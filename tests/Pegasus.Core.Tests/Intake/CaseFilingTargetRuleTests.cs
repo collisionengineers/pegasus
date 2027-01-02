@@ -6,7 +6,7 @@ namespace Pegasus.Core.Tests.Intake;
 /// <summary>
 /// Whether a receipt's retained evidence files on its associated Case now.
 /// The rule has no edit-lease input: no filing waits for an editor; a member of staff's association files on any open Case, the
-/// pipeline's only where automatic association is accepted.
+/// pipeline's begins only where automatic association is accepted, and one that began is finished.
 /// </summary>
 public sealed class CaseFilingTargetRuleTests
 {
@@ -21,6 +21,25 @@ public sealed class CaseFilingTargetRuleTests
         CaseFilingTargetDisposition expected)
     {
         Assert.Equal(expected, CaseFilingTargetRule.Decide(Facts(isStaffAssociation, state)));
+    }
+
+    /// <summary>
+    /// A pipeline filing that began while the Case accepted it is finished
+    /// whatever state the Case has moved to since (#3182). The Case's own
+    /// origin receipt and a Triage Case stay out of the pipeline's reach.
+    /// </summary>
+    [Theory]
+    [InlineData(CaseLifecycleState.ReportSent)]
+    [InlineData(CaseLifecycleState.PrincipalCancelled)]
+    public void APipelineFilingThatBeganIsFinishedInAnyState(CaseLifecycleState state)
+    {
+        var begun = Facts(isStaffAssociation: false, state) with { HasOpenFiling = true };
+
+        Assert.Equal(CaseFilingTargetDisposition.Current, CaseFilingTargetRule.Decide(begun));
+        Assert.Equal(CaseFilingTargetDisposition.NotApplicable,
+            CaseFilingTargetRule.Decide(begun with { IsOriginReceipt = true }));
+        Assert.Equal(CaseFilingTargetDisposition.NotApplicable,
+            CaseFilingTargetRule.Decide(begun with { Workflow = null, HasTriage = true }));
     }
 
     /// <summary>

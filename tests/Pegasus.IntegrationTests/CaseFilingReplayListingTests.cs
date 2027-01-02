@@ -302,6 +302,41 @@ public sealed class CaseFilingReplayListingTests
         Assert.True(harness.Commands.Count == 2, harness.Commands.Describe());
     }
 
+    /// <summary>
+    /// A pipeline filing that began before its Case's report was sent is
+    /// listed for another try until it completes, by a whole look and by the
+    /// looks between, and only inside its two hours (#3182). One that had not
+    /// begun is not listed.
+    /// </summary>
+    [Fact]
+    public async Task AFilingBegunBeforeTheReportWasSentIsListedUntilItCompletes()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var now = DateTimeOffset.UtcNow;
+        var caseId = await harness.AddCaseAsync(CaseLifecycleState.ReportPreparation);
+        var begun = await harness.AddReceiptAsync(
+            caseId, ActorKind.SystemWorker, now.AddMinutes(-10), DocumentCustodyStatus.Pending, recordOccurrence: false);
+        await harness.AddReceiptAsync(caseId, ActorKind.SystemWorker, now.AddMinutes(-10));
+        await harness.AddReceiptAsync(
+            caseId, ActorKind.SystemWorker, now.AddHours(-3), DocumentCustodyStatus.Pending, recordOccurrence: false);
+        await harness.SetCaseStateAsync(caseId, CaseLifecycleState.ReportSent);
+        await harness.AddActiveDeclaredSendAsync(caseId);
+        var store = new EfCaseFilingReplayStore(
+            harness.Factory, new UnavailableCaseCustody(), look: new CaseFilingReplayLook());
+        var cutoff = IntakeEscapeWindow.LatestClosedStart(now);
+
+        Assert.Equal(begun.ReceiptId, Assert.Single(await store.ListDueAsync(null, cutoff, 50, default)).ReceiptId);
+        Assert.Equal(begun.ReceiptId, Assert.Single(await store.ListDueAsync(null, cutoff, 50, default)).ReceiptId);
+
+        await harness.CompleteFilingAsync(begun);
+
+        Assert.Empty(await store.ListDueAsync(null, cutoff, 50, default));
+        Assert.Empty(await harness.ListAsync());
+        await using var db = await harness.Database.CreateContextAsync();
+        Assert.Equal(CaseFilingTargetDisposition.NotApplicable,
+            (await IntakePromotionTarget.EvaluateAsync(db, caseId, begun.ReceiptId, default)).Disposition);
+    }
+
     [Fact]
     public async Task APageIsThreeStatementsWhateverTheBacklog()
     {
@@ -505,6 +540,8 @@ public sealed class CaseFilingReplayListingTests
                         var caseId = await harness.AddCaseAsync(
                             state, reportSent, leased ? now.AddHours(1) : now.AddMinutes(-1));
                         pairs.Add((caseId, (await harness.AddReceiptAsync(caseId, actor, linkedAtUtc)).ReceiptId));
+                        pairs.Add((caseId, (await harness.AddReceiptAsync(
+                            caseId, actor, linkedAtUtc, DocumentCustodyStatus.Pending, recordOccurrence: false)).ReceiptId));
                     }
                 }
             }
@@ -947,6 +984,27 @@ public sealed class CaseFilingReplayListingTests
             await using var context = await Database.CreateContextAsync();
             await context.IntakeManualAssociations.Where(item => item.IntakeReceiptId == receiptId)
                 .ExecuteUpdateAsync(update => update.SetProperty(item => item.ActorSubjectId, actorSubjectId));
+        }
+
+        /// <summary>The completion the last confirmed file of a begun filing records.</summary>
+        public async Task CompleteFilingAsync(SeededReceipt receipt)
+        {
+            await using var context = await Database.CreateContextAsync();
+            context.Add(new IntakeMutationHistoryEntity
+            {
+                Id = Guid.NewGuid(),
+                IntakeReceiptId = receipt.ReceiptId,
+                CaseId = receipt.CaseId,
+                EventType = "intake_case_evidence_promotion_completed",
+                ActorKind = "SystemWorker",
+                ActorSubjectId = "intake-processing",
+                ActorRolesJson = "[]",
+                Reason = "seed",
+                OperationKey = AutomaticCaseEvidencePromotionOperationKey.Completion(receipt.ReceiptId, (long?)null),
+                RequestFingerprint = new string('e', 64),
+                OccurredAtUtc = DateTimeOffset.UtcNow
+            });
+            await context.SaveChangesAsync();
         }
 
         public async Task SetWorkStateAsync(Guid stagedReceiptId, string state)

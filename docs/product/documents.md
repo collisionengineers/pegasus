@@ -517,9 +517,11 @@ files from 2; the numbers are part of their Box names.
   photographs as Case documents with intake provenance, leaving out
   [images already on the Case](#images-already-on-the-case). A partial write keeps
   its pending identities and resumes through reconciliation; a replay never
-  duplicates files or repeats the readiness change. Association, Case
-  eligibility and edit authority are checked again when delayed custody
-  completes.
+  duplicates files or repeats the readiness change. Association and edit
+  authority are checked again when delayed custody completes. A filing that
+  began before the report was sent is still finished, and a file it confirms
+  marks the current report out of date as any other does
+  ([intake](intake.md#filing-what-is-associated)).
 - A version is recorded as pending before it is filed, so a filing that
   fails stays pending and is offered again by reconciliation
   ([Retries](#retries)). A document added directly to a Case with no Box
