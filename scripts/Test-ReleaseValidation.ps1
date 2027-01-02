@@ -1377,7 +1377,8 @@ exit 0
     Assert-NoCall -Result $result -Case $case -Patterns ($writes + @('az rest*cemattypc-1*'))
     Assert-True ((& git -C $fixture.Bare rev-parse main).Trim() -eq $fixture.MainSha) $case 'moved main.' $result.Diagnostic
 
-    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $executeNormal -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity
+    $firstRelease = @('-Execute', '-Version', '1.0.0', '-Route', 'Normal', '-ApprovedReleaseSha', $releaseSha, '-ApprovedManifestSha256', $artifacts.ManifestSha256)
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $firstRelease -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity
     $case = 'Normal route refuses a missing retained environment without provision'
     Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains('Provision is needed')) $case 'did not refuse the missing baseline.' $result.Diagnostic
     Assert-NoCall -Result $result -Case $case -Patterns ($writes + @('sql countdown*', 'bootstrap *'))
