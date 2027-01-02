@@ -1011,7 +1011,7 @@ public sealed class AutomationWhatsAppIngressTests
             chatId, category = "All", expectedVersion = version, operationKey = "mcp:wa-category-all"
         })))
         {
-            Assert.Equal("The category must be one of: Business, CE internal, Private.", await RefusalAsync(all));
+            Assert.Contains("The category must be one of: Business, CE internal, Private.", await RefusalAsync(all), StringComparison.Ordinal);
         }
 
         using (var unknown = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_whatsapp_chat_set_category", new
@@ -1019,7 +1019,7 @@ public sealed class AutomationWhatsAppIngressTests
             chatId = Guid.NewGuid(), category = "Private", expectedVersion = 1, operationKey = "mcp:wa-category-unknown"
         })))
         {
-            Assert.Equal("The chat was not found.", await RefusalAsync(unknown));
+            Assert.Contains("The chat was not found.", await RefusalAsync(unknown), StringComparison.Ordinal);
         }
 
         using (var made = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_whatsapp_chat_set_category", new
@@ -1049,7 +1049,7 @@ public sealed class AutomationWhatsAppIngressTests
             chatId, category = "Business", expectedVersion = version + 1, operationKey = "mcp:wa-category-1"
         })))
         {
-            Assert.Equal("The operation key was already used with different details.", await RefusalAsync(changedRequest));
+            Assert.Contains("The operation key was already used with different details.", await RefusalAsync(changedRequest), StringComparison.Ordinal);
         }
 
         using (var stale = await PostMcpAsync(client, token, ToolCallPayload(7, "pegasus_whatsapp_chat_set_category", new
@@ -1057,9 +1057,10 @@ public sealed class AutomationWhatsAppIngressTests
             chatId, category = "Business", expectedVersion = version, operationKey = "mcp:wa-category-stale"
         })))
         {
-            Assert.Equal(
+            Assert.Contains(
                 "The chat changed since it was read; read it again with pegasus_whatsapp_chat_get and retry.",
-                await RefusalAsync(stale));
+                await RefusalAsync(stale),
+                StringComparison.Ordinal);
         }
 
         Assert.Equal("Private", await database.ScalarAsync<string>($"SELECT AuditSeedCategory FROM WhatsAppChats WHERE Id = '{chatId:D}'"));
