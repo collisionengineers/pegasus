@@ -1771,6 +1771,66 @@ it("closes ten consecutive failing windows when the probe answers and reads the 
   assert.equal(probeCalls, 3);
 });
 
+it("counts a null window read when the probe answers and counts nothing when the probe fails", async () => {
+  const rows = clockRows(2);
+  let probeThrows = false;
+  class NullWindowPegasus extends KeysetStreamPegasus {
+    override async listEligibleWindows(
+      limit = 100,
+      cursor?: { beforeUtc: string; beforeId: string } | null,
+    ): Promise<WhatsAppEligibleWindowPage> {
+      if (limit === 1 && probeThrows) {
+        throw new Error("HTTP 503 outage on probe");
+      }
+      return await super.listEligibleWindows(limit, cursor);
+    }
+    override async getWindow(windowId: string): Promise<WhatsAppWindowDetail | null> {
+      if (windowId === `wa:${rows[0]!.messageId}`) {
+        return null;
+      }
+      return await super.getWindow(windowId);
+    }
+  }
+
+  // 1. Probe answers (batch=1 so no later window is read): null window counts 1/2/3 and closes on sweep 3.
+  const pegasusA = new NullWindowPegasus(rows, 100);
+  const reviewedA = new MemoryReviewedStore();
+  for (let sweep = 1; sweep <= 3; sweep++) {
+    const res = await runWhatsAppClassifier({
+      config: testConfig({ dryRun: false, batch: 1, scanPages: 5 }),
+      pegasus: pegasusA,
+      reviewed: reviewedA,
+      runAgentFn: async () => {
+        throw new Error("Model must not be called when the only window returned null");
+      },
+    });
+    assert.equal(res.outcome, "failed: window evidence unavailable");
+    assert.deepEqual(
+      [(await reviewedA.get(rows[0]!.messageId))?.outcome, (await reviewedA.get(rows[0]!.messageId))?.attempts],
+      [sweep < 3 ? "retrying" : "failed", sweep],
+    );
+    assert.equal((await reviewedA.getCursor())?.beforeId ?? null, sweep < 3 ? null : rows[0]!.messageId);
+  }
+
+  // 2. Probe throws: null window counts zero attempts over 3 sweeps and cursor stays unmoved.
+  probeThrows = true;
+  const pegasusB = new NullWindowPegasus(rows, 100);
+  const reviewedB = new MemoryReviewedStore();
+  for (let sweep = 1; sweep <= 3; sweep++) {
+    const res = await runWhatsAppClassifier({
+      config: testConfig({ dryRun: false, batch: 1, scanPages: 5 }),
+      pegasus: pegasusB,
+      reviewed: reviewedB,
+      runAgentFn: async () => {
+        throw new Error("Model must not be called when the only window returned null");
+      },
+    });
+    assert.equal(res.outcome, "failed: window evidence unavailable");
+    assert.equal(await reviewedB.get(rows[0]!.messageId), undefined);
+    assert.equal(await reviewedB.getCursor(), null);
+  }
+});
+
 it("counts a failed model re-read only when a later read_window in the same run returns content", async () => {
   // 1. Collection reads B, then the model's re-read of B throws with no later read_window succeeding:
   //    three sweeps record zero attempts, do not close B, and keep the cursor before B.

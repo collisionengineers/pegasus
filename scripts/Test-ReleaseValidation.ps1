@@ -89,6 +89,12 @@ function New-CompiledWorkerTemplate {
         [ordered]@{
             name = 'workerApp'
             appSettings = "[concat(createArray($workerDisabled), $ownNumbersGate)]"
+        },
+        [ordered]@{
+            name = 'classifierApp'
+            appSettings = @(
+                [ordered]@{ name = 'AzureWebJobs.classifyWhatsApp.Disabled'; value = "[parameters('whatsAppClassifierDisabled')]" }
+            )
         }
     )
     # Ordered: the validator's regexes read name before value and type before
@@ -98,6 +104,7 @@ function New-CompiledWorkerTemplate {
         variables = @{ workerActivationApproved = "[equals(parameters('workerActivation'), 'approved-live-worker')]" }
         parameters = [ordered]@{
             workerActivation = [ordered]@{ type = 'string'; defaultValue = 'disabled' }
+            whatsAppClassifierDisabled = [ordered]@{ type = 'string'; defaultValue = 'false' }
             whatsAppReaders = [ordered]@{ type = 'string'; defaultValue = '' }
             whatsAppOwnNumbers = [ordered]@{ type = 'string'; defaultValue = '' }
         }
