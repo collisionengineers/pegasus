@@ -442,6 +442,7 @@ if ($joined.StartsWith('webapp start')) {
     Save-State; exit 0
 }
 if ($joined.StartsWith('webapp deploy')) {
+    if ($env:PEGASUS_TEST_WEB_DEPLOY -eq 'fail') { [Console]::Error.WriteLine('Fixture Web deployment failed.'); exit 1 }
     $state.web.deployedSha = $state.newSha
     if ((Get-Argument '--restart') -eq 'true') { $state.web.state = 'Running'; $state.web.serving = $true; $state.web.sourceSha = $state.newSha }
     Save-State; '{"id":"web-deployment-1"}'; exit 0
@@ -704,6 +705,8 @@ function Invoke-ReleaseCase {
         [string] $SqlMode = '',
         # 'fail' makes the fixture's database bootstrap fail.
         [string] $Bootstrap = '',
+        # 'fail' leaves the old Web package running at its original SHA.
+        [string] $WebDeploy = '',
         [switch] $WithoutCountdownChoice
     )
     if (-not $WithoutCountdownChoice -and $Arguments -contains '-Execute' -and $Arguments -notcontains '-CountdownMinutes' -and $Arguments -notcontains '-SkipCountdown') { $Arguments += '-SkipCountdown' }
@@ -735,6 +738,7 @@ function Invoke-ReleaseCase {
     $env:PEGASUS_TEST_FULL_SMOKE = $FullSmoke
     $env:PEGASUS_TEST_SQL_MODE = $SqlMode
     $env:PEGASUS_TEST_BOOTSTRAP = $Bootstrap
+    $env:PEGASUS_TEST_WEB_DEPLOY = $WebDeploy
     try {
         $output = @(& pwsh -NoLogo -NoProfile -File $releaseScript @Arguments -RepositoryRoot $WorkRoot -PollSeconds 0 2>&1 | ForEach-Object { "$_" })
         $exitCode = $LASTEXITCODE
@@ -743,7 +747,7 @@ function Invoke-ReleaseCase {
         $env:PATH = $savedPath
         foreach ($name in 'PEGASUS_TEST_AZ_ARGUMENTS_PATH', 'PEGASUS_TEST_RELEASE_STATE_PATH', 'PEGASUS_TEST_AZD_VALUES_PATH',
             'PEGASUS_TEST_AZ_COMPILED_TEMPLATE_PATH', 'PEGASUS_TEST_AZ_SETTING_NAMES', 'PEGASUS_TEST_MIGRATION_HEAD',
-            'PEGASUS_TEST_REAL_SMOKE_PATH', 'PEGASUS_TEST_FULL_SMOKE', 'PEGASUS_TEST_SQL_MODE', 'PEGASUS_TEST_BOOTSTRAP') {
+            'PEGASUS_TEST_REAL_SMOKE_PATH', 'PEGASUS_TEST_FULL_SMOKE', 'PEGASUS_TEST_SQL_MODE', 'PEGASUS_TEST_BOOTSTRAP', 'PEGASUS_TEST_WEB_DEPLOY') {
             Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
         }
     }
@@ -1004,6 +1008,49 @@ function Assert-CensusRejected {
 
 New-Item -ItemType Directory -Path $root | Out-Null
 try {
+    # Doctor's feed probe must not be satisfied by the machine's package cache,
+    # and it reports a failed restore without echoing command output.
+    $doctorBin = Join-Path $root 'doctor-bin'
+    New-Item -ItemType Directory -Force -Path $doctorBin | Out-Null
+    if ($IsWindows) {
+        Set-Content -LiteralPath (Join-Path $doctorBin 'dotnet.cmd') -Encoding ascii -Value @'
+@echo off
+if "%1"=="--list-sdks" (echo 10.0.302 [fixture]& exit /b 0)
+if "%1"=="restore" (echo fixture-sensitive-output& exit /b %PEGASUS_TEST_FEED_EXIT%)
+exit /b 0
+'@
+    }
+    else {
+        $fakeDotnet = Join-Path $doctorBin 'dotnet'
+        Set-Content -LiteralPath $fakeDotnet -Encoding ascii -Value @'
+#!/bin/sh
+if [ "$1" = "--list-sdks" ]; then echo '10.0.302 [fixture]'; exit 0; fi
+if [ "$1" = "restore" ]; then echo 'fixture-sensitive-output'; exit "$PEGASUS_TEST_FEED_EXIT"; fi
+exit 0
+'@
+        & chmod +x $fakeDotnet
+        if ($LASTEXITCODE -ne 0) { throw 'Unable to make the fake dotnet executable.' }
+    }
+    $savedDoctorPath = $env:PATH
+    try {
+        $env:PATH = $doctorBin + [IO.Path]::PathSeparator + $savedDoctorPath
+        $doctorFailures = @()
+        foreach ($feedExit in '0', '1') {
+            $env:PEGASUS_TEST_FEED_EXIT = $feedExit
+            $doctorOutput = ConvertTo-SingleLine (@(& pwsh -NoLogo -NoProfile -File (Join-Path $PSScriptRoot 'Invoke-Doctor.ps1') -Profile Offline 2>&1 | ForEach-Object { "$_" }) -join "`n")
+            $expectedLabel = if ($feedExit -eq '0') { '[PASS]' } else { '[WARN]' }
+            Assert-True ($doctorOutput.Contains("$expectedLabel Collision Engineers NuGet feed:")) 'Doctor shared feed probe' 'did not report the restore result.' $doctorOutput
+            Assert-True (-not $doctorOutput.Contains('fixture-sensitive-output')) 'Doctor shared feed probe' 'printed restore output.' $doctorOutput
+            $failureMatch = [regex]::Match($doctorOutput, 'failed (\d+) prerequisite check\(s\)')
+            Assert-True ($failureMatch.Success -or $doctorOutput.Contains('Pegasus Doctor Offline passed.')) 'Doctor shared feed probe' 'did not complete its report.' $doctorOutput
+            $doctorFailures += if ($failureMatch.Success) { [int]$failureMatch.Groups[1].Value } else { 0 }
+        }
+        Assert-True ($doctorFailures[0] -eq $doctorFailures[1]) 'Doctor shared feed probe' 'counted the failed feed as a required check.'
+    }
+    finally {
+        $env:PATH = $savedDoctorPath
+        Remove-Item Env:PEGASUS_TEST_FEED_EXIT -ErrorAction SilentlyContinue
+    }
     # --- Invoke-ProductionSmoke.ps1 -WorkerOnly -----------------------------
 
     $result = Invoke-WorkerSmoke -Settings (New-ExactSettings 'true') -ExpectedActivation 'disabled'
@@ -1341,6 +1388,19 @@ try {
     Assert-NoCall -Result $result -Case $case -Patterns ($writes + @('az rest*cemattypc-1*'))
     Assert-True ((& git -C $fixture.Bare rev-parse main).Trim() -eq $fixture.MainSha) $case 'moved main.' $result.Diagnostic
 
+    $firstRelease = @('-Execute', '-Version', '1.0.0', '-Route', 'Normal', '-ApprovedReleaseSha', $releaseSha, '-ApprovedManifestSha256', $artifacts.ManifestSha256)
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $firstRelease -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity
+    $case = 'Normal route refuses a missing retained environment without provision'
+    Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains('Provision is needed')) $case 'did not refuse the missing baseline.' $result.Diagnostic
+    Assert-NoCall -Result $result -Case $case -Patterns ($writes + @('sql countdown*', 'bootstrap *'))
+
+    # Subsequent no-provision cases have a retained environment matching the
+    # fixture, as a previous release would have left it.
+    $baseline = Join-Path $fixture.Work 'artifacts/releases/release-1.0.0-aaaaaaaa'
+    New-Item -ItemType Directory -Force -Path $baseline | Out-Null
+    $baselineHash = (Get-FileHash -LiteralPath (Join-Path $fixture.Work '.azure/pegasus-prod/.env') -Algorithm SHA256).Hash
+    Set-Content -LiteralPath (Join-Path $baseline 'azd-env.sha256') -Value $baselineHash -Encoding ascii
+
     # A missing ruleset is a warning in the read-only run, which still writes nothing.
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments @('-PreflightOnly') -Estate (New-Estate -NewSha $releaseSha -WebVersion '0.1.0-alpha.1' -Rulesets @('dev')) -MigrationHead $identity
     $case = 'Preflight without a ruleset on main'
@@ -1626,6 +1686,9 @@ try {
     $primaryEnvironment = Join-Path $fixture.Work '.azure/pegasus-prod/.env'
     $worktreeEnvironment = Join-Path $worktree '.azure/pegasus-prod/.env'
     Add-Content -LiteralPath $primaryEnvironment -Value 'REPAIRED_AFTER_PREFLIGHT="yes"' -Encoding ascii
+    # The retained baseline matches the repaired environment: this case tests
+    # refreshing the stale worktree copy without requiring a provision.
+    Set-Content -LiteralPath (Join-Path $baseline 'azd-env.sha256') -Value (Get-FileHash -LiteralPath $primaryEnvironment -Algorithm SHA256).Hash -Encoding ascii
     Assert-True ((Get-Content -Raw -LiteralPath $worktreeEnvironment) -ne (Get-Content -Raw -LiteralPath $primaryEnvironment)) 'Environment repaired after the preflight' 'the fixture copies already agree.' ''
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $executeNormal -Estate (New-Estate -NewSha $releaseSha) -MigrationHead $identity
     $case = 'Normal route without provision'
@@ -1716,6 +1779,9 @@ try {
     Assert-True ($result.ExitCode -ne 0) $case 'should stop at the fixture bundle.' $result.Diagnostic
     Assert-True ($result.Output.Contains('applying the additive migration first')) $case 'did not reach the migration.' $result.Diagnostic
     Assert-NoCall -Result $result -Case $case -Patterns @('az webapp deploy*', 'az functionapp deployment source config-zip*', 'azd provision*', 'azd env set*')
+    $saved = Get-Content -Raw -LiteralPath $sharedRecordPath | ConvertFrom-Json
+    Assert-True ([string]$saved._releaseSqlStarted -ceq "Normal|$releaseSha|$($artifacts.ManifestSha256)") $case 'did not record the release before the migration bundle.' $result.Diagnostic
+    Remove-Item -LiteralPath $sharedRecordPath -Force
 
     # The instance is not serving the candidate: nothing is written.
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $executeNormal -Estate (New-Estate -NewSha $releaseSha -InstanceSourceSha ('d' * 40)) -MigrationHead $identity
@@ -1869,6 +1935,8 @@ try {
     Assert-True ((& git -C $fixture.Bare rev-parse main).Trim() -eq $releaseSha) $case 'did not move main to the released SHA.' $result.Diagnostic
     Assert-True ((& git -C $fixture.Bare rev-parse "v$releaseVersion^{commit}").Trim() -eq $releaseSha) $case 'did not tag the released SHA.' $result.Diagnostic
     Assert-True (Test-Path -LiteralPath (Join-Path $fixture.Work "artifacts/releases/release-$releaseVersion-$($releaseSha.Substring(0, 8))/release-record.json") -PathType Leaf) $case 'did not retain the record with the packages.' $result.Diagnostic
+    $completedRecord = Get-Content -Raw -LiteralPath (Join-Path $fixture.Work "artifacts/releases/release-$releaseVersion-$($releaseSha.Substring(0, 8))/release-record.json") | ConvertFrom-Json
+    Assert-True ($null -eq $completedRecord.PSObject.Properties['_releaseSqlStarted']) $case 'retained the in-progress SQL marker after completion.' $result.Diagnostic
     & git -C $fixture.Bare update-ref refs/heads/main $fixture.MainSha
     & git -C $fixture.Bare update-ref -d "refs/tags/v$releaseVersion"
     & git -C $fixture.Work tag -d "v$releaseVersion" | Out-Null
@@ -2095,6 +2163,12 @@ try {
     $savedWorkEnv = Get-Content -Raw -LiteralPath $workEnvPath
     Set-Content -LiteralPath $workEnvPath -Value ($savedWorkEnv + "`n# trigger provision`n") -Encoding ascii -NoNewline
     try {
+        $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments @('-Execute', '-Version', $releaseVersion, '-Route', 'Normal', '-ApprovedReleaseSha', $proposalSha, '-ApprovedManifestSha256', ('0' * 64)) `
+            -Estate (New-Estate -NewSha $proposalSha) -MigrationHead $identity
+        $case = 'Normal route refuses environment drift without provision'
+        Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains('Provision is needed')) $case 'did not refuse the changed environment.' $result.Diagnostic
+        Assert-NoCall -Result $result -Case $case -Patterns ($writes + @('sql countdown*', 'bootstrap *'))
+
         $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments @('-PreflightOnly') `
             -Estate (New-Estate -NewSha $proposalSha -WebKeyVaultReferences $repairedWebRefs) -MigrationHead $identity
         $case = 'Preflight on a provisioning candidate replacing an unresolved SecretUri'
@@ -2266,6 +2340,13 @@ try {
     $lostArtifacts = New-FixtureArtifacts -Worktree $lostWorktree -Sha $lostSha
     $executeLost = @('-Execute', '-Version', $releaseVersion, '-Route', 'Normal', '-ApprovedReleaseSha', $lostSha, '-ApprovedManifestSha256', $lostArtifacts.ManifestSha256, '-Provision')
 
+    $withoutProvision = @('-Execute', '-Version', $releaseVersion, '-Route', 'Normal', '-ApprovedReleaseSha', $lostSha, '-ApprovedManifestSha256', $lostArtifacts.ManifestSha256, '-CountdownMinutes', '1')
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $withoutProvision -Estate (New-Estate -NewSha $lostSha) -MigrationHead $lostArtifacts.MigrationIdentity
+    $case = 'Normal route refuses a needed provision omitted from the approved command'
+    Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains('Provision is needed')) $case 'did not refuse the missing provision.' $result.Diagnostic
+    Assert-NoCall -Result $result -Case $case -Patterns ($writes + @('sql countdown*', 'bootstrap *'))
+    Assert-True (-not (Test-Path -LiteralPath (Join-Path $lostWorktree "artifacts/releases/$releaseVersion/release-record.json"))) $case 'wrote a release record.' $result.Diagnostic
+
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments @('-Version', $releaseVersion) -Estate (New-Estate -NewSha $lostSha) -MigrationHead $lostArtifacts.MigrationIdentity
     $case = 'Approval request for a release that provisions'
     Assert-True ($result.ExitCode -eq 0) $case 'should pass.' $result.Diagnostic
@@ -2321,19 +2402,75 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Unable to add the fixture worktree for the added migration.' }
     Copy-Item -Recurse -LiteralPath (Join-Path $fixture.Work '.azure') -Destination (Join-Path $addedWorktree '.azure')
     $addedArtifacts = New-FixtureArtifacts -Worktree $addedWorktree -Sha $addedSha
-    $executeAdded = @('-Execute', '-Version', $releaseVersion, '-Route', 'Normal', '-ApprovedReleaseSha', $addedSha, '-ApprovedManifestSha256', $addedArtifacts.ManifestSha256)
+    $executeAdded = @('-Execute', '-Version', $releaseVersion, '-Route', 'Normal', '-ApprovedReleaseSha', $addedSha, '-ApprovedManifestSha256', $addedArtifacts.ManifestSha256, '-Provision')
 
     $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $executeAdded -Estate (New-Estate -NewSha $addedSha) -MigrationHead $addedArtifacts.MigrationIdentity -Bootstrap 'fail'
     $case = 'Normal route resumed after its migration with the database bootstrap failing'
     Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains('Database bootstrap failed.')) $case 'did not stop at the bootstrap.' $result.Diagnostic
     Assert-NoCall -Result $result -Case $case -Patterns @('az webapp deploy*', 'az functionapp deployment source config-zip*')
 
-    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $executeAdded -Estate (New-Estate -NewSha $addedSha) -MigrationHead $addedArtifacts.MigrationIdentity
-    $case = 'Normal route resumed after its migration'
+    Set-Content -LiteralPath (Join-Path $fixture.Work 'docs/after-migration.md') -Value 'dev moved' -Encoding ascii
+    & git -C $fixture.Work @($fixture.Git) add 'docs/after-migration.md'
+    & git -C $fixture.Work @($fixture.Git) commit --quiet -m 'docs: move dev after bootstrap failure'
+    & git -C $fixture.Work push --quiet origin dev
+    if ($LASTEXITCODE -ne 0) { throw 'Unable to move fixture dev after bootstrap failure.' }
+    $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $executeAdded -Estate (New-Estate -NewSha $addedSha -InstanceSourceSha ('d' * 40)) -MigrationHead $addedArtifacts.MigrationIdentity
+    $case = 'Normal route resumes after bootstrap failure with dev moved'
+    Assert-True ($result.Output.Contains('origin/dev has moved on')) $case 'did not recognize the resumed release.' $result.Diagnostic
+    Assert-NoCall -Result $result -Case $case -Patterns @('az rest*cemattypc-1*')
     Assert-Order -Result $result -Case $case -Patterns @('bootstrap pegasus-prod *', 'az webapp deploy*')
     $saved = Get-Content -Raw -LiteralPath (Join-Path $addedWorktree "artifacts/releases/$releaseVersion/release-record.json") | ConvertFrom-Json
     Assert-True ($null -ne $saved.PSObject.Properties['Database bootstrap']) $case 'did not record the bootstrap pass.' $result.Diagnostic
     Assert-True ([string]$saved.Migration -eq "head $($addedArtifacts.MigrationIdentity), applied before this run") $case 'did not record the migration.' $result.Diagnostic
+
+    # This candidate differs from the temporary live head only by its migration,
+    # so a Normal line without -Provision can reach the bootstrap and deploy.
+    $movedDev = (& git -C $fixture.Bare rev-parse dev).Trim()
+    $addedRecordPath = Join-Path $addedWorktree "artifacts/releases/$releaseVersion/release-record.json"
+    $previousAddedRecord = Get-Content -Raw -LiteralPath $addedRecordPath
+    try {
+        & git -C $fixture.Bare update-ref refs/heads/main $lostSha
+        & git -C $fixture.Bare update-ref refs/heads/dev $addedSha
+        Remove-Item -LiteralPath $addedRecordPath -Force
+        $executeAddedWithoutProvision = @($executeAdded | Where-Object { $_ -ne '-Provision' })
+        $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $executeAddedWithoutProvision `
+            -Estate (New-Estate -NewSha $addedSha) -MigrationHead $addedArtifacts.MigrationIdentity -WebDeploy 'fail'
+        $case = 'Web deployment fails after the bootstrap passed'
+        Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains('Web package deployment failed.')) $case 'did not fail at the Web deployment.' $result.Diagnostic
+        Assert-Order -Result $result -Case $case -Patterns @('bootstrap pegasus-prod *', 'az webapp deploy*--restart true*')
+        Assert-True ($result.Estate.web.sourceSha -eq $oldWebSha -and $result.Estate.web.state -eq 'Running') $case 'did not leave the old Web running.' $result.Diagnostic
+        $startedRecord = Get-Content -Raw -LiteralPath $addedRecordPath | ConvertFrom-Json
+        $marker = "Normal|$addedSha|$($addedArtifacts.ManifestSha256)"
+        Assert-True ([string]$startedRecord._releaseSqlStarted -ceq $marker) $case 'did not retain the release-bound SQL marker.' $result.Diagnostic
+        Assert-True ($null -ne $startedRecord.PSObject.Properties['Database bootstrap']) $case 'did not retain the bootstrap pass.' $result.Diagnostic
+
+        & git -C $fixture.Bare update-ref refs/heads/dev $movedDev
+        # A later release cannot inherit an old record's marker for either a
+        # different SHA or a different approved manifest.
+        foreach ($otherMarker in @("Normal|$('a' * 40)|$($addedArtifacts.ManifestSha256)", "Normal|$addedSha|$('b' * 64)", "Destructive|$addedSha|$($addedArtifacts.ManifestSha256)")) {
+            $startedRecord._releaseSqlStarted = $otherMarker
+            Set-Content -LiteralPath $addedRecordPath -Value (ConvertTo-Json -InputObject $startedRecord -Depth 3) -Encoding utf8NoBOM
+            $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $executeAddedWithoutProvision `
+                -Estate (New-Estate -NewSha $addedSha -InstanceSourceSha ('d' * 40)) -MigrationHead $addedArtifacts.MigrationIdentity
+            $case = 'A different release marker does not authorize resume'
+            Assert-True ($result.ExitCode -ne 0 -and $result.Output.Contains('not the approved')) $case 'accepted a different SHA or manifest marker.' $result.Diagnostic
+            Assert-NoCall -Result $result -Case $case -Patterns @('az webapp deploy*', 'bootstrap *')
+        }
+        $startedRecord._releaseSqlStarted = $marker
+        Set-Content -LiteralPath $addedRecordPath -Value (ConvertTo-Json -InputObject $startedRecord -Depth 3) -Encoding utf8NoBOM
+        $lowercaseManifestLine = @($executeAddedWithoutProvision | ForEach-Object { if ($_ -ceq $addedArtifacts.ManifestSha256) { $_.ToLowerInvariant() } else { $_ } })
+        $result = Invoke-ReleaseCase -WorkRoot $fixture.Work -Arguments $lowercaseManifestLine `
+            -Estate (New-Estate -NewSha $addedSha -InstanceSourceSha ('d' * 40)) -MigrationHead $addedArtifacts.MigrationIdentity
+        $case = 'Web deployment failure resumes after bootstrap with dev moved'
+        Assert-True ($result.Output.Contains('origin/dev has moved on')) $case 'did not resume the approved release.' $result.Diagnostic
+        Assert-NoCall -Result $result -Case $case -Patterns @('bootstrap *', 'az rest*cemattypc-1*', 'azd provision*')
+        Assert-True ((Get-CallIndex $result.Calls 'az webapp deploy*--restart true*') -ge 0) $case 'did not retry the Web deployment.' $result.Diagnostic
+    }
+    finally {
+        & git -C $fixture.Bare update-ref refs/heads/main $fixture.MainSha
+        & git -C $fixture.Bare update-ref refs/heads/dev $movedDev
+        Set-Content -LiteralPath $addedRecordPath -Value $previousAddedRecord -Encoding utf8NoBOM -NoNewline
+    }
 
     # The cases after this one are about templates: dev loses the migration.
     & git -C $fixture.Work @($fixture.Git) rm --quiet -- 'src/Pegasus.Infrastructure/Persistence/Migrations/20991231000000_FixtureAddition.cs'
