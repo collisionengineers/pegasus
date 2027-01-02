@@ -1137,15 +1137,17 @@ it("tries a message again when its chat could not be read, and leaves it for sta
   const dropped = await sweep();
   assert.equal(dropped.outcome, "failed: window evidence unavailable");
   assert.equal(dropped.failed, 1);
-  assert.equal(await reviewed.get(messageId), undefined);
+  assert.deepEqual(
+    [(await reviewed.get(messageId))?.outcome, (await reviewed.get(messageId))?.attempts], ["retrying", 1]);
 
-  // Pegasus answers its own fault, and a stopped client, as an error result: no attempt is counted.
+  // Pegasus answers its own fault, and a stopped client, as an error result; the list probe still answers, so it counts a try.
   readChat = () => ({
     isError: true,
     content: [{ type: "text", text: "An error occurred invoking 'pegasus_whatsapp_chat_get': The automation action failed." }],
   });
   assert.equal((await sweep()).failed, 1);
-  assert.equal(await reviewed.get(messageId), undefined);
+  assert.deepEqual(
+    [(await reviewed.get(messageId))?.outcome, (await reviewed.get(messageId))?.attempts], ["retrying", 2]);
 
   readChat = () => ({ structuredContent: { header: {} } });
   const malformed = await sweep();
@@ -1200,15 +1202,17 @@ it("tries a message again when its PDF download failed, and leaves it for staff 
   });
 
   assert.equal((await sweep()).outcome, "failed: window evidence unavailable");
-  assert.equal(await reviewed.get(messageId), undefined);
+  assert.deepEqual(
+    [(await reviewed.get(messageId))?.outcome, (await reviewed.get(messageId))?.attempts], ["retrying", 1]);
 
-  // Pegasus answers its own fault, and a stopped client, as an error result: no attempt is counted.
+  // Pegasus answers its own fault, and a stopped client, as an error result; the list probe still answers, so it counts a try.
   download = () => ({
     isError: true,
     content: [{ type: "text", text: "An error occurred invoking 'pegasus_whatsapp_media_download': The automation action failed." }],
   });
   assert.equal((await sweep()).failed, 1);
-  assert.equal(await reviewed.get(messageId), undefined);
+  assert.deepEqual(
+    [(await reviewed.get(messageId))?.outcome, (await reviewed.get(messageId))?.attempts], ["retrying", 2]);
 
   // A PDF it cannot read for text is a normal answer that says so.
   download = () => ({
@@ -1224,7 +1228,7 @@ it("tries a message again when its PDF download failed, and leaves it for staff 
   assert.equal((await reviewed.get(messageId))?.outcome, "reviewed");
 });
 
-it("does not close a message when its chat cannot be read across repeated sweeps", async () => {
+it("sets a message aside after its chat could not be read three times while Pegasus answers the list probe", async () => {
   const chatId = "20000000-0000-4000-8000-000000000041";
   const messageId = "40000000-0000-4000-8000-000000000041";
   let chatReads = 0;
@@ -1258,10 +1262,10 @@ it("does not close a message when its chat cannot be read across repeated sweeps
     outcomes.push(summary.outcome);
   }
   const failed = "failed: window evidence unavailable";
-  assert.deepEqual(outcomes, [failed, failed, failed, failed]);
-  assert.equal(await reviewed.get(messageId), undefined);
-  // Each sweep reads the chat for the list and once more for the window; none closes the unread message.
-  assert.equal(chatReads, 8);
+  assert.deepEqual(outcomes, [failed, failed, failed, "nothing eligible"]);
+  assert.equal((await reviewed.get(messageId))?.outcome, "failed");
+  // Sweeps 1-3 read the chat for the list, the window, and the end-of-collection probe; sweep 4 reads it for the list only.
+  assert.equal(chatReads, 10);
 });
 
 it("leaves windows touching a missing PDF for staff and reads the backlog behind them", async () => {
@@ -1387,7 +1391,7 @@ it("leaves windows touching a missing PDF for staff and reads the backlog behind
   assert.equal(await reviewed.getCursor(), null);
 });
 
-it("does not count attempts for lone MCP error answers when no later window read succeeds in the sweep", async () => {
+it("does not count attempts for lone MCP error answers when the end-of-collection probe also fails", async () => {
   const chatId = "20000000-0000-4000-8000-000000000053";
   const messageId = "40000000-0000-4000-8000-000000000053";
   const row = serverMessageRow({
@@ -1400,9 +1404,14 @@ it("does not count attempts for lone MCP error answers when no later window read
     "The message was not found.",
   ];
   let answerIndex = 0;
+  let probeCalls = 0;
   const pegasus = new PegasusWhatsAppClient(new FakeMcpInvoker((name, args) => {
     switch (name) {
       case "pegasus_whatsapp_message_list":
+        if (args.take === 1) {
+          probeCalls++;
+          throw new TypeError("fetch failed during outage probe");
+        }
         return { structuredContent: { messages: [row], next: null } };
       case "pegasus_whatsapp_chat_get":
         return { structuredContent: serverChatGetResult(chatId, "Shop", true, "Business") };
@@ -1436,4 +1445,5 @@ it("does not count attempts for lone MCP error answers when no later window read
     assert.equal(summary.outcome, "failed: window evidence unavailable");
     assert.equal(await reviewed.get(messageId), undefined);
   }
+  assert.equal(probeCalls, answers.length);
 });

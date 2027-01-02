@@ -49,6 +49,7 @@ import {
   createWhatsAppClassifierServer,
   createWhatsAppClassifierTools,
   type Logger,
+  type ReadWindowActivity,
   type ToolCallResult,
 } from "./tools.js";
 
@@ -64,7 +65,7 @@ export interface FailedTargetHydration {
   windowId: string;
   reason: string;
   fingerprint?: string;
-  /** True when a window read later in the same sweep succeeded. */
+  /** True when Pegasus answered a later read (or end-of-collection probe) in the same sweep. */
   readSucceededAfter?: boolean;
 }
 
@@ -198,11 +199,28 @@ export async function collectWindowBatch(
   let awaitingDecisionCount = 0;
   let wrappedToHead = false;
 
-  const resultOf = (nextCursor: ScanCursor | null, ranOutOfTime?: true): CollectedWindowBatch => {
+  const resultOf = async (nextCursor: ScanCursor | null, ranOutOfTime?: true): Promise<CollectedWindowBatch> => {
+    let hasUnprovedFailure = false;
     for (const [targetId, failure] of failedTargets.entries()) {
       const seq = failedReadSeq.get(targetId);
       if (seq !== undefined && seq < lastSucceededReadSeq) {
         failure.readSucceededAfter = true;
+      } else {
+        hasUnprovedFailure = true;
+      }
+    }
+    if (hasUnprovedFailure && !ranOutOfTime && !outOfTime()) {
+      let probeAnswered = false;
+      try {
+        await pegasus.listEligibleWindows(1, null);
+        probeAnswered = true;
+      } catch {
+        probeAnswered = false;
+      }
+      if (probeAnswered) {
+        for (const failure of failedTargets.values()) {
+          failure.readSucceededAfter = true;
+        }
       }
     }
     return {
@@ -770,13 +788,18 @@ export async function runWhatsAppClassifier(
           // The cursor stays where it was, so the next sweep takes these windows again.
           throw new Error("The sweep ran out of time before the model was called.");
         }
-        const openedWindows = new Set<string>();
+        const readWindowActivity: ReadWindowActivity = {
+          opened: new Set<string>(),
+          failedReads: new Map<string, number>(),
+          nextSeq: 0,
+          lastSucceededSeq: -1,
+        };
         const toolOptions = {
           runId,
           pegasus,
           batch: collected.batch,
           outcomes,
-          openedWindows,
+          readWindowActivity,
           dryRun: config.dryRun,
           log,
           now: () => now().toISOString(),
@@ -820,7 +843,7 @@ export async function runWhatsAppClassifier(
         if (!agentResult.completed) {
           const reason = `The run ended (${agentResult.outcome}) after opening this window without giving it a verdict.`;
           for (const [windowId, summary] of collected.batch.entries()) {
-            if (!openedWindows.has(windowId)) {
+            if (!readWindowActivity.opened.has(windowId)) {
               continue;
             }
             for (const targetId of summary.targetMessageIds) {
@@ -835,8 +858,29 @@ export async function runWhatsAppClassifier(
           }
         }
 
+        // A failed model re-read (pegasus.getWindow threw inside read_window)
+        // counts an attempt only when a later read_window in the same run
+        // returned content; otherwise it counts nothing and the window stays
+        // open for the next sweep.
+        const unprovedFailedRereadTargets = new Set<string>();
+        for (const [windowId, failSeq] of readWindowActivity.failedReads.entries()) {
+          if (failSeq < readWindowActivity.lastSucceededSeq) {
+            continue;
+          }
+          const summary = collected.batch.get(windowId);
+          if (!summary) {
+            continue;
+          }
+          for (const targetId of summary.targetMessageIds) {
+            if (!outcomes.verdicts.has(targetId)) {
+              unprovedFailedRereadTargets.add(targetId);
+            }
+          }
+        }
+
         const effectiveCompleted = agentResult.completed && !coverageFailed;
-        const outcomeTargets = [...healthyTargets, ...abstainedHydrationTargets, ...countedFailedTargets];
+        const countedHealthyTargets = healthyTargets.filter((id) => !unprovedFailedRereadTargets.has(id));
+        const outcomeTargets = [...countedHealthyTargets, ...abstainedHydrationTargets, ...countedFailedTargets];
         const setAside = config.dryRun
           ? new Set<string>()
           : await recordWindowOutcomes(
