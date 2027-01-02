@@ -69,6 +69,8 @@ export interface WhatsAppClassifierToolOptions {
   pegasus: WhatsAppClassifierPegasus;
   batch: ReadonlyMap<string, WhatsAppWindowSummary>;
   outcomes: RunOutcomes;
+  /** Windows whose content read_window returned during this run. */
+  openedWindows?: Set<string>;
   dryRun: boolean;
   log: Logger;
   now?: () => string;
@@ -99,7 +101,7 @@ function clip(value: string | null | undefined, limit: number): string | null {
 
 /** The tools without the MCP server wrapper, so replay drivers and unit tests can invoke handlers directly. */
 export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOptions) {
-  const { runId, pegasus, batch, outcomes, dryRun, log } = options;
+  const { runId, pegasus, batch, outcomes, openedWindows, dryRun, log } = options;
   const nowIso = options.now ?? (() => new Date().toISOString());
 
   // Cases the agent is allowed to link a given window to: candidateCases from
@@ -320,6 +322,7 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
         return text(msg, true);
       }
 
+      openedWindows?.add(args.windowId);
       log("read_window", {
         windowId: args.windowId,
         targets: snapshot.detail.summary.targetMessageIds.length,

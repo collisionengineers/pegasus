@@ -61,31 +61,7 @@ export class EvidenceUnavailableError extends Error {
   }
 }
 
-export class PegasusRefusalError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "PegasusRefusalError";
-  }
-}
-
-const ServerFaultSentence = "the automation action failed.";
 const FileNotHeldRefusal = "the message has no file pegasus holds";
-const McpErrorPrefix = /^An error occurred invoking '[^']*'(?::\s*([\s\S]*))?$/;
-
-/**
- * Safe default is a fault (plain Error, counted only when another window was
- * read in the same sweep): an answer is a refusal only when the server's
- * prefix is followed by a colon and a non-empty sentence other than the
- * generic fault sentence.
- */
-function isPegasusRefusalText(text: string): boolean {
-  const match = McpErrorPrefix.exec(text.trim());
-  if (!match) {
-    return false;
-  }
-  const sentence = (match[1] ?? "").trim();
-  return sentence.length > 0 && sentence.toLowerCase() !== ServerFaultSentence;
-}
 
 export interface McpToolCallResponse {
   structuredContent?: unknown;
@@ -900,8 +876,7 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
     const result = await this.invoker.callTool("pegasus_whatsapp_chat_get", { chatId, take: 1 });
     if (result.isError) {
       const text = errorTextOf(result, "pegasus_whatsapp_chat_get");
-      const message = `pegasus_whatsapp_chat_get failed for chat ${chatId}: ${text}`;
-      throw isPegasusRefusalText(text) ? new PegasusRefusalError(message) : new Error(message);
+      throw new Error(`pegasus_whatsapp_chat_get failed for chat ${chatId}: ${text}`);
     }
 
     const header = (result.structuredContent as WireChatToolResult | null | undefined)?.chat;
@@ -948,10 +923,8 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
    * A PDF Pegasus could not read for text (contentIncluded=false), invalid
    * metadata, missing page text, or a refusal that Pegasus does not hold the
    * file is unreadable evidence (EvidenceUnavailableError), leaving the
-   * message for staff. Any other specific refusal throws PegasusRefusalError
-   * (counts an attempt); a generic server fault ("The automation action
-   * failed.") throws a plain Error (counts an attempt only when other windows
-   * were read in the same sweep).
+   * message for staff. Any other error answer throws a plain Error (counted
+   * only when a later window read in the same sweep succeeds).
    */
   private async downloadPdfText(messageId: string): Promise<string> {
     const res = await this.invoker.callTool("pegasus_whatsapp_media_download", { messageId });
@@ -960,8 +933,7 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
       if (text.toLowerCase().includes(FileNotHeldRefusal)) {
         throw new EvidenceUnavailableError(`PDF unavailable for message ${messageId}: ${text}`);
       }
-      const message = `PDF download failed for message ${messageId}: ${text}`;
-      throw isPegasusRefusalText(text) ? new PegasusRefusalError(message) : new Error(message);
+      throw new Error(`PDF download failed for message ${messageId}: ${text}`);
     }
 
     const meta = assertStructuredObject<WireMediaToolResult>(res, "pegasus_whatsapp_media_download");
@@ -999,8 +971,7 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
   private async call<T>(name: string, args: Record<string, unknown>): Promise<T> {
     const result = await this.invoker.callTool(name, args);
     if (result.isError) {
-      const text = errorTextOf(result, name);
-      throw isPegasusRefusalText(text) ? new PegasusRefusalError(text) : new Error(text);
+      throw new Error(errorTextOf(result, name));
     }
     return assertStructuredObject<T>(result, name);
   }

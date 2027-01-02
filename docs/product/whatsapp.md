@@ -367,11 +367,11 @@ without affecting mail through `PEGASUS_WHATSAPP_CLASSIFIER_DISABLED`
 - **Undecided windows.** When a sweep ends without a verdict for a window (for
   example on its turn or cost limit, or an error result that does not throw),
   the saved place does not move past it, so the next sweep offers it again
-  without waiting for a whole walk. If the model decided at least one window
-  in the sweep, nothing is recorded against the rest; if it ended early with
-  no verdict at all, each window it was given counts one failed attempt, so
-  after three attempts it is set aside until it changes and the saved place
-  moves past it.
+  without waiting for a whole walk. A window counts a failed try when a
+  completed sweep leaves it undecided, or when an early-ended sweep opened it
+  (returned its messages) without giving it a verdict; a window the model
+  never opened in an early-ended sweep counts nothing. After three tries a
+  window is set aside until it changes, and the saved place moves past it.
 - **Time limit.** A sweep has 12 minutes from its start, reading included.
   After six it takes no further windows and decides the ones it has; the next
   sweep goes on from the first window not taken. A sweep with under a minute
@@ -385,11 +385,11 @@ without affecting mail through `PEGASUS_WHATSAPP_CLASSIFIER_DISABLED`
 - **A chat or PDF that could not be read.** A chat's details that arrive
   unreadable, a PDF Pegasus answers it cannot read for text, or a PDF whose
   file Pegasus answers it does not hold leaves the message for staff. Any
-  other failed window read is tried again on a later sweep; it counts one
-  failed attempt against its message when at least one other window was read
-  in the same sweep or Pegasus answered with a refusal (so after three
-  attempts it is set aside until it changes and the saved place moves past
-  it), and counts nothing when nothing in the sweep could be read (an outage).
+  other failed window read is tried again on a later sweep; it counts a failed
+  try against its message only when a later window read in the same sweep
+  succeeded (so an outage, including one that starts mid-sweep, counts
+  nothing). After three tries the message is set aside until it changes and
+  the saved place moves past it.
 - **Conflicting Case evidence in a PDF file name.** When a PDF attachment's
   file name names one Case's reference and a vehicle registration that belongs
   to a different Case, the two signals disagree and the classifier leaves the

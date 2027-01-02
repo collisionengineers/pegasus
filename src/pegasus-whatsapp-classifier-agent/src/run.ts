@@ -17,7 +17,6 @@ import type {
 } from "./contract.js";
 import {
   EvidenceUnavailableError,
-  PegasusRefusalError,
   PegasusUnavailableError,
   PegasusWhatsAppClient,
 } from "./pegasus-mcp.js";
@@ -65,8 +64,8 @@ export interface FailedTargetHydration {
   windowId: string;
   reason: string;
   fingerprint?: string;
-  /** True when Pegasus answered the read with a refusal (or empty window) rather than being unreachable. */
-  isRefusal?: boolean;
+  /** True when a window read later in the same sweep succeeded. */
+  readSucceededAfter?: boolean;
 }
 
 export interface BacklogWindowCursor {
@@ -93,13 +92,9 @@ function isAtOrOlderThanCursor(a: ScanCursor, b: ScanCursor): boolean {
   const aMs = Date.parse(a.beforeUtc);
   const bMs = Date.parse(b.beforeUtc);
   if (Number.isFinite(aMs) && Number.isFinite(bMs)) {
-    if (aMs !== bMs) {
-      return aMs < bMs;
-    }
-  } else if (a.beforeUtc !== b.beforeUtc) {
-    return a.beforeUtc < b.beforeUtc;
+    return aMs <= bMs;
   }
-  return a.beforeId.toLowerCase() <= b.beforeId.toLowerCase();
+  return a.beforeUtc <= b.beforeUtc;
 }
 
 function resolveNextCursor(
@@ -196,22 +191,33 @@ export async function collectWindowBatch(
   const headPageBudget = config.scanPages >= 2 ? Math.max(1, Math.floor(config.scanPages / 2)) : config.scanPages;
   let headPagesUsed = 0;
   let attemptedWindows = 0;
+  let readSeq = 0;
+  let lastSucceededReadSeq = -1;
+  const failedReadSeq = new Map<string, number>();
   let pagesScanned = 0;
   let awaitingDecisionCount = 0;
   let wrappedToHead = false;
 
-  const resultOf = (nextCursor: ScanCursor | null, ranOutOfTime?: true): CollectedWindowBatch => ({
-    batch,
-    details,
-    fingerprints,
-    abstainedTargets,
-    failedTargets,
-    backlogWindowCursors,
-    pagesScanned,
-    awaitingDecisionCount,
-    nextCursor,
-    ...(ranOutOfTime ? { ranOutOfTime } : {}),
-  });
+  const resultOf = (nextCursor: ScanCursor | null, ranOutOfTime?: true): CollectedWindowBatch => {
+    for (const [targetId, failure] of failedTargets.entries()) {
+      const seq = failedReadSeq.get(targetId);
+      if (seq !== undefined && seq < lastSucceededReadSeq) {
+        failure.readSucceededAfter = true;
+      }
+    }
+    return {
+      batch,
+      details,
+      fingerprints,
+      abstainedTargets,
+      failedTargets,
+      backlogWindowCursors,
+      pagesScanned,
+      awaitingDecisionCount,
+      nextCursor,
+      ...(ranOutOfTime ? { ranOutOfTime } : {}),
+    };
+  };
 
   const batchFullCursor = (
     summary: WhatsAppWindowSummary,
@@ -277,13 +283,13 @@ export async function collectWindowBatch(
         }
       }
 
+      const seq = readSeq++;
       let detail: WhatsAppWindowDetail | null;
       try {
         detail = await pegasus.getWindow(summary.windowId);
       } catch (error) {
         const reason = messageOf(error);
         const isAbstain = error instanceof EvidenceUnavailableError;
-        const isRefusal = !isAbstain && error instanceof PegasusRefusalError;
         const targetBucket = isAbstain ? abstainedTargets : failedTargets;
         const recordedIds: string[] = [];
         for (const targetId of summary.targetMessageIds) {
@@ -297,8 +303,10 @@ export async function collectWindowBatch(
             windowId: summary.windowId,
             reason,
             fingerprint: fp,
-            ...(isRefusal ? { isRefusal: true } : {}),
           });
+          if (!isAbstain) {
+            failedReadSeq.set(targetId, seq);
+          }
           recordedIds.push(targetId);
         }
         if (recordedIds.length > 0) {
@@ -326,8 +334,8 @@ export async function collectWindowBatch(
             windowId: summary.windowId,
             reason: `Window ${summary.windowId} was unavailable.`,
             fingerprint: fp,
-            isRefusal: true,
           });
+          failedReadSeq.set(targetId, seq);
           recordedIds.push(targetId);
         }
         if (recordedIds.length > 0) {
@@ -341,6 +349,8 @@ export async function collectWindowBatch(
         }
         continue;
       }
+
+      lastSucceededReadSeq = seq;
 
       // Restrict batch work strictly to the intersection of the ORIGINAL list
       // summary targetMessageIds and refreshed eligible target rows so unlisted
@@ -678,12 +688,11 @@ export async function runWhatsAppClassifier(
       const healthyTargets = [...collected.batch.values()].flatMap((w) => w.targetMessageIds);
       const abstainedHydrationTargets = [...collected.abstainedTargets.keys()];
       const failedHydrationTargets = [...collected.failedTargets.keys()];
-      const sweepReadAnyWindow = eligibleWindows > 0 || abstainedHydrationTargets.length > 0;
-      // A failed window read counts an attempt only when it belongs to that
-      // message (another window was read in the same sweep, or Pegasus
-      // answered with a refusal); a sweep where nothing could be read counts none.
+      // A failed window read counts an attempt only when a window read later
+      // in the same sweep succeeded; whole outages and mid-sweep outage tails
+      // count nothing.
       const countedFailedTargets = failedHydrationTargets.filter(
-        (id) => sweepReadAnyWindow || collected.failedTargets.get(id)?.isRefusal === true,
+        (id) => collected.failedTargets.get(id)?.readSucceededAfter === true,
       );
       allRunTargets = [...healthyTargets, ...abstainedHydrationTargets, ...failedHydrationTargets];
 
@@ -761,11 +770,13 @@ export async function runWhatsAppClassifier(
           // The cursor stays where it was, so the next sweep takes these windows again.
           throw new Error("The sweep ran out of time before the model was called.");
         }
+        const openedWindows = new Set<string>();
         const toolOptions = {
           runId,
           pegasus,
           batch: collected.batch,
           outcomes,
+          openedWindows,
           dryRun: config.dryRun,
           log,
           now: () => now().toISOString(),
@@ -803,16 +814,23 @@ export async function runWhatsAppClassifier(
           recordMissingTargetFailures(coverage, outcomes);
         }
 
-        // An early-ended run (turn/cost limit or non-throwing error) with no
-        // verdicts at all counts an attempt for each window it was given so a
-        // poisoned window cannot repeat for ever; a run that decided at least
-        // one window counts nothing against the rest.
-        const modelDecidedAny = healthyTargets.some((id) => outcomes.verdicts.has(id));
-        if (!agentResult.completed && !modelDecidedAny) {
-          const reason = `The run ended (${agentResult.outcome}) without giving any window a verdict.`;
-          for (const targetId of healthyTargets) {
-            if (!outcomes.failed.has(targetId) && !outcomes.deferred.has(targetId)) {
-              outcomes.failed.set(targetId, reason);
+        // An early-ended run (turn/cost limit or non-throwing error) counts one
+        // attempt for each window the model opened without giving a verdict;
+        // unopened windows count nothing, whether or not another got a verdict.
+        if (!agentResult.completed) {
+          const reason = `The run ended (${agentResult.outcome}) after opening this window without giving it a verdict.`;
+          for (const [windowId, summary] of collected.batch.entries()) {
+            if (!openedWindows.has(windowId)) {
+              continue;
+            }
+            for (const targetId of summary.targetMessageIds) {
+              if (
+                !outcomes.verdicts.has(targetId)
+                && !outcomes.failed.has(targetId)
+                && !outcomes.deferred.has(targetId)
+              ) {
+                outcomes.failed.set(targetId, reason);
+              }
             }
           }
         }
