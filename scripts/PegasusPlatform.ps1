@@ -322,8 +322,10 @@ function Assert-PegasusClassifierArchiveBoundary {
     $archive = [IO.Compression.ZipFile]::OpenRead($ArchivePath)
     try {
         $required = [Collections.Generic.HashSet[string]]::new([string[]]@(
-            'functions.mjs', 'dist/function.js', 'node_modules/@pegasus/classifier-common/index.js',
-            'whatsapp/package.json', 'whatsapp/dist/run.js', 'whatsapp/dist/non-content-types.json'
+            'functions.mjs', 'dist/function.js', 'dist/mail-classifier.md',
+            'node_modules/@pegasus/classifier-common/index.js',
+            'whatsapp/package.json', 'whatsapp/dist/run.js',
+            'whatsapp/dist/non-content-types.json', 'whatsapp/dist/whatsapp-classifier.md'
         ), [StringComparer]::Ordinal)
         foreach ($entry in $archive.Entries) {
             $name = $entry.FullName.Replace('\', '/')

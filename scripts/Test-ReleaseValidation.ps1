@@ -654,8 +654,10 @@ function New-FixtureArtifacts {
     New-FixtureZip -Path (Join-Path $releaseDirectory 'worker.zip') -Entries @('.azurefunctions/functions.metadata')
     New-FixtureZip -Path (Join-Path $releaseDirectory 'classifier.zip') -Entries @(
         'host.json', 'package.json', 'dist/build-version.json', (Get-PegasusClassifierNativeEntry),
-        'functions.mjs', 'dist/function.js', 'node_modules/@pegasus/classifier-common/index.js',
-        'whatsapp/package.json', 'whatsapp/dist/run.js', 'whatsapp/dist/non-content-types.json')
+        'functions.mjs', 'dist/function.js', 'dist/mail-classifier.md',
+        'node_modules/@pegasus/classifier-common/index.js',
+        'whatsapp/package.json', 'whatsapp/dist/run.js',
+        'whatsapp/dist/non-content-types.json', 'whatsapp/dist/whatsapp-classifier.md')
     $bundle = Get-PegasusMigrationBundle
     $bundlePath = Join-Path $releaseDirectory $bundle.Name
     Set-Content -LiteralPath $bundlePath -Value 'fixture bundle: not executable by design' -Encoding ascii
