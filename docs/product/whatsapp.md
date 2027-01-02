@@ -388,10 +388,11 @@ without affecting mail through `PEGASUS_WHATSAPP_CLASSIFIER_DISABLED`
   other failed window read — during collecting or when the model re-reads a
   window — is tried again on a later sweep; it counts a failed try against its
   message only when Pegasus answered afterwards in the same sweep (a later
-  window read succeeded, or, at the end of collecting when none did, a single
-  small list check answered). An outage, including one that starts mid-sweep
-  or after collecting, counts nothing. After three tries the message is set
-  aside until it changes and the saved place moves past it.
+  window read succeeded, or, at the end of collecting when none did, one more
+  window read — of a window already read in the sweep, or the next waiting
+  one — succeeded). An outage, including one that starts mid-sweep or after
+  collecting, counts nothing. After three tries the message is set aside until
+  it changes and the saved place moves past it.
 - **Conflicting Case evidence in a PDF file name.** When a PDF attachment's
   file name names one Case's reference and a vehicle registration that belongs
   to a different Case, the two signals disagree and the classifier leaves the

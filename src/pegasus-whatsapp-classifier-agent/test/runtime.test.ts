@@ -1398,15 +1398,6 @@ it("bounds failed window reads to the batch and never closes unread messages acr
   let outage = true;
   let transientFailures = new Set<string>();
   class FaultyReadPegasus extends KeysetStreamPegasus {
-    override async listEligibleWindows(
-      limit = 100,
-      cursor?: { beforeUtc: string; beforeId: string } | null,
-    ): Promise<WhatsAppEligibleWindowPage> {
-      if (outage && limit === 1) {
-        throw new Error("HTTP 500 from Pegasus on probe");
-      }
-      return await super.listEligibleWindows(limit, cursor);
-    }
     override async getWindow(windowId: string): Promise<WhatsAppWindowDetail | null> {
       this.getWindowCalls++;
       if (outage || transientFailures.has(windowId)) {
@@ -1419,8 +1410,8 @@ it("bounds failed window reads to the batch and never closes unread messages acr
   const pegasus = new FaultyReadPegasus(rows, 10);
   const reviewed = new MemoryReviewedStore();
 
-  // Four consecutive outage sweeps (exceeding MaxFailedAttempts=3) cap getWindow at batch=5,
-  // record zero attempts in reviewed, and keep cursor at null.
+  // Four consecutive outage sweeps (exceeding MaxFailedAttempts=3) cap batch reads at 5
+  // (+ 1 second-choice window probe read), record zero attempts in reviewed, and keep cursor at null.
   for (let sweep = 1; sweep <= 4; sweep++) {
     pegasus.getWindowCalls = 0;
     const summary = await runWhatsAppClassifier({
@@ -1433,7 +1424,7 @@ it("bounds failed window reads to the batch and never closes unread messages acr
     });
     assert.equal(summary.outcome, "failed: window evidence unavailable");
     assert.equal(summary.failed, 5);
-    assert.equal(pegasus.getWindowCalls, 5);
+    assert.equal(pegasus.getWindowCalls, 6);
     assert.equal(await reviewed.getCursor(), null);
     for (const row of rows) {
       assert.equal(await reviewed.get(row.messageId), undefined, `Unread message ${row.messageId} closed on sweep ${sweep}`);
@@ -1556,23 +1547,13 @@ it("closes and moves past a window whose read fails three sweeps running while o
   assert.equal(await reviewed.getCursor(), null);
 });
 
-it("counts nothing for a mid-sweep outage tail across repeated sweeps when the probe also fails", async () => {
-  // 30 rows so 3 sweeps each read 3 healthy windows and then hit a 7-window outage tail.
+it("counts nothing for a mid-sweep outage tail across repeated sweeps when the re-read probe also fails", async () => {
+  // 30 rows so 3 sweeps each read 3 healthy windows, then hit a 7-window outage tail,
+  // and the first-choice re-read probe of a healthy window also hits the outage.
   const rows = clockRows(30);
   const failedIndices = new Set<number>();
   let sweepReadCount = 0;
-  let probeCalls = 0;
   class MidSweepOutagePegasus extends KeysetStreamPegasus {
-    override async listEligibleWindows(
-      limit = 100,
-      cursor?: { beforeUtc: string; beforeId: string } | null,
-    ): Promise<WhatsAppEligibleWindowPage> {
-      if (limit === 1) {
-        probeCalls++;
-        throw new Error("HTTP 429 rate limited on outage probe");
-      }
-      return await super.listEligibleWindows(limit, cursor);
-    }
     override async getWindow(windowId: string): Promise<WhatsAppWindowDetail | null> {
       sweepReadCount++;
       if (sweepReadCount > 3) {
@@ -1610,6 +1591,8 @@ it("counts nothing for a mid-sweep outage tail across repeated sweeps when the p
     assert.equal(summary.outcome, "success");
     assert.equal(seen.length, 3);
     assert.equal(summary.failed, 7);
+    // 3 healthy + 7 failed + 1 failed first-choice re-read probe.
+    assert.equal(sweepReadCount, 11);
     const tailStart = sweep * 3;
     // Cursor stays before the first failed tail window (at the last decided window).
     assert.equal((await reviewed.getCursor())?.beforeId, rows[tailStart - 1]!.messageId);
@@ -1619,31 +1602,27 @@ it("counts nothing for a mid-sweep outage tail across repeated sweeps when the p
     }
   }
 
-  // Every message that ever hit the outage tail stays uncounted and open, and the probe ran once per sweep.
-  assert.equal(probeCalls, 3);
+  // Every message that ever hit the outage tail stays uncounted and open.
   assert.ok(failedIndices.size >= 7);
   for (let i = 9; i < 16; i++) {
     assert.equal(await reviewed.get(rows[i]!.messageId), undefined);
   }
 });
 
-it("counts a bad window that is last in its sweep when the end-of-collection probe answers", async () => {
+it("counts a bad window that is last in its sweep when the re-read probe answers", async () => {
   const rows = clockRows(6);
   const brokenId = rows[3]!.messageId;
-  let probeCalls = 0;
+  const seenReads = new Set<string>();
+  let reReadProbeCalls = 0;
   class TailBrokenPegasus extends KeysetStreamPegasus {
-    override async listEligibleWindows(
-      limit = 100,
-      cursor?: { beforeUtc: string; beforeId: string } | null,
-    ): Promise<WhatsAppEligibleWindowPage> {
-      if (limit === 1) {
-        probeCalls++;
-      }
-      return await super.listEligibleWindows(limit, cursor);
-    }
     override async getWindow(windowId: string): Promise<WhatsAppWindowDetail | null> {
       if (windowId === `wa:${brokenId}`) {
         throw new Error("HTTP 500 on last window");
+      }
+      if (seenReads.has(windowId)) {
+        reReadProbeCalls++;
+      } else {
+        seenReads.add(windowId);
       }
       return await super.getWindow(windowId);
     }
@@ -1651,7 +1630,7 @@ it("counts a bad window that is last in its sweep when the end-of-collection pro
   const pegasus = new TailBrokenPegasus(rows, 100);
   const reviewed = new MemoryReviewedStore();
 
-  // Sweep 1 (batch=4): rows[0..2] read, rows[3] fails last -> probe answers -> counted in the same sweep.
+  // Sweep 1 (batch=4): rows[0..2] read, rows[3] fails last -> first-choice re-read probe succeeds -> counted in same sweep.
   const first = await runWhatsAppClassifier({
     config: testConfig({ dryRun: false, batch: 4, scanPages: 5 }),
     pegasus,
@@ -1668,34 +1647,28 @@ it("counts a bad window that is last in its sweep when the end-of-collection pro
     },
   });
   assert.equal(first.outcome, "success");
-  assert.equal(probeCalls, 1);
+  assert.equal(reReadProbeCalls, 1);
   assert.deepEqual([(await reviewed.get(brokenId))?.outcome, (await reviewed.get(brokenId))?.attempts], ["retrying", 1]);
   assert.equal((await reviewed.getCursor())?.beforeId, rows[2]!.messageId);
 });
 
-it("closes ten consecutive failing windows when the probe answers and reads the eleventh, but counts nothing when the probe throws", async () => {
-  // 1. Probe answers: ten broken windows fill the batch, count 1/2/3 across three sweeps,
-  //    close on the third, and sweep 4 reads the eleventh healthy window behind them.
+it("probes by window read: second choice closes ten broken windows before an eleventh, first choice re-reads an earlier healthy window", async () => {
+  // 1. Second choice (no healthy window in sweep): ten broken windows + eleventh healthy beyond batch=10.
+  //    Probe reads eleventh -> succeeds -> each of the ten counts 1/2/3, closes on sweep 3, sweep 4 reads eleventh.
   const rows = clockRows(11);
   const brokenSet = new Set(rows.slice(0, 10).map((r) => `wa:${r.messageId}`));
-  let probeThrows = false;
-  let probeCalls = 0;
+  let eleventhFails = false;
+  let eleventhReads = 0;
   class TenBrokenPegasus extends KeysetStreamPegasus {
-    override async listEligibleWindows(
-      limit = 100,
-      cursor?: { beforeUtc: string; beforeId: string } | null,
-    ): Promise<WhatsAppEligibleWindowPage> {
-      if (limit === 1) {
-        probeCalls++;
-        if (probeThrows) {
-          throw new Error("HTTP 503 outage on probe");
-        }
-      }
-      return await super.listEligibleWindows(limit, cursor);
-    }
     override async getWindow(windowId: string): Promise<WhatsAppWindowDetail | null> {
       if (brokenSet.has(windowId)) {
         throw new Error("Broken chat window");
+      }
+      if (windowId === `wa:${rows[10]!.messageId}`) {
+        eleventhReads++;
+        if (eleventhFails) {
+          throw new Error("HTTP 503 outage on probe window");
+        }
       }
       return await super.getWindow(windowId);
     }
@@ -1720,12 +1693,14 @@ it("closes ten consecutive failing windows when the probe answers and reads the 
         [sweep < 3 ? "retrying" : "failed", sweep],
       );
     }
+    // Probe window itself is never recorded or added to the batch.
+    assert.equal(await answeringReviewed.get(rows[10]!.messageId), undefined);
     assert.equal(
       (await answeringReviewed.getCursor())?.beforeId ?? null,
       sweep < 3 ? null : rows[9]!.messageId,
     );
   }
-  assert.equal(probeCalls, 3);
+  assert.equal(eleventhReads, 3);
 
   const fourthSeen: string[] = [];
   const fourth = await runWhatsAppClassifier({
@@ -1748,9 +1723,9 @@ it("closes ten consecutive failing windows when the probe answers and reads the 
   assert.deepEqual(fourthSeen, [rows[10]!.messageId]);
   assert.equal(await answeringReviewed.getCursor(), null);
 
-  // 2. Same ten failing windows with the probe throwing: nothing counted over three sweeps, place unmoved.
-  probeThrows = true;
-  probeCalls = 0;
+  // 2. Same ten broken windows with the eleventh probe window also failing: nothing counted over 3 sweeps.
+  eleventhFails = true;
+  eleventhReads = 0;
   const outagePegasus = new TenBrokenPegasus(rows, 100);
   const outageReviewed = new MemoryReviewedStore();
   for (let sweep = 1; sweep <= 3; sweep++) {
@@ -1768,31 +1743,74 @@ it("closes ten consecutive failing windows when the probe answers and reads the 
       assert.equal(await outageReviewed.get(row.messageId), undefined);
     }
   }
-  assert.equal(probeCalls, 3);
+  assert.equal(eleventhReads, 3);
+
+  // 3. First choice: healthy window first, then 9 broken after it.
+  //    (a) Re-read of the healthy window succeeds -> all 9 broken count attempt 1.
+  //    (b) Re-read of the healthy window fails (outage began mid-sweep) -> none of the 9 counts.
+  const mixedRows = clockRows(10);
+  const tailBroken = new Set(mixedRows.slice(1).map((r) => `wa:${r.messageId}`));
+  for (const reReadFails of [false, true]) {
+    let healthyReads = 0;
+    class FirstChoiceProbePegasus extends KeysetStreamPegasus {
+      override async getWindow(windowId: string): Promise<WhatsAppWindowDetail | null> {
+        if (tailBroken.has(windowId)) {
+          throw new Error("Failed tail read");
+        }
+        if (windowId === `wa:${mixedRows[0]!.messageId}`) {
+          healthyReads++;
+          if (reReadFails && healthyReads >= 2) {
+            throw new Error("HTTP 503 outage on re-read probe");
+          }
+        }
+        return await super.getWindow(windowId);
+      }
+    }
+    const pegasus = new FirstChoiceProbePegasus(mixedRows, 100);
+    const reviewed = new MemoryReviewedStore();
+    const res = await runWhatsAppClassifier({
+      config: testConfig({ dryRun: false, batch: 10, scanPages: 5 }),
+      pegasus,
+      reviewed,
+      runAgentFn: async (_opts, ctx) => {
+        assert.equal(ctx.windows.length, 1);
+        await ctx.callTool("leave_messages", {
+          windowId: ctx.windows[0]!.windowId,
+          messageIds: ctx.windows[0]!.targetMessageIds,
+          reason: "Decided healthy window.",
+        });
+        return { outcome: "success", completed: true, costUsd: 0.01, turns: 1, summary: "Done." };
+      },
+    });
+    assert.equal(res.outcome, "success");
+    assert.equal(healthyReads, 2);
+    assert.equal((await reviewed.get(mixedRows[0]!.messageId))?.outcome, "reviewed");
+    for (const row of mixedRows.slice(1)) {
+      if (reReadFails) {
+        assert.equal(await reviewed.get(row.messageId), undefined);
+      } else {
+        assert.deepEqual([(await reviewed.get(row.messageId))?.outcome, (await reviewed.get(row.messageId))?.attempts], ["retrying", 1]);
+      }
+    }
+  }
 });
 
-it("counts a null window read when the probe answers and counts nothing when the probe fails", async () => {
+it("counts a null window read when the probe window reads and counts nothing when the probe fails", async () => {
   const rows = clockRows(2);
   let probeThrows = false;
   class NullWindowPegasus extends KeysetStreamPegasus {
-    override async listEligibleWindows(
-      limit = 100,
-      cursor?: { beforeUtc: string; beforeId: string } | null,
-    ): Promise<WhatsAppEligibleWindowPage> {
-      if (limit === 1 && probeThrows) {
-        throw new Error("HTTP 503 outage on probe");
-      }
-      return await super.listEligibleWindows(limit, cursor);
-    }
     override async getWindow(windowId: string): Promise<WhatsAppWindowDetail | null> {
       if (windowId === `wa:${rows[0]!.messageId}`) {
         return null;
+      }
+      if (probeThrows) {
+        throw new Error("HTTP 503 outage on probe window");
       }
       return await super.getWindow(windowId);
     }
   }
 
-  // 1. Probe answers (batch=1 so no later window is read): null window counts 1/2/3 and closes on sweep 3.
+  // 1. Second-choice probe reads rows[1] and succeeds (batch=1): null window counts 1/2/3 and closes on sweep 3.
   const pegasusA = new NullWindowPegasus(rows, 100);
   const reviewedA = new MemoryReviewedStore();
   for (let sweep = 1; sweep <= 3; sweep++) {
@@ -1812,7 +1830,7 @@ it("counts a null window read when the probe answers and counts nothing when the
     assert.equal((await reviewedA.getCursor())?.beforeId ?? null, sweep < 3 ? null : rows[0]!.messageId);
   }
 
-  // 2. Probe throws: null window counts zero attempts over 3 sweeps and cursor stays unmoved.
+  // 2. Probe window throws: null window counts zero attempts over 3 sweeps and cursor stays unmoved.
   probeThrows = true;
   const pegasusB = new NullWindowPegasus(rows, 100);
   const reviewedB = new MemoryReviewedStore();
@@ -1829,6 +1847,89 @@ it("counts a null window read when the probe answers and counts nothing when the
     assert.equal(await reviewedB.get(rows[0]!.messageId), undefined);
     assert.equal(await reviewedB.getCursor(), null);
   }
+});
+
+it("does not let a cached read_window continuation page prove Pegasus answered after a failed re-read", async () => {
+  // W0 has 8 large messages in its chat so read_window splits into >=2 pages (>20KB).
+  // W1 is a second window in another chat.
+  const chat0 = "20000000-0000-4000-8000-000000008800";
+  const w0Target: SyntheticStreamRow = {
+    messageId: "40000000-0000-4000-8000-000000008801",
+    chatId: chat0,
+    chatName: "Large Chat",
+    timestampUtc: "2026-12-05T10:10:00Z",
+    body: "A".repeat(3800),
+    version: 1,
+  };
+  const w0Context: SyntheticStreamRow[] = Array.from({ length: 7 }, (_, i) => ({
+    messageId: `40000000-0000-4000-8000-00000000881${i}`,
+    chatId: chat0,
+    chatName: "Large Chat",
+    timestampUtc: `2026-12-05T10:0${i}:00Z`,
+    body: "B".repeat(3800),
+    version: 1,
+    decided: true,
+  }));
+  const w1Target: SyntheticStreamRow = {
+    messageId: "40000000-0000-4000-8000-000000008802",
+    chatId: "20000000-0000-4000-8000-000000008802",
+    chatName: "Second Chat",
+    timestampUtc: "2026-12-05T10:09:00Z",
+    body: "Second window",
+    version: 1,
+  };
+  let outageStarted = false;
+  class ContinuationOutagePegasus extends KeysetStreamPegasus {
+    override async getWindow(windowId: string): Promise<WhatsAppWindowDetail | null> {
+      if (outageStarted) {
+        throw new Error("HTTP 503 outage after W0 read");
+      }
+      return await super.getWindow(windowId);
+    }
+  }
+  const pegasus = new ContinuationOutagePegasus([w0Target, ...w0Context, w1Target], 100);
+  const reviewed = new MemoryReviewedStore();
+
+  const summary = await runWhatsAppClassifier({
+    config: testConfig({ dryRun: false, batch: 2, scanPages: 5 }),
+    pegasus,
+    reviewed,
+    runAgentFn: async (_opts, ctx) => {
+      assert.equal(ctx.windows.length, 2);
+      const w0Id = ctx.windows[0]!.windowId;
+      const w1Id = ctx.windows[1]!.windowId;
+
+      // 1. Fresh read_window(W0) calls Pegasus and returns page 0 with hasMore=true.
+      const page0Res = await ctx.callTool("read_window", { windowId: w0Id });
+      assert.equal(page0Res.isError, false);
+      const page0 = JSON.parse(page0Res.text) as { page: { hasMore: boolean; nextCursor: string | null } };
+      assert.equal(page0.page.hasMore, true);
+      assert.equal(page0.page.nextCursor, "1");
+
+      // 2. Outage starts: read_window(W1) throws.
+      outageStarted = true;
+      const w1Res = await ctx.callTool("read_window", { windowId: w1Id });
+      assert.equal(w1Res.isError, true);
+
+      // 3. Cached continuation page of W0 succeeds WITHOUT calling Pegasus; must NOT prove W1's failure.
+      const callsBefore = pegasus.getWindowCalls;
+      const page1Res = await ctx.callTool("read_window", { windowId: w0Id, cursor: "1" });
+      assert.equal(page1Res.isError, false);
+      assert.equal(pegasus.getWindowCalls, callsBefore);
+
+      // 4. Decide W0 and stop early.
+      await ctx.callTool("leave_messages", {
+        windowId: w0Id,
+        messageIds: ctx.windows[0]!.targetMessageIds,
+        reason: "Decided W0.",
+      });
+      return { outcome: "error_max_turns", completed: false, costUsd: 0.01, turns: 3, summary: undefined };
+    },
+  });
+  assert.equal(summary.outcome, "error_max_turns");
+  assert.equal((await reviewed.get(w0Target.messageId))?.outcome, "reviewed");
+  assert.equal(await reviewed.get(w1Target.messageId), undefined);
+  assert.equal((await reviewed.getCursor())?.beforeId, w0Target.messageId);
 });
 
 it("counts a failed model re-read only when a later read_window in the same run returns content", async () => {

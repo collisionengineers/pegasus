@@ -338,9 +338,12 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
       }
 
       if (readWindowActivity) {
-        const seq = readWindowActivity.nextSeq++;
         readWindowActivity.opened.add(args.windowId);
-        readWindowActivity.lastSucceededSeq = seq;
+        // Only a fresh read that actually called Pegasus proves Pegasus answered;
+        // continuation pages come from windowReadSnapshots without a server call.
+        if (!isContinuation) {
+          readWindowActivity.lastSucceededSeq = readWindowActivity.nextSeq++;
+        }
       }
       log("read_window", {
         windowId: args.windowId,

@@ -194,12 +194,81 @@ export async function collectWindowBatch(
   let attemptedWindows = 0;
   let readSeq = 0;
   let lastSucceededReadSeq = -1;
+  let lastSucceededWindowId: string | null = null;
   const failedReadSeq = new Map<string, number>();
   let pagesScanned = 0;
   let awaitingDecisionCount = 0;
   let wrappedToHead = false;
 
-  const resultOf = async (nextCursor: ScanCursor | null, ranOutOfTime?: true): Promise<CollectedWindowBatch> => {
+  interface ProbeRemainder {
+    items: readonly WhatsAppWindowSummary[];
+    startIndex: number;
+    nextPageCursor: ScanCursor | null;
+  }
+
+  const findNextUnattemptedWindowId = async (
+    remainder: ProbeRemainder | undefined,
+  ): Promise<string | null> => {
+    if (!remainder) {
+      return null;
+    }
+    const probeSeen = new Set<string>(seenWindows);
+    const pickFrom = async (items: readonly WhatsAppWindowSummary[], startIndex: number): Promise<string | null> => {
+      for (let i = startIndex; i < items.length; i++) {
+        if (outOfTime()) {
+          return null;
+        }
+        const candidate = items[i]!;
+        if (probeSeen.has(candidate.windowId)) {
+          continue;
+        }
+        probeSeen.add(candidate.windowId);
+        if (
+          candidate.targetMessageIds.length > 0
+          && candidate.targetMessageIds.every((id) => coveredTargets.has(id.toLowerCase()))
+        ) {
+          continue;
+        }
+        if (candidate.targetMessageIds.length === 1 && candidate.anchorFingerprint) {
+          const onlyId = candidate.targetMessageIds[0]!;
+          if (isClosedAt(await reviewed.get(onlyId), candidate.anchorFingerprint)) {
+            continue;
+          }
+        }
+        return candidate.windowId;
+      }
+      return null;
+    };
+
+    const onCurrentPage = await pickFrom(remainder.items, remainder.startIndex);
+    if (onCurrentPage) {
+      return onCurrentPage;
+    }
+
+    let probeCursor = remainder.nextPageCursor;
+    let probePages = 0;
+    while (probeCursor && !outOfTime() && probePages < config.scanPages) {
+      probePages++;
+      let nextPage: { items: readonly WhatsAppWindowSummary[]; nextCursor?: ScanCursor | null };
+      try {
+        nextPage = await pegasus.listEligibleWindows(ServerListPageSize, probeCursor);
+      } catch {
+        return null;
+      }
+      const found = await pickFrom(nextPage.items, 0);
+      if (found) {
+        return found;
+      }
+      probeCursor = nextPage.nextCursor ?? null;
+    }
+    return null;
+  };
+
+  const resultOf = async (
+    nextCursor: ScanCursor | null,
+    ranOutOfTime?: true,
+    probeRemainder?: ProbeRemainder,
+  ): Promise<CollectedWindowBatch> => {
     let hasUnprovedFailure = false;
     for (const [targetId, failure] of failedTargets.entries()) {
       const seq = failedReadSeq.get(targetId);
@@ -210,16 +279,21 @@ export async function collectWindowBatch(
       }
     }
     if (hasUnprovedFailure && !ranOutOfTime && !outOfTime()) {
-      let probeAnswered = false;
-      try {
-        await pegasus.listEligibleWindows(1, null);
-        probeAnswered = true;
-      } catch {
-        probeAnswered = false;
-      }
-      if (probeAnswered) {
-        for (const failure of failedTargets.values()) {
-          failure.readSucceededAfter = true;
+      // First choice: re-read a window that succeeded earlier in this sweep.
+      // Second choice: read the next unattempted eligible window beyond the cap.
+      const probeWindowId = lastSucceededWindowId ?? await findNextUnattemptedWindowId(probeRemainder);
+      if (probeWindowId !== null && !outOfTime()) {
+        let probeAnswered = false;
+        try {
+          const probed = await pegasus.getWindow(probeWindowId);
+          probeAnswered = probed !== null;
+        } catch {
+          probeAnswered = false;
+        }
+        if (probeAnswered) {
+          for (const failure of failedTargets.values()) {
+            failure.readSucceededAfter = true;
+          }
         }
       }
     }
@@ -333,7 +407,11 @@ export async function collectWindowBatch(
             backlogWindowCursors.set(summary.windowId, { cursorBefore: cursorBeforeItem, targetIds: recordedIds });
           }
           if (attemptedWindows >= config.batch) {
-            return resultOf(batchFullCursor(summary, isLastOnPage, listed.nextCursor, pageStartCursor));
+            return resultOf(
+              batchFullCursor(summary, isLastOnPage, listed.nextCursor, pageStartCursor),
+              undefined,
+              { items: listed.items, startIndex: itemIndex + 1, nextPageCursor: listed.nextCursor ?? null },
+            );
           }
         }
         continue;
@@ -362,13 +440,18 @@ export async function collectWindowBatch(
             backlogWindowCursors.set(summary.windowId, { cursorBefore: cursorBeforeItem, targetIds: recordedIds });
           }
           if (attemptedWindows >= config.batch) {
-            return resultOf(batchFullCursor(summary, isLastOnPage, listed.nextCursor, pageStartCursor));
+            return resultOf(
+              batchFullCursor(summary, isLastOnPage, listed.nextCursor, pageStartCursor),
+              undefined,
+              { items: listed.items, startIndex: itemIndex + 1, nextPageCursor: listed.nextCursor ?? null },
+            );
           }
         }
         continue;
       }
 
       lastSucceededReadSeq = seq;
+      lastSucceededWindowId = summary.windowId;
 
       // Restrict batch work strictly to the intersection of the ORIGINAL list
       // summary targetMessageIds and refreshed eligible target rows so unlisted
@@ -476,7 +559,11 @@ export async function collectWindowBatch(
     }
   }
 
-  return resultOf(inBacklog ? cursor : savedBacklogCursor);
+  return resultOf(
+    inBacklog ? cursor : savedBacklogCursor,
+    undefined,
+    cursor ? { items: [], startIndex: 0, nextPageCursor: cursor } : undefined,
+  );
 }
 
 /**

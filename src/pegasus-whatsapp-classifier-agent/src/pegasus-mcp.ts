@@ -406,7 +406,7 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
   ): Promise<WhatsAppEligibleWindowPage> {
     const raw = await this.call<WireMessageListToolResult>("pegasus_whatsapp_message_list", {
       undecidedOnly: true,
-      take: limit === 1 ? 1 : 100,
+      take: 100,
       ...(cursor ? { beforeUtc: cursor.beforeUtc, beforeId: cursor.beforeId } : {}),
     });
 
