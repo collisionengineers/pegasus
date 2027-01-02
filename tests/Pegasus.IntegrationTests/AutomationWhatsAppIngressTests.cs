@@ -476,6 +476,16 @@ public sealed class AutomationWhatsAppIngressTests
             Assert.Equal(-32602, error.GetProperty("code").GetInt32());
             Assert.Contains("retainedUntilUtc", error.GetProperty("message").GetString(), StringComparison.Ordinal);
         }
+
+        DateTimeOffset[] invertedUntil = [At, At.AddMinutes(-1)];
+        foreach (var until in invertedUntil)
+        {
+            using var inverted = await PostMcpAsync(
+                client,
+                token,
+                ToolCallPayload(6, "pegasus_whatsapp_message_list", new { retainedAfterUtc = At, retainedUntilUtc = until }));
+            Assert.Equal("retainedAfterUtc must be earlier than retainedUntilUtc.", await RefusalAsync(inverted));
+        }
     }
 
     [Fact]

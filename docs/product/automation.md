@@ -1738,11 +1738,12 @@ Quoted exactly:
   caseVersion." and "The page must be 1 or more."
 - Rundowns: "source is not whatsapp or a Receiving approved mailbox.",
   "fromUtc is later than coveredToUtc." and "coveredToUtc is later than five
-  minutes before now."; on the mail list, "retainedAfterUtc must be earlier
-  than retainedUntilUtc."; on the WhatsApp message list, "undecidedOnly
-  stands alone: give none of chatId, caseId, contactOrganizationId and
-  retainedAfterUtc with it." and "Give exactly one of chatId, caseId and
-  contactOrganizationId, or undecidedOnly or retainedAfterUtc alone."
+  minutes before now."; on the mail and WhatsApp message lists,
+  "retainedAfterUtc must be earlier than retainedUntilUtc."; on the WhatsApp
+  message list, "undecidedOnly stands alone: give none of chatId, caseId,
+  contactOrganizationId and retainedAfterUtc with it." and "Give exactly one
+  of chatId, caseId and contactOrganizationId, or undecidedOnly or
+  retainedAfterUtc alone."
 
 ## Valuation preview
 

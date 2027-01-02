@@ -375,6 +375,11 @@ internal sealed class WhatsAppMcpTools(
                     throw new McpProtocolException($"{incompatibleFilter} does not apply to this request.", McpErrorCode.InvalidParams);
                 }
 
+                if (retainedAfterUtc >= retainedUntilUtc)
+                {
+                    throw new McpException("retainedAfterUtc must be earlier than retainedUntilUtc.");
+                }
+
                 var parsedDirection = direction switch
                 {
                     null => (WhatsAppMessageDirection?)null,
