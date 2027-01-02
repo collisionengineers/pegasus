@@ -1249,10 +1249,6 @@ public sealed class AutomationImageIntakeIngressTests
         return await ReadStructuredContentAsync(response);
     }
 
-    /// <summary>
-    /// A second, unread reading on the received item's image: one Dismiss is
-    /// not offered on, as no plate was read from it.
-    /// </summary>
     /// <summary>A key that dismissed one reading of an item is refused for another, which stays pending.</summary>
     [Fact]
     public async Task ADismissalKeyAlreadyUsedForAnotherReadingOfTheItemIsRefused()
@@ -1314,6 +1310,14 @@ public sealed class AutomationImageIntakeIngressTests
                 await ReadErrorTextAsync(refused),
                 StringComparison.Ordinal);
         }
+        // A call already past the tool's own look at the key is refused by the write.
+        await Assert.ThrowsAsync<UnidentifiedOperationConflictException>(() => suggestions.SetDispositionAsync(
+            new(second.Id, ImageVrmSuggestionDisposition.Dismissed, ActionActor.Automation(ClientId),
+                "No plate is visible.", "mcp:dismiss-one")
+            {
+                CallerRequestHash = new string('a', 64)
+            },
+            CancellationToken.None));
         Assert.Equal(
             ImageVrmSuggestionDisposition.Pending,
             Assert.Single(
@@ -1330,6 +1334,10 @@ public sealed class AutomationImageIntakeIngressTests
             (await ReadStructuredContentAsync(another)).GetProperty("reading").GetProperty("disposition").GetString());
     }
 
+    /// <summary>
+    /// A second, unread reading on the received item's image: one Dismiss is
+    /// not offered on, as no plate was read from it.
+    /// </summary>
     private static async Task<Guid> RecordUnreadReadingAsync(
         WebApplicationFactory<Program> factory,
         Guid receiptId)

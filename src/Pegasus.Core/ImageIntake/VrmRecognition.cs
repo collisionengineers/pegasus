@@ -305,7 +305,10 @@ public sealed record ImageVrmSuggestionDispositionRequest(
     string Reason,
     string OperationKey)
 {
-    /// <summary>The fingerprint of a connector's original request; null for a staff decision.</summary>
+    /// <summary>
+    /// The fingerprint of a connector's original request; null for a staff decision. With one, a key
+    /// that decided another reading of the same receipt is refused.
+    /// </summary>
     public string? CallerRequestHash { get; init; }
 }
 

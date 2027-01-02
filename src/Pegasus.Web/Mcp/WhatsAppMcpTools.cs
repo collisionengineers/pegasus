@@ -644,13 +644,17 @@ internal sealed class WhatsAppMcpTools(
                     {
                         if (!replay.Complete)
                             await linkMessages.CompleteReplayAsync(caseId, key, context.Actor, requestHash,
-                                new(false) { QueryId = openQuery ? linkedMessage?.CaseQueryId : null }, cancellationToken);
+                                new(false)
+                                {
+                                    QueryId = openQuery ? linkedMessage?.CaseQueryId : null,
+                                    DocumentOccurrenceId = target is not null ? linkedMessage?.PromotedCaseDocumentId : null
+                                }, cancellationToken);
                         var stands = linkedMessage is not null;
                         var actionName = target is { } existingTarget
                             ? existingTarget == WhatsAppFileTarget.Image ? "file_image" : "file_document"
                             : recordChase ? "chase" : "query";
                         return new WhatsAppLinkToolResult(caseId, 0, stands ? 1 : 0, actionName,
-                            linkedMessage?.PromotedCaseDocumentId, true,
+                            linkedMessage?.PromotedCaseDocumentId ?? replay.Completion?.DocumentOccurrenceId, true,
                             openQuery ? linkedMessage?.CaseQueryId ?? replay.Completion?.QueryId : null, key,
                             Left: stands ? 0 : 1,
                             Messages: [new(ids[0], stands ? "already_linked" : "was_unlinked")],
@@ -775,7 +779,11 @@ internal sealed class WhatsAppMcpTools(
 
                 if (followOns == 1)
                     await linkMessages.CompleteReplayAsync(caseId, key, context.Actor, requestHash,
-                        new(followOn == "file_image" && occurrence is null && alreadyDone == true) { QueryId = queryId },
+                        new(followOn == "file_image" && occurrence is null && alreadyDone == true)
+                        {
+                            QueryId = queryId,
+                            DocumentOccurrenceId = occurrence
+                        },
                         cancellationToken);
                 var made = (linked ?? heldLink)!;
                 return new WhatsAppLinkToolResult(

@@ -548,13 +548,19 @@ cause.
     with `isReplay` false.
 - A call interrupted part way is not finished by its repeat, which follows
   the ordinary lease and recovery rules: a report generation until every
-  document it makes is stored or storing (one that has gone stale first is
-  refused, and generating again needs a new key), a Create audit or Undo audit until
+  document it makes is stored or storing, a Create audit or Undo audit until
   its replacement report is recorded, a Glass's start until its estimate is
   open (a session that has ended is answered as it stands, with its state and
   failure code), and a report send that stopped before the provider was asked to send
   with no outcome recorded. A send recorded as Failed, as when its caller left
   before it was sent, is answered as Failed; sending again needs a new key.
+- A report generation that has gone stale is never finished by its repeat. The
+  repeat is refused, and generating again needs a new key, when a document the
+  call began is neither stored nor storing or, for `generate_report`, when the
+  fee note or the Principal's own invoice its frozen report owes was not made.
+  Otherwise it is answered as recorded, whatever the Principal's rules ask for
+  now: a call that stopped before it began its images or its Repair Spec
+  answers with a null outcome for that document.
 - A report generation sent again under its operation key while the first call
   is still making it waits for that call, then follows the same rules: the
   identical call is answered from what the first made, and a changed one is
@@ -572,6 +578,8 @@ cause.
   token. A refusal leaves no new link or receipt. If an accepted link's
   filing or chase did not finish, a repeat completes it under a Case lease
   at the current version. Another holder's live lease still blocks it.
+  The repeat of a finished call names the query it opened or the Case file it
+  made also after the message's link has ended.
 - A valuation fetch that stopped after a paid answer but before its card was
   saved follows the ordinary lease rules on another call; the ledger reuses
   the paid answer when the source, guide month, registration and mileage still

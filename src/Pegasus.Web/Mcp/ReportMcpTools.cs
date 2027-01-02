@@ -391,8 +391,8 @@ internal sealed class ReportMcpTools(
                 RecordedOutcome(made, companionKeys.RepairSpec),
                 IsReplay: true);
         }
-        // No companion is made from a stale generation, so this press can never finish.
-        if (made is { State: CaseReportGenerationState.Stale } && kind == CaseReportArtifactKind.AssessmentReport)
+        // No companion is made from a stale generation, so this call can never finish.
+        if (made is { State: CaseReportGenerationState.Stale })
         {
             throw new McpException("The report generation is stale and not every document was made; generate the report again with a new operation key.");
         }

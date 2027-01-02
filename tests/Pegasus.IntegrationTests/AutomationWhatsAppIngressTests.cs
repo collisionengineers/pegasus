@@ -1320,6 +1320,44 @@ public sealed class AutomationWhatsAppIngressTests
             $"SELECT COUNT(*) FROM CaseQueries WHERE CaseId = '{caseId:D}'"));
     }
 
+    /// <summary>A link that filed its message's file names that Case file to its repeat after staff have ended the link.</summary>
+    [Fact]
+    public async Task ARepeatedLinkThatFiledAFileNamesTheFileAfterAnUnlink()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var host = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(host);
+        await SeedMessagesAsync(host);
+        await StageFileAsync(host, "m-filed", "A repairer's note."u8.ToArray());
+        var messageId = await MessageIdAsync(factory, "m-filed");
+        using var client = host.CreateClient();
+        var token = await RequestTokenAsync(client, $"{AllScopes} {AutomationMcp.WhatsAppScope}");
+        var request = new
+        {
+            caseId, messageIds = new[] { messageId }, operationKey = "mcp:wa-filed-replay", fileAs = "document",
+            expectedVersion = await GetWorkflowVersionAsync(host, caseId)
+        };
+        Guid occurrenceId;
+        using (var first = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_whatsapp_link_case", request)))
+        {
+            var answer = await ReadStructuredContentAsync(first);
+            Assert.False(answer.GetProperty("isReplay").GetBoolean());
+            occurrenceId = answer.GetProperty("documentOccurrenceId").GetGuid();
+        }
+        using (var unlink = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_whatsapp_unlink_case", new
+        {
+            caseId, messageId, operationKey = "mcp:wa-filed-unlink", reason = "Wrong Case."
+        })))
+            _ = await ReadStructuredContentAsync(unlink);
+
+        using var repeat = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_whatsapp_link_case", request));
+        var replay = await ReadStructuredContentAsync(repeat);
+        Assert.True(replay.GetProperty("isReplay").GetBoolean());
+        Assert.Equal("file_document", replay.GetProperty("followOn").GetString());
+        Assert.Equal(occurrenceId, replay.GetProperty("documentOccurrenceId").GetGuid());
+        Assert.Equal("was_unlinked", replay.GetProperty("messages")[0].GetProperty("outcome").GetString());
+    }
+
     private static async Task SeedMessagesAsync(WebApplicationFactory<Program> factory)
     {
         await using var scope = factory.Services.CreateAsyncScope();

@@ -261,6 +261,9 @@ public sealed record WhatsAppCaseLinkCompletion(bool ImageAlreadyHeld)
     /// <summary>The query the call opened; null when it opened none.</summary>
     public Guid? QueryId { get; init; }
 
+    /// <summary>The Case file the message's file became; null when the call filed none.</summary>
+    public Guid? DocumentOccurrenceId { get; init; }
+
     /// <summary>The reasons an eligible-only batch left messages without a link.</summary>
     public IReadOnlyDictionary<Guid, WhatsAppLinkMessageOutcome>? Skipped { get; init; }
 }

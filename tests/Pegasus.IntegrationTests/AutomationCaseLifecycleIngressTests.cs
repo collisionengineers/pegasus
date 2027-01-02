@@ -2855,6 +2855,62 @@ public sealed class AutomationCaseLifecycleIngressTests
             $"SELECT COUNT(*) FROM CaseEditLeaseOperations WHERE CaseId = '{caseId:D}'"));
     }
 
+    /// <summary>
+    /// A repeated generate_repair_spec or generate_image_pack whose document failed on a generation
+    /// that has gone stale since is refused with no Case lease: no repeat can make it from there.
+    /// </summary>
+    [Theory]
+    [InlineData("generate_repair_spec", nameof(CaseReportArtifactKind.RepairSpecification))]
+    [InlineData("generate_image_pack", nameof(CaseReportArtifactKind.ImagePack))]
+    public async Task ARepeatedCompanionThatFailedOnAStaleGenerationIsRefused(string action, string kind)
+    {
+        const string operationKey = "mcp:companion-stale";
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var host = WithAutomationMcp(factory);
+        var caseId = await SeedAcceptedCaseAsync(host);
+        using var client = host.CreateClient();
+        var token = await RequestTokenAsync(client, AllScopes);
+        var version = await GetWorkflowVersionAsync(host, caseId);
+        var generationId = await SeedConfirmedAssessmentReportAsync(host, caseId);
+        var fingerprint = AutomationReplayHash.For("pegasus_report_action", ActionActor.Automation(ClientId), new
+        {
+            expectedVersion = version, action, work = (string?)null, generationId = (Guid?)generationId,
+            artifactId = (Guid?)null, evidenceId = (Guid?)null, channel = (string?)null, fromMailboxId = (Guid?)null,
+            declarationId = (Guid?)null, reason = (string?)null
+        });
+        await using (var scope = host.Services.CreateAsyncScope())
+        await using (var db = await scope.ServiceProvider
+            .GetRequiredService<IDbContextFactory<PegasusDbContext>>().CreateDbContextAsync())
+        {
+            var generation = await db.Set<CaseReportGenerationEntity>().SingleAsync(item => item.Id == generationId);
+            generation.State = nameof(CaseReportGenerationState.Stale);
+            db.Add(new GeneratedCaseArtifactEntity
+            {
+                Id = Guid.NewGuid(),
+                GenerationId = generationId,
+                Kind = kind,
+                State = nameof(CaseReportArtifactStatus.Failed),
+                FailureCode = "test_custody_failure",
+                OperationKey = operationKey
+            });
+            db.ActionHistory.Add(DocumentActionHistory.Succeeded(
+                "case", caseId.ToString("D"), EfCaseReportGenerationStore.FrozenEventKind,
+                ActionActor.Automation(ClientId), DateTimeOffset.UtcNow, operationKey, "Generate the companion document",
+                afterJson: CaseOperationReplay.WithCallerRequestHash(
+                    DocumentActionHistory.Serialize(new { GenerationId = generationId }), fingerprint)));
+            await db.SaveChangesAsync();
+        }
+
+        using var repeat = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_report_action", new
+        {
+            caseId, expectedVersion = version, operationKey, action, generationId
+        }));
+
+        Assert.Contains("The report generation is stale", await ReadErrorTextAsync(repeat), StringComparison.Ordinal);
+        Assert.Equal(0, await (await factory.DatabaseAsync).ScalarAsync<int>(
+            $"SELECT COUNT(*) FROM CaseEditLeaseOperations WHERE CaseId = '{caseId:D}'"));
+    }
+
     internal static async Task<Guid> SeedConfirmedAssessmentReportAsync(
         WebApplicationFactory<Program> factory,
         Guid caseId,
