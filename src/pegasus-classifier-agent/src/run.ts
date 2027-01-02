@@ -35,12 +35,17 @@ import {
   ServerName,
   ToolNames,
   type Candidate,
+  type ClassifierPegasus,
   type Logger,
   type RunOutcomes,
 } from "./tools.js";
 
 /** A sweep's time from its start, collecting and its rate waits included. */
-const RunTimeLimitMs = 12 * 60 * 1000;
+export const RunTimeLimitMs = 12 * 60 * 1000;
+/** Collecting takes no further e-mail after this much of RunTimeLimitMs, so the model has the rest. */
+export const CollectionTimeLimitMs = RunTimeLimitMs / 2;
+/** With less than this left the sweep ends as failed instead of calling the model. */
+export const MinimumModelTimeMs = 60 * 1000;
 
 // A message whose write failed, or that a completed run gave no verdict, is
 // looked at again on the next run. After this many such runs, with the
@@ -90,23 +95,33 @@ export interface CollectedBatch {
   candidatesListed: number;
   /** Pegasus's own count of mail awaiting a decision, from the first page. */
   awaitingDecisionCount: number;
+  /** Set when the time for collecting ran out before finishing the scan. */
+  ranOutOfTime?: true;
 }
 
 export async function collectBatch(
   config: Pick<ClassifierConfig, "scanPages" | "batch">,
   pegasus: Pick<PegasusMail, "list" | "get" | "linkDestinations">,
   reviewed: ReviewedStore,
+  options?: { outOfTime?: () => boolean },
 ): Promise<CollectedBatch> {
+  const outOfTime = options?.outOfTime ?? (() => false);
   const batch = new Map<string, Candidate>();
   let candidatesListed = 0;
   let awaitingDecisionCount = 0;
   let continuation: string | null = null;
   for (let page = 0; page < config.scanPages; page++) {
+    if (outOfTime()) {
+      return { batch, candidatesListed, awaitingDecisionCount, ranOutOfTime: true };
+    }
     const listed = await pegasus.list(continuation);
     if (page === 0) {
       awaitingDecisionCount = listed.awaitingDecisionCount ?? 0;
     }
     for (const summary of listed.items) {
+      if (outOfTime()) {
+        return { batch, candidatesListed, awaitingDecisionCount, ranOutOfTime: true };
+      }
       if (!isCandidate(summary)) {
         continue;
       }
@@ -233,6 +248,10 @@ export async function runAgent(
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
   };
 
+  if (!Number.isFinite(timeLimitMs) || timeLimitMs <= 0) {
+    throw new Error("The sweep ran out of time before the model was called.");
+  }
+
   // End the run cleanly before the Functions host's 14-minute limit.
   const abortController = new AbortController();
   const timer = setTimeout(() => abortController.abort(), timeLimitMs);
@@ -326,16 +345,28 @@ export async function runClassifier(log: Logger): Promise<RunSummary> {
 }
 
 /** The sweep once Pegasus answers; every return closes the run's record. */
-async function sweep(
+export async function sweep(
   config: ClassifierConfig,
-  pegasus: PegasusMail,
+  pegasus: Pick<PegasusMail, "list"> & ClassifierPegasus,
   reviewed: ReviewedStore,
-  recorder: RunRecorder,
+  recorder: Pick<RunRecorder, "close">,
   log: Logger,
   startedAt: number,
+  options?: {
+    now?: () => number;
+    runAgentFn?: typeof runAgent;
+  },
 ): Promise<RunSummary> {
-  const collected = await collectBatch(config, pegasus, reviewed);
+  const now = options?.now ?? (() => Date.now());
+  const runAgentFn = options?.runAgentFn ?? runAgent;
+  const timeLeftMs = () => RunTimeLimitMs - (now() - startedAt);
+  const collected = await collectBatch(config, pegasus, reviewed, {
+    outOfTime: () => timeLeftMs() <= RunTimeLimitMs - CollectionTimeLimitMs,
+  });
   const { batch } = collected;
+  if (batch.size === 0 && collected.ranOutOfTime) {
+    throw new Error("The sweep ran out of time before it reached an eligible e-mail.");
+  }
   const hidden = await checkHidden(collected, reviewed, log);
   const seen = { awaitingDecision: collected.awaitingDecisionCount, candidatesHidden: hidden.hidden, hiddenRuns: hidden.ticks };
   if (batch.size === 0) {
@@ -347,9 +378,14 @@ async function sweep(
   }
   log("eligible", { count: batch.size, dryRun: config.dryRun });
 
+  const timeLimitMs = timeLeftMs();
+  if (timeLimitMs < MinimumModelTimeMs) {
+    throw new Error("The sweep ran out of time before the model was called.");
+  }
+
   const outcomes = newOutcomes();
   const server = createClassifierServer({ pegasus, batch, outcomes, dryRun: config.dryRun, log });
-  const result = await runAgent(config, server, batch.size, log, RunTimeLimitMs - (Date.now() - startedAt));
+  const result = await runAgentFn(config, server, batch.size, log, timeLimitMs);
   let { outcome } = result;
 
   // A completed run that decided nothing, with eligible mail and no refused
@@ -375,7 +411,7 @@ async function sweep(
 }
 
 /** Closes the run's record and gives the run's summary, which the record's result matches. */
-async function ended(recorder: RunRecorder, ending: RunEnding, batch?: Map<string, Candidate>): Promise<RunSummary> {
+async function ended(recorder: Pick<RunRecorder, "close">, ending: RunEnding, batch?: Map<string, Candidate>): Promise<RunSummary> {
   await recorder.close(ending, batch);
   return { eligible: ending.eligible, outcome: ending.outcome, costUsd: ending.costUsd };
 }

@@ -129,7 +129,10 @@ same pair as `WA_CLASSIFIER_CLIENT_ID` and `WA_CLASSIFIER_CLIENT_SECRET`.
 Both secret references use the versioned `WHATSAPP_CLASSIFIER_CLIENT_SECRET_URI`
 ([deployment inputs](../runbook.md#release-deployment-inputs)). The timer
 uses the HTTPS origin of `PEGASUS_MCP_URL` for both MCP and `PEGASUS_TOKEN_URL`
-and refuses redirects. Both timers read `CLASSIFIER_DRY_RUN`. The separate
+and refuses redirects. Both timers read `CLASSIFIER_MODEL` and
+`CLASSIFIER_DRY_RUN` (case-insensitively). `PEGASUS_WHATSAPP_CLASSIFIER_DISABLED`
+sets `AzureWebJobs.classifyWhatsApp.Disabled` (default `false`) to stop the
+WhatsApp timer alone across provisions. The separate
 WhatsApp test CLI accepts only the hosted test origin and loopback. Test
 writes require `WA_CLASSIFIER_DRY_RUN=false` and
 `WA_CLASSIFIER_ENABLE_TEST_WRITES=true`.

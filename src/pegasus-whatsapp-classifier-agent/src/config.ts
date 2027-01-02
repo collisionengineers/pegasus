@@ -151,7 +151,7 @@ export function readTimerConfig(env: Readonly<Record<string, string | undefined>
   const tokenUrl = required(env, "PEGASUS_TOKEN_URL");
   const provisionedOrigin = new URL(mcpUrl).origin;
   assertSameOrigin(mcpUrl, tokenUrl, provisionedOrigin);
-  const dryRun = required(env, "CLASSIFIER_DRY_RUN");
+  const dryRun = required(env, "CLASSIFIER_DRY_RUN").toLowerCase();
   if (dryRun !== "true" && dryRun !== "false") {
     throw new Error("CLASSIFIER_DRY_RUN must be true or false.");
   }
@@ -164,7 +164,7 @@ export function readTimerConfig(env: Readonly<Record<string, string | undefined>
     provisionedOrigin, mcpUrl, tokenUrl, clientId, clientSecret,
     anthropicApiKey: required(env, "ANTHROPIC_API_KEY"),
     dryRun: dryRun === "true",
-    model: DefaultModel,
+    model: env.CLASSIFIER_MODEL?.trim() || DefaultModel,
     batch: DefaultBatchWindows,
     scanPages: DefaultScanPages,
     maxBudgetUsd: DefaultMaxBudgetUsd,

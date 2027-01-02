@@ -1396,13 +1396,21 @@ carries a copy of the same file for a member of staff's own run through their
   start control. The first press is in the production release smoke.
   The activation and dry-run settings apply to mail and [WhatsApp](whatsapp.md#classifier). Activation is off
   unless approved. The default is write mode. Dry runs record proposals
-  without acting on messages.
+  without acting on messages. The WhatsApp timer also has its own stop
+  setting (`PEGASUS_WHATSAPP_CLASSIFIER_DISABLED`,
+  [runbook](../runbook.md#release-deployment-inputs)).
 - It holds `automation.mail`, `automation.intake` and `automation.cases`
   only, by client credentials, and calls the Automation MCP like any
   Automation caller. Of the Cases scope it uses one read, the Case an e-mail
   is linked to, and no Case write. It never makes a GET on `/mcp`.
 - A sweep takes at most 20 e-mails from 10 list pages, nine model turns per
-  e-mail plus five, $2 and 12 minutes from its start, reading included.
+  e-mail plus five, $2 and 12 minutes from its start, reading included. After
+  six minutes it reads no further e-mails and decides the ones it has; a sweep
+  with under a minute left before the model is called, or that reached no
+  eligible e-mail in its six minutes, ends as failed. A WhatsApp sweep takes
+  the newest waiting messages first, up to its ten-window limit, and then
+  carries on through the backlog from its saved place
+  ([WhatsApp](whatsapp.md#classifier)).
 - It shares the Automation's requests a minute with the WhatsApp classifier.
   A request refused with 429 is sent again after the wait the refusal names,
   at most three times and never more than a minute each, as

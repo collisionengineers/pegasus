@@ -362,8 +362,23 @@ next write sweep’s progress alone.
 Administration › Mail classifier shows the runs of both classifiers. If
 recording the start or finish fails, the agent logs the failure and carries
 on. A failed WhatsApp sweep also fails its Functions invocation, including
-when Pegasus is unavailable ([runbook](../runbook.md#release-deployment-inputs)).
+when Pegasus is unavailable. The WhatsApp timer can be stopped on its own
+without affecting mail through `PEGASUS_WHATSAPP_CLASSIFIER_DISABLED`
+([runbook](../runbook.md#release-deployment-inputs)).
 
+- **Order.** Each sweep takes the newest waiting messages first, up to its
+  ten-window limit, and then carries on through the backlog from its saved
+  place. Every attempted window (decided, left for staff or failed on read)
+  counts toward the ten. If the ten-window batch fills from the newest
+  messages, the saved place in the backlog stays where it was.
+- **Undecided windows.** When a sweep ends without a verdict for a window (for
+  example on its turn or cost limit, or an error result that does not throw),
+  the saved place does not move past it, so the next sweep offers it again
+  without waiting for a whole walk. A window counts a failed try when a
+  completed sweep leaves it undecided, or when an early-ended sweep opened it
+  (returned its messages) without giving it a verdict; a window the model
+  never opened in an early-ended sweep counts nothing. After three tries a
+  window is set aside until it changes, and the saved place moves past it.
 - **Time limit.** A sweep has 12 minutes from its start, reading included.
   After six it takes no further windows and decides the ones it has; the next
   sweep goes on from the first window not taken. A sweep with under a minute
@@ -374,11 +389,17 @@ when Pegasus is unavailable ([runbook](../runbook.md#release-deployment-inputs))
   wait the refusal names, at most three times and never more than a minute
   each; the refusal came before any tool ran, so no link or mark is repeated.
   The mail classifier shares that allowance and does the same.
-- **A chat or PDF that could not be read.** When the read of a message's chat,
-  or of a PDF in its window, fails, the message is tried again on a later
-  sweep; after three failed attempts it is set aside until it changes. A chat's
-  details that arrive unreadable, or a PDF Pegasus answers it cannot read for
-  text, leave the message for staff.
+- **A chat or PDF that could not be read.** A chat's details that arrive
+  unreadable, a PDF Pegasus answers it cannot read for text, or a PDF whose
+  file Pegasus answers it does not hold leaves the message for staff. Any
+  other failed window read — during collecting or when the model re-reads a
+  window — is tried again on a later sweep; it counts a failed try against its
+  message only when Pegasus answered afterwards in the same sweep (a later
+  window read succeeded, or, at the end of collecting when none did, one more
+  window read — of a window already read in the sweep, or the next waiting
+  one — succeeded). An outage, including one that starts mid-sweep or after
+  collecting, counts nothing. After three tries the message is set aside until
+  it changes and the saved place moves past it.
 - **Conflicting Case evidence in a PDF file name.** When a PDF attachment's
   file name names one Case's reference and a vehicle registration that belongs
   to a different Case, the two signals disagree and the classifier leaves the
