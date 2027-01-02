@@ -70,9 +70,21 @@ export class PegasusRefusalError extends Error {
 
 const ServerFaultSentence = "the automation action failed.";
 const FileNotHeldRefusal = "the message has no file pegasus holds";
+const McpErrorPrefix = /^An error occurred invoking '[^']*'(?::\s*([\s\S]*))?$/;
 
-function isServerFaultText(text: string): boolean {
-  return text.trim().toLowerCase() === ServerFaultSentence;
+/**
+ * Safe default is a fault (plain Error, counted only when another window was
+ * read in the same sweep): an answer is a refusal only when the server's
+ * prefix is followed by a colon and a non-empty sentence other than the
+ * generic fault sentence.
+ */
+function isPegasusRefusalText(text: string): boolean {
+  const match = McpErrorPrefix.exec(text.trim());
+  if (!match) {
+    return false;
+  }
+  const sentence = (match[1] ?? "").trim();
+  return sentence.length > 0 && sentence.toLowerCase() !== ServerFaultSentence;
 }
 
 export interface McpToolCallResponse {
@@ -889,7 +901,7 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
     if (result.isError) {
       const text = errorTextOf(result, "pegasus_whatsapp_chat_get");
       const message = `pegasus_whatsapp_chat_get failed for chat ${chatId}: ${text}`;
-      throw isServerFaultText(text) ? new Error(message) : new PegasusRefusalError(message);
+      throw isPegasusRefusalText(text) ? new PegasusRefusalError(message) : new Error(message);
     }
 
     const header = (result.structuredContent as WireChatToolResult | null | undefined)?.chat;
@@ -949,7 +961,7 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
         throw new EvidenceUnavailableError(`PDF unavailable for message ${messageId}: ${text}`);
       }
       const message = `PDF download failed for message ${messageId}: ${text}`;
-      throw isServerFaultText(text) ? new Error(message) : new PegasusRefusalError(message);
+      throw isPegasusRefusalText(text) ? new PegasusRefusalError(message) : new Error(message);
     }
 
     const meta = assertStructuredObject<WireMediaToolResult>(res, "pegasus_whatsapp_media_download");
@@ -988,7 +1000,7 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
     const result = await this.invoker.callTool(name, args);
     if (result.isError) {
       const text = errorTextOf(result, name);
-      throw isServerFaultText(text) ? new Error(text) : new PegasusRefusalError(text);
+      throw isPegasusRefusalText(text) ? new PegasusRefusalError(text) : new Error(text);
     }
     return assertStructuredObject<T>(result, name);
   }

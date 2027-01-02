@@ -6,6 +6,7 @@ import { MaxRateLimitWaits, retryAfterMs } from "@pegasus/classifier-common";
 import { AuthorizedHostedTestOrigin } from "../src/config.js";
 import {
   EvidenceUnavailableError,
+  PegasusRefusalError,
   PegasusWhatsAppClient,
   StreamableHttpMcpInvoker,
   type HttpFetch,
@@ -1140,7 +1141,10 @@ it("tries a message again when its chat could not be read, and leaves it for sta
   assert.equal(await reviewed.get(messageId), undefined);
 
   // Pegasus answers its own fault, and a stopped client, as an error result: no attempt is counted.
-  readChat = () => ({ isError: true, content: [{ type: "text", text: "The automation action failed." }] });
+  readChat = () => ({
+    isError: true,
+    content: [{ type: "text", text: "An error occurred invoking 'pegasus_whatsapp_chat_get': The automation action failed." }],
+  });
   assert.equal((await sweep()).failed, 1);
   assert.equal(await reviewed.get(messageId), undefined);
 
@@ -1200,7 +1204,10 @@ it("tries a message again when its PDF download failed, and leaves it for staff 
   assert.equal(await reviewed.get(messageId), undefined);
 
   // Pegasus answers its own fault, and a stopped client, as an error result: no attempt is counted.
-  download = () => ({ isError: true, content: [{ type: "text", text: "The automation action failed." }] });
+  download = () => ({
+    isError: true,
+    content: [{ type: "text", text: "An error occurred invoking 'pegasus_whatsapp_media_download': The automation action failed." }],
+  });
   assert.equal((await sweep()).failed, 1);
   assert.equal(await reviewed.get(messageId), undefined);
 
@@ -1321,7 +1328,10 @@ it("leaves windows touching a missing PDF for staff and reads the backlog behind
         };
       }
       case "pegasus_whatsapp_media_download":
-        return { isError: true, content: [{ type: "text", text: "The message has no file Pegasus holds." }] };
+        return {
+          isError: true,
+          content: [{ type: "text", text: "An error occurred invoking 'pegasus_whatsapp_media_download': The message has no file Pegasus holds." }],
+        };
       case "pegasus_classifier_run_record":
         return {
           structuredContent: {
@@ -1393,7 +1403,10 @@ it("counts attempts and sets a lone message aside after three Pegasus refusals",
           },
         };
       case "pegasus_whatsapp_chat_get":
-        return { isError: true, content: [{ type: "text", text: "The chat was not found." }] };
+        return {
+          isError: true,
+          content: [{ type: "text", text: "An error occurred invoking 'pegasus_whatsapp_chat_get': The chat was not found." }],
+        };
       case "pegasus_classifier_run_record":
         return {
           structuredContent: {
@@ -1419,4 +1432,60 @@ it("counts attempts and sets a lone message aside after three Pegasus refusals",
   const failed = "failed: window evidence unavailable";
   assert.deepEqual(outcomes, [failed, failed, failed, "nothing eligible"]);
   assert.deepEqual([(await reviewed.get(messageId))?.outcome, (await reviewed.get(messageId))?.attempts], ["failed", 3]);
+});
+
+it("classifies MCP error text using the server prefix so faults stay plain errors and refusals throw PegasusRefusalError", async () => {
+  const chatId = "20000000-0000-4000-8000-000000000054";
+  const messageId = "40000000-0000-4000-8000-000000000054";
+  const row = serverMessageRow({
+    messageId, chatId, messageType: "document", mimeType: "application/pdf", fileName: "invoice.pdf", hasFile: true, fileKept: true,
+  });
+  let downloadText = "";
+  const pegasus = new PegasusWhatsAppClient(new FakeMcpInvoker((name) => {
+    switch (name) {
+      case "pegasus_whatsapp_message_list":
+        return { structuredContent: { messages: [row], next: null } };
+      case "pegasus_whatsapp_chat_get":
+        return { structuredContent: serverChatGetResult(chatId, "Shop", true, "Business") };
+      case "pegasus_whatsapp_message_window":
+        return {
+          structuredContent: {
+            chatId, chatName: "Shop", targetMessageId: messageId, messages: [{ message: row, receipts: [] }], plateReads: {},
+          },
+        };
+      case "pegasus_whatsapp_media_download":
+        return { isError: true, content: [{ type: "text", text: downloadText }] };
+      default:
+        throw new Error(`Unexpected ${name}`);
+    }
+  }));
+  await pegasus.listEligibleWindows(10);
+
+  // 1. Prefixed fault sentence -> plain Error (fault, not refusal).
+  downloadText = "An error occurred invoking 'pegasus_whatsapp_media_download': The automation action failed.";
+  await assert.rejects(
+    () => pegasus.getWindow(`wa:${messageId}`),
+    (err: unknown) => err instanceof Error && !(err instanceof PegasusRefusalError) && !(err instanceof EvidenceUnavailableError),
+  );
+
+  // 2. SDK's bare exception form (no colon, no sentence) -> plain Error (fault, not refusal).
+  downloadText = "An error occurred invoking 'pegasus_whatsapp_media_download'.";
+  await assert.rejects(
+    () => pegasus.getWindow(`wa:${messageId}`),
+    (err: unknown) => err instanceof Error && !(err instanceof PegasusRefusalError) && !(err instanceof EvidenceUnavailableError),
+  );
+
+  // 3. Prefixed refusal sentence -> PegasusRefusalError.
+  downloadText = "An error occurred invoking 'pegasus_whatsapp_media_download': The message was not found.";
+  await assert.rejects(
+    () => pegasus.getWindow(`wa:${messageId}`),
+    PegasusRefusalError,
+  );
+
+  // 4. Text without the server prefix defaults safely to plain Error (fault).
+  downloadText = "The message was not found.";
+  await assert.rejects(
+    () => pegasus.getWindow(`wa:${messageId}`),
+    (err: unknown) => err instanceof Error && !(err instanceof PegasusRefusalError) && !(err instanceof EvidenceUnavailableError),
+  );
 });
