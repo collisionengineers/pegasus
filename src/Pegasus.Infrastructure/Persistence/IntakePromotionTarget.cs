@@ -102,19 +102,43 @@ internal static class IntakePromotionTarget
                 .Select(item => (long?)item.Version)
                 .SingleOrDefaultAsync(cancellationToken)
             : null;
-        var disposition = CaseFilingTargetRule.Decide(
-            new(
-                isStaffDecision,
-                isOriginReceipt,
-                workflow is null
-                    ? null
-                    : new(
-                        Enum.TryParse<CaseLifecycleState>(workflow.State, out var state) ? state : null,
-                        workflow.ReportSentEvidenceId is not null || workflow.HasActiveDeclaredSend),
-                triageVersion is not null,
-                followsRecordMerge));
+        var facts = new CaseFilingTargetFacts(
+            isStaffDecision,
+            isOriginReceipt,
+            workflow is null
+                ? null
+                : new(
+                    Enum.TryParse<CaseLifecycleState>(workflow.State, out var state) ? state : null,
+                    workflow.ReportSentEvidenceId is not null || workflow.HasActiveDeclaredSend),
+            triageVersion is not null,
+            followsRecordMerge);
+        var disposition = CaseFilingTargetRule.Decide(facts);
+        // Only a Case that no longer accepts the link asks whether the filing
+        // had begun, so an ordinary filing reads nothing more.
+        if (disposition == CaseFilingTargetDisposition.NotApplicable
+            && workflow is not null
+            && !isOriginReceipt
+            && await HasOpenFilingAsync(db, caseId, receiptId, cancellationToken))
+        {
+            disposition = CaseFilingTargetRule.Decide(facts with { HasOpenFiling = true });
+        }
         return new(disposition, workflow?.Version ?? triageVersion ?? 0, isStaffDecision, association.Version);
     }
+
+    /// <summary>Whether the receipt's filing on this Case has a recorded plan and no completion.</summary>
+    private static Task<bool> HasOpenFilingAsync(
+        PegasusDbContext db,
+        Guid caseId,
+        Guid receiptId,
+        CancellationToken cancellationToken) =>
+        db.IntakeMutationHistory.AsNoTracking().AnyAsync(
+            started => started.IntakeReceiptId == receiptId
+                && started.CaseId == caseId
+                && started.EventType == EfCaseFilingReplayStore.PromotionStartedEventType
+                && !db.IntakeMutationHistory.Any(completed => completed.IntakeReceiptId == receiptId
+                    && completed.CaseId == caseId
+                    && completed.EventType == EfCaseFilingReplayStore.PromotionCompletedEventType),
+            cancellationToken);
 
     /// <summary>
     /// The keys <see cref="SelectOrdinaryPlan"/> chooses among: the receipt's

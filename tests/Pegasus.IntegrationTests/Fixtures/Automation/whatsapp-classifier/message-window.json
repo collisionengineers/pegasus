@@ -44,7 +44,8 @@
         "latitude": null,
         "longitude": null,
         "pollName": null,
-        "eventName": null
+        "eventName": null,
+        "retainedAtUtc": "<timestamp>"
       },
       "receipts": []
     },
@@ -89,7 +90,8 @@
         "latitude": null,
         "longitude": null,
         "pollName": null,
-        "eventName": null
+        "eventName": null,
+        "retainedAtUtc": "<timestamp>"
       },
       "receipts": []
     },
@@ -134,7 +136,8 @@
         "latitude": null,
         "longitude": null,
         "pollName": null,
-        "eventName": null
+        "eventName": null,
+        "retainedAtUtc": "<timestamp>"
       },
       "receipts": []
     }

@@ -318,13 +318,20 @@ follows the existing gates; an e-mail left without a Case waits in No Case Found
 - When a received e-mail's intake work is Failed: “An explicit link files the
   verified originals onto that Case, keeps the failure history and creates no
   new Case.”
-- The pipeline's own association files only while the Case is `Not ready`,
-  `Held`, `Review` or `Report preparation` with no report sent, and never on a
-  Triage Case. The exception is files that follow a photo link's record or a
-  WhatsApp set to the Case chosen for it, which file as a member of staff's
-  association does ([photo-capture](photo-capture.md),
+- The pipeline's own association begins to file only while the Case is
+  `Not ready`, `Held`, `Review` or `Report preparation` with no report sent,
+  and never on a Triage Case. The exception is files that follow a photo
+  link's record or a WhatsApp set to the Case chosen for it, which file as a
+  member of staff's association does ([photo-capture](photo-capture.md),
   [image-intake](image-intake.md#whatsapp-bursts)). No filing waits for an
   edit lease ([documents](documents.md)).
+- A pipeline filing that began while the Case accepted it is finished, whatever
+  the Case's state has become since. When the report is sent, or the Case is
+  closed, before the last file is confirmed, the filing keeps its retries and
+  its files that wait for Box are still filed. A file confirmed this way is a
+  change to the Case's documents like any other: the current report is marked
+  out of date, and on a Case at Report sent the next action reads Generate
+  report. Nothing is generated or sent by itself.
 - A failed filing is replayed up to five times, from 30 seconds out to two
   hours; a non-transient fault stops at once. Then `replay_exhausted` is
   recorded and the work item stays completed, or Failed when its intake work

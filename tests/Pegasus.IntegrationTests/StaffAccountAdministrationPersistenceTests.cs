@@ -329,6 +329,16 @@ public sealed class StaffAccountAdministrationPersistenceTests
             Route = "/Cases/" + caseId.ToString("D"),
             RaisedAtUtc = DateTimeOffset.UtcNow
         });
+        foreach (var staffId in new[] { engineer.Id, administrator.Id })
+        {
+            context.StaffRundowns.Add(new StaffRundownEntity
+            {
+                StaffId = staffId,
+                Source = Pegasus.Core.Operations.StaffRundownPolicy.WhatsAppSource,
+                CoveredToUtc = DateTimeOffset.UtcNow.AddHours(-1),
+                RecordedAtUtc = DateTimeOffset.UtcNow
+            });
+        }
         await context.SaveChangesAsync();
         var version = (await context.Users.AsNoTracking().SingleAsync(item => item.Id == engineer.Id)).Version;
         var delete = services.GetRequiredService<IDeleteStaffAccount>();
@@ -351,6 +361,10 @@ public sealed class StaffAccountAdministrationPersistenceTests
         Assert.Empty(await context.UserRoles.AsNoTracking().Where(item => item.UserId == engineer.Id).ToListAsync());
         Assert.Empty(await context.Set<StaffNotificationEntity>().AsNoTracking()
             .Where(item => item.StaffId == engineer.Id).ToListAsync());
+        // Its rundown times go with it; a colleague's stay.
+        Assert.Equal(
+            administrator.Id,
+            Assert.Single(await context.StaffRundowns.AsNoTracking().ToListAsync()).StaffId);
         var closed = await context.CaseWorkflows.AsNoTracking().SingleAsync(item => item.CaseId == caseId);
         Assert.Equal(engineer.Id, closed.AssignedEngineerId);
         Assert.Single(await context.ActionHistory.AsNoTracking()

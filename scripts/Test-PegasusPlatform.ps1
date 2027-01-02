@@ -411,8 +411,10 @@ try {
     # A publish zipped one directory too high: the files exist but not at the root.
     Set-Content -LiteralPath (Join-Path $nestedWebSource 'web/Pegasus.Web.dll') -Value 'fixture' -Encoding utf8NoBOM
     Set-Content -LiteralPath (Join-Path $nestedWebSource 'web/Pegasus.Web.runtimeconfig.json') -Value '{}' -Encoding utf8NoBOM
-    foreach ($file in 'functions.mjs', 'dist/function.js', 'node_modules/@pegasus/classifier-common/index.js',
-        'whatsapp/package.json', 'whatsapp/dist/run.js', 'whatsapp/dist/non-content-types.json') {
+    foreach ($file in 'functions.mjs', 'dist/function.js', 'dist/mail-classifier.md',
+        'node_modules/@pegasus/classifier-common/index.js',
+        'whatsapp/package.json', 'whatsapp/dist/run.js',
+        'whatsapp/dist/non-content-types.json', 'whatsapp/dist/whatsapp-classifier.md') {
         $path = Join-Path $classifierArchiveSource $file
         [IO.Directory]::CreateDirectory((Split-Path -Parent $path)) | Out-Null
         [IO.File]::WriteAllText($path, 'fixture')
@@ -437,7 +439,8 @@ try {
         if (-not $rejected) { throw "Classifier archive accepted $file." }
         [IO.File]::Delete($path)
     }
-    foreach ($file in 'whatsapp/dist/non-content-types.json', 'node_modules/@pegasus/classifier-common/index.js') {
+    foreach ($file in 'whatsapp/dist/non-content-types.json', 'node_modules/@pegasus/classifier-common/index.js',
+        'dist/mail-classifier.md', 'whatsapp/dist/whatsapp-classifier.md') {
         $path = Join-Path $classifierArchiveSource $file
         [IO.File]::Delete($path)
         New-ZipFixture -Source $classifierArchiveSource -Archive $boundaryZip

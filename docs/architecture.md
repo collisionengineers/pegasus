@@ -102,6 +102,8 @@ off and seven-day blob soft delete; none has a lifecycle rule.
   types ship under `whatsapp/` in `classifier.zip`.
 - `src/pegasus-classifier-common`: the helpers the two classifier agents
   share; `classifier.zip` carries it.
+- Each classifier agent's instructions are a skill file under its `skill/`
+  folder, which its build copies into `dist/`.
 - `tests/`: `Pegasus.Core.Tests` (policy, no database),
   `Pegasus.ArchitectureTests` (dependency and repository contracts),
   `Pegasus.IntegrationTests` (SQL Server, Web host and adapters), `Shared`.
@@ -462,6 +464,8 @@ Where a change belongs:
   minutes, and all but the Case filings also each minute while such a look
   finds work; one class owns the two times. The process remembers the last
   whole look, and the filing replay also the filings listed since it began.
+  Thumbnail, Word rendering and print-picture filing reads tag the whole and
+  recent statements separately so SQL Server can keep a plan for each look.
   **Why.** Nearly every row needs nothing, and reading them all takes the
   production database over a second, which a minute sweep cannot afford on
   every run
@@ -507,6 +511,12 @@ Where a change belongs:
   (one read of the Case an e-mail is linked to). WhatsApp uses its limited
   client with `automation.whatsapp` and `automation.cases`. **Why.** Core
   checks each write, and the server limits the tools each client can call.
+- **Decision.** Each classifier's instructions are one skill file, which its
+  build copies into the package and the agent sends whole as its system
+  prompt; the Agent SDK's run-time skill loading is not used. **Why.** One
+  text serves the agent and a person's run of the same skill, and run-time
+  loading leaves it to the SDK to find the file, where a missing one is not
+  an error, so an unattended sweep could run without its instructions.
 
 ### MCP and authentication
 

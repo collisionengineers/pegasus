@@ -19,6 +19,9 @@ outside the fixed subscription. Authentication is not approval. The Web is a
 code-deployed Linux App Service Web App; the Worker and the classifier are
 Flex Consumption Function Apps ([architecture](../../../docs/architecture.md)).
 No image or registry is part of the route.
+Doctor checks that the pinned shared NuGet package can be restored with the
+machine's configured feed credentials; failure is advisory so an initialized
+machine with cached packages can still proceed.
 
 The [index](../../../docs/index.md) names each policy owner: this skill owns
 the release procedure, engineering owns verification policy and the rules for
@@ -224,7 +227,9 @@ push of the SHA to `main` and `dev`, with no tag: nothing was deployed.
 
 The normal route without `-Provision` deploys `web.zip` with a restart and
 waits for the site to read back `Running`, ready and at the exact SHA and
-version. With `-Provision`, the script stops the Web App and reads it back
+version. The approved run refuses a Normal command without `-Provision` when
+the candidate's infrastructure or the current azd environment requires it,
+before the release changes the estate. With `-Provision`, the script stops the Web App and reads it back
 `Stopped` and unserved, deploys `web.zip` to the stopped site with `--restart
 false --track-status false`, provisions, starts the Web App and waits for the
 exact read-back. This keeps provision's restart from overlapping deployment.
@@ -268,6 +273,9 @@ clear it and read the table back empty. After SQL began, recovery is forward onl
 (Web `Stopped` before or after the migration, or already serving the release).
 A migration's release, on either route, runs the database bootstrap again on a
 resume before `web.zip` deploys, until the record shows it passed.
+On the Normal route the recorded start of migration SQL or bootstrap also
+identifies the release as resumed while the old Web package is still serving,
+until the release completes.
 It never contains twice, never starts a package before the new `web.zip` is on
 the stopped site and never starts the packages from before the release. A resume
 with a new build runs the earlier run's Worker until `worker.zip` is published.

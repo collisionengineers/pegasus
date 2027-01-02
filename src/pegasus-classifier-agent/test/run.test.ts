@@ -1,17 +1,25 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { fingerprint, isCandidate, isEligible } from "../src/eligibility.js";
-import type { MailPage, MailSummary } from "../src/pegasus.js";
+import type { MailDetail, MailPage, MailSummary } from "../src/pegasus.js";
 import { MemoryReviewedStore } from "../src/reviewed.js";
 import {
   checkHidden,
   collectBatch,
+  CollectionTimeLimitMs,
   HiddenTicksToFail,
   MaxFailedAttempts,
+  MinimumModelTimeMs,
   recordOutcomes,
+  runAgent,
+  RunTimeLimitMs,
+  sweep,
   TurnsPerEmail,
   turnBudget,
 } from "../src/run.js";
+import type { ClassifierConfig } from "../src/config.js";
+import { FixturePegasus } from "../src/fixture-pegasus.js";
+import { createClassifierServer, newOutcomes } from "../src/tools.js";
 import { candidate, harness, mail } from "./support.js";
 
 const quiet = () => {};
@@ -173,5 +181,149 @@ describe("the hidden-list warning (#1892)", () => {
     assert.equal(collected.batch.size, 0);
     assert.equal(collected.candidatesListed, 1);
     assert.equal((await checkHidden(collected, store, quiet)).hidden, false);
+  });
+});
+
+describe("sweep reading time limit", () => {
+  const baseConfig: ClassifierConfig = {
+    anthropicApiKey: "test-key",
+    mcpUrl: "https://web.example/mcp",
+    tokenUrl: "https://web.example/connect/token",
+    clientId: "pegasus-automation",
+    clientSecret: "secret",
+    model: "claude-sonnet-5-5",
+    dryRun: true,
+    batch: 20,
+    scanPages: 10,
+    maxBudgetUsd: 2,
+    storageAccount: undefined,
+  };
+
+  class SlowSweepPegasus extends FixturePegasus {
+    elapsedMs = 0;
+    listCalls = 0;
+    getCalls = 0;
+
+    constructor(
+      private readonly detailsList: MailDetail[],
+      private readonly cost: { listMs?: number; getMs?: number },
+      private readonly pageSize = 100,
+    ) {
+      super({ candidates: detailsList.map((detail) => candidate(detail)) });
+    }
+
+    readonly now = () => this.elapsedMs;
+
+    async list(continuation: string | null): Promise<MailPage> {
+      this.listCalls++;
+      this.elapsedMs += this.cost.listMs ?? 0;
+      const start = continuation ? Number(continuation) : 0;
+      const slice = this.detailsList.slice(start, start + this.pageSize);
+      const next = start + slice.length < this.detailsList.length ? String(start + slice.length) : null;
+      return { items: slice.map((item) => item.summary), continuation: next, awaitingDecisionCount: this.detailsList.length };
+    }
+
+    override async get(messageId: string): Promise<MailDetail> {
+      this.getCalls++;
+      this.elapsedMs += this.cost.getMs ?? 0;
+      return await super.get(messageId);
+    }
+  }
+
+  it("stops collecting after six minutes and hands the remaining time to the model", async () => {
+    const details = Array.from({ length: 8 }, () => mail());
+    const sim = new SlowSweepPegasus(details, { getMs: 70_000 });
+    const closed: unknown[] = [];
+    let observedBatchSize = 0;
+    let observedTimeLimitMs: number | undefined;
+    const summary = await sweep(
+      baseConfig,
+      sim,
+      new MemoryReviewedStore(),
+      { close: async (ending) => { closed.push(ending); } },
+      quiet,
+      0,
+      {
+        now: sim.now,
+        runAgentFn: async (_cfg, _server, batchSize, _log, timeLimitMs) => {
+          observedBatchSize = batchSize;
+          observedTimeLimitMs = timeLimitMs;
+          return { outcome: "success", completed: true, costUsd: 0.01, turns: 1, summary: "Done." };
+        },
+      },
+    );
+    // Six e-mails at 70s each cross CollectionTimeLimitMs (360s); the 7th is not read.
+    assert.equal(sim.getCalls, 6);
+    assert.equal(observedBatchSize, 6);
+    assert.equal(observedTimeLimitMs, RunTimeLimitMs - 6 * 70_000);
+    assert.ok(observedTimeLimitMs! >= MinimumModelTimeMs);
+    assert.equal(summary.eligible, 6);
+    assert.equal(closed.length, 1);
+  });
+
+  it("fails without calling the model when under a minute or non-positive time remains", async () => {
+    for (const getMs of [RunTimeLimitMs - MinimumModelTimeMs + 1_000, RunTimeLimitMs, RunTimeLimitMs + 30_000]) {
+      const details = [mail(), mail()];
+      const sim = new SlowSweepPegasus(details, { getMs });
+      let modelCalled = false;
+      await assert.rejects(
+        () => sweep(
+          baseConfig,
+          sim,
+          new MemoryReviewedStore(),
+          { close: async () => {} },
+          quiet,
+          0,
+          {
+            now: sim.now,
+            runAgentFn: async () => {
+              modelCalled = true;
+              return { outcome: "success", completed: true, costUsd: 0, turns: 0, summary: undefined };
+            },
+          },
+        ),
+        /ran out of time before the model was called/i,
+      );
+      assert.equal(modelCalled, false);
+      assert.equal(sim.getCalls, 1);
+    }
+
+    const detail = mail();
+    const run = harness([candidate(detail)]);
+    const server = createClassifierServer({ pegasus: run.pegasus, batch: run.batch, outcomes: newOutcomes(), dryRun: true, log: quiet });
+    await assert.rejects(() => runAgent(baseConfig, server, 1, quiet, 0), /ran out of time/i);
+    await assert.rejects(() => runAgent(baseConfig, server, 1, quiet, -5_000), /ran out of time/i);
+  });
+
+  it("fails without incrementing hiddenTicks when collecting runs out of time before finding an eligible e-mail", async () => {
+    const details = Array.from({ length: 6 }, () => mail());
+    const store = new MemoryReviewedStore();
+    for (const detail of details) {
+      await store.set(detail.summary.id, { fingerprint: fingerprint(detail.summary), outcome: "reviewed", attempts: 0 });
+    }
+    const sim = new SlowSweepPegasus(details, { listMs: CollectionTimeLimitMs / 2 + 10_000 }, 3);
+    let modelCalled = false;
+    await assert.rejects(
+      () => sweep(
+        baseConfig,
+        sim,
+        store,
+        { close: async () => {} },
+        quiet,
+        0,
+        {
+          now: sim.now,
+          runAgentFn: async () => {
+            modelCalled = true;
+            return { outcome: "success", completed: true, costUsd: 0, turns: 0, summary: undefined };
+          },
+        },
+      ),
+      /ran out of time before it reached an eligible e-mail/i,
+    );
+    assert.equal(modelCalled, false);
+    assert.equal(sim.listCalls, 2);
+    assert.equal(sim.getCalls, 0);
+    assert.equal(await store.hiddenTicks(), 0);
   });
 });

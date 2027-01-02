@@ -16,6 +16,12 @@ param webIdentityPrincipalId string
 ])
 @description('CLASSIFIER_DRY_RUN app setting. true makes every tick log its proposals and write nothing.')
 param classifierDryRun string = 'false'
+@allowed([
+  'true'
+  'false'
+])
+@description('AzureWebJobs.classifyWhatsApp.Disabled app setting. true stops the WhatsApp classifier timer alone; the mail classifier keeps running.')
+param whatsAppClassifierDisabled string = 'false'
 @description('The Web App public origin, ending in a slash; the MCP endpoint and token endpoint are under it.')
 param webPublicOrigin string
 param applicationInsightsName string
@@ -163,7 +169,7 @@ resource classifierApp 'Microsoft.Web/sites@2024-04-01' = if (classifierActivati
       }
       runtime: { name: 'node', version: '22' }
       scaleAndConcurrency: {
-        // The two timers share this host.
+        // Flex Consumption scales per function group: each timer runs on its own instances and this limit applies to each.
         maximumInstanceCount: 1
         instanceMemoryMB: 2048
       }
@@ -187,6 +193,7 @@ resource classifierApp 'Microsoft.Web/sites@2024-04-01' = if (classifierActivati
         { name: 'WA_CLASSIFIER_CLIENT_ID', value: whatsAppClassifierClientId }
         { name: 'WA_CLASSIFIER_CLIENT_SECRET', value: '@Microsoft.KeyVault(SecretUri=${whatsAppClassifierClientSecretUri})' }
         { name: 'WA_CLASSIFIER_TICK_CRON', value: '0 7 * * * *' }
+        { name: 'AzureWebJobs.classifyWhatsApp.Disabled', value: whatsAppClassifierDisabled }
         { name: 'CLASSIFIER_MODEL', value: 'claude-sonnet-5-5' }
         { name: 'CLASSIFIER_TICK_CRON', value: '0 * * * * *' }
         { name: 'CLASSIFIER_SWEEP_INTERVAL_MINUTES', value: '15' }

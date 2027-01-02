@@ -935,6 +935,32 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
     }
 
     /// <summary>
+    /// The messages Pegasus kept in the window, of the types a Case can be
+    /// about and of the chats the chat list shows by default, newest first by
+    /// sent time.
+    /// </summary>
+    public async Task<IReadOnlyList<WhatsAppMessageRow>> ListRetainedAsync(
+        WhatsAppPage page,
+        DateTimeOffset retainedAfterUtc,
+        DateTimeOffset? retainedUntilUtc,
+        CancellationToken cancellationToken)
+    {
+        await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
+        var shown = ShownByDefault(context.Set<WhatsAppChatEntity>().AsNoTracking()).Select(chat => chat.Id);
+        var nonContent = WhatsAppContentTypes.NonContent;
+        var messages = context.Set<RetainedWhatsAppMessageEntity>().AsNoTracking()
+            .Where(message => message.RetainedAtUtc > retainedAfterUtc
+                && !nonContent.Contains(message.MessageType)
+                && shown.Contains(message.ChatId));
+        if (retainedUntilUtc is { } until)
+        {
+            messages = messages.Where(message => message.RetainedAtUtc <= until);
+        }
+
+        return await PageAsync(context, messages, page, cancellationToken);
+    }
+
+    /// <summary>
     /// The messages the automatic association can have nothing more to do
     /// with: every message but a photograph, and a photograph only once its
     /// burst was set aside as unfileable, or once its receipt exists and
@@ -1396,6 +1422,7 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
                         Longitude = message.Longitude,
                         PollName = message.PollName,
                         EventName = message.EventName,
+                        RetainedAtUtc = message.RetainedAtUtc,
                         QuotedStanzaId = message.QuotedStanzaId,
                         QuotedBody = message.QuotedBody,
                         ReactionsJson = message.ReactionsJson,
@@ -1571,7 +1598,8 @@ internal sealed class EfWhatsAppReads(IDbContextFactory<PegasusDbContext> contex
             Latitude = revoked ? null : message.Latitude,
             Longitude = revoked ? null : message.Longitude,
             PollName = revoked ? null : message.PollName,
-            EventName = revoked ? null : message.EventName
+            EventName = revoked ? null : message.EventName,
+            RetainedAtUtc = message.RetainedAtUtc
         };
     }
 

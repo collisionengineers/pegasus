@@ -171,8 +171,9 @@ of three states: *Suggested*, *Confirmed* or *Dismissed*.
   the audit found (`contact_details`, `mail`, `messages` or `name_only`); it
   is offered in the order phone, `contact_details` and `mail` first, `messages`
   next, then `name_only` with a name, and a pair that has a link in any state
-  is never suggested again. A chat may also carry an audit category, exactly
-  one of `Business`, `CE internal` or `Private`, or none.
+  is never suggested again. A chat may also carry a category, exactly
+  one of `Business`, `CE internal` or `Private`, or none: the audit gave the
+  first ones, and staff set a chat's own.
 
   Collision Engineers' own numbers are no evidence. A contact is not
   suggested for a chat already confirmed to another contact of its type. A
@@ -346,6 +347,12 @@ linking a message to one open Case, marking it `NoCaseNeeded` or
 is limited by the server to its reads, run record and guarded link and mark
 ([automation](automation.md#the-automation-actor)).
 
+Its instructions are one skill file,
+[`skill/whatsapp-classifier/SKILL.md`](../../src/pegasus-whatsapp-classifier-agent/skill/whatsapp-classifier/SKILL.md).
+The build copies it beside the compiled code, and the agent reads it when it
+starts and sends the whole text as its system prompt. A missing or empty file
+fails the build, and fails the start.
+
 The production classifier Function App starts a WhatsApp sweep at seven
 minutes past each hour, taking up to ten eligible windows. The mail timer and
 its Administrator requests run separately. Both timers use the same dry-run
@@ -355,8 +362,23 @@ next write sweep’s progress alone.
 Administration › Mail classifier shows the runs of both classifiers. If
 recording the start or finish fails, the agent logs the failure and carries
 on. A failed WhatsApp sweep also fails its Functions invocation, including
-when Pegasus is unavailable ([runbook](../runbook.md#release-deployment-inputs)).
+when Pegasus is unavailable. The WhatsApp timer can be stopped on its own
+without affecting mail through `PEGASUS_WHATSAPP_CLASSIFIER_DISABLED`
+([runbook](../runbook.md#release-deployment-inputs)).
 
+- **Order.** Each sweep takes the newest waiting messages first, up to its
+  ten-window limit, and then carries on through the backlog from its saved
+  place. Every attempted window (decided, left for staff or failed on read)
+  counts toward the ten. If the ten-window batch fills from the newest
+  messages, the saved place in the backlog stays where it was.
+- **Undecided windows.** When a sweep ends without a verdict for a window (for
+  example on its turn or cost limit, or an error result that does not throw),
+  the saved place does not move past it, so the next sweep offers it again
+  without waiting for a whole walk. A window counts a failed try when a
+  completed sweep leaves it undecided, or when an early-ended sweep opened it
+  (returned its messages) without giving it a verdict; a window the model
+  never opened in an early-ended sweep counts nothing. After three tries a
+  window is set aside until it changes, and the saved place moves past it.
 - **Time limit.** A sweep has 12 minutes from its start, reading included.
   After six it takes no further windows and decides the ones it has; the next
   sweep goes on from the first window not taken. A sweep with under a minute
@@ -367,11 +389,17 @@ when Pegasus is unavailable ([runbook](../runbook.md#release-deployment-inputs))
   wait the refusal names, at most three times and never more than a minute
   each; the refusal came before any tool ran, so no link or mark is repeated.
   The mail classifier shares that allowance and does the same.
-- **A chat or PDF that could not be read.** When the read of a message's chat,
-  or of a PDF in its window, fails, the message is tried again on a later
-  sweep; after three failed attempts it is set aside until it changes. A chat's
-  details that arrive unreadable, or a PDF Pegasus answers it cannot read for
-  text, leave the message for staff.
+- **A chat or PDF that could not be read.** A chat's details that arrive
+  unreadable, a PDF Pegasus answers it cannot read for text, or a PDF whose
+  file Pegasus answers it does not hold leaves the message for staff. Any
+  other failed window read — during collecting or when the model re-reads a
+  window — is tried again on a later sweep; it counts a failed try against its
+  message only when Pegasus answered afterwards in the same sweep (a later
+  window read succeeded, or, at the end of collecting when none did, one more
+  window read — of a window already read in the sweep, or the next waiting
+  one — succeeded). An outage, including one that starts mid-sweep or after
+  collecting, counts nothing. After three tries the message is set aside until
+  it changes and the saved place moves past it.
 - **Conflicting Case evidence in a PDF file name.** When a PDF attachment's
   file name names one Case's reference and a vehicle registration that belongs
   to a different Case, the two signals disagree and the classifier leaves the
@@ -539,13 +567,13 @@ and the Automation actor.
   messages or marked unread, to chats with a suggested contact or to chats with
   messages that need a Case; to chats with a confirmed Principal, Claim Source
   or Repairer contact, with a suggested contact and no confirmed one, or with
-  none; and to an audit category; and searched by chat name, by the words of a
+  none; and to a category; and searched by chat name, by the words of a
   message, a
   caption or a file name, by a registration recorded on a message (read without
   spaces or hyphens), by the name of a suggested or confirmed contact, or, with
   a text of digits, by any part of a phone number of the chat or of a group member (a
-  leading `00`, `0` or `44` is ignored). It also says how many chats match in all. Unless an
-  audit category is asked for, chats the audit called Private or CE internal
+  leading `00`, `0` or `44` is ignored). It also says how many chats match in all. Unless a
+  category is asked for, Private and CE internal chats
   are left out and chats with no category are kept; asking for a category
   lists the chats of that category, those two included; asking for *All*
   lists every chat.
@@ -601,13 +629,20 @@ and the Automation actor.
   automatic association has linked what it can: a caller acting after the rule
   asks the rule again when it writes (below). It is the listing such a caller
   works from.
+- The messages **Pegasus kept in a window**, across every chat the list shows,
+  are read with `retainedAfterUtc` (exclusive) on the message list, alone or with
+  `retainedUntilUtc` (inclusive): those of a type a Case can be about, newest
+  first by sent time and paged as the list is. A message a reader delivers late
+  is among those of the time it was kept, which a
+  [rundown](automation.md#rundowns) reads by. Every message says when Pegasus
+  kept it.
 - A page is at most 100 messages, 50 unless asked; the next page is asked for
   by the last message's time and id. A search reads at most 100 characters.
 - A message's **file**, or the small JPEG it carries, can be opened when Pegasus
   keeps it and the message is not revoked; any other message has nothing to
   open.
 
-The Automation reads and works these messages through eleven tools under its
+The Automation reads and works these messages through twelve tools under its
 own `automation.whatsapp` scope ([automation](automation.md#whatsapp)); none
 sends a message, and a file reaches the Automation as native content through
 the download tool only: Pegasus offers no URL for a WhatsApp file's original
@@ -626,6 +661,16 @@ the same operation key. Collection settings are an Administrator's: a chat's
 own under **Manage › File collection** on the WhatsApp page, and the standing
 setting, **Automatic image intake**, under Administration › Configuration
 ([Retention](#retention)).
+
+Any member of staff can set a chat's category (Business, CE internal or
+Private) under **Manage › Category** on the WhatsApp page, from the version
+they read, and the Automation sets it through
+`pegasus_whatsapp_chat_set_category`. The change leaves a history entry and is
+safe to send twice with the same operation key; a chat that already has the
+category is left as it is. From then on a Private or CE internal chat is left
+out of the chat lists, the landing page, a contact's **Link a chat** and the
+messages waiting for a decision. Its messages already linked to a Case stay
+linked, and the chat still opens from a link to it or under its own category.
 
 ## Work from a message
 
@@ -872,7 +917,7 @@ from the contact of the chats its messages stand linked from.
   **Needs Case**, **Unread**, **Groups**, **Direct**, **Suggested links**),
   search, and two filters
   (**Contact** and **Category** with one *Business* entry, which lists the
-  chats the audit called Business together with those it gave no category)
+  Business chats together with those that have no category)
   over a compact chat
   list; an empty deployment shows *No chats yet.* **Suggested links** shows
   one row per suggested contact link across all matching chats (including
@@ -895,8 +940,10 @@ from the contact of the chats its messages stand linked from.
   every member of staff holding linked-contact actions (**Edit note**,
   **Unlink**, **Add contact link** / **Link to contact**), suggested-contact
   decisions (**Confirm** omitted where that role is already linked,
-  **Dismiss**), and, for Administrators only, the per-chat **File
-  collection** override (*Follow setting*, *On*, or *Off*).
+  **Dismiss**), for Administrators only, the per-chat **File
+  collection** override (*Follow setting*, *On*, or *Off*), and the chat's
+  **Category** (*Business*, *CE internal* or *Private* with **Save**, a chat
+  with none showing *Business*; a save reads *Category updated.*).
   Messages group by day and sender run (one sender's messages no more than
   ten minutes apart) with Collision Engineers' office
   account labelled **Collision Engineers** (and colleagues' own numbers
@@ -955,8 +1002,8 @@ from the contact of the chats its messages stand linked from.
   then those suggested for it with their evidence, best first, each with
   **Confirm** and **Dismiss**; a chat's name opens it on the WhatsApp page.
   **Link a chat** offers, as a name is typed, up to 15 chats not confirmed to
-  the contact whose name holds it, newest activity first and without those the
-  audit called private or CE internal, and choosing one confirms it. An
+  the contact whose name holds it, newest activity first and without Private
+  and CE internal chats, and choosing one confirms it. An
   inactive contact has no Confirm and no Link a chat. The link's note is not
   shown. The Contacts list has a **WhatsApp** column with the number of chats
   confirmed to each contact. Each is one read, and neither is drawn nor read

@@ -64,11 +64,25 @@ export interface Logger {
   (message: string, properties?: Record<string, unknown>): void;
 }
 
+/** Tracks read_window calls in order during one model run. */
+export interface ReadWindowActivity {
+  /** Windows whose content read_window returned during this run. */
+  opened: Set<string>;
+  /** Latest call sequence number of a non-abstain failed read_window per windowId. */
+  failedReads: Map<string, number>;
+  /** Monotonic sequence counter for read_window outcomes in this run. */
+  nextSeq: number;
+  /** Sequence number of the last read_window call that returned content, or -1. */
+  lastSucceededSeq: number;
+}
+
 export interface WhatsAppClassifierToolOptions {
   runId: string;
   pegasus: WhatsAppClassifierPegasus;
   batch: ReadonlyMap<string, WhatsAppWindowSummary>;
   outcomes: RunOutcomes;
+  /** Tracks opened windows and failed re-reads in call order for this run. */
+  readWindowActivity?: ReadWindowActivity;
   dryRun: boolean;
   log: Logger;
   now?: () => string;
@@ -99,7 +113,7 @@ function clip(value: string | null | undefined, limit: number): string | null {
 
 /** The tools without the MCP server wrapper, so replay drivers and unit tests can invoke handlers directly. */
 export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOptions) {
-  const { runId, pegasus, batch, outcomes, dryRun, log } = options;
+  const { runId, pegasus, batch, outcomes, readWindowActivity, dryRun, log } = options;
   const nowIso = options.now ?? (() => new Date().toISOString());
 
   // Cases the agent is allowed to link a given window to: candidateCases from
@@ -284,6 +298,9 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
         } catch (error) {
           const msg = messageOf(error);
           const abstain = error instanceof Error && error.name === "EvidenceUnavailableError";
+          if (!abstain && readWindowActivity) {
+            readWindowActivity.failedReads.set(args.windowId, readWindowActivity.nextSeq++);
+          }
           recordRefusal(args.windowId, assigned.targetMessageIds, "read_window", "evidence_unavailable", msg, abstain);
           log("read_window failed", { windowId: args.windowId, error: msg, abstain });
           return text(`Window '${args.windowId}' evidence is unavailable: ${msg}`, true);
@@ -320,6 +337,14 @@ export function createWhatsAppClassifierTools(options: WhatsAppClassifierToolOpt
         return text(msg, true);
       }
 
+      if (readWindowActivity) {
+        readWindowActivity.opened.add(args.windowId);
+        // Only a fresh read that actually called Pegasus proves Pegasus answered;
+        // continuation pages come from windowReadSnapshots without a server call.
+        if (!isContinuation) {
+          readWindowActivity.lastSucceededSeq = readWindowActivity.nextSeq++;
+        }
+      }
       log("read_window", {
         windowId: args.windowId,
         targets: snapshot.detail.summary.targetMessageIds.length,

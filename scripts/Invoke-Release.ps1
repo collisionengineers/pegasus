@@ -635,6 +635,11 @@ function Get-RetainedAzdEnvironmentHash {
     return $null
 }
 
+function Test-ProvisionNeeded {
+    param([string[]] $ProvisionFiles, [AllowNull()][object] $Retained, [string] $EnvironmentHash)
+    return $ProvisionFiles.Count -gt 0 -or $null -eq $Retained -or $Retained.Hash -cne $EnvironmentHash
+}
+
 function Get-ReleaseRoot {
     param([Parameter(Mandatory)][string] $Sha)
     return Join-Path (Split-Path -Parent $RepositoryRoot) "pegasus-worktrees/release-$($Sha.Substring(0, 8))"
@@ -1141,6 +1146,7 @@ function Invoke-DatabaseBootstrap {
     # record: a resumed run of a release whose migration applied runs it again
     # until the row is there, because the full smoke reads no grants (#3128).
     param([Parameter(Mandatory)][string] $Root)
+    Set-RecordValue '_releaseSqlStarted' "$Route|$ApprovedReleaseSha|$($ApprovedManifestSha256.ToUpperInvariant())"
     Invoke-ReleaseScript -Root $Root -Name 'Invoke-AzureDatabaseBootstrap.ps1' -Failure 'Database bootstrap failed.' -Arguments @(
         '-Environment', $releaseEnvironment, '-ManifestPath', $script:manifestPath, '-ManifestSha256', $ApprovedManifestSha256)
     Set-RecordValue 'Database bootstrap' ("passed at $([DateTimeOffset]::UtcNow.ToString('HH:mm:ss'))Z")
@@ -1233,6 +1239,8 @@ function Invoke-Migration {
     Write-Host "Restore point recorded: $($script:record['Restore point'])"
 
     $bundlePath = Join-Path (Split-Path -Parent $script:manifestPath) $Manifest.migrationBundleName
+    # Persist before the bundle can write SQL, and retain it through promotion.
+    Set-RecordValue '_releaseSqlStarted' "$Route|$ApprovedReleaseSha|$($ApprovedManifestSha256.ToUpperInvariant())"
     Push-Location (Join-Path $Root 'src/Pegasus.Web')
     try {
         & $bundlePath --connection $env:ConnectionStrings__Pegasus
@@ -1335,10 +1343,11 @@ function Assert-DevStillAt {
 
 function Test-ReleaseResumed {
     # Where the estate is, read the way the routes read it: a run is resumed
-    # when the Web App is Stopped (the destructive route's containment) or
-    # already serves the approved SHA (the packages went on, the smoke or the
-    # promotion did not finish). A fresh run finds the old release serving.
+    # when the Web App is Stopped, already serves the approved SHA, or a
+    # Normal release has started SQL for this SHA and manifest.
     param([Parameter(Mandatory)][string] $Sha)
+    if ($Route -eq 'Normal' -and $script:record.Contains('_releaseSqlStarted') -and
+        [string]$script:record['_releaseSqlStarted'] -ceq "$Route|$Sha|$($ApprovedManifestSha256.ToUpperInvariant())") { return $true }
     $site = Get-WebSite
     if ([string]$site.state -ceq 'Stopped') { return $true }
     $version = Get-WebVersion
@@ -1567,7 +1576,7 @@ function Invoke-Preflight {
     if ($deployable.Count -gt 0) { Assert-AzdEnvironmentComplete -Values $values -Sha $devSha -ClassifierPresent $classifierPresent }
     $envHash = Get-AzdEnvironmentHash -Root $RepositoryRoot
     $retained = Get-RetainedAzdEnvironmentHash
-    $provisionNeeded = $provisionFiles.Count -gt 0 -or $null -eq $retained -or $retained.Hash -cne $envHash
+    $provisionNeeded = Test-ProvisionNeeded -ProvisionFiles $provisionFiles -Retained $retained -EnvironmentHash $envHash
     $willProvision = ($deployable.Count -gt 0) -and $provisionNeeded
     Assert-LiveKeyVaultReferences -CandidateSha $devSha -Values $values -IncludeClassifier $classifierPresent -WillProvision $willProvision
     if ($deployable.Count -gt 0) {
@@ -1925,6 +1934,7 @@ function Complete-Release {
     # The record went across with the packages; its last rows land there.
     $script:recordPath = Join-Path $retained 'release-record.json'
     Invoke-Git -Failure 'Unable to remove the release worktree; remove it by hand.' -Arguments @('worktree', 'remove', '--force', $Root) | Out-Null
+    Remove-RecordValue '_releaseSqlStarted'
     Set-RecordValue 'Evidence' ("artifacts/releases/release-$Version-$($ApprovedReleaseSha.Substring(0, 8))")
 }
 
@@ -1987,6 +1997,18 @@ switch ($PSCmdlet.ParameterSetName) {
         else {
             $step = Assert-VersionStep -Live $liveVersion -Candidate $Version
             Write-Host "Version: $Version ($step above $(if ($null -ne $liveVersion) { "v$liveVersion" } else { 'no tag' }))."
+        }
+        # Repeat the preflight's provision decision against the approved SHA
+        # and the current environment before recording or changing the estate.
+        if ($Route -eq 'Normal' -and -not $Provision) {
+            $mainSha = @(Invoke-Git -Arguments @('rev-parse', 'origin/main'))[0].Trim()
+            $provisionFiles = @(Invoke-Git -Arguments @('diff', '--name-only', "$mainSha..$ApprovedReleaseSha") |
+                Where-Object { $_ -match $provisionPattern })
+            $retained = Get-RetainedAzdEnvironmentHash
+            $envHash = Get-AzdEnvironmentHash -Root $RepositoryRoot
+            if (Test-ProvisionNeeded -ProvisionFiles $provisionFiles -Retained $retained -EnvironmentHash $envHash) {
+                throw 'Provision is needed: the Normal route requires -Provision in the approved command.'
+            }
         }
         $root = Get-ReleaseRoot -Sha $ApprovedReleaseSha
         if (-not (Test-Path -LiteralPath $root)) { throw "No release worktree at ${root}: run the default (read-only) run first." }

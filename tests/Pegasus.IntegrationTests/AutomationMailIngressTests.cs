@@ -1506,6 +1506,72 @@ public sealed class AutomationMailIngressTests
     }
 
     /// <summary>
+    /// The list narrows to what Pegasus kept in a window, each message says
+    /// when it was kept, a continuation belongs to its window, and an inverted
+    /// window is refused.
+    /// </summary>
+    [Fact]
+    public async Task TheListNarrowsToWhatPegasusKeptInAWindow()
+    {
+        using var factory = new IntakeWebApplicationFactory(TimeProvider.System);
+        using var mcpFactory = WithAutomationMcp(factory);
+        var ids = await SeedRetainedAsync(mcpFactory, count: 3);
+        var late = NowUtc.AddDays(1);
+        // The two received first were kept a day late.
+        await (await factory.DatabaseAsync).ExecuteAsync(
+            $"UPDATE RetainedMailboxMessages SET RetainedAtUtc = '{late:O}' WHERE Id IN ('{ids[1]:D}', '{ids[2]:D}')");
+        using var client = mcpFactory.CreateClient();
+        var token = await RequestTokenAsync(client, AutomationMcp.MailScope);
+
+        string continuation;
+        using (var first = await PostMcpAsync(client, token, ToolCallPayload(1, "pegasus_mail_list", new
+        {
+            retainedAfterUtc = NowUtc, retainedUntilUtc = late, pageSize = 1
+        })))
+        {
+            var structured = await ReadStructuredContentAsync(first);
+            var item = Assert.Single(structured.GetProperty("items").EnumerateArray());
+            Assert.Equal(ids[1], item.GetProperty("id").GetGuid());
+            Assert.Equal(late, item.GetProperty("retainedAtUtc").GetDateTimeOffset());
+            continuation = structured.GetProperty("continuation").GetString()!;
+        }
+
+        using (var second = await PostMcpAsync(client, token, ToolCallPayload(2, "pegasus_mail_list", new
+        {
+            retainedAfterUtc = NowUtc, retainedUntilUtc = late, pageSize = 1, continuation
+        })))
+        {
+            var structured = await ReadStructuredContentAsync(second);
+            Assert.Equal(
+                ids[2], Assert.Single(structured.GetProperty("items").EnumerateArray()).GetProperty("id").GetGuid());
+            Assert.Equal(JsonValueKind.Null, structured.GetProperty("continuation").ValueKind);
+        }
+
+        using (var otherWindow = await PostMcpAsync(client, token, ToolCallPayload(3, "pegasus_mail_list", new
+        {
+            retainedAfterUtc = NowUtc, continuation
+        })))
+        {
+            Assert.Contains(
+                "The cursor is invalid or no longer applies to this query.",
+                await ReadErrorTextAsync(otherWindow),
+                StringComparison.Ordinal);
+        }
+
+        foreach (var until in new[] { NowUtc, NowUtc.AddMinutes(-1) })
+        {
+            using var inverted = await PostMcpAsync(client, token, ToolCallPayload(4, "pegasus_mail_list", new
+            {
+                retainedAfterUtc = NowUtc, retainedUntilUtc = until
+            }));
+            Assert.Contains(
+                "retainedAfterUtc must be earlier than retainedUntilUtc.",
+                await ReadErrorTextAsync(inverted),
+                StringComparison.Ordinal);
+        }
+    }
+
+    /// <summary>
     /// Seeds retained inbox messages exactly as the poller's retention path
     /// writes them, plus the poll state the freshness read model consumes —
     /// the same fixture shape as <see cref="MailWorkspaceWebTests"/>.

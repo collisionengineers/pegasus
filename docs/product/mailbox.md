@@ -334,7 +334,9 @@ backfilled. Sent Items and Deleted Items are not Inbox scopes.
 | No Case Found (`queue=no_case_found`) | Received, not dismissed mail whose receipt holds no Case (no active association, accepted link, Case created by its allocation or Triage it opened), has registered no Vehicle images record (awaiting instruction or staff-closed), and is not a Pre-Pegasus case |
 | Dismissed | Messages dismissed less than 30 days ago; a search in this scope finds dismissed messages of any age |
 
-- The Automation Actor's inbox list follows the same scopes.
+- The Automation Actor's inbox list follows the same scopes. It can also be
+  narrowed to the messages Pegasus kept in a window, which a
+  [rundown](automation.md#rundowns) reads by.
 - The list filters by search, Principal and mailbox, and orders by received
   time. Search and filter results update in place, keeping the search field
   mounted and preserving its current text and selection while staff type.

@@ -424,6 +424,31 @@
                                         </form>
                                     </div>
                                 }
+
+                                @if (Model.CanSetCategory)
+                                {
+                                    var currentCategory = header.AuditSeedCategory ?? WhatsAppAuditCategories.Business;
+                                    <div class="wa-settings-section">
+                                        <label class="wa-settings-label" for="wa-chat-category-select">@Wa.Category</label>
+                                        <form method="post" asp-page="/WhatsApp/Index" asp-page-handler="SetCategory" class="wa-settings-inline-form" data-wa-chat-category-form>
+                                            <input type="hidden" name="chatId" value="@chat.ChatId" />
+                                            <input type="hidden" name="expectedVersion" value="@header.Version" />
+                                            <input type="hidden" name="scope" value="@Model.Scope" />
+                                            <input type="hidden" name="contact" value="@Model.Contact" />
+                                            <input type="hidden" name="category" value="@Model.Category" />
+                                            <input type="hidden" name="search" value="@Model.Search" />
+                                            <input type="hidden" name="chatSkip" value="@Model.ChatSkip" />
+                                            <input type="hidden" name="operationKey" value="@Pegasus.Web.Pages.StaffPageModel.NewOperationKey()" />
+                                            <select id="wa-chat-category-select" name="chatCategory" aria-label="@Wa.Category">
+                                                @foreach (var choice in Pegasus.Web.Pages.WhatsApp.IndexModel.ChatCategories)
+                                                {
+                                                    <option value="@choice" selected="@string.Equals(currentCategory, choice, StringComparison.Ordinal)">@Wa.CategoryLabel(choice)</option>
+                                                }
+                                            </select>
+                                            <button type="submit" class="btn btn--small" data-wa-save-chat-category data-busy-label="@OperatorLabels.Busy.Saving">@Wa.Save</button>
+                                        </form>
+                                    </div>
+                                }
                             </div>
                         </details>
                     </div>

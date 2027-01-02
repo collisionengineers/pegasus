@@ -205,6 +205,151 @@ public sealed class WhatsAppPagesWebTests
     }
 
     [Fact]
+    public async Task AChatsCategoryIsSetFromItsManageMenuByAnyMemberOfStaffAndAPrivateChatLeavesTheList()
+    {
+        using var baseFactory = new IntakeWebApplicationFactory();
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+            builder.UseSetting("WhatsApp:Readers:alex:Token", "test-whatsapp-pages-token"));
+        using var client = IntakeWebDriver.CreateClient(factory);
+        await SeedChatsAsync(factory.Services);
+
+        async Task<(Guid Id, string? Category, long Version)> ChatAsync()
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await dbFactory.CreateDbContextAsync();
+            var chat = await context.Set<WhatsAppChatEntity>().AsNoTracking().SingleAsync(item => item.ChatJid == BusinessChatJid);
+            return (chat.Id, chat.AuditSeedCategory, chat.Version);
+        }
+
+        async Task<int> HistoryAsync()
+        {
+            await using var scope = factory.Services.CreateAsyncScope();
+            var dbFactory = scope.ServiceProvider.GetRequiredService<IDbContextFactory<PegasusDbContext>>();
+            await using var context = await dbFactory.CreateDbContextAsync();
+            return await context.ActionHistory.CountAsync(item => item.EventKind == "whatsapp_chat_category_set");
+        }
+
+        async Task AssertChatAsync(string? category, long expectedVersion)
+        {
+            var chat = await ChatAsync();
+            Assert.Equal(category, chat.Category);
+            Assert.Equal(expectedVersion, chat.Version);
+        }
+
+        static FormUrlEncodedContent Form(string token, Guid chatId, string? category, long version, string key)
+        {
+            var fields = new List<KeyValuePair<string, string>>
+            {
+                new("__RequestVerificationToken", token),
+                new("chatId", chatId.ToString("D")),
+                new("expectedVersion", version.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                new("operationKey", key)
+            };
+            if (category is not null)
+            {
+                fields.Add(new("chatCategory", category));
+            }
+
+            return new FormUrlEncodedContent(fields);
+        }
+
+        var (chatId, seeded, version) = await ChatAsync();
+        Assert.Null(seeded);
+
+        // A chat with no category reads as Business, and the chat offers the three a chat can have.
+        using var initial = await client.GetAsync($"/WhatsApp?chatId={chatId:D}");
+        initial.EnsureSuccessStatusCode();
+        var initialHtml = await initial.Content.ReadAsStringAsync();
+        Assert.Contains("data-wa-chat-category-form", initialHtml, StringComparison.Ordinal);
+        var select = Regex.Match(
+            initialHtml,
+            """<select id="wa-chat-category-select".*?</select>""",
+            RegexOptions.Singleline).Value;
+        Assert.Equal(3, Regex.Count(select, "<option "));
+        Assert.Matches(@"<option value=""Business"" selected=""selected"">Business</option>", select);
+        Assert.Contains(">CE internal</option>", select, StringComparison.Ordinal);
+        Assert.Contains(">Private</option>", select, StringComparison.Ordinal);
+        Assert.DoesNotContain("All categories", select, StringComparison.Ordinal);
+
+        var token = await IntakeWebDriver.GetAntiforgeryTokenAsync(client);
+        using var notACategory = await client.PostAsync(
+            "/WhatsApp?handler=SetCategory", Form(token, chatId, WhatsAppAuditCategories.All, version, "wa-category-all"));
+        Assert.Equal(HttpStatusCode.BadRequest, notACategory.StatusCode);
+        using var missing = await client.PostAsync(
+            "/WhatsApp?handler=SetCategory", Form(token, chatId, null, version, "wa-category-missing"));
+        Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+        await AssertChatAsync(null, version);
+
+        using var made = await client.PostAsync(
+            "/WhatsApp?handler=SetCategory", Form(token, chatId, WhatsAppAuditCategories.Private, version, "wa-category-1"));
+        Assert.Equal(HttpStatusCode.Redirect, made.StatusCode);
+        await AssertChatAsync(WhatsAppAuditCategories.Private, version + 1);
+        Assert.Equal(1, await HistoryAsync());
+
+        // The chat stays open with its notice and its new category; the list no longer shows it.
+        using var after = await client.GetAsync($"/WhatsApp?chatId={chatId:D}");
+        after.EnsureSuccessStatusCode();
+        var afterHtml = await after.Content.ReadAsStringAsync();
+        Assert.Contains(OperatorLabels.WhatsApp.CategorySaved, afterHtml, StringComparison.Ordinal);
+        Assert.Matches(
+            @"<option value=""Private"" selected=""selected"">Private</option>",
+            Regex.Match(afterHtml, """<select id="wa-chat-category-select".*?</select>""", RegexOptions.Singleline).Value);
+        using var defaultList = await client.GetAsync("/WhatsApp");
+        defaultList.EnsureSuccessStatusCode();
+        Assert.DoesNotContain("Oakwood Repairs", await defaultList.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        using var privateList = await client.GetAsync($"/WhatsApp?category={WhatsAppAuditCategories.Private}");
+        privateList.EnsureSuccessStatusCode();
+        Assert.Contains("Oakwood Repairs", await privateList.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+
+        // The same form sent twice changes nothing more; an older version is refused in the page's own words.
+        using var again = await client.PostAsync(
+            "/WhatsApp?handler=SetCategory", Form(token, chatId, WhatsAppAuditCategories.Private, version, "wa-category-1"));
+        Assert.Equal(HttpStatusCode.Redirect, again.StatusCode);
+        await AssertChatAsync(WhatsAppAuditCategories.Private, version + 1);
+        Assert.Equal(1, await HistoryAsync());
+        using var stale = await client.PostAsync(
+            "/WhatsApp?handler=SetCategory", Form(token, chatId, WhatsAppAuditCategories.Business, version, "wa-category-stale"));
+        Assert.Equal(HttpStatusCode.Redirect, stale.StatusCode);
+        using var afterStale = await client.GetAsync($"/WhatsApp?chatId={chatId:D}");
+        Assert.Contains(
+            "Another change was saved first. Refresh and try again.",
+            WebUtility.HtmlDecode(await afterStale.Content.ReadAsStringAsync()),
+            StringComparison.Ordinal);
+        await AssertChatAsync(WhatsAppAuditCategories.Private, version + 1);
+
+        // An Engineer has the same control, without the Administrator's File collection.
+        using var engFactory = baseFactory.WithWebHostBuilder(builder =>
+        {
+            builder.UseSetting("WhatsApp:Readers:alex:Token", "test-whatsapp-pages-token");
+            builder.ConfigureServices(services =>
+                services.PostConfigure<PolicySchemeOptions>(
+                    "Pegasus",
+                    options => options.ForwardDefaultSelector = static _ =>
+                        IdentityConstants.ApplicationScheme));
+        });
+        await using (var scope = engFactory.Services.CreateAsyncScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<PegasusIdentityUser>>();
+            var user = new PegasusIdentityUser { Id = Guid.NewGuid(), UserName = "wa-category-engineer", IsEnabled = true, MustChangePassword = false };
+            Assert.True((await users.CreateAsync(user, "Password-1")).Succeeded);
+            Assert.True((await users.AddToRoleAsync(user, StaffRole.Engineer.ToString())).Succeeded);
+        }
+        using var engClient = await SignInAsync(engFactory, "wa-category-engineer", "Password-1");
+        using var engPage = await engClient.GetAsync($"/WhatsApp?chatId={chatId:D}");
+        engPage.EnsureSuccessStatusCode();
+        var engHtml = await engPage.Content.ReadAsStringAsync();
+        Assert.Contains("data-wa-chat-category-form", engHtml, StringComparison.Ordinal);
+        Assert.DoesNotContain("data-wa-file-collection-form", engHtml, StringComparison.Ordinal);
+        var engToken = await IntakeWebDriver.GetAntiforgeryTokenAsync(engClient);
+        using var engSet = await engClient.PostAsync(
+            "/WhatsApp?handler=SetCategory", Form(engToken, chatId, WhatsAppAuditCategories.Business, version + 1, "wa-category-eng"));
+        Assert.Equal(HttpStatusCode.Redirect, engSet.StatusCode);
+        await AssertChatAsync(WhatsAppAuditCategories.Business, version + 2);
+        Assert.Equal(2, await HistoryAsync());
+    }
+
+    [Fact]
     public async Task CaseAndTriagePagesRenderWhatsAppTabContactFeedLinkUnlinkRefusalAndSafeMedia()
     {
         using var baseFactory = new IntakeWebApplicationFactory();

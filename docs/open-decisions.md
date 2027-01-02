@@ -171,10 +171,10 @@ once its answer is written into the doc that owns it.
     JPEG it carries, can no longer be opened.
   - Case linking tries up to 50 newly kept messages a minute before the
     older ones, looking three minutes back from its last run.
-  - The Category filter offers one Business entry, which lists the chats
-    the audit called Business together with those it gave no category.
+  - The Category filter offers one Business entry, which lists the
+    Business chats together with those that have no category.
   - A contact's own page: Link a chat offers at most 15 chats and leaves
-    out those the audit called Private or CE internal; an inactive contact
+    out Private and CE internal chats; an inactive contact
     is offered neither Confirm nor Link a chat.
   - The thread: one sender's messages no more than ten minutes apart on a
     day share one heading; the office's own WhatsApp account reads

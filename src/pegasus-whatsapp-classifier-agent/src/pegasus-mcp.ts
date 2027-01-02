@@ -61,6 +61,8 @@ export class EvidenceUnavailableError extends Error {
   }
 }
 
+const FileNotHeldRefusal = "the message has no file pegasus holds";
+
 export interface McpToolCallResponse {
   structuredContent?: unknown;
   content?: readonly { type?: string; text?: string }[];
@@ -873,7 +875,8 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
     }
     const result = await this.invoker.callTool("pegasus_whatsapp_chat_get", { chatId, take: 1 });
     if (result.isError) {
-      throw new Error(`pegasus_whatsapp_chat_get failed for chat ${chatId}: ${errorTextOf(result, "pegasus_whatsapp_chat_get")}`);
+      const text = errorTextOf(result, "pegasus_whatsapp_chat_get");
+      throw new Error(`pegasus_whatsapp_chat_get failed for chat ${chatId}: ${text}`);
     }
 
     const header = (result.structuredContent as WireChatToolResult | null | undefined)?.chat;
@@ -917,18 +920,20 @@ export class PegasusWhatsAppClient implements WhatsAppClassifierPegasus {
    * - content[0]: metadata header summary block
    * - content[1..N]: "Page i of N:\n<text>" blocks
    * - optional trailing block equal to structuredContent.notice if truncated
-   * A PDF Pegasus could not read for text is a normal answer with
-   * contentIncluded=false: unreadable evidence, as are invalid metadata and
-   * missing page text. An error answer is Pegasus's own fault, a stopped
-   * Automation client or a file it does not hold: a plain error, as a request
-   * that threw is, so the message is tried again.
+   * A PDF Pegasus could not read for text (contentIncluded=false), invalid
+   * metadata, missing page text, or a refusal that Pegasus does not hold the
+   * file is unreadable evidence (EvidenceUnavailableError), leaving the
+   * message for staff. Any other error answer throws a plain Error (counted
+   * only when a later window read in the same sweep succeeds).
    */
   private async downloadPdfText(messageId: string): Promise<string> {
     const res = await this.invoker.callTool("pegasus_whatsapp_media_download", { messageId });
     if (res.isError) {
-      throw new Error(
-        `PDF download failed for message ${messageId}: ${errorTextOf(res, "pegasus_whatsapp_media_download")}`,
-      );
+      const text = errorTextOf(res, "pegasus_whatsapp_media_download");
+      if (text.toLowerCase().includes(FileNotHeldRefusal)) {
+        throw new EvidenceUnavailableError(`PDF unavailable for message ${messageId}: ${text}`);
+      }
+      throw new Error(`PDF download failed for message ${messageId}: ${text}`);
     }
 
     const meta = assertStructuredObject<WireMediaToolResult>(res, "pegasus_whatsapp_media_download");

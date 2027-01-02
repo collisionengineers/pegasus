@@ -3513,16 +3513,27 @@ public sealed class EfImageVrmSuggestionStore(
 
     public async Task<ImageVrmSuggestion?> FindDispositionReplayAsync(
         Guid suggestionId,
+        IReadOnlyCollection<Guid> itemSuggestionIds,
         string operationKey,
         string callerRequestHash,
         CancellationToken cancellationToken)
     {
+        ArgumentNullException.ThrowIfNull(itemSuggestionIds);
+        ArgumentException.ThrowIfNullOrWhiteSpace(operationKey);
+        operationKey = operationKey.Trim();
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
-        var decided = await context.ImageVrmSuggestions.AsNoTracking().SingleOrDefaultAsync(
-            item => item.Id == suggestionId,
-            cancellationToken);
-        if (decided?.DispositionRequestHash is not { } recordedHash
-            || !string.Equals(decided.DispositionOperationKey, operationKey, StringComparison.Ordinal))
+        var underKey = (await context.ImageVrmSuggestions.AsNoTracking()
+                .Where(item => itemSuggestionIds.Contains(item.Id) && item.DispositionOperationKey == operationKey)
+                .ToArrayAsync(cancellationToken))
+            .Where(item => string.Equals(item.DispositionOperationKey, operationKey, StringComparison.Ordinal))
+            .ToArray();
+        var decided = underKey.SingleOrDefault(item => item.Id == suggestionId);
+        if (decided is null && underKey.Length > 0)
+        {
+            throw new UnidentifiedOperationConflictException();
+        }
+
+        if (decided?.DispositionRequestHash is not { } recordedHash)
         {
             return null;
         }
@@ -3557,6 +3568,15 @@ public sealed class EfImageVrmSuggestionStore(
         var operationKey = request.OperationKey.Trim();
         await using var context = await contextFactory.CreateDbContextAsync(cancellationToken);
         await using var transaction = await context.Database.BeginReadCommittedAsync(cancellationToken);
+        if (request.CallerRequestHash is not null)
+        {
+            // A connector's key decides one of an item's readings. Every reading Dismiss is offered
+            // on shares its item's receipt, so calls under one key for two of them queue here.
+            await context.Database.ExecuteSqlAsync(
+                $"SELECT 1 FROM [ImageVrmSuggestions] WITH (UPDLOCK, HOLDLOCK) WHERE [IntakeReceiptId] = (SELECT [IntakeReceiptId] FROM [ImageVrmSuggestions] WHERE [Id] = {request.SuggestionId})",
+                cancellationToken);
+        }
+
         await context.Database.ExecuteSqlAsync(
             $"SELECT 1 FROM [ImageVrmSuggestions] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = {request.SuggestionId}",
             cancellationToken);
@@ -3573,6 +3593,18 @@ public sealed class EfImageVrmSuggestionStore(
             }
 
             return Map(entity);
+        }
+
+        if (request.CallerRequestHash is not null
+            && (await context.ImageVrmSuggestions.AsNoTracking()
+                .Where(item => item.IntakeReceiptId == entity.IntakeReceiptId
+                    && item.Id != entity.Id
+                    && item.DispositionOperationKey == operationKey)
+                .Select(item => item.DispositionOperationKey)
+                .ToArrayAsync(cancellationToken))
+                .Contains(operationKey, StringComparer.Ordinal))
+        {
+            throw new UnidentifiedOperationConflictException();
         }
 
         if (entity.Disposition != ToCode(ImageVrmSuggestionDisposition.Pending))

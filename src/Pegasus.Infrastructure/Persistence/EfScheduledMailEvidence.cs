@@ -53,7 +53,10 @@ internal static class EfScheduledMailEvidence
                     .Select(mailbox => mailbox.Address).SingleOrDefaultAsync(cancellationToken);
                 var summary = new RetainedMailSummary(message.Id, message.MailboxId ?? Guid.Empty, message.MailboxAddress,
                     message.SenderAddress, message.SenderDisplayName, effective, message.Subject, message.BodyExcerpt,
-                    message.ReceivedAtUtc, message.IsRead, 0, null, null, null, null);
+                    message.ReceivedAtUtc, message.IsRead, 0, null, null, null, null)
+                {
+                    RetainedAtUtc = message.RetainedAtUtc
+                };
                 var detail = new RetainedMailDetail(summary,
                     JsonSerializer.Deserialize<string[]>(message.ToAddressesJson, WebJson) ?? [],
                     JsonSerializer.Deserialize<string[]>(message.CcAddressesJson, WebJson) ?? [],

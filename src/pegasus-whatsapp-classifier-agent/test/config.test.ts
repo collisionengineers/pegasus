@@ -38,9 +38,17 @@ describe("classifier config guardrails", () => {
     assert.equal(timer.clientSecret, "separate");
     assert.equal(timer.batch, 10);
     assert.equal(timer.dryRun, false);
+    assert.equal(timer.model, "claude-sonnet-5-5");
     assert.equal(timer.reviewedFile, undefined);
     assert.equal(timer.runLogDir, undefined);
     assert.equal(readTimerConfig({ ...env, CLASSIFIER_DRY_RUN: "true" }).dryRun, true);
+    assert.equal(readTimerConfig({ ...env, CLASSIFIER_DRY_RUN: "True" }).dryRun, true);
+    assert.equal(readTimerConfig({ ...env, CLASSIFIER_DRY_RUN: "TRUE" }).dryRun, true);
+    assert.equal(readTimerConfig({ ...env, CLASSIFIER_DRY_RUN: "False" }).dryRun, false);
+    assert.equal(readTimerConfig({ ...env, CLASSIFIER_DRY_RUN: "FALSE" }).dryRun, false);
+    assert.throws(() => readTimerConfig({ ...env, CLASSIFIER_DRY_RUN: "yes" }), /CLASSIFIER_DRY_RUN must be true or false/);
+    assert.equal(readTimerConfig({ ...env, CLASSIFIER_MODEL: "  claude-opus-4-6  " }).model, "claude-opus-4-6");
+    assert.equal(readTimerConfig({ ...env, CLASSIFIER_MODEL: "   " }).model, "claude-sonnet-5-5");
     assert.throws(() => readWhatsAppConfig(env), /forbidden/);
     for (const key of ["WA_CLASSIFIER_CLIENT_ID", "WA_CLASSIFIER_CLIENT_SECRET", "CLASSIFIER_DRY_RUN"]) {
       assert.throws(() => readTimerConfig({ ...env, [key]: undefined }), new RegExp(key));

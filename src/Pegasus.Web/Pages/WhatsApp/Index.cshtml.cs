@@ -42,6 +42,7 @@ public sealed class IndexModel(
     IDescribeCaseEditAuthorityHolder describeEditAuthorityHolder,
     DecideWhatsAppChatContactLink decideContactLink,
     SetWhatsAppChatFileIntake setFileIntake,
+    SetWhatsAppChatCategory setCategory,
     ISearchCases searchCases,
     IContactDirectoryQueries contactDirectory,
     TimeProvider clock,
@@ -133,6 +134,9 @@ public sealed class IndexModel(
     public DateTimeOffset? OldestMessageUtc { get; private set; }
     public Guid? OldestMessageId { get; private set; }
     public bool CanSetFileCollection { get; private set; }
+
+    /// <summary>Whether this member of staff may set the open chat's category.</summary>
+    public bool CanSetCategory { get; private set; }
     public ActionDialogFailure? DialogFailure { get; private set; }
 
     public sealed record ActionDialogFailure(
@@ -167,6 +171,14 @@ public sealed class IndexModel(
         WhatsAppAuditCategories.All
     ];
 
+    /// <summary>The categories a chat can be given, in the order the chat offers them.</summary>
+    public static IReadOnlyList<string> ChatCategories { get; } =
+    [
+        WhatsAppAuditCategories.Business,
+        WhatsAppAuditCategories.CeInternal,
+        WhatsAppAuditCategories.Private
+    ];
+
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
         if (!whatsAppBridge.IsConfigured)
@@ -183,6 +195,7 @@ public sealed class IndexModel(
         ChatSkip = Math.Max(ChatSkip, 0);
         Category = string.IsNullOrWhiteSpace(Category) ? null : Category.Trim();
         CanSetFileCollection = StaffAuthorization.IsAuthorized(actor, StaffAccessRight.ManageOrganizationsAndPrincipals);
+        CanSetCategory = StaffAuthorization.IsAuthorized(actor, StaffAccessRight.PerformCasework);
 
         try
         {
@@ -1180,6 +1193,57 @@ public sealed class IndexModel(
                 new WhatsAppChatFileIntakeChange(actor, chatId, parsed, expectedVersion, key),
                 cancellationToken);
             StatusMessage = OperatorLabels.WhatsApp.FileCollectionSaved;
+        }
+        catch (WhatsAppLinkException ex)
+        {
+            ErrorMessage = OperatorLabels.WhatsApp.ContactLinkErrorText(ex.Error);
+        }
+        catch (ArgumentException)
+        {
+            ErrorMessage = OperatorLabels.ActionNotApplied;
+        }
+        catch (StaffAuthorizationException)
+        {
+            return Forbid();
+        }
+
+        ChatId = chatId;
+        return RedirectToCurrent();
+    }
+
+    /// <summary>
+    /// Sets the open chat's category. The filter the list is narrowed by
+    /// travels as <c>category</c>, so the chat's own is <c>chatCategory</c>.
+    /// </summary>
+    public async Task<IActionResult> OnPostSetCategoryAsync(
+        Guid chatId,
+        long expectedVersion,
+        string? chatCategory,
+        string? operationKey,
+        CancellationToken cancellationToken)
+    {
+        if (!whatsAppBridge.IsConfigured)
+        {
+            return NotFound();
+        }
+
+        if (!TryGetActor(out var actor))
+        {
+            return Forbid();
+        }
+
+        if (WhatsAppAuditCategories.Settable(chatCategory) is not { } parsed)
+        {
+            return BadRequest();
+        }
+
+        try
+        {
+            var key = string.IsNullOrWhiteSpace(operationKey) ? NewOperationKey() : operationKey.Trim();
+            await setCategory.ExecuteAsync(
+                new WhatsAppChatCategoryChange(actor, chatId, parsed, expectedVersion, key),
+                cancellationToken);
+            StatusMessage = OperatorLabels.WhatsApp.CategorySaved;
         }
         catch (WhatsAppLinkException ex)
         {

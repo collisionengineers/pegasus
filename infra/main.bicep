@@ -39,6 +39,13 @@ param classifierActivation string = 'disabled'
 @description('CLASSIFIER_DRY_RUN app setting. true makes every classifier tick log its proposals and write nothing.')
 param classifierDryRun string = 'false'
 
+@allowed([
+  'true'
+  'false'
+])
+@description('AzureWebJobs.classifyWhatsApp.Disabled app setting. true stops the WhatsApp classifier timer alone; the mail classifier keeps running.')
+param whatsAppClassifierDisabled string = 'false'
+
 @description('Primary Azure region.')
 param location string = 'uksouth'
 
@@ -180,6 +187,7 @@ module classifier 'modules/classifier.bicep' = if (activationAllowed) {
     classifierActivation: classifierActivation
     webIdentityPrincipalId: platform!.outputs.webIdentityPrincipalId
     classifierDryRun: classifierDryRun
+    whatsAppClassifierDisabled: whatsAppClassifierDisabled
     webPublicOrigin: platform!.outputs.webPublicOrigin
     applicationInsightsName: platform!.outputs.applicationInsightsName
     automationMcpClientSecretUri: automationMcpClientSecretUri

@@ -101,6 +101,13 @@ internal sealed record WhatsAppMarkToolResult(
     int Marked,
     string OperationKey);
 
+internal sealed record WhatsAppChatCategoryToolResult(
+    Guid ChatId,
+    [property: Description("The chat's category now: Business, CE internal or Private.")] string? Category,
+    [property: Description("The chat's version now; give it as expectedVersion on the next change of this chat.")] long Version,
+    [property: Description("True when this call repeated one already recorded under its operation key.")] bool IsReplay,
+    string OperationKey);
+
 /// <summary>
 /// The WhatsApp messages Pegasus keeps, for the Automation Actor and a
 /// member of staff signed in from Pegasus Desktop: the same Core reads and
@@ -122,6 +129,7 @@ internal sealed class WhatsAppMcpTools(
     RecordWhatsAppCaseChase recordCaseChase,
     OpenWhatsAppCaseQuery openCaseQuery,
     MarkWhatsAppMessagesNoCase markNoCase,
+    SetWhatsAppChatCategory setChatCategory,
     IRenderImageForDelivery images,
     IExtractPdfPageText pdfText,
     TimeProvider timeProvider,
@@ -231,12 +239,12 @@ internal sealed class WhatsAppMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Lists the synced WhatsApp chats and groups, newest activity first, with each chat's unread count, how many of its messages need a Case, its last message and the contacts linked to it. Chats the audit marked Private or CE internal are left out unless category asks for them.")]
+    [Description("Lists the synced WhatsApp chats and groups, newest activity first, with each chat's unread count, how many of its messages need a Case, its last message and the contacts linked to it. Private and CE internal chats are left out unless category asks for them.")]
     public async Task<WhatsAppChatListToolResult> ListChatsAsync(
         [Description("Which chats: All (default), Groups, Direct, SuggestedLinks (a contact is suggested), NeedsCase (a message has no Case link in any state) or Unread.")] string? scope = null,
         [Description("Only chats whose name, phone number (its members' included), suggested or confirmed contact's name, or a kept message's words, caption, file name or recorded registrations hold this text (at most 100 characters).")] string? query = null,
         [Description("Which contact a chat has: Any (default), Principal, ClaimSource or Repairer (confirmed), Suggested (suggested and none confirmed) or NoContact.")] string? contact = null,
-        [Description("The audit category: Business, CE internal, Private, or All for every chat; omitted, Private and CE internal chats are left out.")] string? category = null,
+        [Description("The category: Business, CE internal, Private, or All for every chat; omitted, Private and CE internal chats are left out.")] string? category = null,
         [Description("How many chats to skip; omit for the first page.")] int skip = 0,
         [Description(AutomationToolText.PageSize)] int take = 0,
         CancellationToken cancellationToken = default)
@@ -272,7 +280,7 @@ internal sealed class WhatsAppMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("One WhatsApp chat: its name, group description, members (names, phone numbers, admins), audit category, linked contacts and counts, and a page of its messages, newest first, each with its Case links, reactions and, for a message the office PC sent, who has received and read it.")]
+    [Description("One WhatsApp chat: its version, name, group description, members (names, phone numbers, admins), category, linked contacts and counts, and a page of its messages, newest first, each with its Case links, reactions and, for a message the office PC sent, who has received and read it.")]
     public async Task<WhatsAppChatToolResult> GetChatAsync(
         [Description("The chat's identifier, from pegasus_whatsapp_chat_list.")] Guid chatId,
         [Description(CursorText)] DateTimeOffset? beforeUtc = null,
@@ -305,7 +313,7 @@ internal sealed class WhatsAppMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Lists WhatsApp messages, newest first, in exactly one of four ways: a chat's own messages (chatId); the messages linked to a Case (caseId); everything the chats confirmed to one contact said (contactOrganizationId, a Principal, Claim Source or Repairer, from pegasus_case_get or pegasus_directory_search), optionally narrowed by sinceUtc, text, registration or notOnCaseId; or (undecidedOnly, alone) the undecided messages of every chat the chat list shows that nothing is still settling for, with none of the three identifiers. The chat, Case and contact lists can be narrowed by direction, unreadOnly, hasMedia and untilUtc. Each message carries its type, text, caption, file facts, any registrations read from it, its Case links, whether it is undecided or marked as needing no Case or as a pre-Pegasus job (decision) and the version a write may expect.")]
+    [Description("Lists WhatsApp messages, newest first, in exactly one of five ways: a chat's own messages (chatId); the messages linked to a Case (caseId); everything the chats confirmed to one contact said (contactOrganizationId, a Principal, Claim Source or Repairer, from pegasus_case_get or pegasus_directory_search), optionally narrowed by sinceUtc, text, registration or notOnCaseId; (undecidedOnly, alone) the undecided messages of every chat the chat list shows that nothing is still settling for, with none of the three identifiers; or (retainedAfterUtc, alone or with retainedUntilUtc) the messages Pegasus kept in that window, in every chat the chat list shows, of a type a Case can be about. Every way but undecidedOnly can be narrowed by direction, unreadOnly, hasMedia and untilUtc. Each message carries when it was sent (timestampUtc) and when Pegasus kept it (retainedAtUtc, which can be later), its type, text, caption, file facts, any registrations read from it, its Case links, whether it is undecided or marked as needing no Case or as a pre-Pegasus job (decision) and the version a write may expect.")]
     public async Task<WhatsAppMessageListToolResult> ListMessagesAsync(
         [Description("A chat's identifier: its own messages.")] Guid? chatId = null,
         [Description("A Case's identifier: the messages linked to it.")] Guid? caseId = null,
@@ -314,7 +322,9 @@ internal sealed class WhatsAppMcpTools(
         [Description("With contactOrganizationId: only messages whose text, caption or file name holds this text (at most 100 characters).")] string? text = null,
         [Description("With contactOrganizationId: only messages that name this vehicle registration, as read from the message or the one it quotes; spaces, hyphens and case are ignored.")] string? registration = null,
         [Description("With contactOrganizationId: leave out messages already linked to this Case.")] Guid? notOnCaseId = null,
-        [Description("Alone: the undecided messages nothing is still settling for, across every chat the chat list shows by default, newest first: not revoked, undecided, no Case link in any state, of a type a Case can be about, retained more than an hour and three minutes ago (the longest a burst waits for a file, and the rule's look-back, so no burst among them is still settling), and, for a photograph, its burst set aside or its intake finished (no record awaiting a Case, no open Unidentified item, every intake work item completed or failed for good). This does not say the automatic association has linked what it can: a write with eligibleOnly asks the rule again. Give none of chatId, caseId and contactOrganizationId with it.")] bool undecidedOnly = false,
+        [Description("Alone: the undecided messages nothing is still settling for, across every chat the chat list shows by default, newest first: not revoked, undecided, no Case link in any state, of a type a Case can be about, retained more than an hour and three minutes ago (the longest a burst waits for a file, and the rule's look-back, so no burst among them is still settling), and, for a photograph, its burst set aside or its intake finished (no record awaiting a Case, no open Unidentified item, every intake work item completed or failed for good). This does not say the automatic association has linked what it can: a write with eligibleOnly asks the rule again. Give none of chatId, caseId, contactOrganizationId and retainedAfterUtc with it.")] bool undecidedOnly = false,
+        [Description("Alone: the messages Pegasus kept after this time (exclusive), of a type a Case can be about, across every chat the chat list shows by default, newest first by when they were sent. When Pegasus kept a message can be later than when it was sent. Give none of chatId, caseId, contactOrganizationId and undecidedOnly with it.")] DateTimeOffset? retainedAfterUtc = null,
+        [Description("With retainedAfterUtc: only messages Pegasus kept at or before this time (inclusive).")] DateTimeOffset? retainedUntilUtc = null,
         [Description("Direction: inbound or outbound. Outbound includes configured own-number senders.")] string? direction = null,
         [Description("Only messages the reader reports unread in the chat.")] bool unreadOnly = false,
         [Description("True for messages carrying file metadata, false for messages without it; independent of whether the file is kept.")] bool? hasMedia = null,
@@ -333,14 +343,14 @@ internal sealed class WhatsAppMcpTools(
                     .Count(chosen => chosen);
                 if (undecidedOnly)
                 {
-                    if (modes != 0)
+                    if (modes != 0 || retainedAfterUtc is not null)
                     {
-                        throw new McpException("undecidedOnly stands alone: give none of chatId, caseId and contactOrganizationId with it.");
+                        throw new McpException("undecidedOnly stands alone: give none of chatId, caseId, contactOrganizationId and retainedAfterUtc with it.");
                     }
                 }
-                else if (modes != 1)
+                else if (modes + (retainedAfterUtc is not null ? 1 : 0) != 1)
                 {
-                    throw new McpException("Give exactly one of chatId, caseId and contactOrganizationId, or undecidedOnly alone.");
+                    throw new McpException("Give exactly one of chatId, caseId and contactOrganizationId, or undecidedOnly or retainedAfterUtc alone.");
                 }
 
                 var incompatibleFilter = contactOrganizationId is null
@@ -349,6 +359,9 @@ internal sealed class WhatsAppMcpTools(
                     : registration is not null ? "registration"
                     : notOnCaseId is not null ? "notOnCaseId"
                     : null
+                    : null;
+                incompatibleFilter ??= retainedAfterUtc is null && retainedUntilUtc is not null
+                    ? "retainedUntilUtc"
                     : null;
                 incompatibleFilter ??= undecidedOnly
                     ? direction is not null ? "direction"
@@ -360,6 +373,11 @@ internal sealed class WhatsAppMcpTools(
                 if (incompatibleFilter is not null)
                 {
                     throw new McpProtocolException($"{incompatibleFilter} does not apply to this request.", McpErrorCode.InvalidParams);
+                }
+
+                if (retainedAfterUtc >= retainedUntilUtc)
+                {
+                    throw new McpException("retainedAfterUtc must be earlier than retainedUntilUtc.");
                 }
 
                 var parsedDirection = direction switch
@@ -378,6 +396,11 @@ internal sealed class WhatsAppMcpTools(
                 if (undecidedOnly)
                 {
                     rows = await chats.UndecidedAsync(context.Actor, page, timeProvider.GetUtcNow(), cancellationToken);
+                }
+                else if (retainedAfterUtc is { } retainedAfter)
+                {
+                    rows = await chats.RetainedAsync(
+                        context.Actor, page, retainedAfter, retainedUntilUtc, cancellationToken);
                 }
                 else if (chatId is { } chat)
                 {
@@ -634,22 +657,28 @@ internal sealed class WhatsAppMcpTools(
                         Left: messages.Count - linkedCount, Messages: messages, IsReplay: true);
                 }
                 WhatsAppLinkedMessage? linkedMessage = null;
-                if (hasLeasedFollowOn && replay is not null)
+                if (followOns == 1 && replay is not null)
                 {
                     linkedMessage = await caseActionLinks.ReadAsync(caseId, ids[0], cancellationToken);
-                    var followOnIsDone = target is not null
-                        ? linkedMessage?.PromotedCaseDocumentId is not null
-                        : linkedMessage?.CaseManualChaseId is not null;
+                    var followOnIsDone = (target is not null ? linkedMessage?.PromotedCaseDocumentId
+                        : recordChase ? linkedMessage?.CaseManualChaseId
+                        : linkedMessage?.CaseQueryId) is not null;
                     if (replay.Complete || followOnIsDone)
                     {
                         if (!replay.Complete)
-                            await linkMessages.CompleteReplayAsync(caseId, key, context.Actor, requestHash, new(false), cancellationToken);
+                            await linkMessages.CompleteReplayAsync(caseId, key, context.Actor, requestHash,
+                                new(false)
+                                {
+                                    QueryId = openQuery ? linkedMessage?.CaseQueryId : null,
+                                    DocumentOccurrenceId = target is not null ? linkedMessage?.PromotedCaseDocumentId : null
+                                }, cancellationToken);
                         var stands = linkedMessage is not null;
                         var actionName = target is { } existingTarget
                             ? existingTarget == WhatsAppFileTarget.Image ? "file_image" : "file_document"
-                            : "chase";
+                            : recordChase ? "chase" : "query";
                         return new WhatsAppLinkToolResult(caseId, 0, stands ? 1 : 0, actionName,
-                            linkedMessage?.PromotedCaseDocumentId, true, null, key,
+                            linkedMessage?.PromotedCaseDocumentId ?? replay.Completion?.DocumentOccurrenceId, true,
+                            openQuery ? linkedMessage?.CaseQueryId ?? replay.Completion?.QueryId : null, key,
                             Left: stands ? 0 : 1,
                             Messages: [new(ids[0], stands ? "already_linked" : "was_unlinked")],
                             ImageAlreadyHeld: replay.Completion?.ImageAlreadyHeld == true,
@@ -699,15 +728,16 @@ internal sealed class WhatsAppMcpTools(
                     }
                 }
 
-                var linked = target is null && !recordChase ? await LinkAsync() : null;
+                // A repeat that gets here found its link standing, so it makes none.
+                var linked = hasLeasedFollowOn ? null
+                    : replay is null ? await LinkAsync()
+                    : new WhatsAppLinkMessagesResult(0, 1, [new(ids[0], WhatsAppLinkMessageOutcome.AlreadyLinked)]);
                 string? followOn = null;
                 Guid? occurrence = null;
                 bool? alreadyDone = null;
                 var completedPendingLink = false;
                 Guid? queryId = null;
                 var messageId = ids[0];
-                var queryPreviouslyRecorded = openQuery && replay is not null
-                    && (await caseActionLinks.ReadAsync(caseId, messageId, cancellationToken))?.CaseQueryId is not null;
                 var followOnVersion = replay is null || !hasLeasedFollowOn ? expectedVersion :
                     (await workflowQueries.GetAsync(caseId, cancellationToken)
                         ?? throw new McpException("The case was not found.")).Version;
@@ -770,9 +800,14 @@ internal sealed class WhatsAppMcpTools(
                     }
                 }
 
-                if (hasLeasedFollowOn)
+                if (followOns == 1)
                     await linkMessages.CompleteReplayAsync(caseId, key, context.Actor, requestHash,
-                        new(followOn == "file_image" && occurrence is null && alreadyDone == true), cancellationToken);
+                        new(followOn == "file_image" && occurrence is null && alreadyDone == true)
+                        {
+                            QueryId = queryId,
+                            DocumentOccurrenceId = occurrence
+                        },
+                        cancellationToken);
                 var made = (linked ?? heldLink)!;
                 return new WhatsAppLinkToolResult(
                     caseId, made.Linked, made.AlreadyLinked, followOn, occurrence, alreadyDone, queryId, key,
@@ -780,7 +815,7 @@ internal sealed class WhatsAppMcpTools(
                     Messages: [.. made.Messages.Select(item => new WhatsAppLinkedMessageToolItem(item.MessageId, LinkOutcomeText(item.Outcome)))],
                     ImageAlreadyHeld: followOn == "file_image" && occurrence is null && alreadyDone == true,
                     IsReplay: made.IsReplay || (replay is not null && !completedPendingLink && made.Linked == 0
-                        && ((openQuery && queryPreviouslyRecorded) || alreadyDone == true)));
+                        && alreadyDone == true));
             },
             cancellationToken);
     }
@@ -860,6 +895,58 @@ internal sealed class WhatsAppMcpTools(
                     [.. marked.Select(item => new WhatsAppMarkedToolItem(item.MessageId, OutcomeText(item.Outcome)))],
                     marked.Count(item => item.Outcome == WhatsAppMarkOutcome.Marked),
                     key);
+            },
+            cancellationToken);
+    }
+
+    [McpServerTool(
+        Name = "pegasus_whatsapp_chat_set_category",
+        Title = "Set a WhatsApp chat's category",
+        ReadOnly = false,
+        Destructive = false,
+        Idempotent = true,
+        OpenWorld = false,
+        UseStructuredContent = true)]
+    [Description("Sets one WhatsApp chat's category: Business, CE internal or Private. A Private or CE internal chat is left out of the chat lists and of the messages waiting for a decision unless that category is asked for; its messages already linked to a Case stay linked. Read the chat first with pegasus_whatsapp_chat_get and give the version it answered. A chat that already has the category is left as it is.")]
+    public async Task<WhatsAppChatCategoryToolResult> SetChatCategoryAsync(
+        [Description("The chat's identifier, from pegasus_whatsapp_chat_list.")] Guid chatId,
+        [Description("Business, CE internal or Private.")] string category,
+        [Description("The chat's version, as pegasus_whatsapp_chat_get gave it.")] long expectedVersion,
+        [Description("Caller idempotency key prefixed 'mcp:'; replaying it with the same inputs changes nothing and answers isReplay true.")] string operationKey,
+        CancellationToken cancellationToken = default)
+    {
+        return await auditor.CallAsync(
+            "pegasus_whatsapp_chat_set_category",
+            AutomationMcpAuditor.Resource(chatId),
+            operationKey,
+            async (context, key) =>
+            {
+                AutomationMcpErrors.RequireId(chatId, "chat identifier");
+                RequireKeyWithin(key, SetWhatsAppChatFileIntake.MaximumOperationKeyLength);
+                var parsed = WhatsAppAuditCategories.Settable(category)
+                    ?? throw new McpException("The category must be one of: Business, CE internal, Private.");
+                if (expectedVersion < 0)
+                {
+                    throw new McpException("Give the chat's version, as pegasus_whatsapp_chat_get gave it.");
+                }
+
+                try
+                {
+                    var set = await setChatCategory.ExecuteAsync(
+                        new(context.Actor, chatId, parsed, expectedVersion, key), cancellationToken);
+                    return new WhatsAppChatCategoryToolResult(chatId, set.Category, set.Version, set.Replayed, key);
+                }
+                catch (WhatsAppLinkException exception)
+                {
+                    throw new McpException(exception.Error switch
+                    {
+                        WhatsAppLinkError.ChatNotFound => "The chat was not found.",
+                        WhatsAppLinkError.StaleVersion =>
+                            "The chat changed since it was read; read it again with pegasus_whatsapp_chat_get and retry.",
+                        WhatsAppLinkError.OperationConflict => "The operation key was already used with different details.",
+                        _ => "The category was not set."
+                    });
+                }
             },
             cancellationToken);
     }

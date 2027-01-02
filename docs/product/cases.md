@@ -755,11 +755,11 @@ rejected". Closing deletes no evidence and stops the chase schedule.
   without sending — including leaving the page while it is open, or closing
   it after a failed or cancelled send — records **Rejection e-mail not sent**
   in the Case history. A rejected close through the Automation MCP, while
-  staff mail is unavailable, or while the instruction e-mail cannot be replied
-  to, leaves the history without that line, as does the full-page composer
-  left unsent. The instruction e-mail cannot be replied to when no mailbox can
-  send or it has no reply address; the ticked close then opens the message
-  without a composer. A rejection reply to the instruction offers
+  staff mail is unavailable, or when no composer can be offered, leaves the
+  history without that line, as does the full-page composer left unsent. No
+  composer is offered when no mailbox can send, or when the instruction e-mail
+  has no reply address; the ticked close then opens the message or new-message
+  dialogue without a composer. A rejection reply to the instruction offers
   **Delete case correspondence**, starting ticked; staff can untick it. A new
   rejection message without an instruction has no tick. Closing never waits
   for or sends the e-mail; a refused close, Principal cancelled or no tick

@@ -1635,6 +1635,116 @@ public sealed class WhatsAppReadsPersistenceTests
     }
 
     [Fact]
+    public async Task ACategoryMovesTheChatFromItsVersionAndLeavesOneHistoryLinePerChange()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await ApplyAsync(database, Message("m1", ContactChat, At, null));
+        var commands = new EfWhatsAppChatCommands(Factory(database));
+        IWhatsAppChatCategory categories = commands;
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+
+        var chatId = await database.ScalarAsync<Guid>($"SELECT Id FROM WhatsAppChats WHERE ChatJid = N'{ContactChat}'");
+        var version = await database.ScalarAsync<long>($"SELECT Version FROM WhatsAppChats WHERE Id = '{chatId:D}'");
+        Assert.Equal(1, await database.ScalarAsync<int>($"SELECT COUNT(*) FROM WhatsAppChats WHERE Id = '{chatId:D}' AND AuditSeedCategory IS NULL"));
+
+        var made = await categories.SetAsync(new WhatsAppChatCategoryChange(staff, chatId, "Private", version, "category-1"), At, CancellationToken.None);
+        Assert.Equal("Private", made.Category);
+        Assert.Equal(version + 1, made.Version);
+        Assert.False(made.Replayed);
+        var replay = await categories.SetAsync(new WhatsAppChatCategoryChange(staff, chatId, "Private", version, "category-1"), At, CancellationToken.None);
+        Assert.True(replay.Replayed);
+        Assert.Equal(made.Version, replay.Version);
+        Assert.Equal(
+            WhatsAppLinkError.OperationConflict,
+            await ErrorAsync(() => categories.SetAsync(new WhatsAppChatCategoryChange(staff, chatId, "Business", version, "category-1"), At, CancellationToken.None)));
+        Assert.Equal(
+            WhatsAppLinkError.StaleVersion,
+            await ErrorAsync(() => categories.SetAsync(new WhatsAppChatCategoryChange(staff, chatId, "Business", version, "category-2"), At, CancellationToken.None)));
+        Assert.Equal(
+            WhatsAppLinkError.ChatNotFound,
+            await ErrorAsync(() => categories.SetAsync(new WhatsAppChatCategoryChange(staff, Guid.NewGuid(), "Business", 1, "category-3"), At, CancellationToken.None)));
+
+        // The category the chat already has: no new version and no history line.
+        var same = await categories.SetAsync(new WhatsAppChatCategoryChange(staff, chatId, "Private", made.Version, "category-4"), At, CancellationToken.None);
+        Assert.False(same.Replayed);
+        Assert.Equal(made.Version, same.Version);
+
+        var back = await categories.SetAsync(new WhatsAppChatCategoryChange(staff, chatId, "Business", made.Version, "category-5"), At, CancellationToken.None);
+        Assert.Equal("Business", back.Category);
+        Assert.Equal(made.Version + 1, back.Version);
+        Assert.Equal("Business", await database.ScalarAsync<string>($"SELECT AuditSeedCategory FROM WhatsAppChats WHERE Id = '{chatId:D}'"));
+        Assert.Equal(2, await database.ScalarAsync<int>("SELECT COUNT(*) FROM ActionHistory WHERE EventKind = N'whatsapp_chat_category_set'"));
+        Assert.Equal(
+            1,
+            await database.ScalarAsync<int>(
+                "SELECT COUNT(*) FROM ActionHistory WHERE EventKind = N'whatsapp_chat_category_set' AND CorrelationId = N'category-5' AND BeforeJson LIKE N'%Private%' AND AfterJson LIKE N'%Business%'"));
+
+        // The file-collection setting keeps its own key space on the same chat.
+        var collect = await commands.SetAsync(new WhatsAppChatFileIntakeChange(ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]), chatId, false, back.Version, "category-5b"), At, CancellationToken.None);
+        Assert.Equal(back.Version + 1, collect.Version);
+        Assert.Equal(
+            WhatsAppLinkError.OperationConflict,
+            await ErrorAsync(() => categories.SetAsync(new WhatsAppChatCategoryChange(staff, chatId, "Private", collect.Version, "category-5b"), At, CancellationToken.None)));
+    }
+
+    [Fact]
+    public async Task TwoHistoryRowsUnderOneOperationKeyAnswerOperationConflict()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        await ApplyAsync(
+            database,
+            Message("m1", ContactChat, At, null),
+            Message("m2", OtherChat, At.AddMinutes(1), null));
+        var factory = Factory(database);
+        var commands = new EfWhatsAppChatCommands(factory);
+        IWhatsAppChatCategory categories = commands;
+        var staff = ActionActor.Staff(Guid.NewGuid(), [StaffRole.User]);
+        var administrator = ActionActor.Staff(Guid.NewGuid(), [StaffRole.Administrator]);
+
+        var firstChatId = await database.ScalarAsync<Guid>($"SELECT Id FROM WhatsAppChats WHERE ChatJid = N'{ContactChat}'");
+        var secondChatId = await database.ScalarAsync<Guid>($"SELECT Id FROM WhatsAppChats WHERE ChatJid = N'{OtherChat}'");
+        var version = await database.ScalarAsync<long>($"SELECT Version FROM WhatsAppChats WHERE Id = '{firstChatId:D}'");
+
+        await using (var context = await factory.CreateDbContextAsync())
+        {
+            Guid[] chatIds = [firstChatId, secondChatId];
+            foreach (var seededChatId in chatIds)
+            {
+                context.ActionHistory.Add(new ActionHistoryEntity
+                {
+                    Id = Guid.NewGuid(),
+                    AggregateType = "whatsapp_chat",
+                    AggregateId = seededChatId.ToString("D"),
+                    EventKind = "whatsapp_chat_category_set",
+                    ActorKind = nameof(ActorKind.Staff),
+                    ActorSubjectId = staff.SubjectId,
+                    ActorRolesJson = "[\"User\"]",
+                    OccurredAtUtc = At,
+                    Outcome = "Succeeded",
+                    CorrelationId = "duplicate-chat-key",
+                    AfterJson = "{\"Category\":\"Private\"}",
+                    PolicyVersion = "whatsapp-chat-commands/v1"
+                });
+            }
+
+            await context.SaveChangesAsync();
+        }
+
+        Assert.Equal(
+            WhatsAppLinkError.OperationConflict,
+            await ErrorAsync(() => categories.SetAsync(
+                new WhatsAppChatCategoryChange(staff, firstChatId, "Private", version, "duplicate-chat-key"),
+                At,
+                CancellationToken.None)));
+        Assert.Equal(
+            WhatsAppLinkError.OperationConflict,
+            await ErrorAsync(() => commands.SetAsync(
+                new WhatsAppChatFileIntakeChange(administrator, firstChatId, false, version, "duplicate-chat-key"),
+                At,
+                CancellationToken.None)));
+    }
+
+    [Fact]
     public async Task AFilingIsKeptOnTheStandingLinkOnceAndAnEndedOrMissingLinkRefusesIt()
     {
         await using var database = await LocalDbTestDatabase.CreateAsync();
@@ -2243,6 +2353,60 @@ public sealed class WhatsAppReadsPersistenceTests
 
     private static PooledDbContextFactory<PegasusDbContext> Factory(LocalDbTestDatabase database) =>
         new(new DbContextOptionsBuilder<PegasusDbContext>().UseSqlServer(database.ConnectionString).Options);
+
+    /// <summary>
+    /// The listing by when Pegasus kept a message: after is exclusive, until
+    /// inclusive, newest first by sent time, so a message a reader delivered
+    /// late is among those of the time it was kept. A hidden chat's messages
+    /// and the types no Case is about are left out, and the message filter
+    /// applies as on a chat's own messages.
+    /// </summary>
+    [Fact]
+    public async Task TheListingByWhenAMessageWasKeptReadsTheWindowOfTheShownChats()
+    {
+        await using var database = await LocalDbTestDatabase.CreateAsync();
+        var after = At.AddHours(4);
+        var until = At.AddHours(5);
+        await ApplyRetainedAsync(database, after, Message("at-after", ContactChat, At.AddMinutes(5), "at after"));
+        await ApplyRetainedAsync(
+            database,
+            after.AddTicks(1),
+            Message("inside", ContactChat, At.AddMinutes(4), "inside"),
+            Message("inside-call", ContactChat, At.AddMinutes(6), null) with { MessageType = "call_log" },
+            Message("inside-hidden", GroupChat, At.AddMinutes(7), "hidden"));
+        // Sent first and kept last: the reader delivered it late.
+        await ApplyRetainedAsync(database, until, Message("late", OtherChat, At, "late"));
+        await ApplyRetainedAsync(database, until.AddTicks(1), Message("past", ContactChat, At.AddMinutes(3), "past"));
+        await database.ExecuteAsync($"UPDATE WhatsAppChats SET AuditSeedCategory = N'Private' WHERE ChatJid = N'{GroupChat}'");
+        var reads = new EfWhatsAppReads(Factory(database));
+
+        var window = await reads.ListRetainedAsync(new(null, null, 20), after, until, CancellationToken.None);
+        Assert.Equal(["inside", "late"], window.Select(row => row.ProviderMessageId).ToArray());
+        Assert.Equal(after.AddTicks(1), window[0].RetainedAtUtc);
+        Assert.Equal(until, window[1].RetainedAtUtc);
+
+        var open = await reads.ListRetainedAsync(new(null, null, 20), after, null, CancellationToken.None);
+        Assert.Equal(["inside", "past", "late"], open.Select(row => row.ProviderMessageId).ToArray());
+
+        var first = Assert.Single(await reads.ListRetainedAsync(new(null, null, 1), after, until, CancellationToken.None));
+        var second = await reads.ListRetainedAsync(
+            new(first.TimestampUtc, first.MessageId, 1), after, until, CancellationToken.None);
+        Assert.Equal("late", Assert.Single(second).ProviderMessageId);
+
+        var filtered = new WhatsAppPage(null, null, 20)
+        {
+            MessageFilter = new(WhatsAppMessageDirection.Inbound, UnreadOnly: false, UntilUtc: At.AddMinutes(1))
+        };
+        Assert.Equal(
+            "late",
+            Assert.Single(await reads.ListRetainedAsync(filtered, after, until, CancellationToken.None)).ProviderMessageId);
+
+        // Every other listing reads the same row, so each says when the message was kept.
+        var chatId = await database.ScalarAsync<Guid>($"SELECT Id FROM WhatsAppChats WHERE ChatJid = N'{OtherChat}'");
+        Assert.Equal(
+            until,
+            Assert.Single(await reads.ListThreadAsync(chatId, WhatsAppPage.Newest, CancellationToken.None)).Message.RetainedAtUtc);
+    }
 
     private static async Task ApplyAsync(LocalDbTestDatabase database, params WhatsAppMessageInput[] messages) =>
         await ApplyRetainedAsync(database, At, messages);

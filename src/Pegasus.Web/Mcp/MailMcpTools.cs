@@ -44,6 +44,9 @@ internal sealed record MailToolSummary(
 
     /// <summary>response_needed, replied, or null for no tag.</summary>
     public string? ResponseTag { get; init; }
+
+    /// <summary>When Pegasus kept the message, which can be later than when it was received.</summary>
+    public DateTimeOffset RetainedAtUtc { get; init; }
 }
 
 internal sealed record MailToolPage(
@@ -361,10 +364,12 @@ internal sealed class MailMcpTools(
         Idempotent = true,
         OpenWorld = false,
         UseStructuredContent = true)]
-    [Description("Lists the retained mail workspace, newest first: one page of messages with the mailboxes that hold retained mail and how fresh the workspace is. Each message names its Case by caseId and caseReference; isTriageCase is true when that Case is a Triage Case, whose reference starts t. and which is not an instruction Case; classificationActor is who decided its current type (system-worker: for the pipeline). Defaults to every mailbox and the inbox scope. The first page, called without a continuation, also carries awaitingDecisionCount: the Inbox messages the pipeline decided that are Unclassified or have no Case, counted outside this list's filters. Reads the retained record only; nothing is marked read in any mailbox.")]
+    [Description("Lists the retained mail workspace, newest first: one page of messages with the mailboxes that hold retained mail and how fresh the workspace is. Each message names its Case by caseId and caseReference; isTriageCase is true when that Case is a Triage Case, whose reference starts t. and which is not an instruction Case; classificationActor is who decided its current type (system-worker: for the pipeline); retainedAtUtc is when Pegasus kept the message, which can be later than when it was received. Defaults to every mailbox and the inbox scope. retainedAfterUtc and retainedUntilUtc narrow any folder to the messages Pegasus kept in that window; the order stays by when a message was received. The first page, called without a continuation, also carries awaitingDecisionCount: the Inbox messages the pipeline decided that are Unclassified or have no Case, counted outside this list's filters. Reads the retained record only; nothing is marked read in any mailbox.")]
     public async Task<MailToolPage> ListAsync(
         [Description("Optional exact mailbox identity from the mailboxes list. Omit for every mailbox.")] string? mailbox = null,
         [Description("Optional folder scope: inbox, sent, or dismissed. Defaults to inbox. dismissed lists messages dismissed in the last 30 days; an older one is still read by its id.")] string? folder = null,
+        [Description("Only messages Pegasus kept after this time (exclusive), in any folder. When Pegasus kept a message can be later than when it was received.")] DateTimeOffset? retainedAfterUtc = null,
+        [Description("Only messages Pegasus kept at or before this time (inclusive), in any folder.")] DateTimeOffset? retainedUntilUtc = null,
         [Description("Opaque continuation returned by the preceding call.")] string? continuation = null,
         [Description("Page size from 1 to 100; 0 selects 50.")] int pageSize = 0,
         CancellationToken cancellationToken = default)
@@ -382,12 +387,21 @@ internal sealed class MailMcpTools(
                     "sent" => MailFolderScope.Sent,
                     _ => throw new McpException("The folder scope must be inbox, sent, or dismissed.")
                 };
+                if (retainedAfterUtc >= retainedUntilUtc)
+                {
+                    throw new McpException("retainedAfterUtc must be earlier than retainedUntilUtc.");
+                }
+
                 var scope = new MailWorkspaceScope(
                     Guid.TryParse(mailbox, out var mailboxId) && mailboxId != Guid.Empty
                         ? mailboxId
                         : null,
                     folderScope,
-                    DismissedOnly: dismissed);
+                    DismissedOnly: dismissed)
+                {
+                    RetainedAfterUtc = retainedAfterUtc,
+                    RetainedUntilUtc = retainedUntilUtc
+                };
                 var page = await listRetainedMailByCursor.ExecuteAsync(
                     context.Actor, scope, continuation, pageSize == 0 ? null : pageSize, cancellationToken);
                 var next = page.NextCursor;
@@ -1044,7 +1058,8 @@ internal sealed class MailMcpTools(
             RetainedMailResponseTag.ResponseNeeded => "response_needed",
             RetainedMailResponseTag.Replied => "replied",
             _ => null
-        }
+        },
+        RetainedAtUtc = summary.RetainedAtUtc
     };
 
     private static MailToolClassification Map(MailClassificationDossier dossier) => new(

@@ -36,14 +36,14 @@ internal sealed class EfReportPrintPictureCandidates(
         List<Row> rows;
         if (whole)
         {
-            rows = await Eligible(Look.Whole).ToListAsync(cancellationToken);
+            rows = await Eligible(Look.Whole).TagWith("Print picture sweep: whole").ToListAsync(cancellationToken);
         }
         else
         {
             // What can have lost or never had its picture since the whole
             // look: an image filed, edited or marked Overview after it. Each
             // is a statement of its own so that it reads those rows alone.
-            rows = await Eligible(Look.Filed).ToListAsync(cancellationToken);
+            rows = await Eligible(Look.Filed).TagWith("Print picture sweep: recent filed").ToListAsync(cancellationToken);
             rows.AddRange(await Eligible(Look.Edited).ToListAsync(cancellationToken));
             rows.AddRange(await Eligible(Look.MarkedOverview).ToListAsync(cancellationToken));
             rows = [.. rows.DistinctBy(row => row.Id).OrderByDescending(row => row.CreatedAtUtc).ThenBy(row => row.Id)];
