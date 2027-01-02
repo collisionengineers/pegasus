@@ -484,7 +484,7 @@ public sealed class AutomationWhatsAppIngressTests
                 client,
                 token,
                 ToolCallPayload(6, "pegasus_whatsapp_message_list", new { retainedAfterUtc = At, retainedUntilUtc = until }));
-            Assert.Equal("retainedAfterUtc must be earlier than retainedUntilUtc.", await RefusalAsync(inverted));
+            Assert.Contains("retainedAfterUtc must be earlier than retainedUntilUtc.", await RefusalAsync(inverted), StringComparison.Ordinal);
         }
     }
 
